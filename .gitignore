@@ -1,0 +1,45 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.token
+auth.json
+credentials.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Data / models / runtime outputs
+*.pt
+*.pth
+*.onnx
+*.engine
+models/*.pt
+models/*.pth
+models/*.onnx
+data/snapshots/
+data/videos/
+data/raw/
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Hermes/local runtime
+.hermes/
+kanban.db
+*.log
