@@ -20,6 +20,7 @@
 
 하드웨어:
 - Logitech C920e 계열 카메라 여러 대
+- 현재 카메라 2대는 Windows 환경에 연결되어 있음. WSL에서 사용하려면 usbipd 또는 Windows/WSL 카메라 전달 방식을 확인해야 함.
 - Ryzen 5 5500U / RAM 16GB / AMD Radeon 2GB급 PC 여러 대
 - 저장소 약 477GB급 PC
 
