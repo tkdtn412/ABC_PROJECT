@@ -72,9 +72,12 @@
 목표:
 - Streamlit 이벤트 목록
 - 카메라 상태 표시
+- 모바일/태블릿/PC 반응형 화면
+- 모바일에서 열 수 있는 테스트 링크 제공 방식 정리
 완료 기준:
 - dashboard 실행 가능
 - 샘플 이벤트 표시
+- 모바일 화면에서 주요 정보 확인 가능
 
 ### T5. mock 내비게이션 연동
 담당: backendworker 또는 dashboardworker
