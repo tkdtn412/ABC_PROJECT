@@ -18,6 +18,11 @@
   const API_ENDPOINT = "/api/v1/road-hazard-events";
   const PROJECT_STATUS_ENDPOINT = "/api/v1/project-status";
   const PRIVATE_CAPTURE_STATUS_ENDPOINT = "/api/v1/private-capture-status";
+  const ALLOWED_EVENT_PRIVACY_MODES = new Set(["synthetic_public_demo", "private_aggregate_only"]);
+  const ALLOWED_EVENT_SOURCES = {
+    synthetic_public_demo: "synthetic_public_demo",
+    private_aggregate_only: "private_aggregate_adapter",
+  };
 
   const labelKo = {
     pothole: "포트홀/도로 파손",
@@ -84,12 +89,19 @@
       .replace(/'/g, "&#039;");
   }
 
+  function eventFeedModeLabel(data) {
+    const mode = data?.privacy?.mode;
+    if (mode === "private_aggregate_only") return "집계 이벤트 모드";
+    if (mode === "synthetic_public_demo") return "합성 데모 모드";
+    return "알 수 없는 모드";
+  }
+
   function assertPrivacySafe(data) {
     const privacy = data.privacy || {};
     if (data.contract_version !== "road-hazard-events.v1") {
       throw new Error(`허용되지 않은 contract_version: ${data.contract_version}`);
     }
-    if (privacy.mode !== "synthetic_public_demo") {
+    if (!ALLOWED_EVENT_PRIVACY_MODES.has(privacy.mode)) {
       throw new Error(`허용되지 않은 privacy.mode: ${privacy.mode}`);
     }
     if (privacy.synthetic_or_aggregate_only !== true || privacy.contains_real_camera_pixels !== false || privacy.contains_private_paths !== false || privacy.publishable !== true) {
@@ -99,10 +111,11 @@
       throw new Error("risk_summary가 올바르지 않습니다.");
     }
     if (!Array.isArray(data.events) || !data.events.length) {
-      throw new Error("공개 가능한 합성 이벤트가 없습니다.");
+      throw new Error("공개 가능한 합성/집계 이벤트가 없습니다.");
     }
-    if (data.events.some((event) => event.source !== "synthetic_public_demo")) {
-      throw new Error("공개 가능한 합성 이벤트만 렌더링할 수 있습니다.");
+    const expectedSource = ALLOWED_EVENT_SOURCES[privacy.mode];
+    if (!expectedSource || data.events.some((event) => event.source !== expectedSource)) {
+      throw new Error("공개 가능한 합성/집계 이벤트만 렌더링할 수 있습니다.");
     }
   }
 
@@ -139,6 +152,10 @@
       .join("");
 
     summaryEl.innerHTML = `
+      <article class="mini-card">
+        <span class="mini-label">이벤트 모드</span>
+        <strong>${escapeHtml(eventFeedModeLabel(data))}</strong>
+      </article>
       <article class="mini-card">
         <span class="mini-label">종합 위험도</span>
         <strong>${escapeHtml(severityKo[risk.overall_level] || risk.overall_level || "확인 중")}</strong>
@@ -243,7 +260,7 @@
         <dt>권장 조치</dt><dd>${escapeHtml(actionKo[event.action] || event.action)}</dd>
         <dt>도로 구간</dt><dd>${escapeHtml(event.road_segment_id)}</dd>
         <dt>신뢰도</dt><dd>${Math.round(event.confidence * 100)}%</dd>
-        <dt>공개 안전</dt><dd>source=${escapeHtml(event.source)}, camera_pixels=false</dd>
+        <dt>공개 안전</dt><dd>${escapeHtml(eventFeedModeLabel(state.data))} · source=${escapeHtml(event.source)}, camera_pixels=false</dd>
       </dl>
     `;
   }
@@ -287,7 +304,7 @@
     rerenderDashboard();
     const thresholdLabel = state.minConfidence === "0" ? "전체 신뢰도" : `${Math.round(Number(state.minConfidence) * 100)}% 이상`;
     const mergeLabel = state.mergeDuplicates === "true" ? "중복 병합 켜짐" : "원본 이벤트";
-    setStatus("ok", `개인정보 안전 API 확인 완료 · ${thresholdLabel} · ${mergeLabel} · 실제 카메라 프레임 0개 공개`);
+    setStatus("ok", `개인정보 안전 API 확인 완료 · ${eventFeedModeLabel(data)} · ${thresholdLabel} · ${mergeLabel} · 실제 카메라 프레임 0개 공개`);
   }
 
   function assertProjectStatusSafe(data) {

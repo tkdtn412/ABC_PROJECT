@@ -57,6 +57,8 @@ def validate_dashboard(data: dict) -> None:
         require(token in html, f"index.html missing dashboard token: {token}")
     for token in ["filteredIncidents", "renderFilters", "renderDetail", "renderProjectStatus", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "buildApiEndpoint", "min_confidence", "merge_duplicates", "data-filter-group", "data-event-id"]:
         require(token in js, f"app.js missing interaction token: {token}")
+    for token in ["ALLOWED_EVENT_PRIVACY_MODES", "private_aggregate_only", "private_aggregate_adapter", "eventFeedModeLabel", "집계 이벤트 모드"]:
+        require(token in js, f"app.js missing private aggregate UI policy token: {token}")
     require("fetch(buildApiEndpoint()" in js, "app.js must load same-origin canonical API with server query controls")
     require("/api/v1/road-hazard-events" in js, "app.js must reference canonical API endpoint")
     require("/api/v1/project-status" in js, "app.js must reference same-origin project status endpoint")
@@ -66,7 +68,7 @@ def validate_dashboard(data: dict) -> None:
     require("contains_private_paths" in js, "app.js must enforce private path privacy flag")
     require("publishes_frame_files" in js, "app.js must enforce private frame file privacy flag")
     require("path_redacted" in js, "app.js must enforce private capture path redaction")
-    require("source !== \"synthetic_public_demo\"" in js, "app.js must reject non-synthetic event sources")
+    require("ALLOWED_EVENT_SOURCES" in js, "app.js must allowlist synthetic and private aggregate event sources")
     for forbidden_ui_token in ["input_dir", "private_capture_dir", "absolute_path", "file_path"]:
         require(forbidden_ui_token not in js, f"app.js must not expose private capture field token: {forbidden_ui_token}")
     require("PRIVACY-SAFE SYNTHETIC DEMO" in svg, "SVG must clearly identify synthetic demo")

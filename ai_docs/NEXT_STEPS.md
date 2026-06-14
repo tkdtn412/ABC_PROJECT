@@ -63,8 +63,9 @@
 5. private pipeline aggregate를 `road-hazard-events.v1` 계약으로 변환하는 adapter를 추가한다. ✅ 완료: strict aggregate JSON 입력 → `private_aggregate_only` v1 payload 변환 CLI/테스트/validator 확장 완료
 6. 모바일 mock API에서 synthetic fixture와 adapter 산출물을 운영 모드별로 선택하는 로더를 추가한다. ✅ 완료: `EVENT_FEED_MODE=synthetic|private_aggregate`와 adapter output path 로더/테스트/문서 추가
 7. Windows 캡처 → WSL 분석 파이프라인을 adapter output mode로 연결하는 로컬-only smoke script를 추가한다. ✅ 완료: `scripts/smoke_private_aggregate_mobile_api.sh`가 redacted aggregate 샘플/입력 → adapter output → `private_aggregate` mock API → local-only HTTP/privacy check를 검증
-8. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
-9. 각 단위마다 검증 → 진행일지 갱신 → Git commit
+8. 모바일 대시보드가 synthetic fixture와 private aggregate adapter output을 모두 개인정보 안전 모드로 표시하도록 UI 정책을 개선한다. ✅ 완료: `app.js`가 `synthetic_public_demo`/`private_aggregate_only` privacy mode와 대응 source를 allowlist로 검증하고, 요약/상세/상태 문구에 “합성 데모 모드” 또는 “집계 이벤트 모드”를 표시
+9. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
+10. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의
 
