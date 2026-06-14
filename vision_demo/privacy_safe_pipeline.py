@@ -18,6 +18,8 @@ from statistics import mean
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MOBILE_DIR = PROJECT_ROOT / "mobile_test"
+API_SAMPLE_RELATIVE_PATH = Path("api/v1/road_hazard_events.sample.json")
+FIXED_API_SAMPLE_GENERATED_AT = "2026-06-14T00:00:00+00:00"
 
 PREVIOUS_CAMERA_TEST = {
     "windows_capture": {
@@ -147,6 +149,42 @@ def build_incidents(detections: list[dict[str, object]]) -> list[dict[str, objec
     return incidents
 
 
+def build_api_contract_response(report: dict[str, object], generated_at: str | None = None) -> dict[str, object]:
+    """Build the stable public API contract fixture from the internal demo report."""
+    incidents = report["incidents"]
+    return {
+        "contract_version": "road-hazard-events.v1",
+        "schema_version": report["schema_version"],
+        "feed_type": "road_hazard_events",
+        "generated_at": generated_at or str(report["generated_at"]),
+        "privacy": {
+            "mode": "synthetic_public_demo",
+            "synthetic_or_aggregate_only": True,
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "publishable": True,
+        },
+        "risk_summary": {
+            "overall_level": report["risk_summary"]["overall_level"],
+            "top_hazard": report["risk_summary"]["top_hazard"],
+            "incident_count": len(incidents),
+        },
+        "events": [
+            {
+                "event_id": event["event_id"],
+                "road_segment_id": event["road_segment_id"],
+                "hazard_type": event["hazard_type"],
+                "severity": event["severity"],
+                "confidence": event["confidence"],
+                "timestamp_ms": event["timestamp_ms"],
+                "source": event["source"],
+                "action": event["action"],
+            }
+            for event in incidents
+        ],
+    }
+
+
 def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
     detections = synthetic_detections(frame_count)
     incidents = build_incidents(detections)
@@ -201,12 +239,17 @@ def main() -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     report_path = args.out_dir / "privacy_safe_analysis.json"
     svg_path = args.out_dir / "synthetic_road_preview.svg"
+    api_sample_path = args.out_dir / API_SAMPLE_RELATIVE_PATH
 
     report = build_report(args.frames, args.input_dir)
+    api_sample = build_api_contract_response(report, generated_at=FIXED_API_SAMPLE_GENERATED_AT)
+    api_sample_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    api_sample_path.write_text(json.dumps(api_sample, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     write_synthetic_svg(svg_path)
 
     print(f"wrote {report_path}")
+    print(f"wrote {api_sample_path}")
     print(f"wrote {svg_path}")
     print("privacy_check=PASS no real camera pixels in public artifacts")
     if args.input_dir is not None:

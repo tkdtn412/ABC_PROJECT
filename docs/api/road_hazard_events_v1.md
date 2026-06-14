@@ -1,0 +1,125 @@
+# Road Hazard Events API v1
+
+ABC_PROJECT MVP에서 도로관리 기관 또는 내비게이션 업체에 전달할 수 있는 **개인정보 안전 도로 위험 이벤트 피드** 계약이다.
+
+현재 공개 데모는 실제 카메라 픽셀을 포함하지 않는 synthetic/aggregate-only 데이터만 사용한다. 실제 카메라 프레임, 영상, 로컬 저장 위치, 캡처 명령, 인증 정보는 이 API 응답에 포함하지 않는다.
+
+## Endpoint
+
+```http
+GET /api/v1/road-hazard-events
+```
+
+현재 MVP에서는 정적 fixture로 다음 파일을 제공한다.
+
+```text
+mobile_test/api/v1/road_hazard_events.sample.json
+```
+
+## Response envelope
+
+| 필드 | 타입 | 설명 |
+|---|---:|---|
+| `contract_version` | string | 고정값 `road-hazard-events.v1` |
+| `schema_version` | string | 현재 공개 분석 스키마 버전. 지금은 `0.3.0` |
+| `feed_type` | string | 고정값 `road_hazard_events` |
+| `generated_at` | string | UTC ISO-8601 생성 시각 |
+| `privacy` | object | 공개 안전 보증 플래그 |
+| `risk_summary` | object | 응답 이벤트 전체 요약 |
+| `events` | array | 공개 가능한 도로 위험 이벤트 목록 |
+
+## Privacy guarantees
+
+응답의 `privacy` 객체는 아래 값을 만족해야 한다.
+
+```json
+{
+  "mode": "synthetic_public_demo",
+  "synthetic_or_aggregate_only": true,
+  "contains_real_camera_pixels": false,
+  "contains_private_paths": false,
+  "publishable": true
+}
+```
+
+금지 항목:
+
+- 실제 카메라 프레임/영상/썸네일
+- 얼굴, 번호판 등 개인 식별 가능 픽셀
+- 로컬 저장 위치 또는 운영자 PC 경로
+- 캡처 장치 실행 명령
+- 인증 토큰, API 키, 쿠키, 세션 값
+- raw image URL 또는 private media URL
+
+## Event object
+
+| 필드 | 타입 | 허용값/범위 | 설명 |
+|---|---:|---|---|
+| `event_id` | string | `syn-0000` 형식 | synthetic 데모 이벤트 ID |
+| `road_segment_id` | string | `synthetic-segment-001` 형식 | 공개 안전 도로 구간 ID |
+| `hazard_type` | string | `pothole`, `fallen_object`, `stopped_vehicle` | 위험 유형 |
+| `severity` | string | `low`, `medium`, `high` | 위험도 |
+| `confidence` | number | `0.0` 이상 `1.0` 이하 | 감지 신뢰도 |
+| `timestamp_ms` | integer | `0` 이상 | synthetic 영상 타임라인 기준 위치 |
+| `source` | string | `synthetic_public_demo` | 공개 데모 소스 |
+| `action` | string | `slow_down`, `monitor`, `caution`, `avoid_object`, `lane_change_alert` | 내비게이션/관제 권장 조치 |
+
+## Example response
+
+```json
+{
+  "contract_version": "road-hazard-events.v1",
+  "schema_version": "0.3.0",
+  "feed_type": "road_hazard_events",
+  "generated_at": "2026-06-14T00:00:00+00:00",
+  "privacy": {
+    "mode": "synthetic_public_demo",
+    "synthetic_or_aggregate_only": true,
+    "contains_real_camera_pixels": false,
+    "contains_private_paths": false,
+    "publishable": true
+  },
+  "risk_summary": {
+    "overall_level": "high",
+    "top_hazard": "pothole",
+    "incident_count": 1
+  },
+  "events": [
+    {
+      "event_id": "syn-0000",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "pothole",
+      "severity": "medium",
+      "confidence": 0.725,
+      "timestamp_ms": 0,
+      "source": "synthetic_public_demo",
+      "action": "slow_down"
+    }
+  ]
+}
+```
+
+## Validation
+
+계약 파일과 fixture는 아래 명령으로 검증한다.
+
+```bash
+python3 vision_demo/privacy_safe_pipeline.py
+python3 scripts/validate_api_contract.py
+python3 scripts/validate_mobile_artifacts.py
+```
+
+검증 내용:
+
+- JSON schema와 수동 privacy invariant 검증
+- `risk_summary.incident_count == len(events)`
+- enum/숫자 범위/필수 필드 확인
+- public 디렉터리의 raster/video 파일 부재 확인
+- 공개 JSON/HTML/JS/SVG/schema 내 private path, media reference, credential-like string, raw frame reference 차단
+
+## 다음 확장 후보
+
+1. FastAPI 백엔드에서 같은 응답 shape로 `/api/v1/road-hazard-events` 제공
+2. 필터 쿼리 파라미터 추가: `hazard_type`, `severity`, `limit`
+3. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 같은 계약으로 변환
+4. 외부 업체 연동 전 rate limit, 서명, 재전송 정책 별도 설계

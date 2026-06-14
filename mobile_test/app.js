@@ -179,21 +179,30 @@
   function renderPayload(incidents) {
     const risk = state.data.risk_summary;
     const payload = {
+      contract_version: "road-hazard-events.v1",
       schema_version: state.data.schema_version,
-      feed_type: "road_hazard_event_preview",
-      privacy: "synthetic_or_aggregate_only_no_camera_pixels",
-      filters: {
-        hazard_type: state.hazard,
-        severity: state.severity,
+      feed_type: "road_hazard_events",
+      generated_at: state.data.generated_at,
+      privacy: {
+        mode: "synthetic_public_demo",
+        synthetic_or_aggregate_only: true,
+        contains_real_camera_pixels: false,
+        contains_private_paths: false,
+        publishable: true,
       },
-      risk_summary: risk,
-      events: incidents.map(({ event_id, road_segment_id, hazard_type, severity, confidence, timestamp_ms, action }) => ({
+      risk_summary: {
+        overall_level: risk.overall_level,
+        top_hazard: risk.top_hazard,
+        incident_count: incidents.length,
+      },
+      events: incidents.map(({ event_id, road_segment_id, hazard_type, severity, confidence, timestamp_ms, source, action }) => ({
         event_id,
         road_segment_id,
         hazard_type,
         severity,
         confidence,
         timestamp_ms,
+        source,
         action,
       })),
     };

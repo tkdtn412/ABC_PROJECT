@@ -67,15 +67,30 @@ def validate_dashboard(data: dict) -> None:
 
 
 def validate_no_public_media() -> None:
-    media_files = [path for path in MOBILE_DIR.iterdir() if path.is_file() and path.suffix.lower() in FORBIDDEN_MEDIA_SUFFIXES]
+    media_files = [
+        path.relative_to(PROJECT_ROOT)
+        for path in MOBILE_DIR.rglob("*")
+        if path.is_file() and path.suffix.lower() in FORBIDDEN_MEDIA_SUFFIXES
+    ]
     require(not media_files, f"forbidden raster/video files in mobile_test: {media_files}")
+
+
+def validate_api_contract_fixture(data: dict) -> None:
+    from validate_api_contract import validate_payload
+
+    api_path = MOBILE_DIR / "api" / "v1" / "road_hazard_events.sample.json"
+    api_data = json.loads(api_path.read_text(encoding="utf-8"))
+    validate_payload(api_data)
+    require(api_data["schema_version"] == data["schema_version"], "API sample schema_version must match mobile analysis JSON")
+    require(api_data["risk_summary"]["incident_count"] == len(data["incidents"]), "API sample event count must match mobile analysis incidents")
 
 
 def main() -> int:
     data = validate_json()
     validate_dashboard(data)
     validate_no_public_media()
-    print(f"PASS mobile artifacts validation: {len(data['incidents'])} publishable events, filters/detail UI present, no public camera media")
+    validate_api_contract_fixture(data)
+    print(f"PASS mobile artifacts validation: {len(data['incidents'])} publishable events, filters/detail UI present, API contract fixture valid, no public camera media")
     return 0
 
 
