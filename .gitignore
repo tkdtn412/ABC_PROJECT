@@ -28,6 +28,8 @@ models/*.onnx
 data/snapshots/
 data/videos/
 data/raw/
+data/private_captures/
+ABC_PROJECT_PRIVATE/
 *.mp4
 *.avi
 *.mov

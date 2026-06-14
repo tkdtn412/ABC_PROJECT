@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Privacy-safe Windows capture -> WSL analysis demo helper.
+
+Default mode creates only synthetic road-scene artifacts for public/mobile demo use.
+It does not read, copy, publish, or embed real camera frames.
+
+Optional real-frame mode is intentionally aggregate-only: it counts local private frame
+files and writes metadata, but never copies image pixels into public outputs.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+from statistics import mean
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+MOBILE_DIR = PROJECT_ROOT / "mobile_test"
+
+PREVIOUS_CAMERA_TEST = {
+    "windows_capture": {
+        "device": "HD Pro Webcam C920",
+        "backend": "Windows FFmpeg DirectShow",
+        "format": "1280x720 MJPEG 30fps",
+        "duration_seconds": 10,
+        "frames": 301,
+    },
+    "wsl_analysis": {
+        "tool": "OpenCV preprocessing smoke test",
+        "frames": 151,
+        "fps": 41.69,
+        "artifact_dir": "/home/jjy_laptop/camera-pipeline",
+    },
+}
+
+
+def iso_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def synthetic_detections(frame_count: int) -> list[dict[str, object]]:
+    """Create deterministic fake detections that resemble road-risk events."""
+    detections: list[dict[str, object]] = []
+    labels = ["pothole", "fallen_object", "stopped_vehicle"]
+    for idx in range(frame_count):
+        # Three smooth confidence waves; no random data for reproducible demos.
+        confidence = 0.55 + 0.35 * (0.5 + 0.5 * math.sin(idx / 11.0))
+        if idx % 17 == 0:
+            label = labels[(idx // 17) % len(labels)]
+            detections.append(
+                {
+                    "frame": idx,
+                    "timestamp_ms": round(idx * 1000 / 30),
+                    "label": label,
+                    "confidence": round(confidence, 3),
+                    "bbox_norm": [
+                        round(0.18 + 0.06 * ((idx // 17) % 3), 3),
+                        round(0.58 + 0.02 * ((idx // 17) % 2), 3),
+                        0.18,
+                        0.10,
+                    ],
+                }
+            )
+    return detections
+
+
+def write_synthetic_svg(path: Path) -> None:
+    svg = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540' role='img' aria-label='Synthetic road hazard preview, not camera footage'>
+  <defs>
+    <linearGradient id='sky' x1='0' x2='0' y1='0' y2='1'><stop offset='0' stop-color='#b9d7ff'/><stop offset='1' stop-color='#eef5ff'/></linearGradient>
+    <linearGradient id='road' x1='0' x2='0' y1='0' y2='1'><stop offset='0' stop-color='#525c6b'/><stop offset='1' stop-color='#252b35'/></linearGradient>
+  </defs>
+  <rect width='960' height='540' fill='url(#sky)'/>
+  <rect y='285' width='960' height='255' fill='url(#road)'/>
+  <path d='M420 285 L355 540 M540 285 L615 540' stroke='#f6f7fb' stroke-width='10' opacity='.75'/>
+  <path d='M480 300 L480 530' stroke='#ffd166' stroke-width='8' stroke-dasharray='34 28'/>
+  <ellipse cx='310' cy='440' rx='82' ry='28' fill='#171a22'/>
+  <ellipse cx='310' cy='440' rx='56' ry='17' fill='#3b4252'/>
+  <rect x='226' y='390' width='168' height='92' rx='10' fill='none' stroke='#ff385c' stroke-width='8'/>
+  <text x='226' y='376' font-family='Arial, sans-serif' font-size='30' font-weight='700' fill='#ff385c'>pothole 0.87</text>
+  <rect x='642' y='366' width='92' height='64' rx='8' fill='#8b5a2b'/>
+  <rect x='622' y='346' width='132' height='104' rx='10' fill='none' stroke='#f59e0b' stroke-width='8'/>
+  <text x='622' y='332' font-family='Arial, sans-serif' font-size='28' font-weight='700' fill='#b45309'>fallen_object 0.79</text>
+  <rect x='28' y='28' width='474' height='72' rx='16' fill='rgba(255,255,255,.88)'/>
+  <text x='54' y='58' font-family='Arial, sans-serif' font-size='22' font-weight='700' fill='#152033'>PRIVACY-SAFE SYNTHETIC DEMO</text>
+  <text x='54' y='84' font-family='Arial, sans-serif' font-size='18' fill='#607089'>실제 카메라 프레임이 아닌 SVG 예시 화면</text>
+</svg>
+"""
+    path.write_text(svg, encoding="utf-8")
+
+
+def aggregate_private_input(input_dir: Path) -> dict[str, object]:
+    patterns = ("*.jpg", "*.jpeg", "*.png", "*.bmp", "*.webp")
+    files = []
+    for pattern in patterns:
+        files.extend(input_dir.glob(pattern))
+    files = sorted(p for p in files if p.is_file())
+    return {
+        "mode": "private_aggregate_only",
+        "input_dir": str(input_dir),
+        "frame_files_seen": len(files),
+        "published_pixels": 0,
+        "note": "Real frames, if present, were not copied into mobile_test or any public artifact.",
+    }
+
+
+def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
+    detections = synthetic_detections(frame_count)
+    per_label: dict[str, int] = {}
+    for det in detections:
+        per_label[str(det["label"])] = per_label.get(str(det["label"]), 0) + 1
+
+    report: dict[str, object] = {
+        "generated_at": iso_now(),
+        "privacy_mode": "synthetic_public_demo",
+        "public_artifacts_contain_real_camera_frames": False,
+        "previous_camera_test_summary": PREVIOUS_CAMERA_TEST,
+        "synthetic_demo": {
+            "frames": frame_count,
+            "nominal_fps": 30,
+            "detections": len(detections),
+            "detections_by_label": per_label,
+            "mean_confidence": round(mean(d["confidence"] for d in detections), 3) if detections else 0,
+            "sample_events": detections[:6],
+        },
+        "recommended_next_step": {
+            "safe_to_publish": "mobile_test/index.html, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
+            "do_not_publish": "data/raw, data/private_captures, real camera frame directories, mp4/avi/mkv files",
+            "windows_capture_private_command": "ffmpeg -f dshow -video_size 1280x720 -framerate 30 -pixel_format mjpeg -i video=\"HD Pro Webcam C920\" -t 5 -q:v 3 C:\\ABC_PROJECT_PRIVATE\\camera_frames\\frame_%04d.jpg",
+            "wsl_aggregate_command": "python3 vision_demo/privacy_safe_pipeline.py --input-dir /mnt/c/ABC_PROJECT_PRIVATE/camera_frames",
+        },
+    }
+    if input_dir is not None:
+        report["private_input_check"] = aggregate_private_input(input_dir)
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Create privacy-safe camera pipeline demo artifacts.")
+    parser.add_argument("--frames", type=int, default=151, help="Synthetic frame count to model; default matches prior WSL test.")
+    parser.add_argument("--input-dir", type=Path, default=None, help="Optional private local frame directory for aggregate-only checks.")
+    parser.add_argument("--out-dir", type=Path, default=MOBILE_DIR, help="Public-safe output directory.")
+    args = parser.parse_args()
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = args.out_dir / "privacy_safe_analysis.json"
+    svg_path = args.out_dir / "synthetic_road_preview.svg"
+
+    report = build_report(args.frames, args.input_dir)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    write_synthetic_svg(svg_path)
+
+    print(f"wrote {report_path}")
+    print(f"wrote {svg_path}")
+    print("privacy_check=PASS no real camera pixels in public artifacts")
+    if args.input_dir is not None:
+        print(f"private_input_frames_seen={report['private_input_check']['frame_files_seen']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,111 @@
+{
+  "generated_at": "2026-06-14T05:51:56+00:00",
+  "privacy_mode": "synthetic_public_demo",
+  "public_artifacts_contain_real_camera_frames": false,
+  "previous_camera_test_summary": {
+    "windows_capture": {
+      "device": "HD Pro Webcam C920",
+      "backend": "Windows FFmpeg DirectShow",
+      "format": "1280x720 MJPEG 30fps",
+      "duration_seconds": 10,
+      "frames": 301
+    },
+    "wsl_analysis": {
+      "tool": "OpenCV preprocessing smoke test",
+      "frames": 151,
+      "fps": 41.69,
+      "artifact_dir": "/home/jjy_laptop/camera-pipeline"
+    }
+  },
+  "synthetic_demo": {
+    "frames": 151,
+    "nominal_fps": 30,
+    "detections": 9,
+    "detections_by_label": {
+      "pothole": 3,
+      "fallen_object": 3,
+      "stopped_vehicle": 3
+    },
+    "mean_confidence": 0.723,
+    "sample_events": [
+      {
+        "frame": 0,
+        "timestamp_ms": 0,
+        "label": "pothole",
+        "confidence": 0.725,
+        "bbox_norm": [
+          0.18,
+          0.58,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 17,
+        "timestamp_ms": 567,
+        "label": "fallen_object",
+        "confidence": 0.9,
+        "bbox_norm": [
+          0.24,
+          0.6,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 34,
+        "timestamp_ms": 1133,
+        "label": "stopped_vehicle",
+        "confidence": 0.734,
+        "bbox_norm": [
+          0.3,
+          0.58,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 51,
+        "timestamp_ms": 1700,
+        "label": "pothole",
+        "confidence": 0.551,
+        "bbox_norm": [
+          0.18,
+          0.6,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 68,
+        "timestamp_ms": 2267,
+        "label": "fallen_object",
+        "confidence": 0.707,
+        "bbox_norm": [
+          0.24,
+          0.58,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 85,
+        "timestamp_ms": 2833,
+        "label": "stopped_vehicle",
+        "confidence": 0.899,
+        "bbox_norm": [
+          0.3,
+          0.6,
+          0.18,
+          0.1
+        ]
+      }
+    ]
+  },
+  "recommended_next_step": {
+    "safe_to_publish": "mobile_test/index.html, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
+    "do_not_publish": "data/raw, data/private_captures, real camera frame directories, mp4/avi/mkv files",
+    "windows_capture_private_command": "ffmpeg -f dshow -video_size 1280x720 -framerate 30 -pixel_format mjpeg -i video=\"HD Pro Webcam C920\" -t 5 -q:v 3 C:\\ABC_PROJECT_PRIVATE\\camera_frames\\frame_%04d.jpg",
+    "wsl_aggregate_command": "python3 vision_demo/privacy_safe_pipeline.py --input-dir /mnt/c/ABC_PROJECT_PRIVATE/camera_frames"
+  }
+}
