@@ -21,15 +21,11 @@ check_html() {
   local label="$2"
   local out="$TMP_DIR/${label}.html"
   curl -fsS --max-time 15 "$url" >"$out"
-  grep -q 'ABC_PROJECT 모바일 테스트' "$out"
-  grep -q 'app.js' "$out"
-  grep -q '작업 상태 표시창' "$out"
-  grep -q 'project-status-panel' "$out"
-  grep -q 'private-capture-panel' "$out"
-  grep -q 'capture-status' "$out"
-  grep -q '도로 위험 이벤트 대시보드' "$out"
-  grep -q 'hazard-filters' "$out"
-  grep -q 'event-detail' "$out"
+  grep -q 'ABC_PROJECT 브라우저 선택' "$out"
+  grep -q '프로젝트 브라우저' "$out"
+  grep -q '헤르메스 확인용' "$out"
+  grep -q '/project' "$out"
+  grep -q '/hermes' "$out"
   grep -q '/api/v1/road-hazard-events' "$out"
   check_forbidden_patterns "$out" "${label} html"
   echo "PASS ${label}: ${url}"
@@ -74,6 +70,23 @@ assert all(item["severity"] == "high" for item in data["events"])
 print("PASS canonical API filtered query checks")
 PY
   check_forbidden_patterns "$filtered" "${label} filtered api"
+
+  local thresholded="$TMP_DIR/${label}.api.thresholded.json"
+  curl -fsS --max-time 15 "${base_url%/}/api/v1/road-hazard-events?min_confidence=0.75&merge_duplicates=true" >"$thresholded"
+  python3 - "$thresholded" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert data["contract_version"] == "road-hazard-events.v1"
+assert data["risk_summary"]["incident_count"] == len(data["events"])
+assert all(item["confidence"] >= 0.75 for item in data["events"])
+assert all(item["source"] == "synthetic_public_demo" for item in data["events"])
+assert len({item["event_id"] for item in data["events"]}) == len(data["events"])
+print("PASS confidence threshold + duplicate merge API checks")
+PY
+  check_forbidden_patterns "$thresholded" "${label} thresholded api"
 }
 
 check_project_status_api() {
@@ -140,6 +153,8 @@ check_assets() {
   grep -q '/api/v1/road-hazard-events' "$TMP_DIR/${label}.js"
   grep -q '/api/v1/project-status' "$TMP_DIR/${label}.js"
   grep -q '/api/v1/private-capture-status' "$TMP_DIR/${label}.js"
+  grep -q 'min_confidence' "$TMP_DIR/${label}.js"
+  grep -q 'merge_duplicates' "$TMP_DIR/${label}.js"
   grep -q 'renderProjectStatus' "$TMP_DIR/${label}.js"
   grep -q 'assertCaptureStatusPrivacySafe' "$TMP_DIR/${label}.js"
   grep -q 'PRIVACY-SAFE SYNTHETIC DEMO' "$TMP_DIR/${label}.svg"

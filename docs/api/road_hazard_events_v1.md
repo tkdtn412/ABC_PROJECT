@@ -35,6 +35,16 @@ mobile_test/api/v1/road_hazard_events.sample.json
 | `hazard_type` | `pothole`, `fallen_object`, `stopped_vehicle` | 위험 유형 필터 |
 | `severity` | `low`, `medium`, `high` | 위험도 필터 |
 | `limit` | `1` 이상 `100` 이하 정수 | 최대 이벤트 수 |
+| `min_confidence` | `0.0` 이상 `1.0` 이하 숫자 | 지정 신뢰도 이상의 이벤트만 반환 |
+| `merge_duplicates` | `true`, `false`, `1`, `0`, `yes`, `no` | 같은 도로 구간/위험 유형에서 1초 이내 발생한 synthetic 중복 감지를 기존 event shape 안에서 병합 |
+
+필터 적용 순서: `hazard_type`/`severity` → `min_confidence` → `merge_duplicates` → `limit` 순서다. 병합은 공개 가능한 `road_segment_id`, `hazard_type`, `severity`, `confidence`, `timestamp_ms`, `action`만 사용하며 private frame ID, 파일명, 경로, bbox, 이미지 URL은 추가하지 않는다. 병합된 이벤트는 기존 계약을 유지하기 위해 별도 `merged_count` 같은 신규 필드를 만들지 않고, 가장 이른 `event_id`/`timestamp_ms`, 가장 높은 `severity`/`confidence`, hazard+severity 기반 권장 조치를 사용한다.
+
+예시:
+
+```bash
+curl -fsS "http://127.0.0.1:9510/api/v1/road-hazard-events?min_confidence=0.75&merge_duplicates=true" | python3 -m json.tool
+```
 
 필터 결과가 비어 있으면 계약상 빈 `events` 응답을 만들지 않고 `404`를 반환한다. 이 API는 MVP 데모용 read-only endpoint이므로 `POST`, `PUT`, `PATCH`, `DELETE`는 `405`를 반환한다.
 
@@ -183,5 +193,5 @@ curl -fsS "http://127.0.0.1:9510/api/v1/private-capture-status" | python3 -m jso
 ## 다음 확장 후보
 
 1. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 같은 계약으로 변환
-2. confidence threshold와 중복 이벤트 병합 규칙을 mock API/파이프라인에 추가
+2. private pipeline aggregate를 `road-hazard-events.v1` 계약으로 변환하는 adapter 추가
 3. 외부 업체 연동 전 rate limit, 서명, 재전송 정책 별도 설계

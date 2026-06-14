@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 
 from scripts.validate_api_contract import validate_payload
 
-from mock_api.server import MockApiHandler, build_private_capture_status_payload, build_response_payload
+from mock_api.server import MockApiHandler, build_private_capture_status_payload, build_response_payload, merge_duplicate_events
 
 FORBIDDEN_PUBLIC_PATTERN = r"/home/|/mnt/|C:\\\\Users|ABC_PROJECT_PRIVATE|\.jpg|\.jpeg|\.png|\.bmp|\.webp|\.mp4|\.avi|\.mov|\.mkv|\.webm|file://|Bearer\s+|ffmpeg\s+-f\s+dshow"
 
@@ -40,6 +40,58 @@ class MockApiPayloadTest(unittest.TestCase):
     def test_invalid_filter_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             build_response_payload({"hazard_type": ["face"]})
+
+    def test_confidence_threshold_filters_events_and_updates_summary(self) -> None:
+        payload = build_response_payload({"min_confidence": ["0.75"]})
+
+        validate_payload(payload)
+        self.assertTrue(payload["events"])
+        self.assertTrue(all(event["confidence"] >= 0.75 for event in payload["events"]))
+        self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assertEqual(payload["risk_summary"]["overall_level"], "high")
+
+    def test_invalid_confidence_threshold_is_rejected(self) -> None:
+        for value in ["abc", "-0.1", "1.1", "NaN", "Infinity"]:
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    build_response_payload({"min_confidence": [value]})
+        with self.assertRaises(ValueError):
+            build_response_payload({"min_confidence": ["0.5", "0.6"]})
+
+    def test_merge_duplicate_events_keeps_contract_shape_and_highest_signal(self) -> None:
+        events = [
+            {"event_id": "syn-9000", "road_segment_id": "synthetic-segment-001", "hazard_type": "pothole", "severity": "low", "confidence": 0.6, "timestamp_ms": 1000, "source": "synthetic_public_demo", "action": "monitor"},
+            {"event_id": "syn-9001", "road_segment_id": "synthetic-segment-001", "hazard_type": "pothole", "severity": "high", "confidence": 0.91, "timestamp_ms": 1600, "source": "synthetic_public_demo", "action": "slow_down"},
+            {"event_id": "syn-9002", "road_segment_id": "synthetic-segment-001", "hazard_type": "fallen_object", "severity": "medium", "confidence": 0.82, "timestamp_ms": 1700, "source": "synthetic_public_demo", "action": "avoid_object"},
+        ]
+
+        merged = merge_duplicate_events(events)
+
+        self.assertEqual(len(merged), 2)
+        pothole = merged[0]
+        self.assertEqual(pothole["event_id"], "syn-9000")
+        self.assertEqual(pothole["severity"], "high")
+        self.assertEqual(pothole["confidence"], 0.91)
+        self.assertEqual(pothole["timestamp_ms"], 1000)
+        self.assertEqual(pothole["action"], "slow_down")
+        self.assertNotIn("merged_count", pothole)
+
+    def test_merge_duplicates_query_composes_with_threshold_and_limit(self) -> None:
+        payload = build_response_payload({"hazard_type": ["pothole"], "min_confidence": ["0.70"], "merge_duplicates": ["true"], "limit": ["2"]})
+        body = json.dumps(payload, ensure_ascii=False)
+
+        validate_payload(payload)
+        self.assertLessEqual(len(payload["events"]), 2)
+        self.assertTrue(all(event["hazard_type"] == "pothole" for event in payload["events"]))
+        self.assertTrue(all(event["confidence"] >= 0.70 for event in payload["events"]))
+        self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_invalid_merge_duplicates_query_is_rejected(self) -> None:
+        for query in [{"merge_duplicates": ["maybe"]}, {"merge_duplicates": ["true", "false"]}]:
+            with self.subTest(query=query):
+                with self.assertRaises(ValueError):
+                    build_response_payload(query)
 
     def test_empty_filter_combination_is_rejected_before_contract_validation(self) -> None:
         with self.assertRaises(ValueError):
@@ -134,6 +186,26 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertLessEqual(len(payload["events"]), 3)
         self.assert_no_public_leak(body)
 
+    def test_endpoint_supports_confidence_threshold_and_duplicate_merge(self) -> None:
+        status, content_type, body = self.fetch("/api/v1/road-hazard-events?min_confidence=0.75&merge_duplicates=true")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        validate_payload(payload)
+        self.assertTrue(all(event["confidence"] >= 0.75 for event in payload["events"]))
+        self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assert_no_public_leak(body)
+
+    def test_endpoint_rejects_invalid_confidence_threshold_safely(self) -> None:
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.fetch("/api/v1/road-hazard-events?min_confidence=private-frame.jpg")
+
+        self.assertEqual(ctx.exception.code, 400)
+        body = ctx.exception.read().decode("utf-8")
+        self.assertIn("min_confidence", body)
+        self.assert_no_public_leak(body)
+
     def test_project_status_endpoint_returns_mobile_safe_work_state(self) -> None:
         status, content_type, body = self.fetch("/api/v1/project-status")
 
@@ -168,21 +240,39 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertTrue(payload["capture_status"]["path_redacted"])
         self.assert_no_public_leak(body)
 
-    def test_root_serves_mobile_dashboard(self) -> None:
+    def test_root_serves_public_browser_launcher(self) -> None:
         status, content_type, body = self.fetch("/")
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["ABC_PROJECT 모바일 테스트", "app.js", "작업 상태 표시창", "project-status-panel", "private-capture-panel", "capture-status", "도로 위험 이벤트 대시보드", "hazard-filters", "event-detail", "/api/v1/road-hazard-events"]:
+        for token in ["ABC_PROJECT 브라우저 선택", "프로젝트 브라우저", "헤르메스 확인용", "/project", "/hermes"]:
+            self.assertIn(token, body)
+        self.assert_no_public_leak(body)
+
+    def test_project_route_serves_live_video_detection_dashboard(self) -> None:
+        status, content_type, body = self.fetch("/project")
+
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        for token in ["프로젝트 브라우저", "실제 영상", "객체 탐지", "getUserMedia", "project-live-video", "detection-overlay", "responsive-shell", "app.js", "/api/v1/road-hazard-events"]:
+            self.assertIn(token, body)
+        self.assert_no_public_leak(body)
+
+    def test_hermes_route_serves_question_only_chatbot(self) -> None:
+        status, content_type, body = self.fetch("/hermes")
+
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", content_type)
+        for token in ["헤르메스 확인용", "질문만 가능", "민감정보", "hermes-chat-form", "hermes-chatbot.js", "/api/v1/hermes-chatbot"]:
             self.assertIn(token, body)
         self.assert_no_public_leak(body)
 
     def test_index_html_serves_mobile_dashboard(self) -> None:
-        status, content_type, body = self.fetch("/index.html")
+        status, content_type, body = self.fetch("/project")
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        self.assertIn("ABC_PROJECT 모바일 테스트", body)
+        self.assertIn("ABC_PROJECT 프로젝트 브라우저", body)
         self.assert_no_public_leak(body)
 
     def test_app_js_served_and_uses_canonical_api(self) -> None:
@@ -190,18 +280,51 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("application/javascript", content_type)
-        self.assertIn('fetch(API_ENDPOINT', body)
+        self.assertIn('fetch(buildApiEndpoint()', body)
         self.assertIn('/api/v1/road-hazard-events', body)
+        self.assertIn('min_confidence', body)
+        self.assertIn('merge_duplicates', body)
         self.assertIn('/api/v1/project-status', body)
         self.assertIn('/api/v1/private-capture-status', body)
         self.assertIn('renderProjectStatus', body)
         self.assertIn('assertCaptureStatusPrivacySafe', body)
         self.assertIn('renderCaptureStatus', body)
+        self.assertIn('project-live-video', body)
+        self.assertIn('detection-overlay', body)
+        self.assertIn('startProjectCamera', body)
         self.assertNotIn('fetch("privacy_safe_analysis.json"', body)
         self.assertIn("contains_real_camera_pixels", body)
         self.assertIn("contains_private_paths", body)
         self.assertIn("publishes_frame_files", body)
         self.assert_no_public_leak(body)
+
+    def test_hermes_chatbot_js_is_question_only(self) -> None:
+        status, content_type, body = self.fetch("/hermes-chatbot.js")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/javascript", content_type)
+        self.assertIn("/api/v1/hermes-chatbot", body)
+        self.assertIn("question", body)
+        self.assertIn("민감정보", body)
+        self.assert_no_public_leak(body)
+
+    def test_hermes_chatbot_answers_project_status_but_refuses_sensitive_questions(self) -> None:
+        status, content_type, status_body = self.fetch("/api/v1/hermes-chatbot?q=status")
+        sensitive_status, _, sensitive_body = self.fetch("/api/v1/hermes-chatbot?q=api%20key%20password%20token")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(sensitive_status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(status_body)
+        refusal_payload = json.loads(sensitive_body)
+        self.assertEqual(payload["schema_version"], "hermes-chatbot.v1")
+        self.assertEqual(payload["mode"], "question_only")
+        self.assertFalse(payload["refused"])
+        self.assertIn("ABC_PROJECT", payload["answer"])
+        self.assertTrue(refusal_payload["refused"])
+        self.assertIn("민감정보", refusal_payload["answer"])
+        self.assert_no_public_leak(status_body)
+        self.assert_no_public_leak(sensitive_body)
 
     def test_static_asset_serves_synthetic_svg(self) -> None:
         status, content_type, body = self.fetch("/synthetic_road_preview.svg")

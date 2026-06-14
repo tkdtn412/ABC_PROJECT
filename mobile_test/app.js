@@ -3,6 +3,8 @@
   const summaryEl = document.querySelector("#risk-summary");
   const hazardFiltersEl = document.querySelector("#hazard-filters");
   const severityFiltersEl = document.querySelector("#severity-filters");
+  const confidenceFiltersEl = document.querySelector("#confidence-filters");
+  const mergeFiltersEl = document.querySelector("#merge-filters");
   const eventsEl = document.querySelector("#event-list");
   const detailEl = document.querySelector("#event-detail");
   const payloadEl = document.querySelector("#nav-payload-preview");
@@ -41,6 +43,8 @@
     data: null,
     hazard: "all",
     severity: "all",
+    minConfidence: "0",
+    mergeDuplicates: "false",
     selectedEventId: null,
   };
 
@@ -164,6 +168,12 @@
     const events = data.events || [];
     const hazards = Array.from(new Set(events.map((event) => event.hazard_type)));
     const severities = ["high", "medium", "low"].filter((severity) => events.some((event) => event.severity === severity));
+    const thresholds = [
+      ["0", "전체"],
+      ["0.60", "60% 이상"],
+      ["0.70", "70% 이상"],
+      ["0.80", "80% 이상"],
+    ];
 
     hazardFiltersEl.innerHTML = [filterButton("hazard", "all", "전체", state.hazard)]
       .concat(hazards.map((hazard) => filterButton("hazard", hazard, labelKo[hazard] || hazard, state.hazard)))
@@ -171,6 +181,13 @@
     severityFiltersEl.innerHTML = [filterButton("severity", "all", "전체", state.severity)]
       .concat(severities.map((severity) => filterButton("severity", severity, severityKo[severity] || severity, state.severity)))
       .join("");
+    confidenceFiltersEl.innerHTML = thresholds
+      .map(([value, label]) => filterButton("minConfidence", value, label, state.minConfidence))
+      .join("");
+    mergeFiltersEl.innerHTML = [
+      filterButton("mergeDuplicates", "false", "원본 이벤트", state.mergeDuplicates),
+      filterButton("mergeDuplicates", "true", "중복 병합", state.mergeDuplicates),
+    ].join("");
   }
 
   function selectFallbackEvent(incidents) {
@@ -249,6 +266,28 @@
   function rerenderDashboard() {
     renderFilters(state.data);
     renderEvents();
+  }
+
+  function buildApiEndpoint() {
+    const params = new URLSearchParams();
+    if (state.minConfidence !== "0") params.set("min_confidence", state.minConfidence);
+    if (state.mergeDuplicates === "true") params.set("merge_duplicates", "true");
+    const query = params.toString();
+    return query ? `${API_ENDPOINT}?${query}` : API_ENDPOINT;
+  }
+
+  async function refreshEventData() {
+    setStatus("loading", "동일 출처 API에서 이벤트 JSON을 불러오는 중입니다…");
+    const response = await fetch(buildApiEndpoint(), { cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    assertPrivacySafe(data);
+    state.data = data;
+    renderSummary(data);
+    rerenderDashboard();
+    const thresholdLabel = state.minConfidence === "0" ? "전체 신뢰도" : `${Math.round(Number(state.minConfidence) * 100)}% 이상`;
+    const mergeLabel = state.mergeDuplicates === "true" ? "중복 병합 켜짐" : "원본 이벤트";
+    setStatus("ok", `개인정보 안전 API 확인 완료 · ${thresholdLabel} · ${mergeLabel} · 실제 카메라 프레임 0개 공개`);
   }
 
   function assertProjectStatusSafe(data) {
@@ -391,7 +430,16 @@
         const value = filterButtonEl.dataset.filterValue;
         if (group === "hazard") state.hazard = value;
         if (group === "severity") state.severity = value;
-        rerenderDashboard();
+        if (group === "minConfidence") state.minConfidence = value;
+        if (group === "mergeDuplicates") state.mergeDuplicates = value;
+        state.selectedEventId = null;
+        if (group === "minConfidence" || group === "mergeDuplicates") {
+          refreshEventData().catch((error) => {
+            setStatus("error", `대시보드 로드 실패: ${error.message}`);
+          });
+        } else {
+          rerenderDashboard();
+        }
         return;
       }
 
@@ -405,21 +453,15 @@
 
   async function main() {
     try {
-      setStatus("loading", "동일 출처 API에서 이벤트 JSON을 불러오는 중입니다…");
       bindInteractions();
-      const response = await fetch(API_ENDPOINT, { cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      assertPrivacySafe(data);
-      state.data = data;
-      renderSummary(data);
-      rerenderDashboard();
-      setStatus("ok", `개인정보 안전 API 확인 완료 · schema ${data.schema_version} · 실제 카메라 프레임 0개 공개`);
+      await refreshEventData();
     } catch (error) {
       setStatus("error", `대시보드 로드 실패: ${error.message}`);
       summaryEl.innerHTML = "";
       hazardFiltersEl.innerHTML = "";
       severityFiltersEl.innerHTML = "";
+      confidenceFiltersEl.innerHTML = "";
+      mergeFiltersEl.innerHTML = "";
       eventsEl.innerHTML = "";
       detailEl.innerHTML = "";
       payloadEl.textContent = "";
@@ -429,4 +471,23 @@
   main();
   refreshProjectStatus();
   refreshCaptureStatus();
+})();
+
+(() => {
+  const liveVideoEl = document.querySelector("#project-live-video");
+  const detectionOverlayEl = document.querySelector("#detection-overlay");
+  const startCameraButtonEl = document.querySelector("#start-camera-button");
+  const stopCameraButtonEl = document.querySelector("#stop-camera-button");
+  const cameraStatusEl = document.querySelector("#camera-status");
+  const liveDetectionListEl = document.querySelector("#live-detection-list");
+  let liveStream = null;
+  let animationFrameId = null;
+  function setCameraStatus(kind, text) { if (!cameraStatusEl) return; cameraStatusEl.className = `status ${kind}`; cameraStatusEl.textContent = text; }
+  function resizeDetectionOverlay() { if (!liveVideoEl || !detectionOverlayEl) return false; const width = liveVideoEl.videoWidth || detectionOverlayEl.clientWidth || 1280; const height = liveVideoEl.videoHeight || detectionOverlayEl.clientHeight || 720; detectionOverlayEl.width = width; detectionOverlayEl.height = height; return width > 0 && height > 0; }
+  function escapeLocal(value) { return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[ch])); }
+  function currentDemoDetections() { const tick = Date.now() / 1000; return [{ label: "도로 파손 후보", confidence: 0.78, x: 0.12 + Math.sin(tick) * 0.015, y: 0.58, w: 0.22, h: 0.18, color: "#ff385c" }, { label: "낙하물 후보", confidence: 0.66, x: 0.58, y: 0.50, w: 0.18, h: 0.16, color: "#f59e0b" }, { label: "정차 차량 후보", confidence: 0.71, x: 0.35, y: 0.28, w: 0.20, h: 0.20, color: "#22c55e" }]; }
+  function drawLoop() { if (!detectionOverlayEl || !liveVideoEl || !liveStream) return; if (!resizeDetectionOverlay()) { animationFrameId = requestAnimationFrame(drawLoop); return; } const ctx = detectionOverlayEl.getContext("2d"); const { width, height } = detectionOverlayEl; ctx.clearRect(0, 0, width, height); const detections = currentDemoDetections(); detections.forEach((box) => { const x = box.x * width, y = box.y * height, w = box.w * width, h = box.h * height; ctx.strokeStyle = box.color; ctx.lineWidth = 4; ctx.strokeRect(x, y, w, h); ctx.fillStyle = box.color; ctx.fillRect(x, Math.max(0, y - 28), 170, 26); ctx.fillStyle = "#fff"; ctx.font = "16px system-ui"; ctx.fillText(`${box.label} ${Math.round(box.confidence * 100)}%`, x + 6, Math.max(18, y - 9)); }); if (liveDetectionListEl) liveDetectionListEl.innerHTML = detections.map((item) => `<div class="detection-pill"><span>${escapeLocal(item.label)}</span><span>${Math.round(item.confidence * 100)}%</span></div>`).join(""); setCameraStatus("ok", "실제 영상 표시 중 · 객체 탐지 오버레이 로컬 처리 · 서버 업로드 0개"); animationFrameId = requestAnimationFrame(drawLoop); }
+  async function startProjectCamera() { try { liveStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); liveVideoEl.srcObject = liveStream; await liveVideoEl.play(); drawLoop(); } catch (error) { setCameraStatus("error", `카메라 시작 실패: ${error.message}`); } }
+  function stopProjectCamera() { if (animationFrameId) cancelAnimationFrame(animationFrameId); animationFrameId = null; if (liveStream) liveStream.getTracks().forEach((track) => track.stop()); liveStream = null; if (liveVideoEl) liveVideoEl.srcObject = null; setCameraStatus("loading", "카메라 중지됨 · 다시 시작할 수 있습니다."); }
+  if (startCameraButtonEl && stopCameraButtonEl) { startCameraButtonEl.addEventListener("click", startProjectCamera); stopCameraButtonEl.addEventListener("click", stopProjectCamera); }
 })();

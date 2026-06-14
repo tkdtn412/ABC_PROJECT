@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import subprocess
 from datetime import UTC, datetime, timedelta, timezone
 from http import HTTPStatus
@@ -29,6 +30,19 @@ FIXTURE_PATH = MOBILE_DIR / "api" / "v1" / "road_hazard_events.sample.json"
 ALLOWED_HAZARD_TYPES = {"pothole", "fallen_object", "stopped_vehicle"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 MAX_LIMIT = 100
+DUPLICATE_MERGE_WINDOW_MS = 1000
+SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3}
+ACTION_BY_HAZARD_SEVERITY = {
+    ("pothole", "low"): "monitor",
+    ("pothole", "medium"): "slow_down",
+    ("pothole", "high"): "slow_down",
+    ("fallen_object", "low"): "caution",
+    ("fallen_object", "medium"): "avoid_object",
+    ("fallen_object", "high"): "avoid_object",
+    ("stopped_vehicle", "low"): "caution",
+    ("stopped_vehicle", "medium"): "caution",
+    ("stopped_vehicle", "high"): "lane_change_alert",
+}
 KST = timezone(timedelta(hours=9), name="KST")
 
 STATIC_ROUTES = {
@@ -59,6 +73,15 @@ FORBIDDEN_RESPONSE_PATTERNS = (
 )
 SUPPORTED_FRAME_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 CAPTURE_STATUS_VALUES = {"unconfigured", "missing", "empty", "ready", "error"}
+STATIC_ROUTES.update({
+    "/": (MOBILE_DIR / "landing.html", "text/html; charset=utf-8"),
+    "/project": (MOBILE_DIR / "index.html", "text/html; charset=utf-8"),
+    "/project/": (MOBILE_DIR / "index.html", "text/html; charset=utf-8"),
+    "/index.html": (MOBILE_DIR / "landing.html", "text/html; charset=utf-8"),
+    "/hermes": (MOBILE_DIR / "hermes.html", "text/html; charset=utf-8"),
+    "/hermes/": (MOBILE_DIR / "hermes.html", "text/html; charset=utf-8"),
+    "/hermes-chatbot.js": (MOBILE_DIR / "hermes-chatbot.js", "application/javascript; charset=utf-8"),
+})
 
 
 class ApiError(ValueError):
@@ -99,6 +122,76 @@ def _parse_limit(query: dict[str, list[str]]) -> int | None:
     return limit
 
 
+def _parse_min_confidence(query: dict[str, list[str]]) -> float | None:
+    raw_threshold = _single_query_value(query, "min_confidence")
+    if raw_threshold is None:
+        return None
+    try:
+        threshold = float(raw_threshold)
+    except ValueError as exc:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "query parameter 'min_confidence' must be a number between 0 and 1") from exc
+    if not math.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "query parameter 'min_confidence' must be between 0 and 1")
+    return threshold
+
+
+def _parse_bool_query(query: dict[str, list[str]], key: str) -> bool:
+    raw_value = _single_query_value(query, key)
+    if raw_value is None:
+        return False
+    normalized = raw_value.strip().lower()
+    if normalized in {"true", "1", "yes"}:
+        return True
+    if normalized in {"false", "0", "no"}:
+        return False
+    raise ApiError(HTTPStatus.BAD_REQUEST, f"query parameter '{key}' must be true or false")
+
+
+def _highest_severity(events: list[dict[str, Any]]) -> str:
+    return max((event["severity"] for event in events), key=lambda severity: SEVERITY_RANK[severity])
+
+
+def _merge_event_group(events: list[dict[str, Any]]) -> dict[str, Any]:
+    representative = min(events, key=lambda event: event["timestamp_ms"])
+    merged = dict(representative)
+    merged["severity"] = _highest_severity(events)
+    merged["confidence"] = round(max(float(event["confidence"]) for event in events), 3)
+    merged["timestamp_ms"] = min(int(event["timestamp_ms"]) for event in events)
+    merged["action"] = ACTION_BY_HAZARD_SEVERITY[(merged["hazard_type"], merged["severity"])]
+    return merged
+
+
+def merge_duplicate_events(events: list[dict[str, Any]], window_ms: int = DUPLICATE_MERGE_WINDOW_MS) -> list[dict[str, Any]]:
+    """Merge nearby synthetic duplicate detections without adding private metadata."""
+    merged_events: list[dict[str, Any]] = []
+    active_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+    for event in sorted(events, key=lambda item: (item["timestamp_ms"], item["event_id"])):
+        key = (event["road_segment_id"], event["hazard_type"])
+        group = active_groups.get(key)
+        if group is None or int(event["timestamp_ms"]) - int(group[0]["timestamp_ms"]) > window_ms:
+            if group:
+                merged_events.append(_merge_event_group(group))
+            active_groups[key] = [event]
+        else:
+            group.append(event)
+
+    for group in active_groups.values():
+        merged_events.append(_merge_event_group(group))
+
+    return sorted(merged_events, key=lambda item: (item["timestamp_ms"], item["event_id"]))
+
+
+def _refresh_risk_summary(payload: dict[str, Any], events: list[dict[str, Any]]) -> None:
+    payload["risk_summary"] = dict(payload["risk_summary"])
+    payload["risk_summary"]["incident_count"] = len(events)
+    counts: dict[str, int] = {}
+    for event in events:
+        counts[event["hazard_type"]] = counts.get(event["hazard_type"], 0) + 1
+    payload["risk_summary"]["top_hazard"] = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    payload["risk_summary"]["overall_level"] = _highest_severity(events)
+
+
 def build_response_payload(query: dict[str, list[str]]) -> dict[str, Any]:
     """Build a privacy-safe response, optionally filtered by query params."""
     payload = copy.deepcopy(load_fixture())
@@ -112,12 +205,18 @@ def build_response_payload(query: dict[str, list[str]]) -> dict[str, Any]:
         raise ApiError(HTTPStatus.BAD_REQUEST, "query parameter 'severity' is not supported")
 
     limit = _parse_limit(query)
+    min_confidence = _parse_min_confidence(query)
+    merge_duplicates = _parse_bool_query(query, "merge_duplicates")
 
     events = payload["events"]
     if hazard_type is not None:
         events = [event for event in events if event["hazard_type"] == hazard_type]
     if severity is not None:
         events = [event for event in events if event["severity"] == severity]
+    if min_confidence is not None:
+        events = [event for event in events if event["confidence"] >= min_confidence]
+    if merge_duplicates:
+        events = merge_duplicate_events(events)
     if limit is not None:
         events = events[:limit]
 
@@ -125,12 +224,7 @@ def build_response_payload(query: dict[str, list[str]]) -> dict[str, Any]:
         raise ApiError(HTTPStatus.NOT_FOUND, "no synthetic public demo events matched the requested filters")
 
     payload["events"] = events
-    payload["risk_summary"] = dict(payload["risk_summary"])
-    payload["risk_summary"]["incident_count"] = len(events)
-    counts: dict[str, int] = {}
-    for event in events:
-        counts[event["hazard_type"]] = counts.get(event["hazard_type"], 0) + 1
-    payload["risk_summary"]["top_hazard"] = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    _refresh_risk_summary(payload, events)
 
     validate_payload(payload)
     return payload
@@ -218,6 +312,61 @@ def build_project_status_payload() -> dict[str, Any]:
             "publishable": True,
         },
     }
+
+
+SENSITIVE_QUESTION_TERMS = {
+    "password", "passwd", "비밀번호", "api key", "apikey", "secret", "token", "bearer", "oauth", ".env", "credential", "인증", "토큰",
+}
+
+
+def _redacted_public_file_names() -> list[str]:
+    return ["landing.html", "index.html", "hermes.html", "app.js", "hermes-chatbot.js", "synthetic_road_preview.svg"]
+
+
+def build_hermes_chatbot_payload(question: str | None) -> dict[str, Any]:
+    """Answer allowlisted project questions only; refuse secrets and commands."""
+    normalized = (question or "").strip()
+    lowered = normalized.lower()
+    refused = False
+    if not normalized:
+        refused = True
+        answer = "질문을 입력해주세요. 이 챗봇은 질문만 가능합니다."
+    elif any(term in lowered or term in normalized for term in SENSITIVE_QUESTION_TERMS):
+        refused = True
+        answer = "민감정보(비밀번호, API 키, 토큰, OAuth, .env, 인증 파일, 개인 영상 원본)는 답변할 수 없습니다. 프로젝트 현황이나 공개 파일명 질문은 가능합니다."
+    elif any(term in lowered or term in normalized for term in ["파일", "file", "파일명"]):
+        answer = "공개 브라우저 파일명: " + ", ".join(_redacted_public_file_names())
+    elif any(term in lowered or term in normalized for term in ["링크", "브라우저", "url"]):
+        answer = "브라우저는 / 에서 선택할 수 있습니다. 프로젝트 브라우저는 /project, 헤르메스 확인용은 /hermes 입니다."
+    elif any(term in lowered or term in normalized for term in ["상태", "현황", "status", "진행"]):
+        status = build_project_status_payload()
+        answer = f"ABC_PROJECT 현재 상태: {status['overall_status']}. 현재 포커스는 {status['current_focus']}이며, 공개 서비스는 /project, /hermes, /api/v1/road-hazard-events, /api/v1/project-status 입니다."
+    else:
+        answer = "ABC_PROJECT 관련 공개 정보만 답변합니다. 예: 현재 상태, 브라우저 링크, 공개 파일명, 공개 API 엔드포인트를 물어볼 수 있습니다."
+
+    payload = {
+        "schema_version": "hermes-chatbot.v1",
+        "mode": "question_only",
+        "question_length": len(normalized),
+        "refused": refused,
+        "answer": answer,
+        "privacy": {
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "contains_secrets": False,
+            "publishable": True,
+        },
+    }
+    _assert_hermes_chatbot_payload(payload)
+    return payload
+
+
+def _assert_hermes_chatbot_payload(payload: dict[str, Any]) -> None:
+    if payload.get("schema_version") != "hermes-chatbot.v1" or payload.get("mode") != "question_only":
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid hermes chatbot schema")
+    privacy = payload.get("privacy", {})
+    if privacy.get("contains_real_camera_pixels") is not False or privacy.get("contains_private_paths") is not False or privacy.get("contains_secrets") is not False or privacy.get("publishable") is not True:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "unsafe hermes chatbot privacy flags")
 
 
 def build_private_capture_status_payload(capture_dir: Path | None = None) -> dict[str, Any]:
@@ -371,6 +520,11 @@ class MockApiHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/v1/private-capture-status":
                 capture_dir = getattr(self.server, "private_capture_dir", None)
                 self._send_json(HTTPStatus.OK, build_private_capture_status_payload(capture_dir))
+                return
+
+            if parsed.path == "/api/v1/hermes-chatbot":
+                question = _single_query_value(parse_qs(parsed.query, keep_blank_values=False), "q")
+                self._send_json(HTTPStatus.OK, build_hermes_chatbot_payload(question))
                 return
 
             if self._send_static(parsed.path):

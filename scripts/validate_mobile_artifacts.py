@@ -53,11 +53,11 @@ def validate_dashboard(data: dict) -> None:
     js = (MOBILE_DIR / "app.js").read_text(encoding="utf-8")
     svg = (MOBILE_DIR / "synthetic_road_preview.svg").read_text(encoding="utf-8")
 
-    for token in ["hazard-filters", "severity-filters", "event-detail", "nav-payload-preview", "project-status-panel", "private-capture-panel", "capture-status", "capture-summary"]:
+    for token in ["hazard-filters", "severity-filters", "confidence-filters", "merge-filters", "event-detail", "nav-payload-preview", "project-status-panel", "private-capture-panel", "capture-status", "capture-summary"]:
         require(token in html, f"index.html missing dashboard token: {token}")
-    for token in ["filteredIncidents", "renderFilters", "renderDetail", "renderProjectStatus", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "data-filter-group", "data-event-id"]:
+    for token in ["filteredIncidents", "renderFilters", "renderDetail", "renderProjectStatus", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "buildApiEndpoint", "min_confidence", "merge_duplicates", "data-filter-group", "data-event-id"]:
         require(token in js, f"app.js missing interaction token: {token}")
-    require("fetch(API_ENDPOINT" in js, "app.js must load same-origin canonical API")
+    require("fetch(buildApiEndpoint()" in js, "app.js must load same-origin canonical API with server query controls")
     require("/api/v1/road-hazard-events" in js, "app.js must reference canonical API endpoint")
     require("/api/v1/project-status" in js, "app.js must reference same-origin project status endpoint")
     require("/api/v1/private-capture-status" in js, "app.js must reference same-origin private capture aggregate endpoint")

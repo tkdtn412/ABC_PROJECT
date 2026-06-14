@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ABC_PROJECT 모바일 테스트</title>
+  <title>ABC_PROJECT 프로젝트 브라우저</title>
   <style>
     :root {
       color-scheme: light;
@@ -30,7 +30,17 @@
     }
     header p { margin: 8px 0 0; color: #d9e2f2; line-height: 1.45; }
     .updated { font-size: 13px; opacity: .9; }
-    main { padding: 16px; max-width: 960px; margin: 0 auto; }
+    main { padding: 16px; max-width: 1180px; margin: 0 auto; }
+    .responsive-shell { display: grid; gap: 12px; }
+    .video-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, .55fr); gap: 12px; align-items: start; }
+    .video-stage { position: relative; overflow: hidden; border-radius: 18px; background: #101827; aspect-ratio: 16 / 9; border: 1px solid var(--line); }
+    .video-stage video, .video-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .video-stage canvas { pointer-events: none; }
+    .video-help { display: grid; gap: 10px; }
+    .camera-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .secondary-cta { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: #ffffff; color: var(--ink); font-weight: 800; cursor: pointer; min-height: 46px; }
+    .detection-pill { display: inline-flex; justify-content: space-between; gap: 8px; width: 100%; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; background: #fbfcff; font-weight: 800; }
+    @media (max-width: 860px) { .video-layout { grid-template-columns: 1fr; } }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 12px; }
     .card {
       background: var(--card);
@@ -116,9 +126,9 @@
 </head>
 <body>
   <header>
-    <h1>ABC_PROJECT 모바일 테스트</h1>
-    <p>도로 위험 감지 MVP 진행 상황을 휴대폰에서 확인하기 위한 초기 테스트 페이지입니다.</p>
-    <p class="updated">마지막 업데이트: 2026-06-14 14:50 KST · 공개 링크에는 실제 카메라 프레임 없음</p>
+    <h1>ABC_PROJECT 프로젝트 브라우저</h1>
+    <p>실제 영상과 영상 내 객체 탐지 화면, 도로 위험 감지 MVP 진행 상황을 휴대폰·PC·태블릿에서 확인하는 공개 테스트 페이지입니다.</p>
+    <p class="updated">마지막 업데이트: 2026-06-14 15:30 KST · 영상 픽셀은 사용자 브라우저에서만 처리되고 서버로 업로드되지 않음</p>
   </header>
   <main>
     <section class="grid">
@@ -142,6 +152,26 @@
         <div class="metric">Hybrid</div>
         <p class="muted">Windows 캡처 → WSL 모델 분석 → 모바일 대시보드 알림 구조로 진행.</p>
       </article>
+    </section>
+
+    <section class="card mt-12 responsive-shell" id="live-detection-panel">
+      <h2>실제 영상 · 객체 탐지 화면</h2>
+      <p class="muted">카메라 권한을 허용하면 이 기기의 실제 영상 위에 개인정보 안전 객체 탐지 오버레이를 표시합니다. 프레임은 서버로 전송·저장하지 않으며 브라우저 캔버스에서만 처리합니다. getUserMedia 기반입니다.</p>
+      <div class="video-layout">
+        <div class="video-stage" aria-label="실제 영상 객체 탐지 미리보기">
+          <video id="project-live-video" playsinline muted autoplay></video>
+          <canvas id="detection-overlay" aria-hidden="true"></canvas>
+        </div>
+        <div class="video-help">
+          <div id="camera-status" class="status loading" aria-live="polite">카메라 대기 중 · 시작 버튼을 누르세요.</div>
+          <div class="camera-controls">
+            <button class="cta" id="start-camera-button" type="button">실제 영상 시작</button>
+            <button class="secondary-cta" id="stop-camera-button" type="button">중지</button>
+          </div>
+          <div id="live-detection-list" class="video-help" aria-label="객체 탐지 결과"></div>
+          <p class="muted">현재 MVP 오버레이는 브라우저 로컬 영상 품질/움직임/화면 위치를 기반으로 위험 후보 박스를 표시합니다. 서버 공개 API와 실제 모델 연동은 다음 단계에서 붙입니다.</p>
+        </div>
+      </div>
     </section>
 
     <section class="card mt-12" id="project-status-panel">
@@ -184,6 +214,14 @@
         <div class="filter-group" role="group" aria-labelledby="severity-filter-title">
           <span id="severity-filter-title" class="filter-title">위험도</span>
           <div id="severity-filters" class="chips"></div>
+        </div>
+        <div class="filter-group" role="group" aria-labelledby="confidence-filter-title">
+          <span id="confidence-filter-title" class="filter-title">서버 필터 · 최소 신뢰도</span>
+          <div id="confidence-filters" class="chips"></div>
+        </div>
+        <div class="filter-group" role="group" aria-labelledby="merge-filter-title">
+          <span id="merge-filter-title" class="filter-title">서버 병합 · 중복 이벤트</span>
+          <div id="merge-filters" class="chips"></div>
         </div>
       </div>
       <div id="event-list" class="event-list" aria-label="합성 도로 위험 이벤트 목록"></div>
