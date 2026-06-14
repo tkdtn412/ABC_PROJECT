@@ -4,7 +4,7 @@
 
 Hermes Agent를 하나의 manager와 여러 worker로 나누어 ABC_PROJECT를 장기적으로 자동 진행하기 위한 운영 설계다.
 
-현재 단계에서는 실제 자동 실행을 시작하지 않는다. 이 문서는 나중에 worker 프로필, Kanban, Cron을 설정할 때 기준 문서로 사용한다.
+현재 단계에서는 사용자가 자동 진행을 승인했다. 이 문서는 manager/worker가 실제 작업을 계속 이어가기 위한 운영 기준 문서로 사용한다.
 
 ## 2. 현재 확인된 상태
 
@@ -16,7 +16,7 @@ Hermes Agent를 하나의 manager와 여러 worker로 나누어 ABC_PROJECT를 �
 - OpenAI Codex 인증 정상
 - worker 프로필 생성 완료: `backendworker`, `visionworker`, `dashboardworker`, `devopsworker`, `qaworker`, `docsworker`
 - GitHub SSH remote 연결 확인 완료: `git@github.com:wjswpdbs7-code/ABC_PROJECT.git` HEAD `34e21f4a519c543e7069a785cdfbdc602a9f5fcb`
-- `project_file`은 아직 Git 저장소가 아니므로 clone/init 방식 결정 필요
+- `/home/jjy_laptop/hrd/ABC_PROJECT/project_file`은 Git 저장소이며 remote는 `git@github.com:wjswpdbs7-code/ABC_PROJECT.git`이다.
 
 ## 3. 권장 Hermes 프로필
 
@@ -46,10 +46,16 @@ manager는 직접 구현하지 않고 조율한다.
 7. 일일/주간 요약 보고
 
 manager 금지사항:
-- worker가 해야 할 구현을 직접 진행하지 않기
 - 사용자 승인 없이 유료 리소스 사용하지 않기
-- 사용자 승인 없이 push/deploy 하지 않기
 - 실제 개인정보 영상 사용 결정하지 않기
+- 민감정보/실제 개인정보 영상이 포함된 산출물을 공개 링크나 GitHub에 올리지 않기
+
+manager 필수사항:
+- 개인정보 관련이 아닌 작업은 사용자 추가 확인 없이 자동 진행하기
+- 사용자가 승인한 범위 안에서 자동으로 다음 작업을 선택하고 진행하기
+- 의미 있는 변경 단위마다 Git commit 수행하기
+- 테스트 가능한 화면/서버가 있으면 모바일 링크를 Slack에 같이 보내기
+- worker 결과는 직접 검증한 뒤 보고하기
 
 ## 5. Worker 공통 규칙
 
@@ -125,7 +131,7 @@ Cron은 반복 점검/보고에만 사용한다.
 | 2시간마다 | 장시간 task stuck 여부 확인 |
 | 주 1회 | 문서/계획 최신화 점검 |
 
-현재는 cron job을 생성하지 않는다. 사용자가 승인한 뒤 생성한다.
+사용자가 자동 진행을 승인했으므로 무료/로컬 범위의 반복 점검·보고 cron은 생성 가능하다. 단 cron job은 자기 자신이 새 cron을 재귀적으로 만들지 않는다.
 
 ## 8. Slack 요청 시스템
 
@@ -149,25 +155,28 @@ worker가 직접 사용자에게 장황하게 묻지 않는다. 원칙적으로 
 
 요청 양식은 `SLACK_REQUEST_PROTOCOL.md`를 따른다.
 
-## 9. 프로젝트 시작 전 체크리스트
+## 9. 현재 체크리스트
 
-- [ ] GitHub SSH 접근 확인
-- [ ] project_file을 Git 저장소로 초기화/clone할 방식 결정
-- [ ] worker 프로필 생성 여부 결정
+- [X] GitHub SSH 접근 확인
+- [X] project_file Git 저장소/remote 확인
+- [X] worker 프로필 생성
 - [ ] 각 worker의 provider/model 확인
-- [ ] Kanban board 초기화 여부 결정
-- [ ] Cron 자동 보고 사용 여부 결정
-- [ ] Slack 알림 채널/DM 확인
-- [ ] 카메라 테스트 시작 승인
+- [ ] Kanban board 초기화 또는 대체 작업목록 운영
+- [X] Cron/자동 진행 사용 승인
+- [ ] Slack `보고서` 채널 resolve 재확인
+- [X] 카메라 1차 테스트 완료
 - [ ] 유료 GPU 예산 한도 확인
 
-## 10. 시작 명령은 아직 실행하지 말 것
+## 10. 자동 진행 루프
 
-이 문서는 설계 문서다. 다음 작업은 사용자 승인 후 별도로 수행한다.
+manager는 다음 루프를 반복한다.
 
-예상되는 다음 단계:
-1. worker 프로필 생성
-2. GitHub repo clone 또는 remote 연결
-3. Kanban board 초기화
-4. 첫 작업 카드를 생성
-5. manager가 Slack에서 진행상황 보고
+1. `AGENTS.md`, `진행일지.md`, `ai_docs/NEXT_STEPS.md`에서 현재 상태 확인
+2. 개인정보 관련이 아닌 무료/로컬/민감정보 비노출 조건 안에서 다음 작업 선택
+3. 필요한 worker 또는 직접 도구로 구현/문서화/검증
+4. 테스트 가능한 결과가 있으면 모바일 링크 또는 MEDIA 산출물 생성
+5. `진행일지.md`와 관련 md 문서 갱신
+6. `git status` 확인 후 작은 단위로 commit
+7. 가능하면 push
+8. Slack에 요약과 테스트 링크 보고
+9. 차단 조건이 없으면 다음 작업으로 계속 진행
