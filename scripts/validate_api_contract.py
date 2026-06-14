@@ -2,6 +2,7 @@
 """Validate the privacy-safe road hazard event API contract fixture."""
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -44,6 +45,8 @@ ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_TOP_HAZARDS = ALLOWED_HAZARDS | {"none"}
 ALLOWED_ACTIONS = {"slow_down", "monitor", "caution", "avoid_object", "lane_change_alert"}
+ALLOWED_PRIVACY_MODES = {"synthetic_public_demo", "private_aggregate_only"}
+ALLOWED_EVENT_SOURCES = {"synthetic_public_demo", "private_aggregate_adapter"}
 FORBIDDEN_PUBLIC_MEDIA_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4", ".avi", ".mov", ".mkv", ".webm"}
 FORBIDDEN_PATTERNS = [
     ("unix_home", re.compile(r"/home/")),
@@ -89,13 +92,11 @@ def validate_payload(data: dict[str, Any]) -> None:
 
     privacy = data["privacy"]
     require(set(privacy) == ALLOWED_PRIVACY_KEYS, "privacy object keys mismatch")
-    require(privacy == {
-        "mode": "synthetic_public_demo",
-        "synthetic_or_aggregate_only": True,
-        "contains_real_camera_pixels": False,
-        "contains_private_paths": False,
-        "publishable": True,
-    }, "privacy invariants failed")
+    require(privacy["mode"] in ALLOWED_PRIVACY_MODES, "privacy mode is not publishable")
+    require(privacy["synthetic_or_aggregate_only"] is True, "privacy must be synthetic or aggregate only")
+    require(privacy["contains_real_camera_pixels"] is False, "payload must not contain real camera pixels")
+    require(privacy["contains_private_paths"] is False, "payload must not contain private paths")
+    require(privacy["publishable"] is True, "payload must be marked publishable")
 
     risk = data["risk_summary"]
     require(set(risk) == ALLOWED_RISK_KEYS, "risk_summary keys mismatch")
@@ -108,15 +109,15 @@ def validate_payload(data: dict[str, Any]) -> None:
     ids = set()
     for event in events:
         require(set(event) == ALLOWED_EVENT_KEYS, f"event keys mismatch: {event}")
-        require(re.fullmatch(r"syn-[0-9]{4}", event["event_id"]), f"invalid event_id: {event['event_id']}")
+        require(re.fullmatch(r"(syn|agg)-[0-9]{4}", event["event_id"]), f"invalid event_id: {event['event_id']}")
         require(event["event_id"] not in ids, f"duplicate event_id: {event['event_id']}")
         ids.add(event["event_id"])
-        require(re.fullmatch(r"synthetic-segment-[0-9]{3}", event["road_segment_id"]), f"invalid road_segment_id: {event['road_segment_id']}")
+        require(re.fullmatch(r"(synthetic|redacted)-segment-[0-9]{3}", event["road_segment_id"]), f"invalid road_segment_id: {event['road_segment_id']}")
         require(event["hazard_type"] in ALLOWED_HAZARDS, f"invalid hazard_type: {event['hazard_type']}")
         require(event["severity"] in ALLOWED_SEVERITIES, f"invalid severity: {event['severity']}")
         require(isinstance(event["confidence"], (int, float)) and 0 <= event["confidence"] <= 1, f"invalid confidence: {event['event_id']}")
         require(isinstance(event["timestamp_ms"], int) and event["timestamp_ms"] >= 0, f"invalid timestamp_ms: {event['event_id']}")
-        require(event["source"] == "synthetic_public_demo", f"invalid source: {event['event_id']}")
+        require(event["source"] in ALLOWED_EVENT_SOURCES, f"invalid source: {event['event_id']}")
         require(event["action"] in ALLOWED_ACTIONS, f"invalid action: {event['action']}")
 
 
@@ -134,11 +135,20 @@ def scan_public_files() -> None:
                 require(not pattern.search(text), f"public file contains forbidden {name}: {path.relative_to(PROJECT_ROOT)}")
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Validate road-hazard-events.v1 JSON and public artifacts.")
+    parser.add_argument("--input", type=Path, default=SAMPLE_PATH, help="Payload JSON to validate; defaults to the mobile sample fixture.")
+    parser.add_argument("--skip-public-scan", action="store_true", help="Validate only the input payload, not all public artifact files.")
+    return parser.parse_args()
+
+
 def main() -> int:
+    args = parse_args()
     validate_schema_file()
-    data = load_json(SAMPLE_PATH)
+    data = load_json(args.input)
     validate_payload(data)
-    scan_public_files()
+    if not args.skip_public_scan:
+        scan_public_files()
     print(f"PASS road hazard event API contract: {len(data['events'])} events, schema/privacy checks passed")
     return 0
 

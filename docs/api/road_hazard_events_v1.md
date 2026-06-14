@@ -68,11 +68,11 @@ GET /healthz
 
 ## Privacy guarantees
 
-응답의 `privacy` 객체는 아래 값을 만족해야 한다.
+응답의 `privacy` 객체는 아래 값을 만족해야 한다. 공개 합성 데모는 `synthetic_public_demo`, private 파이프라인에서 추출한 집계 이벤트를 공개 계약으로 변환한 결과는 `private_aggregate_only`를 사용한다.
 
 ```json
 {
-  "mode": "synthetic_public_demo",
+  "mode": "synthetic_public_demo | private_aggregate_only",
   "synthetic_or_aggregate_only": true,
   "contains_real_camera_pixels": false,
   "contains_private_paths": false,
@@ -93,13 +93,13 @@ GET /healthz
 
 | 필드 | 타입 | 허용값/범위 | 설명 |
 |---|---:|---|---|
-| `event_id` | string | `syn-0000` 형식 | synthetic 데모 이벤트 ID |
-| `road_segment_id` | string | `synthetic-segment-001` 형식 | 공개 안전 도로 구간 ID |
+| `event_id` | string | `syn-0000` 또는 `agg-0000` 형식 | 공개 synthetic/aggregate 이벤트 ID |
+| `road_segment_id` | string | `synthetic-segment-001` 또는 `redacted-segment-001` 형식 | 공개 안전 도로 구간 ID |
 | `hazard_type` | string | `pothole`, `fallen_object`, `stopped_vehicle` | 위험 유형 |
 | `severity` | string | `low`, `medium`, `high` | 위험도 |
 | `confidence` | number | `0.0` 이상 `1.0` 이하 | 감지 신뢰도 |
-| `timestamp_ms` | integer | `0` 이상 | synthetic 영상 타임라인 기준 위치 |
-| `source` | string | `synthetic_public_demo` | 공개 데모 소스 |
+| `timestamp_ms` | integer | `0` 이상 | 공개 이벤트 타임라인 기준 위치 |
+| `source` | string | `synthetic_public_demo`, `private_aggregate_adapter` | 공개 안전 이벤트 소스 |
 | `action` | string | `slow_down`, `monitor`, `caution`, `avoid_object`, `lane_change_alert` | 내비게이션/관제 권장 조치 |
 
 ## Example response
@@ -147,6 +147,19 @@ python3 scripts/validate_api_contract.py
 python3 scripts/validate_mobile_artifacts.py
 ```
 
+private aggregate JSON을 별도 파일로 검증할 때는 adapter와 validator를 다음처럼 사용한다. 입력 JSON은 `privacy_mode=private_aggregate_only`와 `incidents` 또는 `aggregate_events` 배열만 허용하며, private path/파일명/영상 참조/토큰/캡처 명령이 있으면 실패한다.
+
+```bash
+python3 scripts/adapt_private_aggregate_to_events.py \
+  --input <redacted-private-aggregate.json> \
+  --output /tmp/road_hazard_events.private_aggregate.json \
+  --min-confidence 0.70 \
+  --merge-duplicates
+python3 scripts/validate_api_contract.py \
+  --input /tmp/road_hazard_events.private_aggregate.json \
+  --skip-public-scan
+```
+
 검증 내용:
 
 - JSON schema와 수동 privacy invariant 검증
@@ -192,6 +205,6 @@ curl -fsS "http://127.0.0.1:9510/api/v1/private-capture-status" | python3 -m jso
 
 ## 다음 확장 후보
 
-1. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 같은 계약으로 변환
-2. private pipeline aggregate를 `road-hazard-events.v1` 계약으로 변환하는 adapter 추가
+1. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 adapter로 같은 계약에 맞춰 변환
+2. 모바일 mock API에서 synthetic fixture와 adapter 산출물을 운영 모드별로 선택하는 로더 추가
 3. 외부 업체 연동 전 rate limit, 서명, 재전송 정책 별도 설계

@@ -60,9 +60,10 @@
 2. 모바일 이벤트 대시보드의 필터/상세 화면을 실제 API 계약 형태로 확장한다. ✅ 완료: `road-hazard-events.v1` 계약 문서/schema/fixture/검증 스크립트, 로컬 mock API endpoint, same-origin 모바일 대시보드+API 서버 추가 완료
 3. private 캡처 폴더가 있을 때 frame count/처리 상태를 redacted aggregate-only 방식으로 대시보드에 표시한다. ✅ 완료: `/api/v1/private-capture-status` endpoint와 모바일 집계 카드, 검증/링크 체크 추가
 4. confidence threshold/중복 이벤트 병합 규칙을 mock API/파이프라인에 추가한다. ✅ 완료: `min_confidence`, `merge_duplicates` query와 모바일 서버 필터 UI/검증 추가
-5. private pipeline aggregate를 `road-hazard-events.v1` 계약으로 변환하는 adapter를 추가한다.
-6. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
-7. 각 단위마다 검증 → 진행일지 갱신 → Git commit
+5. private pipeline aggregate를 `road-hazard-events.v1` 계약으로 변환하는 adapter를 추가한다. ✅ 완료: strict aggregate JSON 입력 → `private_aggregate_only` v1 payload 변환 CLI/테스트/validator 확장 완료
+6. 모바일 mock API에서 synthetic fixture와 adapter 산출물을 운영 모드별로 선택하는 로더를 추가한다.
+7. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
+8. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의
 
