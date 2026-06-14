@@ -14,6 +14,7 @@ import copy
 import json
 import math
 import subprocess
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,11 +94,82 @@ class ApiError(ValueError):
         self.message = message
 
 
+@dataclass(frozen=True)
+class EventFeedConfig:
+    """Runtime selection for already-public road hazard event feeds."""
+
+    mode: str = "synthetic"
+    aggregate_events_path: Path | None = None
+
+
+EVENT_FEED_MODES = {"synthetic", "private_aggregate"}
+EXPECTED_PRIVACY_MODE = {
+    "synthetic": "synthetic_public_demo",
+    "private_aggregate": "private_aggregate_only",
+}
+EXPECTED_EVENT_SOURCE = {
+    "synthetic": "synthetic_public_demo",
+    "private_aggregate": "private_aggregate_adapter",
+}
+
+
 def load_fixture() -> dict[str, Any]:
     """Load the synthetic public fixture and validate it before use."""
-    payload = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
-    validate_payload(payload)
+    return load_synthetic_event_feed()
+
+
+def load_synthetic_event_feed() -> dict[str, Any]:
+    """Load the checked-in synthetic public fixture."""
+    try:
+        payload = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "synthetic event feed is unavailable") from exc
+    _assert_event_feed_privacy_safe(payload, "synthetic")
     return payload
+
+
+def load_private_aggregate_event_feed(path: Path | None) -> dict[str, Any]:
+    """Load adapter-generated public aggregate events without exposing the path."""
+    if path is None:
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "private aggregate event feed is not configured")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "private aggregate event feed is unavailable") from exc
+    _assert_event_feed_privacy_safe(payload, "private_aggregate")
+    return payload
+
+
+def load_event_feed(config: EventFeedConfig | None = None) -> dict[str, Any]:
+    """Load a configured public event feed, failing closed on unsafe modes."""
+    config = config or EventFeedConfig()
+    mode = config.mode.strip().lower() if isinstance(config.mode, str) else ""
+    if mode not in EVENT_FEED_MODES:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "event feed mode is not supported")
+    if mode == "synthetic":
+        if config.aggregate_events_path is not None:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "synthetic event feed mode cannot use aggregate event input")
+        return load_synthetic_event_feed()
+    return load_private_aggregate_event_feed(config.aggregate_events_path)
+
+
+def _assert_event_feed_privacy_safe(payload: dict[str, Any], expected_mode: str) -> None:
+    """Validate contract/source flags and scan for private references."""
+    if expected_mode not in EVENT_FEED_MODES:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid event feed safety mode")
+    try:
+        validate_payload(payload)
+    except (AssertionError, ValueError) as exc:
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "event feed failed public contract validation") from exc
+    privacy = payload.get("privacy", {})
+    if privacy.get("mode") != EXPECTED_PRIVACY_MODE[expected_mode]:
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "event feed privacy mode is not allowed")
+    if privacy.get("synthetic_or_aggregate_only") is not True or privacy.get("contains_real_camera_pixels") is not False or privacy.get("contains_private_paths") is not False or privacy.get("publishable") is not True:
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "event feed privacy flags are unsafe")
+    expected_source = EXPECTED_EVENT_SOURCE[expected_mode]
+    if any(event.get("source") != expected_source for event in payload.get("events", [])):
+        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "event feed source is not allowed")
+    _assert_public_response_safe(_json_bytes(payload), "event-feed")
 
 
 def _single_query_value(query: dict[str, list[str]], key: str) -> str | None:
@@ -192,9 +264,9 @@ def _refresh_risk_summary(payload: dict[str, Any], events: list[dict[str, Any]])
     payload["risk_summary"]["overall_level"] = _highest_severity(events)
 
 
-def build_response_payload(query: dict[str, list[str]]) -> dict[str, Any]:
+def build_response_payload(query: dict[str, list[str]], feed_config: EventFeedConfig | None = None) -> dict[str, Any]:
     """Build a privacy-safe response, optionally filtered by query params."""
-    payload = copy.deepcopy(load_fixture())
+    payload = copy.deepcopy(load_event_feed(feed_config))
 
     hazard_type = _single_query_value(query, "hazard_type")
     if hazard_type is not None and hazard_type not in ALLOWED_HAZARD_TYPES:
@@ -221,7 +293,7 @@ def build_response_payload(query: dict[str, list[str]]) -> dict[str, Any]:
         events = events[:limit]
 
     if not events:
-        raise ApiError(HTTPStatus.NOT_FOUND, "no synthetic public demo events matched the requested filters")
+        raise ApiError(HTTPStatus.NOT_FOUND, "no publishable road hazard events matched the requested filters")
 
     payload["events"] = events
     _refresh_risk_summary(payload, events)
@@ -509,7 +581,8 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed.path == "/api/v1/road-hazard-events":
-                payload = build_response_payload(parse_qs(parsed.query, keep_blank_values=False))
+                feed_config = getattr(self.server, "event_feed_config", EventFeedConfig())
+                payload = build_response_payload(parse_qs(parsed.query, keep_blank_values=False), feed_config)
                 self._send_json(HTTPStatus.OK, payload)
                 return
 
@@ -546,16 +619,24 @@ class MockApiHandler(BaseHTTPRequestHandler):
     do_DELETE = do_POST
 
 
-def run(host: str = "127.0.0.1", port: int = 8010, private_capture_dir: Path | None = None) -> None:
+def run(
+    host: str = "127.0.0.1",
+    port: int = 8010,
+    private_capture_dir: Path | None = None,
+    event_feed_config: EventFeedConfig | None = None,
+) -> None:
     """Run the local mock API + dashboard server."""
-    load_fixture()
+    event_feed_config = event_feed_config or EventFeedConfig()
+    load_event_feed(event_feed_config)
     for route_path, (file_path, _content_type) in STATIC_ROUTES.items():
         if not file_path.is_file():
             raise FileNotFoundError(f"static route {route_path} missing file: {file_path}")
     server = ThreadingHTTPServer((host, port), MockApiHandler)
     server.private_capture_dir = private_capture_dir
+    server.event_feed_config = event_feed_config
     print(f"ABC_PROJECT mobile dashboard + mock API listening on http://{host}:{port}/")
     print(f"Canonical API: http://{host}:{port}/api/v1/road-hazard-events")
+    print(f"Event feed mode: {event_feed_config.mode}")
     print(f"Private capture status API: http://{host}:{port}/api/v1/private-capture-status")
     try:
         server.serve_forever()
@@ -568,8 +649,16 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1", help="Bind host; default keeps the API local-only")
     parser.add_argument("--port", type=int, default=8010, help="Bind port")
     parser.add_argument("--private-capture-dir", type=Path, default=None, help="Optional private folder to count aggregate frame status only; path is never served")
+    parser.add_argument("--event-feed-mode", default="synthetic", help="Event feed mode: synthetic or private_aggregate")
+    parser.add_argument("--aggregate-events-path", type=Path, default=None, help="Adapter-generated public road-hazard-events.v1 JSON; path is never served")
     args = parser.parse_args()
-    run(host=args.host, port=args.port, private_capture_dir=args.private_capture_dir)
+    event_feed_config = EventFeedConfig(mode=args.event_feed_mode, aggregate_events_path=args.aggregate_events_path)
+    run(
+        host=args.host,
+        port=args.port,
+        private_capture_dir=args.private_capture_dir,
+        event_feed_config=event_feed_config,
+    )
     return 0
 
 

@@ -28,6 +28,39 @@ curl -fsS "http://127.0.0.1:8010/api/v1/road-hazard-events" | python3 -m json.to
 mobile_test/api/v1/road_hazard_events.sample.json
 ```
 
+### Event feed operating modes
+
+mock API는 시작 시 공개 가능한 이벤트 피드만 선택한다. 기본값은 합성 fixture이며, private 파이프라인 결과를 사용할 때도 **adapter가 이미 생성한 `road-hazard-events.v1` 공개 계약 JSON**만 읽는다. raw 카메라 프레임, raw private aggregate 입력, 파일명, 로컬 경로, media URL은 서버 응답/로그/모바일 화면에 노출하지 않는다.
+
+| 모드 | 입력 | 공개 `privacy.mode` | 공개 `source` |
+|---|---|---|---|
+| `synthetic` | `mobile_test/api/v1/road_hazard_events.sample.json` | `synthetic_public_demo` | `synthetic_public_demo` |
+| `private_aggregate` | adapter가 생성한 public contract JSON | `private_aggregate_only` | `private_aggregate_adapter` |
+
+private aggregate adapter 산출물을 서버 피드로 테스트하는 절차:
+
+```bash
+python3 scripts/adapt_private_aggregate_to_events.py \
+  --input <redacted-private-aggregate.json> \
+  --output /tmp/road_hazard_events.private_aggregate.json \
+  --min-confidence 0.70 \
+  --merge-duplicates
+
+EVENT_FEED_MODE=private_aggregate \
+PRIVATE_AGGREGATE_EVENTS_PATH=/tmp/road_hazard_events.private_aggregate.json \
+HOST=127.0.0.1 PORT=9510 ./scripts/start_mobile_test_server.sh
+
+curl -fsS "http://127.0.0.1:9510/api/v1/road-hazard-events?min_confidence=0.75&merge_duplicates=true" | python3 -m json.tool
+```
+
+안전 로더 규칙:
+
+- `private_aggregate` 모드는 `PRIVATE_AGGREGATE_EVENTS_PATH`가 없으면 시작/요청을 실패 처리한다.
+- `synthetic` 모드에 aggregate path가 같이 들어오면 모호한 설정으로 거부한다.
+- adapter output이 아닌 raw private aggregate 입력은 계약 검증에서 거부한다.
+- 잘못된 mode/path/JSON 오류 메시지는 private path나 입력 내용을 echo하지 않는다.
+- 시작 스크립트는 이벤트 피드 mode만 출력하고 aggregate output path는 출력하지 않는다.
+
 지원하는 read-only 쿼리 파라미터:
 
 | 파라미터 | 허용값 | 설명 |
@@ -206,5 +239,5 @@ curl -fsS "http://127.0.0.1:9510/api/v1/private-capture-status" | python3 -m jso
 ## 다음 확장 후보
 
 1. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 adapter로 같은 계약에 맞춰 변환
-2. 모바일 mock API에서 synthetic fixture와 adapter 산출물을 운영 모드별로 선택하는 로더 추가
+2. Windows 캡처 → WSL 분석 파이프라인을 adapter output mode로 연결하는 로컬-only smoke script 추가
 3. 외부 업체 연동 전 rate limit, 서명, 재전송 정책 별도 설계

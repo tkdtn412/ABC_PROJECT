@@ -12,10 +12,33 @@ from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 from scripts.validate_api_contract import validate_payload
+from scripts.adapt_private_aggregate_to_events import build_contract_payload
 
-from mock_api.server import MockApiHandler, build_private_capture_status_payload, build_response_payload, merge_duplicate_events
+from mock_api.server import (
+    EventFeedConfig,
+    MockApiHandler,
+    build_private_capture_status_payload,
+    build_response_payload,
+    load_event_feed,
+    merge_duplicate_events,
+)
 
 FORBIDDEN_PUBLIC_PATTERN = r"/home/|/mnt/|C:\\\\Users|ABC_PROJECT_PRIVATE|\.jpg|\.jpeg|\.png|\.bmp|\.webp|\.mp4|\.avi|\.mov|\.mkv|\.webm|file://|Bearer\s+|ffmpeg\s+-f\s+dshow"
+
+
+def _private_aggregate_contract_payload() -> dict:
+    return build_contract_payload(
+        {
+            "schema_version": "private-aggregate-events.v1",
+            "privacy_mode": "private_aggregate_only",
+            "incidents": [
+                {"hazard_type": "pothole", "confidence": 0.91, "timestamp_ms": 1000, "road_segment_id": "redacted-segment-001"},
+                {"hazard_type": "pothole", "confidence": 0.72, "timestamp_ms": 1400, "road_segment_id": "redacted-segment-001"},
+                {"hazard_type": "fallen_object", "confidence": 0.83, "timestamp_ms": 2400, "road_segment_id": "redacted-segment-002"},
+            ],
+        },
+        generated_at="2026-06-14T00:00:00+00:00",
+    )
 
 
 class MockApiPayloadTest(unittest.TestCase):
@@ -96,6 +119,85 @@ class MockApiPayloadTest(unittest.TestCase):
     def test_empty_filter_combination_is_rejected_before_contract_validation(self) -> None:
         with self.assertRaises(ValueError):
             build_response_payload({"hazard_type": ["pothole"], "severity": ["high"]})
+
+    def test_event_feed_loader_defaults_to_synthetic_fixture(self) -> None:
+        payload = load_event_feed(EventFeedConfig())
+        body = json.dumps(payload, ensure_ascii=False)
+
+        validate_payload(payload)
+        self.assertEqual(payload["privacy"]["mode"], "synthetic_public_demo")
+        self.assertTrue(all(event["source"] == "synthetic_public_demo" for event in payload["events"]))
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_event_feed_loader_accepts_private_aggregate_adapter_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "events.json"
+            path.write_text(json.dumps(_private_aggregate_contract_payload(), ensure_ascii=False), encoding="utf-8")
+            payload = load_event_feed(EventFeedConfig(mode="private_aggregate", aggregate_events_path=path))
+            body = json.dumps(payload, ensure_ascii=False)
+
+        validate_payload(payload)
+        self.assertEqual(payload["privacy"]["mode"], "private_aggregate_only")
+        self.assertTrue(all(event["event_id"].startswith("agg-") for event in payload["events"]))
+        self.assertTrue(all(event["source"] == "private_aggregate_adapter" for event in payload["events"]))
+        self.assertNotIn(tmp_dir, body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_private_aggregate_mode_requires_path_without_leaking_path(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            load_event_feed(EventFeedConfig(mode="private_aggregate"))
+
+        self.assertIn("not configured", str(ctx.exception))
+        self.assertNotRegex(str(ctx.exception), FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_event_feed_loader_rejects_raw_private_aggregate_input(self) -> None:
+        raw_private_aggregate = {
+            "schema_version": "private-aggregate-events.v1",
+            "privacy_mode": "private_aggregate_only",
+            "incidents": [{"hazard_type": "pothole", "confidence": 0.91, "timestamp_ms": 1000}],
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "raw.json"
+            path.write_text(json.dumps(raw_private_aggregate), encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                load_event_feed(EventFeedConfig(mode="private_aggregate", aggregate_events_path=path))
+
+        self.assertIn("contract validation", str(ctx.exception))
+        self.assertNotIn(tmp_dir, str(ctx.exception))
+
+    def test_event_feed_loader_rejects_private_path_or_wrong_source(self) -> None:
+        payload = _private_aggregate_contract_payload()
+        payload["events"][0]["source"] = "raw_camera"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "events.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_event_feed(EventFeedConfig(mode="private_aggregate", aggregate_events_path=path))
+
+    def test_build_response_payload_uses_private_aggregate_feed_with_filters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "events.json"
+            path.write_text(json.dumps(_private_aggregate_contract_payload(), ensure_ascii=False), encoding="utf-8")
+            payload = build_response_payload(
+                {"min_confidence": ["0.80"], "merge_duplicates": ["true"]},
+                EventFeedConfig(mode="private_aggregate", aggregate_events_path=path),
+            )
+            body = json.dumps(payload, ensure_ascii=False)
+
+        validate_payload(payload)
+        self.assertEqual(payload["privacy"]["mode"], "private_aggregate_only")
+        self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assertTrue(all(event["source"] == "private_aggregate_adapter" for event in payload["events"]))
+        self.assertTrue(all(event["confidence"] >= 0.80 for event in payload["events"]))
+        self.assertNotIn(tmp_dir, body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_unknown_event_feed_mode_is_rejected_safely(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            load_event_feed(EventFeedConfig(mode="/mnt/c/ABC_PROJECT_PRIVATE/frame.jpg"))
+
+        self.assertEqual(str(ctx.exception), "event feed mode is not supported")
+        self.assertNotRegex(str(ctx.exception), FORBIDDEN_PUBLIC_PATTERN)
 
     def test_private_capture_status_unconfigured_is_aggregate_only(self) -> None:
         payload = build_private_capture_status_payload()
@@ -195,6 +297,27 @@ class MockApiHttpTest(unittest.TestCase):
         validate_payload(payload)
         self.assertTrue(all(event["confidence"] >= 0.75 for event in payload["events"]))
         self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assert_no_public_leak(body)
+
+    def test_endpoint_can_serve_configured_private_aggregate_adapter_output(self) -> None:
+        original_config = getattr(self.server, "event_feed_config", EventFeedConfig())
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "events.json"
+            path.write_text(json.dumps(_private_aggregate_contract_payload(), ensure_ascii=False), encoding="utf-8")
+            self.server.event_feed_config = EventFeedConfig(mode="private_aggregate", aggregate_events_path=path)
+            try:
+                status, content_type, body = self.fetch("/api/v1/road-hazard-events?min_confidence=0.80")
+            finally:
+                self.server.event_feed_config = original_config
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        validate_payload(payload)
+        self.assertEqual(payload["privacy"]["mode"], "private_aggregate_only")
+        self.assertTrue(all(event["source"] == "private_aggregate_adapter" for event in payload["events"]))
+        self.assertTrue(all(event["confidence"] >= 0.80 for event in payload["events"]))
+        self.assertNotIn(tmp_dir, body)
         self.assert_no_public_leak(body)
 
     def test_endpoint_rejects_invalid_confidence_threshold_safely(self) -> None:

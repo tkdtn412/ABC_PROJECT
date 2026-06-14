@@ -4,11 +4,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-9510}"
+EVENT_FEED_MODE="${EVENT_FEED_MODE:-synthetic}"
 echo "Serving ABC_PROJECT mobile dashboard + mock API on http://${HOST}:${PORT}/"
 echo "Canonical API: http://${HOST}:${PORT}/api/v1/road-hazard-events"
 echo "Private capture status API: http://${HOST}:${PORT}/api/v1/private-capture-status"
-args=(--host "$HOST" --port "$PORT")
+echo "Event feed mode: ${EVENT_FEED_MODE}"
+args=(--host "$HOST" --port "$PORT" --event-feed-mode "$EVENT_FEED_MODE")
 if [[ -n "${PRIVATE_CAPTURE_DIR:-}" ]]; then
   args+=(--private-capture-dir "$PRIVATE_CAPTURE_DIR")
+fi
+if [[ -n "${PRIVATE_AGGREGATE_EVENTS_PATH:-}" ]]; then
+  args+=(--aggregate-events-path "$PRIVATE_AGGREGATE_EVENTS_PATH")
 fi
 python3 -m mock_api.server "${args[@]}"

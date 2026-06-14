@@ -61,9 +61,10 @@
 3. private 캡처 폴더가 있을 때 frame count/처리 상태를 redacted aggregate-only 방식으로 대시보드에 표시한다. ✅ 완료: `/api/v1/private-capture-status` endpoint와 모바일 집계 카드, 검증/링크 체크 추가
 4. confidence threshold/중복 이벤트 병합 규칙을 mock API/파이프라인에 추가한다. ✅ 완료: `min_confidence`, `merge_duplicates` query와 모바일 서버 필터 UI/검증 추가
 5. private pipeline aggregate를 `road-hazard-events.v1` 계약으로 변환하는 adapter를 추가한다. ✅ 완료: strict aggregate JSON 입력 → `private_aggregate_only` v1 payload 변환 CLI/테스트/validator 확장 완료
-6. 모바일 mock API에서 synthetic fixture와 adapter 산출물을 운영 모드별로 선택하는 로더를 추가한다.
-7. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
-8. 각 단위마다 검증 → 진행일지 갱신 → Git commit
+6. 모바일 mock API에서 synthetic fixture와 adapter 산출물을 운영 모드별로 선택하는 로더를 추가한다. ✅ 완료: `EVENT_FEED_MODE=synthetic|private_aggregate`와 adapter output path 로더/테스트/문서 추가
+7. Windows 캡처 → WSL 분석 파이프라인을 adapter output mode로 연결하는 로컬-only smoke script를 추가한다.
+8. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
+9. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의
 
