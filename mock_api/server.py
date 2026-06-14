@@ -33,6 +33,7 @@ ALLOWED_HAZARD_TYPES = {"pothole", "fallen_object", "stopped_vehicle"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 MAX_LIMIT = 100
 DUPLICATE_MERGE_WINDOW_MS = 1000
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3}
 ACTION_BY_HAZARD_SEVERITY = {
     ("pothole", "low"): "monitor",
@@ -360,7 +361,7 @@ def build_project_status_payload() -> dict[str, Any]:
             "id": "next-pipeline",
             "label": "작업 PC Logitech CCTV 스트림 연동",
             "status": "queued",
-            "detail": "서버 실행 시 --enable-live-camera 옵션으로 모바일에서 작업 PC 카메라를 확인합니다.",
+            "detail": "로컬 전용 live-camera 모드에서만 작업 PC 카메라를 확인합니다.",
         },
     ]
     return {
@@ -376,7 +377,7 @@ def build_project_status_payload() -> dict[str, Any]:
             {"name": "road_hazard_mock_api", "status": "online", "endpoint": "/api/v1/road-hazard-events"},
             {"name": "project_status_api", "status": "online", "endpoint": "/api/v1/project-status"},
             {"name": "private_capture_status_api", "status": "online", "endpoint": "/api/v1/private-capture-status"},
-            {"name": "work_pc_cctv_stream", "status": "queued", "endpoint": "/api/v1/cctv-stream (--enable-live-camera)"},
+            {"name": "work_pc_cctv_stream", "status": "queued", "endpoint": "/api/v1/cctv-stream"},
         ],
         "tasks": tasks,
         "privacy": {
@@ -681,6 +682,8 @@ def run(
 ) -> None:
     """Run the local mock API + dashboard server."""
     event_feed_config = event_feed_config or EventFeedConfig()
+    if enable_live_camera and host not in LOOPBACK_HOSTS:
+        raise ValueError("live camera stream is allowed only on loopback host")
     load_event_feed(event_feed_config)
     for route_path, (file_path, _content_type) in STATIC_ROUTES.items():
         if not file_path.is_file():

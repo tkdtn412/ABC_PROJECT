@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -22,9 +24,11 @@ from mock_api.server import (
     build_response_payload,
     load_event_feed,
     merge_duplicate_events,
+    run,
 )
 
 FORBIDDEN_PUBLIC_PATTERN = r"/home/|/mnt/|C:\\\\Users|ABC_PROJECT_PRIVATE|\.jpg|\.jpeg|\.png|\.bmp|\.webp|\.mp4|\.avi|\.mov|\.mkv|\.webm|file://|Bearer\s+|ffmpeg\s+-f\s+dshow"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _private_aggregate_contract_payload() -> dict:
@@ -84,7 +88,7 @@ class LiveCameraReadinessTest(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "live-camera-readiness.v1")
         self.assertFalse(payload["privacy"]["contains_real_camera_pixels"])
         self.assertFalse(payload["privacy"]["publishable"])
-        self.assertIn(payload["status"], {"missing_opencv", "opencv_ready_probe_not_requested"})
+        self.assertEqual(payload["status"], "missing_opencv")
         self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
 
     def test_readiness_probe_counts_frames_without_returning_pixels(self) -> None:
@@ -118,6 +122,46 @@ class LiveCameraReadinessTest(unittest.TestCase):
         self.assertEqual(payload["checks"]["frames_read"], 0)
         self.assertTrue(capture.released)
         self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+
+class LiveCameraStartupGuardTest(unittest.TestCase):
+    def test_mock_server_refuses_live_camera_on_non_loopback_host(self) -> None:
+        with self.assertRaises(ValueError) as ctx:
+            run(host="0.0.0.0", port=0, event_feed_config=EventFeedConfig(), enable_live_camera=True)
+
+        self.assertIn("loopback", str(ctx.exception))
+        self.assertNotRegex(str(ctx.exception), FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_start_scripts_keep_live_camera_loopback_only(self) -> None:
+        mobile_script = (PROJECT_ROOT / "scripts" / "start_mobile_test_server.sh").read_text(encoding="utf-8")
+        mock_script = (PROJECT_ROOT / "scripts" / "start_mock_api_server.sh").read_text(encoding="utf-8")
+
+        for script_body in (mobile_script, mock_script):
+            self.assertIn("Refusing live camera on non-loopback", script_body)
+            self.assertIn("--enable-live-camera", script_body)
+            self.assertIn("--camera-index", script_body)
+        self.assertIn("check_live_camera_readiness.py", mobile_script)
+
+    def test_start_mock_script_refuses_public_live_camera_before_server_launch(self) -> None:
+        env = {
+            **os.environ,
+            "HOST": "0.0.0.0",
+            "ENABLE_LIVE_CAMERA": "1",
+            "PORT": "0",
+        }
+        completed = subprocess.run(
+            ["bash", "scripts/start_mock_api_server.sh"],
+            cwd=PROJECT_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("Refusing live camera on non-loopback", completed.stderr)
+        self.assertNotRegex(completed.stdout + completed.stderr, FORBIDDEN_PUBLIC_PATTERN)
 
 
 class MockApiPayloadTest(unittest.TestCase):
@@ -425,6 +469,7 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("git", payload)
         self.assertIn("branch", payload["git"])
         self.assertIn("last_commit", payload["git"])
+        self.assertNotIn("--enable-live-camera", body)
         self.assert_no_public_leak(body)
 
     def test_private_capture_status_endpoint_returns_aggregate_only_state(self) -> None:

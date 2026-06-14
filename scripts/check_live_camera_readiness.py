@@ -9,8 +9,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+
+_AUTO_CV2 = object()
 
 
 @dataclass(frozen=True)
@@ -62,14 +67,29 @@ def _safe_int(value: Any) -> int:
     return numeric if numeric > 0 else 0
 
 
-def build_readiness_payload(options: ReadinessOptions, cv2_module: Any | None = None) -> dict[str, Any]:
+@contextmanager
+def _suppress_native_stderr() -> Any:
+    """Silence native camera backend warnings that may include device paths."""
+    saved_fd = os.dup(2)
+    try:
+        with open(os.devnull, "wb") as devnull:
+            os.dup2(devnull.fileno(), 2)
+            yield
+    finally:
+        os.dup2(saved_fd, 2)
+        os.close(saved_fd)
+
+
+def build_readiness_payload(options: ReadinessOptions, cv2_module: Any = _AUTO_CV2) -> dict[str, Any]:
     """Build aggregate-only readiness JSON, optionally using an injected cv2 module for tests."""
     payload = _base_payload(options)
-    if cv2_module is None:
+    if cv2_module is _AUTO_CV2:
         try:
             import cv2 as cv2_module  # type: ignore[import-not-found,no-redef]
         except ImportError:
             return payload
+    elif cv2_module is None:
+        return payload
 
     payload["checks"]["opencv_available"] = True
     payload["checks"]["opencv_version"] = str(getattr(cv2_module, "__version__", "unknown"))
@@ -80,23 +100,24 @@ def build_readiness_payload(options: ReadinessOptions, cv2_module: Any | None = 
 
     capture: CaptureLike | None = None
     try:
-        capture = cv2_module.VideoCapture(options.camera_index)
-        if not capture.isOpened():
-            payload["status"] = "camera_unavailable"
-            payload["safe_next_action"] = "Keep live stream disabled; verify local camera passthrough or Windows-to-WSL capture bridge."
-            return payload
-        payload["checks"]["camera_opened"] = True
-        prop_width = getattr(cv2_module, "CAP_PROP_FRAME_WIDTH", 3)
-        prop_height = getattr(cv2_module, "CAP_PROP_FRAME_HEIGHT", 4)
-        prop_fps = getattr(cv2_module, "CAP_PROP_FPS", 5)
-        payload["checks"]["width"] = _safe_int(capture.get(prop_width))
-        payload["checks"]["height"] = _safe_int(capture.get(prop_height))
-        payload["checks"]["fps"] = _safe_int(capture.get(prop_fps))
-        frames_read = 0
-        for _ in range(max(1, options.frames_to_probe)):
-            ok, _frame = capture.read()
-            if ok:
-                frames_read += 1
+        with _suppress_native_stderr():
+            capture = cv2_module.VideoCapture(options.camera_index)
+            if not capture.isOpened():
+                payload["status"] = "camera_unavailable"
+                payload["safe_next_action"] = "Keep live stream disabled; verify local camera passthrough or Windows-to-WSL capture bridge."
+                return payload
+            payload["checks"]["camera_opened"] = True
+            prop_width = getattr(cv2_module, "CAP_PROP_FRAME_WIDTH", 3)
+            prop_height = getattr(cv2_module, "CAP_PROP_FRAME_HEIGHT", 4)
+            prop_fps = getattr(cv2_module, "CAP_PROP_FPS", 5)
+            payload["checks"]["width"] = _safe_int(capture.get(prop_width))
+            payload["checks"]["height"] = _safe_int(capture.get(prop_height))
+            payload["checks"]["fps"] = _safe_int(capture.get(prop_fps))
+            frames_read = 0
+            for _ in range(max(1, options.frames_to_probe)):
+                ok, _frame = capture.read()
+                if ok:
+                    frames_read += 1
         payload["checks"]["frames_read"] = frames_read
         if frames_read > 0:
             payload["status"] = "ready_local_only"
