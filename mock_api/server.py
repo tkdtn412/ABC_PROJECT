@@ -32,6 +32,7 @@ FIXTURE_PATH = MOBILE_DIR / "api" / "v1" / "road_hazard_events.sample.json"
 
 ALLOWED_HAZARD_TYPES = {"pothole", "fallen_object", "stopped_vehicle"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
+ALLOWED_PARTNER_AUDIENCES = {"all", "navigation", "road_authority"}
 MAX_LIMIT = 100
 DUPLICATE_MERGE_WINDOW_MS = 1000
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
@@ -47,6 +48,20 @@ ACTION_BY_HAZARD_SEVERITY = {
     ("stopped_vehicle", "medium"): "caution",
     ("stopped_vehicle", "high"): "lane_change_alert",
 }
+AUTHORITY_ACTION_BY_HAZARD_SEVERITY = {
+    ("pothole", "low"): "monitor",
+    ("pothole", "medium"): "schedule_inspection",
+    ("pothole", "high"): "dispatch_repair",
+    ("fallen_object", "low"): "monitor",
+    ("fallen_object", "medium"): "dispatch_inspection",
+    ("fallen_object", "high"): "dispatch_clearance",
+    ("stopped_vehicle", "low"): "monitor",
+    ("stopped_vehicle", "medium"): "traffic_control_review",
+    ("stopped_vehicle", "high"): "dispatch_incident_response",
+}
+ALLOWED_AUTHORITY_ACTIONS = set(AUTHORITY_ACTION_BY_HAZARD_SEVERITY.values())
+PRIORITY_BY_SEVERITY = {"low": "monitor", "medium": "normal", "high": "urgent"}
+TTL_BY_SEVERITY = {"low": 60, "medium": 180, "high": 300}
 KST = timezone(timedelta(hours=9), name="KST")
 
 STATIC_ROUTES = {
@@ -222,6 +237,15 @@ def _parse_bool_query(query: dict[str, list[str]], key: str) -> bool:
     raise ApiError(HTTPStatus.BAD_REQUEST, f"query parameter '{key}' must be true or false")
 
 
+def _parse_min_severity(query: dict[str, list[str]]) -> str:
+    raw_severity = _single_query_value(query, "min_severity")
+    if raw_severity is None:
+        return "low"
+    if raw_severity not in ALLOWED_SEVERITIES:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "query parameter 'min_severity' is not supported")
+    return raw_severity
+
+
 def _highest_severity(events: list[dict[str, Any]]) -> str:
     return max((event["severity"] for event in events), key=lambda severity: SEVERITY_RANK[severity])
 
@@ -305,6 +329,144 @@ def build_response_payload(query: dict[str, list[str]], feed_config: EventFeedCo
     return payload
 
 
+def _partner_query_to_event_query(query: dict[str, list[str]]) -> tuple[str, str, int | None, dict[str, list[str]]]:
+    """Translate partner-feed query params into the existing event-feed query."""
+    audience = _single_query_value(query, "audience") or "all"
+    if audience not in ALLOWED_PARTNER_AUDIENCES:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "query parameter 'audience' is not supported")
+    min_severity = _parse_min_severity(query)
+    limit = _parse_limit(query)
+    event_query: dict[str, list[str]] = {}
+    for key in ("hazard_type", "min_confidence"):
+        value = _single_query_value(query, key)
+        if value is not None:
+            event_query[key] = [value]
+    merge_duplicates = _single_query_value(query, "merge_duplicates")
+    event_query["merge_duplicates"] = [merge_duplicates if merge_duplicates is not None else "true"]
+    return audience, min_severity, limit, event_query
+
+
+def _build_partner_alert(event: dict[str, Any]) -> dict[str, Any]:
+    severity = event["severity"]
+    hazard_type = event["hazard_type"]
+    return {
+        "alert_id": f"alert-{event['event_id']}",
+        "source_event_ids": [event["event_id"]],
+        "road_segment_id": event["road_segment_id"],
+        "hazard_type": hazard_type,
+        "severity": severity,
+        "confidence": event["confidence"],
+        "first_seen_ms": event["timestamp_ms"],
+        "last_seen_ms": event["timestamp_ms"],
+        "status": "active",
+        "ttl_seconds": TTL_BY_SEVERITY[severity],
+        "navigation_action": event["action"],
+        "authority_action": AUTHORITY_ACTION_BY_HAZARD_SEVERITY[(hazard_type, severity)],
+        "priority": PRIORITY_BY_SEVERITY[severity],
+        "public_message": f"{severity} severity {hazard_type} alert on a public-safe road segment.",
+    }
+
+
+def _partner_alert_summary(alerts: list[dict[str, Any]]) -> dict[str, Any]:
+    counts: dict[str, int] = {}
+    for alert in alerts:
+        counts[alert["hazard_type"]] = counts.get(alert["hazard_type"], 0) + 1
+    return {
+        "alert_count": len(alerts),
+        "highest_severity": _highest_severity(alerts),
+        "top_hazard": sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0],
+    }
+
+
+def build_partner_alerts_payload(query: dict[str, list[str]], feed_config: EventFeedConfig | None = None) -> dict[str, Any]:
+    """Build a partner-facing navigation/authority alert feed from public-safe events."""
+    audience, min_severity, limit, event_query = _partner_query_to_event_query(query)
+    event_payload = build_response_payload(event_query, feed_config)
+    alerts = [
+        _build_partner_alert(event)
+        for event in event_payload["events"]
+        if SEVERITY_RANK[event["severity"]] >= SEVERITY_RANK[min_severity]
+    ]
+    if limit is not None:
+        alerts = alerts[:limit]
+    if not alerts:
+        raise ApiError(HTTPStatus.NOT_FOUND, "no publishable partner road alerts matched the requested filters")
+
+    payload = {
+        "contract_version": "partner-road-alerts.v1",
+        "schema_version": "0.1.0",
+        "feed_type": "partner_road_alerts",
+        "generated_at": event_payload["generated_at"],
+        "audience": audience,
+        "privacy": {
+            "mode": event_payload["privacy"]["mode"],
+            "synthetic_or_aggregate_only": True,
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "contains_private_filenames": False,
+            "contains_private_media_urls": False,
+            "contains_precise_gps": False,
+            "publishable": True,
+        },
+        "summary": _partner_alert_summary(alerts),
+        "alerts": alerts,
+    }
+    validate_partner_alerts_payload(payload)
+    return payload
+
+
+def validate_partner_alerts_payload(payload: dict[str, Any]) -> None:
+    """Validate partner-road-alerts.v1 without depending on private data."""
+    allowed_top_level = {"contract_version", "schema_version", "feed_type", "generated_at", "audience", "privacy", "summary", "alerts"}
+    allowed_privacy = {"mode", "synthetic_or_aggregate_only", "contains_real_camera_pixels", "contains_private_paths", "contains_private_filenames", "contains_private_media_urls", "contains_precise_gps", "publishable"}
+    allowed_summary = {"alert_count", "highest_severity", "top_hazard"}
+    allowed_alert = {"alert_id", "source_event_ids", "road_segment_id", "hazard_type", "severity", "confidence", "first_seen_ms", "last_seen_ms", "status", "ttl_seconds", "navigation_action", "authority_action", "priority", "public_message"}
+    if set(payload) != allowed_top_level:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "partner alert top-level schema mismatch")
+    if payload["contract_version"] != "partner-road-alerts.v1" or payload["schema_version"] != "0.1.0" or payload["feed_type"] != "partner_road_alerts":
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert contract metadata")
+    if payload["audience"] not in ALLOWED_PARTNER_AUDIENCES:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert audience")
+    privacy = payload["privacy"]
+    if set(privacy) != allowed_privacy:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "partner alert privacy schema mismatch")
+    if privacy.get("mode") not in EXPECTED_PRIVACY_MODE.values() or privacy.get("synthetic_or_aggregate_only") is not True or privacy.get("publishable") is not True:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "partner alert privacy flags are unsafe")
+    for key in ("contains_real_camera_pixels", "contains_private_paths", "contains_private_filenames", "contains_private_media_urls", "contains_precise_gps"):
+        if privacy.get(key) is not False:
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "partner alert exposes private data")
+
+    summary = payload["summary"]
+    alerts = payload["alerts"]
+    if set(summary) != allowed_summary or not isinstance(alerts, list) or not alerts:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "partner alert summary schema mismatch")
+    if summary["alert_count"] != len(alerts) or summary["highest_severity"] not in ALLOWED_SEVERITIES or summary["top_hazard"] not in ALLOWED_HAZARD_TYPES:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "partner alert summary values are invalid")
+
+    seen_ids: set[str] = set()
+    for alert in alerts:
+        if set(alert) != allowed_alert:
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "partner alert item schema mismatch")
+        if not isinstance(alert["alert_id"], str) or not alert["alert_id"].startswith("alert-") or alert["alert_id"] in seen_ids:
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert id")
+        seen_ids.add(alert["alert_id"])
+        if not isinstance(alert["source_event_ids"], list) or len(alert["source_event_ids"]) != 1 or not str(alert["source_event_ids"][0]).startswith(("syn-", "agg-")):
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner source event ids")
+        if alert["hazard_type"] not in ALLOWED_HAZARD_TYPES or alert["severity"] not in ALLOWED_SEVERITIES:
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert hazard or severity")
+        if not str(alert["road_segment_id"]).startswith(("synthetic-segment-", "redacted-segment-")):
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner road segment")
+        if not isinstance(alert["confidence"], (int, float)) or not 0 <= alert["confidence"] <= 1:
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert confidence")
+        if not isinstance(alert["first_seen_ms"], int) or not isinstance(alert["last_seen_ms"], int) or alert["first_seen_ms"] > alert["last_seen_ms"]:
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert timing")
+        if alert["status"] != "active" or alert["ttl_seconds"] not in set(TTL_BY_SEVERITY.values()):
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert lifecycle")
+        if alert["navigation_action"] not in set(ACTION_BY_HAZARD_SEVERITY.values()) or alert["authority_action"] not in ALLOWED_AUTHORITY_ACTIONS or alert["priority"] not in set(PRIORITY_BY_SEVERITY.values()):
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid partner alert action")
+    _assert_public_response_safe(_json_bytes(payload), "partner-road-alerts")
+
+
 def _json_bytes(payload: dict[str, Any]) -> bytes:
     return (json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n").encode("utf-8")
 
@@ -376,6 +538,7 @@ def build_project_status_payload() -> dict[str, Any]:
         "services": [
             {"name": "mobile_dashboard", "status": "online", "endpoint": "/"},
             {"name": "road_hazard_mock_api", "status": "online", "endpoint": "/api/v1/road-hazard-events"},
+            {"name": "partner_road_alerts_api", "status": "online", "endpoint": "/api/v1/partner-road-alerts"},
             {"name": "project_status_api", "status": "online", "endpoint": "/api/v1/project-status"},
             {"name": "private_capture_status_api", "status": "online", "endpoint": "/api/v1/private-capture-status"},
             {"name": "work_pc_cctv_stream", "status": "queued", "endpoint": "/api/v1/cctv-stream"},
@@ -640,6 +803,12 @@ class MockApiHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/v1/road-hazard-events":
                 feed_config = getattr(self.server, "event_feed_config", EventFeedConfig())
                 payload = build_response_payload(parse_qs(parsed.query, keep_blank_values=False), feed_config)
+                self._send_json(HTTPStatus.OK, payload)
+                return
+
+            if parsed.path == "/api/v1/partner-road-alerts":
+                feed_config = getattr(self.server, "event_feed_config", EventFeedConfig())
+                payload = build_partner_alerts_payload(parse_qs(parsed.query, keep_blank_values=False), feed_config)
                 self._send_json(HTTPStatus.OK, payload)
                 return
 

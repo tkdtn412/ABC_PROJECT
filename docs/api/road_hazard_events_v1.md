@@ -220,6 +220,71 @@ python3 scripts/validate_api_contract.py \
 
 ## Related local MVP endpoints
 
+### `GET /api/v1/partner-road-alerts`
+
+도로관리 기관/내비게이션 업체 연동을 위한 read-only 파트너 알림 피드다. 새 private 데이터를 만들지 않고, 이미 검증된 `road-hazard-events.v1` 이벤트를 `partner-road-alerts.v1` 형태로 변환한다. 응답에는 TTL, 우선순위, 내비게이션 조치, 도로관리기관 조치가 포함되지만 실제 GPS, 카메라 ID, 프레임, 파일명, 로컬 경로, 인증 정보는 포함하지 않는다.
+
+지원 쿼리:
+
+| 파라미터 | 허용값 | 기본값 | 설명 |
+|---|---|---:|---|
+| `audience` | `all`, `navigation`, `road_authority` | `all` | downstream 소비자 표시용 필터 |
+| `min_severity` | `low`, `medium`, `high` | `low` | 지정 위험도 이상의 alert만 반환 |
+| `hazard_type` | `pothole`, `fallen_object`, `stopped_vehicle` | optional | 기존 이벤트 위험 유형 필터 |
+| `min_confidence` | `0.0` 이상 `1.0` 이하 숫자 | optional | 기존 이벤트 신뢰도 필터 |
+| `merge_duplicates` | `true`, `false`, `1`, `0`, `yes`, `no` | `true` | 파트너 피드는 기본 중복 병합 |
+| `limit` | `1` 이상 `100` 이하 정수 | optional | 최대 alert 수 |
+
+예시:
+
+```bash
+curl -fsS "http://127.0.0.1:9510/api/v1/partner-road-alerts?audience=all&min_severity=medium&min_confidence=0.70&merge_duplicates=true&limit=5" | python3 -m json.tool
+```
+
+응답 핵심 형태:
+
+```json
+{
+  "contract_version": "partner-road-alerts.v1",
+  "schema_version": "0.1.0",
+  "feed_type": "partner_road_alerts",
+  "audience": "all",
+  "privacy": {
+    "mode": "synthetic_public_demo | private_aggregate_only",
+    "synthetic_or_aggregate_only": true,
+    "contains_real_camera_pixels": false,
+    "contains_private_paths": false,
+    "contains_private_filenames": false,
+    "contains_private_media_urls": false,
+    "contains_precise_gps": false,
+    "publishable": true
+  },
+  "summary": {
+    "alert_count": 1,
+    "highest_severity": "high",
+    "top_hazard": "fallen_object"
+  },
+  "alerts": [
+    {
+      "alert_id": "alert-syn-0001",
+      "source_event_ids": ["syn-0001"],
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "fallen_object",
+      "severity": "high",
+      "confidence": 0.9,
+      "first_seen_ms": 1000,
+      "last_seen_ms": 1000,
+      "status": "active",
+      "ttl_seconds": 300,
+      "navigation_action": "avoid_object",
+      "authority_action": "dispatch_clearance",
+      "priority": "urgent",
+      "public_message": "high severity fallen_object alert on a public-safe road segment."
+    }
+  ]
+}
+```
+
 ### `GET /api/v1/project-status`
 
 모바일 테스트 화면에서 현재 작업 상태, Git 상태, 서비스 상태를 aggregate-only로 확인하기 위한 read-only endpoint다. 실제 카메라 프레임, private path, 토큰은 반환하지 않는다.

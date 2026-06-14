@@ -25,11 +25,13 @@ from scripts.check_windows_wsl_camera_bridge_readiness import (
 from mock_api.server import (
     EventFeedConfig,
     MockApiHandler,
+    build_partner_alerts_payload,
     build_private_capture_status_payload,
     build_response_payload,
     load_event_feed,
     merge_duplicate_events,
     run,
+    validate_partner_alerts_payload,
 )
 
 FORBIDDEN_PUBLIC_PATTERN = r"/home/|/mnt/|C:\\\\Users|ABC_PROJECT_PRIVATE|\.jpg|\.jpeg|\.png|\.bmp|\.webp|\.mp4|\.avi|\.mov|\.mkv|\.webm|file://|Bearer\s+|ffmpeg\s+-f\s+dshow"
@@ -392,6 +394,51 @@ class MockApiPayloadTest(unittest.TestCase):
         self.assertNotIn(tmp_dir, body)
         self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
 
+    def test_partner_alerts_payload_derives_navigation_and_authority_feed(self) -> None:
+        payload = build_partner_alerts_payload({"audience": ["navigation"], "min_severity": ["medium"], "min_confidence": ["0.70"], "limit": ["3"]})
+        body = json.dumps(payload, ensure_ascii=False)
+
+        validate_partner_alerts_payload(payload)
+        self.assertEqual(payload["contract_version"], "partner-road-alerts.v1")
+        self.assertEqual(payload["audience"], "navigation")
+        self.assertLessEqual(len(payload["alerts"]), 3)
+        self.assertEqual(payload["summary"]["alert_count"], len(payload["alerts"]))
+        self.assertTrue(all(alert["severity"] in {"medium", "high"} for alert in payload["alerts"]))
+        self.assertTrue(all(alert["confidence"] >= 0.70 for alert in payload["alerts"]))
+        self.assertTrue(all(alert["status"] == "active" for alert in payload["alerts"]))
+        self.assertTrue(all(alert["source_event_ids"][0].startswith("syn-") for alert in payload["alerts"]))
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_partner_alerts_payload_supports_private_aggregate_mode_without_leaking_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "events.json"
+            path.write_text(json.dumps(_private_aggregate_contract_payload(), ensure_ascii=False), encoding="utf-8")
+            payload = build_partner_alerts_payload(
+                {"audience": ["road_authority"], "hazard_type": ["fallen_object"], "merge_duplicates": ["true"]},
+                EventFeedConfig(mode="private_aggregate", aggregate_events_path=path),
+            )
+            body = json.dumps(payload, ensure_ascii=False)
+
+        validate_partner_alerts_payload(payload)
+        self.assertEqual(payload["privacy"]["mode"], "private_aggregate_only")
+        self.assertEqual(payload["audience"], "road_authority")
+        self.assertTrue(all(alert["hazard_type"] == "fallen_object" for alert in payload["alerts"]))
+        self.assertTrue(all(alert["source_event_ids"][0].startswith("agg-") for alert in payload["alerts"]))
+        self.assertNotIn(tmp_dir, body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_partner_alerts_reject_invalid_query_safely(self) -> None:
+        for query in [
+            {"audience": ["public-internet"]},
+            {"min_severity": ["critical"]},
+            {"merge_duplicates": ["maybe"]},
+            {"limit": ["101"]},
+        ]:
+            with self.subTest(query=query):
+                with self.assertRaises(ValueError) as ctx:
+                    build_partner_alerts_payload(query)
+                self.assertNotRegex(str(ctx.exception), FORBIDDEN_PUBLIC_PATTERN)
+
     def test_unknown_event_feed_mode_is_rejected_safely(self) -> None:
         with self.assertRaises(ValueError) as ctx:
             load_event_feed(EventFeedConfig(mode="/mnt/c/ABC_PROJECT_PRIVATE/frame.jpg"))
@@ -497,6 +544,30 @@ class MockApiHttpTest(unittest.TestCase):
         validate_payload(payload)
         self.assertTrue(all(event["confidence"] >= 0.75 for event in payload["events"]))
         self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assert_no_public_leak(body)
+
+    def test_partner_road_alerts_endpoint_returns_publishable_feed(self) -> None:
+        status, content_type, body = self.fetch("/api/v1/partner-road-alerts?audience=all&min_severity=medium&min_confidence=0.70&merge_duplicates=true&limit=5")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        validate_partner_alerts_payload(payload)
+        self.assertEqual(payload["contract_version"], "partner-road-alerts.v1")
+        self.assertEqual(payload["audience"], "all")
+        self.assertLessEqual(len(payload["alerts"]), 5)
+        self.assertTrue(all(alert["severity"] in {"medium", "high"} for alert in payload["alerts"]))
+        self.assertTrue(all(alert["confidence"] >= 0.70 for alert in payload["alerts"]))
+        self.assert_no_public_leak(body)
+
+    def test_partner_road_alerts_endpoint_rejects_invalid_audience_safely(self) -> None:
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.fetch("/api/v1/partner-road-alerts?audience=/mnt/c/ABC_PROJECT_PRIVATE/frame.jpg")
+
+        self.assertEqual(ctx.exception.code, 400)
+        body = ctx.exception.read().decode("utf-8")
+        self.assertIn("audience", body)
+        self.assertNotIn("ABC_PROJECT_PRIVATE", body)
         self.assert_no_public_leak(body)
 
     def test_endpoint_can_serve_configured_private_aggregate_adapter_output(self) -> None:

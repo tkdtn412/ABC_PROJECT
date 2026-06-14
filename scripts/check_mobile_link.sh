@@ -108,10 +108,47 @@ assert data["privacy"]["contains_real_camera_pixels"] is False
 assert data["privacy"]["contains_private_paths"] is False
 assert data["privacy"]["publishable"] is True
 assert any(task["status"] == "in_progress" for task in data["tasks"])
+assert any(service["endpoint"] == "/api/v1/partner-road-alerts" for service in data["services"])
 assert data["git"]["branch"]
 print("PASS project status API checks")
 PY
   check_forbidden_patterns "$out" "${label} project status api"
+}
+
+check_partner_alerts_api() {
+  local base_url="$1"
+  local label="$2"
+  local out="$TMP_DIR/${label}.partner_alerts.json"
+  curl -fsS --max-time 15 "${base_url%/}/api/v1/partner-road-alerts?audience=all&min_severity=medium&min_confidence=0.70&merge_duplicates=true&limit=5" >"$out"
+  python3 -m json.tool "$out" >"$TMP_DIR/${label}.partner_alerts.pretty.json"
+  python3 - "$out" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert data["contract_version"] == "partner-road-alerts.v1"
+assert data["schema_version"] == "0.1.0"
+assert data["feed_type"] == "partner_road_alerts"
+assert data["audience"] == "all"
+privacy = data["privacy"]
+assert privacy["synthetic_or_aggregate_only"] is True
+assert privacy["contains_real_camera_pixels"] is False
+assert privacy["contains_private_paths"] is False
+assert privacy["contains_private_filenames"] is False
+assert privacy["contains_private_media_urls"] is False
+assert privacy["contains_precise_gps"] is False
+assert privacy["publishable"] is True
+alerts = data["alerts"]
+assert 1 <= len(alerts) <= 5
+assert data["summary"]["alert_count"] == len(alerts)
+assert all(item["severity"] in {"medium", "high"} for item in alerts)
+assert all(item["confidence"] >= 0.70 for item in alerts)
+assert all(item["source_event_ids"][0].startswith("syn-") for item in alerts)
+assert all(item["status"] == "active" for item in alerts)
+print("PASS partner road alerts API checks")
+PY
+  check_forbidden_patterns "$out" "${label} partner alerts api"
 }
 
 check_private_capture_status_api() {
@@ -214,6 +251,7 @@ check_site() {
   check_html "$base_url" "$label"
   check_api "$base_url" "$label"
   check_project_status_api "$base_url" "$label"
+  check_partner_alerts_api "$base_url" "$label"
   check_private_capture_status_api "$base_url" "$label"
   check_assets "$base_url" "$label"
   check_private_paths_blocked "$base_url" "$label"
