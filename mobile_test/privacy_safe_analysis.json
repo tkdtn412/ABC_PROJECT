@@ -1,6 +1,6 @@
 {
-  "schema_version": "0.2.0",
-  "generated_at": "2026-06-14T06:10:16+00:00",
+  "schema_version": "0.3.0",
+  "generated_at": "2026-06-14T06:22:39+00:00",
   "privacy_mode": "synthetic_public_demo",
   "public_artifacts_contain_real_camera_frames": false,
   "previous_camera_test_summary": {
@@ -15,13 +15,13 @@
       "tool": "OpenCV preprocessing smoke test",
       "frames": 151,
       "fps": 41.69,
-      "artifact_dir": "/home/jjy_laptop/camera-pipeline"
+      "artifact_location": "local_private_workspace_redacted"
     }
   },
   "risk_summary": {
     "overall_level": "high",
     "top_hazard": "pothole",
-    "incident_count": 8,
+    "incident_count": 9,
     "events_publishable": true,
     "contains_real_camera_pixels": false
   },
@@ -121,6 +121,18 @@
       "action": "caution",
       "publishable": true,
       "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0008",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "stopped_vehicle",
+      "severity": "medium",
+      "confidence": 0.69,
+      "timestamp_ms": 4533,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
     }
   ],
   "synthetic_demo": {
@@ -210,8 +222,8 @@
   },
   "recommended_next_step": {
     "safe_to_publish": "mobile_test/index.html, mobile_test/app.js, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
-    "do_not_publish": "data/raw, data/private_captures, real camera frame directories, mp4/avi/mkv files",
-    "windows_capture_private_command": "ffmpeg -f dshow -video_size 1280x720 -framerate 30 -pixel_format mjpeg -i video=\"HD Pro Webcam C920\" -t 5 -q:v 3 C:\\ABC_PROJECT_PRIVATE\\camera_frames\\frame_%04d.jpg",
-    "wsl_aggregate_command": "python3 vision_demo/privacy_safe_pipeline.py --input-dir /mnt/c/ABC_PROJECT_PRIVATE/camera_frames"
+    "do_not_publish": "raw/private camera frames, real video files, credential files, or any face/license-plate pixels",
+    "private_capture_storage": "local_private_directory_only_redacted_from_public_json",
+    "operator_runbook": "See vision_demo/README.md for private Windows capture and WSL aggregate-only commands."
   }
 }

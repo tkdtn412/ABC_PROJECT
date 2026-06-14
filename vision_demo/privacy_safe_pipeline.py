@@ -31,7 +31,7 @@ PREVIOUS_CAMERA_TEST = {
         "tool": "OpenCV preprocessing smoke test",
         "frames": 151,
         "fps": 41.69,
-        "artifact_dir": "/home/jjy_laptop/camera-pipeline",
+        "artifact_location": "local_private_workspace_redacted",
     },
 }
 
@@ -99,7 +99,8 @@ def aggregate_private_input(input_dir: Path) -> dict[str, object]:
     files = sorted(p for p in files if p.is_file())
     return {
         "mode": "private_aggregate_only",
-        "input_dir": str(input_dir),
+        "input_location": "local_private_directory_redacted",
+        "input_dir_redacted": True,
         "frame_files_seen": len(files),
         "published_pixels": 0,
         "note": "Real frames, if present, were not copied into mobile_test or any public artifact.",
@@ -125,7 +126,7 @@ def action_for(label: str, severity: str) -> str:
 def build_incidents(detections: list[dict[str, object]]) -> list[dict[str, object]]:
     """Convert synthetic detections into publishable aggregate MVP events."""
     incidents: list[dict[str, object]] = []
-    for idx, det in enumerate(detections[:8]):
+    for idx, det in enumerate(detections):
         label = str(det["label"])
         confidence = float(det["confidence"])
         severity = severity_for(confidence)
@@ -157,7 +158,7 @@ def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
     highest_severity = "high" if any(i["severity"] == "high" for i in incidents) else "medium" if incidents else "low"
 
     report: dict[str, object] = {
-        "schema_version": "0.2.0",
+        "schema_version": "0.3.0",
         "generated_at": iso_now(),
         "privacy_mode": "synthetic_public_demo",
         "public_artifacts_contain_real_camera_frames": False,
@@ -180,9 +181,9 @@ def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
         },
         "recommended_next_step": {
             "safe_to_publish": "mobile_test/index.html, mobile_test/app.js, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
-            "do_not_publish": "data/raw, data/private_captures, real camera frame directories, mp4/avi/mkv files",
-            "windows_capture_private_command": "ffmpeg -f dshow -video_size 1280x720 -framerate 30 -pixel_format mjpeg -i video=\"HD Pro Webcam C920\" -t 5 -q:v 3 C:\\ABC_PROJECT_PRIVATE\\camera_frames\\frame_%04d.jpg",
-            "wsl_aggregate_command": "python3 vision_demo/privacy_safe_pipeline.py --input-dir /mnt/c/ABC_PROJECT_PRIVATE/camera_frames",
+            "do_not_publish": "raw/private camera frames, real video files, credential files, or any face/license-plate pixels",
+            "private_capture_storage": "local_private_directory_only_redacted_from_public_json",
+            "operator_runbook": "See vision_demo/README.md for private Windows capture and WSL aggregate-only commands.",
         },
     }
     if input_dir is not None:

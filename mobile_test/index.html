@@ -75,12 +75,24 @@
     .mini-card.wide { grid-column: 1 / -1; }
     .mini-label { color: var(--muted); font-size: 13px; font-weight: 700; }
     .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-    .chip { border-radius: 999px; background: #edf2f7; color: #334155; padding: 7px 10px; font-size: 13px; font-weight: 700; }
+    .chip { border: 0; border-radius: 999px; background: #edf2f7; color: #334155; padding: 9px 12px; font-size: 13px; font-weight: 800; min-height: 40px; cursor: pointer; }
+    .chip.active { background: #152033; color: white; }
+    .chip:focus-visible { outline: 3px solid rgba(21, 32, 51, .25); outline-offset: 2px; }
+    .toolbar { display: grid; gap: 10px; margin-top: 12px; }
+    .filter-group { display: grid; gap: 7px; }
+    .filter-title { color: var(--muted); font-size: 13px; font-weight: 800; }
     .event-list { display: grid; gap: 10px; margin-top: 12px; }
-    .event-card { display: flex; justify-content: space-between; gap: 10px; align-items: center; border-left: 5px solid var(--warn); border-radius: 14px; padding: 12px; background: #fffaf0; }
+    .event-card { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; border: 0; border-left: 5px solid var(--warn); border-radius: 14px; padding: 12px; background: #fffaf0; color: inherit; text-align: left; width: 100%; cursor: pointer; min-height: 76px; }
     .event-card.severity-high { border-left-color: var(--accent); background: #fff5f7; }
     .event-card p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
     .event-card span { white-space: nowrap; border-radius: 999px; padding: 7px 9px; background: white; font-size: 13px; font-weight: 800; }
+    .event-card:focus-visible { outline: 3px solid rgba(255, 56, 92, .28); outline-offset: 2px; }
+    .event-detail { border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-top: 12px; background: #fbfcff; }
+    .event-detail h3 { margin: 0 0 8px; font-size: 16px; }
+    .event-detail dl { display: grid; grid-template-columns: minmax(92px, .7fr) 1.3fr; gap: 8px 10px; margin: 0; font-size: 14px; }
+    .event-detail dt { color: var(--muted); font-weight: 800; }
+    .event-detail dd { margin: 0; font-weight: 700; }
+    .empty { padding: 12px; border-radius: 14px; background: #f1f5f9; color: var(--muted); font-weight: 700; }
     pre { overflow-x: auto; white-space: pre; background: #101827; color: #dbeafe; border-radius: 14px; padding: 12px; font-size: 12px; line-height: 1.5; }
     @media (max-width: 520px) {
       header { padding: 20px 14px 12px; }
@@ -135,9 +147,20 @@
     <section class="card mt-12">
       <h2>도로 위험 이벤트 대시보드</h2>
       <p class="muted">`privacy_safe_analysis.json`에서 공개 가능한 합성/집계 이벤트만 읽어 내비게이션·도로관리 API에 전달할 형태를 미리 보여줍니다.</p>
-      <div id="analysis-status" class="status loading">집계 JSON을 불러오는 중입니다…</div>
+      <div id="analysis-status" class="status loading" aria-live="polite">집계 JSON을 불러오는 중입니다…</div>
       <div id="risk-summary" class="mini-grid" aria-live="polite"></div>
+      <div class="toolbar" aria-label="도로 위험 이벤트 필터">
+        <div class="filter-group" role="group" aria-labelledby="hazard-filter-title">
+          <span id="hazard-filter-title" class="filter-title">위험 유형</span>
+          <div id="hazard-filters" class="chips"></div>
+        </div>
+        <div class="filter-group" role="group" aria-labelledby="severity-filter-title">
+          <span id="severity-filter-title" class="filter-title">위험도</span>
+          <div id="severity-filters" class="chips"></div>
+        </div>
+      </div>
       <div id="event-list" class="event-list" aria-label="합성 도로 위험 이벤트 목록"></div>
+      <div id="event-detail" class="event-detail" aria-live="polite"></div>
       <h3>업체 연동 페이로드 미리보기</h3>
       <pre id="nav-payload-preview" aria-label="내비게이션 업체 전송 JSON 미리보기"></pre>
     </section>

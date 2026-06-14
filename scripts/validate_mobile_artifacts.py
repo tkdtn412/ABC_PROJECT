@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Validate privacy-safe mobile MVP artifacts without exposing camera pixels."""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+MOBILE_DIR = PROJECT_ROOT / "mobile_test"
+FORBIDDEN_MEDIA_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4", ".avi", ".mov", ".mkv", ".webm"}
+FORBIDDEN_PUBLIC_JSON_PATTERNS = ("/home/", "/mnt/", "C:\\\\", "ABC_PROJECT_PRIVATE", "frame_%", "ffmpeg -f dshow")
+ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle"}
+ALLOWED_SEVERITIES = {"low", "medium", "high"}
+ALLOWED_ACTIONS = {"slow_down", "monitor", "caution", "avoid_object", "lane_change_alert"}
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def validate_json() -> dict:
+    path = MOBILE_DIR / "privacy_safe_analysis.json"
+    raw_text = path.read_text(encoding="utf-8")
+    for pattern in FORBIDDEN_PUBLIC_JSON_PATTERNS:
+        require(pattern not in raw_text, f"public JSON leaks local/private operational detail: {pattern}")
+    data = json.loads(raw_text)
+    require(data["privacy_mode"] == "synthetic_public_demo", "privacy_mode must remain synthetic_public_demo")
+    require(data["public_artifacts_contain_real_camera_frames"] is False, "public artifacts must not contain camera frames")
+    require(data["risk_summary"]["events_publishable"] is True, "risk summary must be publishable")
+    require(data["risk_summary"]["contains_real_camera_pixels"] is False, "risk summary must not contain camera pixels")
+    incidents = data.get("incidents")
+    require(isinstance(incidents, list) and incidents, "expected at least one publishable incident")
+    required_keys = {"event_id", "road_segment_id", "hazard_type", "severity", "confidence", "timestamp_ms", "action", "publishable", "contains_real_camera_pixels"}
+    require(data["risk_summary"].get("incident_count") == len(incidents), "risk_summary incident_count must match incidents length")
+    require(data.get("synthetic_demo", {}).get("detections") == len(incidents), "synthetic detection count must match publishable incidents in demo mode")
+    for incident in incidents:
+        require(required_keys.issubset(incident), f"incident missing keys: {incident}")
+        require(incident["hazard_type"] in ALLOWED_HAZARDS, f"unknown hazard: {incident['hazard_type']}")
+        require(incident["severity"] in ALLOWED_SEVERITIES, f"unknown severity: {incident['severity']}")
+        require(incident["action"] in ALLOWED_ACTIONS, f"unknown action: {incident['action']}")
+        require(isinstance(incident["confidence"], (int, float)) and 0 <= incident["confidence"] <= 1, f"invalid confidence: {incident['event_id']}")
+        require(isinstance(incident["timestamp_ms"], int) and incident["timestamp_ms"] >= 0, f"invalid timestamp: {incident['event_id']}")
+        require(incident["publishable"] is True, f"incident not publishable: {incident['event_id']}")
+        require(incident["contains_real_camera_pixels"] is False, f"incident exposes pixels: {incident['event_id']}")
+    return data
+
+
+def validate_dashboard(data: dict) -> None:
+    html = (MOBILE_DIR / "index.html").read_text(encoding="utf-8")
+    js = (MOBILE_DIR / "app.js").read_text(encoding="utf-8")
+    svg = (MOBILE_DIR / "synthetic_road_preview.svg").read_text(encoding="utf-8")
+
+    for token in ["hazard-filters", "severity-filters", "event-detail", "nav-payload-preview"]:
+        require(token in html, f"index.html missing dashboard token: {token}")
+    for token in ["filteredIncidents", "renderFilters", "renderDetail", "data-filter-group", "data-event-id"]:
+        require(token in js, f"app.js missing interaction token: {token}")
+    require("fetch(\"privacy_safe_analysis.json\"" in js, "app.js must load local aggregate JSON")
+    require("contains_real_camera_pixels !== false" in js, "app.js must enforce privacy flags")
+    require("PRIVACY-SAFE SYNTHETIC DEMO" in svg, "SVG must clearly identify synthetic demo")
+
+    hazards_in_json = {incident["hazard_type"] for incident in data["incidents"]}
+    labels_in_js = set(re.findall(r"\b(pothole|fallen_object|stopped_vehicle)\b", js))
+    require(hazards_in_json.issubset(labels_in_js), "all JSON hazard labels need Korean UI labels")
+
+
+def validate_no_public_media() -> None:
+    media_files = [path for path in MOBILE_DIR.iterdir() if path.is_file() and path.suffix.lower() in FORBIDDEN_MEDIA_SUFFIXES]
+    require(not media_files, f"forbidden raster/video files in mobile_test: {media_files}")
+
+
+def main() -> int:
+    data = validate_json()
+    validate_dashboard(data)
+    validate_no_public_media()
+    print(f"PASS mobile artifacts validation: {len(data['incidents'])} publishable events, filters/detail UI present, no public camera media")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except AssertionError as exc:
+        print(f"FAIL mobile artifacts validation: {exc}", file=sys.stderr)
+        raise SystemExit(1)

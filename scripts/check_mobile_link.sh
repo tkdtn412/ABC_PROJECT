@@ -13,6 +13,8 @@ check_html() {
   grep -q 'ABC_PROJECT 모바일 테스트' "$out"
   grep -q 'app.js' "$out"
   grep -q '도로 위험 이벤트 대시보드' "$out"
+  grep -q 'hazard-filters' "$out"
+  grep -q 'event-detail' "$out"
   echo "PASS ${label}: ${url}"
 }
 
@@ -56,6 +58,7 @@ check_no_public_media_files() {
     echo "FAIL public camera/media file found in mobile_test" >&2
     exit 1
   fi
+  python3 scripts/validate_mobile_artifacts.py
   echo "PASS no raster/video camera media files in mobile_test"
 }
 
