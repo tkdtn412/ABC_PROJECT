@@ -10,10 +10,33 @@ ABC_PROJECT MVP에서 도로관리 기관 또는 내비게이션 업체에 전�
 GET /api/v1/road-hazard-events
 ```
 
-현재 MVP에서는 정적 fixture로 다음 파일을 제공한다.
+현재 MVP에서는 외부 의존성 없는 로컬 mock API 서버와 정적 fixture를 함께 제공한다.
+
+```bash
+./scripts/start_mock_api_server.sh
+curl -fsS "http://127.0.0.1:8010/api/v1/road-hazard-events" | python3 -m json.tool
+```
+
+정적 fixture 파일은 다음 경로에 고정되어 있으며, mock API는 이 fixture를 검증한 뒤 같은 계약 형태로 응답한다.
 
 ```text
 mobile_test/api/v1/road_hazard_events.sample.json
+```
+
+지원하는 read-only 쿼리 파라미터:
+
+| 파라미터 | 허용값 | 설명 |
+|---|---|---|
+| `hazard_type` | `pothole`, `fallen_object`, `stopped_vehicle` | 위험 유형 필터 |
+| `severity` | `low`, `medium`, `high` | 위험도 필터 |
+| `limit` | `1` 이상 `100` 이하 정수 | 최대 이벤트 수 |
+
+필터 결과가 비어 있으면 계약상 빈 `events` 응답을 만들지 않고 `404`를 반환한다. 이 API는 MVP 데모용 read-only endpoint이므로 `POST`, `PUT`, `PATCH`, `DELETE`는 `405`를 반환한다.
+
+상태 확인 endpoint:
+
+```http
+GET /healthz
 ```
 
 ## Response envelope
@@ -119,7 +142,6 @@ python3 scripts/validate_mobile_artifacts.py
 
 ## 다음 확장 후보
 
-1. FastAPI 백엔드에서 같은 응답 shape로 `/api/v1/road-hazard-events` 제공
-2. 필터 쿼리 파라미터 추가: `hazard_type`, `severity`, `limit`
-3. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 같은 계약으로 변환
-4. 외부 업체 연동 전 rate limit, 서명, 재전송 정책 별도 설계
+1. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 같은 계약으로 변환
+2. mock API와 모바일 페이지를 한 프로세스에서 함께 제공하거나 프록시로 연결
+3. 외부 업체 연동 전 rate limit, 서명, 재전송 정책 별도 설계
