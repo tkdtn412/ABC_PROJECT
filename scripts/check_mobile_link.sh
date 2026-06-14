@@ -23,7 +23,7 @@ check_html() {
   curl -fsS --max-time 15 "$url" >"$out"
   grep -q 'ABC_PROJECT 브라우저 선택' "$out"
   grep -q '프로젝트 브라우저' "$out"
-  grep -q '헤르메스 확인용' "$out"
+  grep -q '헤르메스 프로젝트 현황' "$out"
   grep -q '/project' "$out"
   grep -q '/hermes' "$out"
   grep -q '/api/v1/road-hazard-events' "$out"

@@ -368,7 +368,7 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["ABC_PROJECT 브라우저 선택", "프로젝트 브라우저", "헤르메스 확인용", "/project", "/hermes"]:
+        for token in ["ABC_PROJECT 브라우저 선택", "프로젝트 브라우저", "헤르메스 프로젝트 현황", "/project", "/hermes"]:
             self.assertIn(token, body)
         self.assert_no_public_leak(body)
 
@@ -377,8 +377,9 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["프로젝트 브라우저", "실제 영상", "객체 탐지", "getUserMedia", "project-live-video", "detection-overlay", "responsive-shell", "app.js", "/api/v1/road-hazard-events"]:
+        for token in ["CCTV 객체탐지 대시보드", "작업 PC Logitech CCTV", "객체 탐지", "/api/v1/cctv-stream", "project-live-video", "detection-overlay", "responsive-shell", "app.js", "/api/v1/road-hazard-events"]:
             self.assertIn(token, body)
+        self.assertNotIn("getUserMedia", body)
         self.assert_no_public_leak(body)
 
     def test_hermes_route_serves_question_only_chatbot(self) -> None:
@@ -386,7 +387,7 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["헤르메스 확인용", "질문만 가능", "민감정보", "hermes-chat-form", "hermes-chatbot.js", "/api/v1/hermes-chatbot"]:
+        for token in ["헤르메스 프로젝트 현황", "질문만 가능", "민감정보", "hermes-chat-form", "hermes-chatbot.js", "/api/v1/hermes-chatbot"]:
             self.assertIn(token, body)
         self.assert_no_public_leak(body)
 
@@ -395,7 +396,7 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        self.assertIn("ABC_PROJECT 프로젝트 브라우저", body)
+        self.assertIn("ABC_PROJECT CCTV 객체탐지 대시보드", body)
         self.assert_no_public_leak(body)
 
     def test_app_js_served_and_uses_canonical_api(self) -> None:
@@ -415,6 +416,9 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn('project-live-video', body)
         self.assertIn('detection-overlay', body)
         self.assertIn('startProjectCamera', body)
+        self.assertIn('/api/v1/cctv-stream', body)
+        self.assertNotIn('getUserMedia', body)
+        self.assertNotIn('navigator.mediaDevices', body)
         self.assertNotIn('fetch("privacy_safe_analysis.json"', body)
         self.assertIn("contains_real_camera_pixels", body)
         self.assertIn("contains_private_paths", body)
@@ -484,6 +488,12 @@ class MockApiHttpTest(unittest.TestCase):
             self.fetch("/api/v1/unknown")
 
         self.assertEqual(ctx.exception.code, 404)
+
+    def test_live_cctv_stream_is_disabled_by_default(self) -> None:
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.fetch("/api/v1/cctv-stream")
+
+        self.assertEqual(ctx.exception.code, 403)
 
     def test_post_is_not_allowed(self) -> None:
         request = urllib.request.Request(

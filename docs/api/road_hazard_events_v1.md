@@ -53,6 +53,23 @@ HOST=127.0.0.1 PORT=9510 ./scripts/start_mobile_test_server.sh
 curl -fsS "http://127.0.0.1:9510/api/v1/road-hazard-events?min_confidence=0.75&merge_duplicates=true" | python3 -m json.tool
 ```
 
+로컬-only end-to-end smoke는 아래 스크립트 하나로 실행한다. 기본값은 임시 redacted aggregate 샘플을 만들고, 실제 private aggregate가 있을 때는 `PRIVATE_AGGREGATE_INPUT=<redacted-private-aggregate.json>`만 지정한다. 스크립트는 `127.0.0.1`에만 바인딩하고 temp adapter output을 사용하며, private path/파일명/media/token/capture command가 stdout/stderr/API 응답/server log에 나타나면 실패한다.
+
+```bash
+bash scripts/smoke_private_aggregate_mobile_api.sh
+
+# 실제 private aggregate 입력이 준비된 경우에도 경로는 출력하지 않는다.
+PRIVATE_AGGREGATE_INPUT=<redacted-private-aggregate.json> \
+PRIVATE_CAPTURE_DIR=<redacted-private-capture-dir> \
+bash scripts/smoke_private_aggregate_mobile_api.sh
+```
+
+성공 출력 예시:
+
+```text
+PASS smoke private aggregate mobile API: local-only 127.0.0.1:<port> returned private_aggregate_only events and redacted capture status
+```
+
 안전 로더 규칙:
 
 - `private_aggregate` 모드는 `PRIVATE_AGGREGATE_EVENTS_PATH`가 없으면 시작/요청을 실패 처리한다.

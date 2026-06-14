@@ -14,6 +14,7 @@ import copy
 import json
 import math
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from http import HTTPStatus
@@ -339,9 +340,9 @@ def build_project_status_payload() -> dict[str, Any]:
     tasks = [
         {
             "id": "status-dashboard",
-            "label": "작업 상태 표시창 구현",
+            "label": "헤르메스 현황/챗봇 브라우저 분리",
             "status": "in_progress",
-            "detail": "모바일 페이지에서 자동 새로고침되는 작업 상태와 Git 상태를 표시합니다.",
+            "detail": "현황/챗봇은 /hermes, CCTV 객체탐지 대시보드는 /project로 분리했습니다.",
         },
         {
             "id": "mobile-demo",
@@ -357,9 +358,9 @@ def build_project_status_payload() -> dict[str, Any]:
         },
         {
             "id": "next-pipeline",
-            "label": "Windows 캡처 → WSL 분석 연동",
+            "label": "작업 PC Logitech CCTV 스트림 연동",
             "status": "queued",
-            "detail": "로컬/무료 범위에서 다음 자동 진행 대상입니다.",
+            "detail": "서버 실행 시 --enable-live-camera 옵션으로 모바일에서 작업 PC 카메라를 확인합니다.",
         },
     ]
     return {
@@ -367,7 +368,7 @@ def build_project_status_payload() -> dict[str, Any]:
         "project": "ABC_PROJECT",
         "overall_status": "working",
         "updated_at_kst": updated_at,
-        "current_focus": "모바일에서 실시간으로 확인 가능한 프로젝트 상태 표시창 구축",
+        "current_focus": "분리된 현황/챗봇 브라우저와 작업 PC Logitech CCTV 대시보드 구축",
         "refresh_interval_seconds": 10,
         "git": _safe_git_status(),
         "services": [
@@ -375,6 +376,7 @@ def build_project_status_payload() -> dict[str, Any]:
             {"name": "road_hazard_mock_api", "status": "online", "endpoint": "/api/v1/road-hazard-events"},
             {"name": "project_status_api", "status": "online", "endpoint": "/api/v1/project-status"},
             {"name": "private_capture_status_api", "status": "online", "endpoint": "/api/v1/private-capture-status"},
+            {"name": "work_pc_cctv_stream", "status": "queued", "endpoint": "/api/v1/cctv-stream (--enable-live-camera)"},
         ],
         "tasks": tasks,
         "privacy": {
@@ -568,6 +570,52 @@ class MockApiHandler(BaseHTTPRequestHandler):
         self._send_bytes(HTTPStatus.OK, body, content_type)
         return True
 
+    def _send_cctv_stream(self) -> None:
+        """Stream the work PC Logitech camera as MJPEG when explicitly enabled."""
+        if getattr(self.server, "enable_live_camera", False) is not True:
+            raise ApiError(HTTPStatus.FORBIDDEN, "live camera stream is disabled; start server with --enable-live-camera")
+        camera_index = int(getattr(self.server, "camera_index", 0))
+        try:
+            import cv2  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "opencv-python is required for live camera streaming") from exc
+
+        capture = cv2.VideoCapture(camera_index)
+        if not capture.isOpened():
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "work PC Logitech camera is not available")
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        capture.set(cv2.CAP_PROP_FPS, 30)
+
+        boundary = "abcprojectframe"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
+        try:
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    time.sleep(0.05)
+                    continue
+                encoded_ok, encoded = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
+                if not encoded_ok:
+                    continue
+                chunk = encoded.tobytes()
+                self.wfile.write(f"--{boundary}\r\n".encode("ascii"))
+                self.wfile.write(b"Content-Type: image/jpeg\r\n")
+                self.wfile.write(f"Content-Length: {len(chunk)}\r\n\r\n".encode("ascii"))
+                self.wfile.write(chunk)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        finally:
+            capture.release()
+
     def do_GET(self) -> None:  # noqa: N802 - stdlib method name
         parsed = urlparse(self.path)
         try:
@@ -595,9 +643,17 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, build_private_capture_status_payload(capture_dir))
                 return
 
+            if parsed.path == "/api/v1/cctv-stream":
+                self._send_cctv_stream()
+                return
+
             if parsed.path == "/api/v1/hermes-chatbot":
                 question = _single_query_value(parse_qs(parsed.query, keep_blank_values=False), "q")
                 self._send_json(HTTPStatus.OK, build_hermes_chatbot_payload(question))
+                return
+
+            if parsed.path == "/api/v1/cctv-stream":
+                self._send_cctv_stream()
                 return
 
             if self._send_static(parsed.path):
@@ -624,6 +680,8 @@ def run(
     port: int = 8010,
     private_capture_dir: Path | None = None,
     event_feed_config: EventFeedConfig | None = None,
+    enable_live_camera: bool = False,
+    camera_index: int = 0,
 ) -> None:
     """Run the local mock API + dashboard server."""
     event_feed_config = event_feed_config or EventFeedConfig()
@@ -634,10 +692,13 @@ def run(
     server = ThreadingHTTPServer((host, port), MockApiHandler)
     server.private_capture_dir = private_capture_dir
     server.event_feed_config = event_feed_config
+    server.enable_live_camera = enable_live_camera
+    server.camera_index = camera_index
     print(f"ABC_PROJECT mobile dashboard + mock API listening on http://{host}:{port}/")
     print(f"Canonical API: http://{host}:{port}/api/v1/road-hazard-events")
     print(f"Event feed mode: {event_feed_config.mode}")
     print(f"Private capture status API: http://{host}:{port}/api/v1/private-capture-status")
+    print(f"Live CCTV stream: {'enabled' if enable_live_camera else 'disabled'}")
     try:
         server.serve_forever()
     finally:
@@ -651,6 +712,8 @@ def main() -> int:
     parser.add_argument("--private-capture-dir", type=Path, default=None, help="Optional private folder to count aggregate frame status only; path is never served")
     parser.add_argument("--event-feed-mode", default="synthetic", help="Event feed mode: synthetic or private_aggregate")
     parser.add_argument("--aggregate-events-path", type=Path, default=None, help="Adapter-generated public road-hazard-events.v1 JSON; path is never served")
+    parser.add_argument("--enable-live-camera", action="store_true", help="Enable work PC Logitech camera MJPEG stream at /api/v1/cctv-stream")
+    parser.add_argument("--camera-index", type=int, default=0, help="OpenCV camera index for the work PC Logitech CCTV stream")
     args = parser.parse_args()
     event_feed_config = EventFeedConfig(mode=args.event_feed_mode, aggregate_events_path=args.aggregate_events_path)
     run(
@@ -658,6 +721,8 @@ def main() -> int:
         port=args.port,
         private_capture_dir=args.private_capture_dir,
         event_feed_config=event_feed_config,
+        enable_live_camera=args.enable_live_camera,
+        camera_index=args.camera_index,
     )
     return 0
 

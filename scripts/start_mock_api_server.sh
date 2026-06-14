@@ -14,5 +14,11 @@ fi
 if [[ -n "${PRIVATE_AGGREGATE_EVENTS_PATH:-}" ]]; then
   args+=(--aggregate-events-path "$PRIVATE_AGGREGATE_EVENTS_PATH")
 fi
+if [[ "${ENABLE_LIVE_CAMERA:-0}" == "1" || "${ENABLE_LIVE_CAMERA:-}" == "true" ]]; then
+  args+=(--enable-live-camera)
+fi
+if [[ -n "${CAMERA_INDEX:-}" ]]; then
+  args+=(--camera-index "$CAMERA_INDEX")
+fi
 echo "Event feed mode: ${EVENT_FEED_MODE}"
 exec python3 -m mock_api.server "${args[@]}"

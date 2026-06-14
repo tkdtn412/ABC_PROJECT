@@ -3,242 +3,50 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ABC_PROJECT 프로젝트 브라우저</title>
+  <title>ABC_PROJECT CCTV 객체탐지 대시보드</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <style>
-    :root {
-      color-scheme: light;
-      --bg: #f7f8fb;
-      --card: #ffffff;
-      --ink: #152033;
-      --muted: #607089;
-      --accent: #ff385c;
-      --ok: #0f9f6e;
-      --warn: #b7791f;
-      --line: #e6e9f0;
-    }
+    :root { color-scheme: dark; --bg:#08090a; --panel:#0f1011; --card:rgba(255,255,255,.035); --surface:#191a1b; --ink:#f7f8f8; --muted:#8a8f98; --soft:#d0d6e0; --accent:#7170ff; --accent-strong:#5e6ad2; --ok:#10b981; --warn:#f59e0b; --danger:#ff5470; --line:rgba(255,255,255,.08); }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: var(--bg);
-      color: var(--ink);
-    }
-    header {
-      padding: 22px 18px 14px;
-      background: linear-gradient(135deg, #152033, #283a5e);
-      color: white;
-    }
-    header p { margin: 8px 0 0; color: #d9e2f2; line-height: 1.45; }
-    .updated { font-size: 13px; opacity: .9; }
-    main { padding: 16px; max-width: 1180px; margin: 0 auto; }
-    .responsive-shell { display: grid; gap: 12px; }
-    .video-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, .55fr); gap: 12px; align-items: start; }
-    .video-stage { position: relative; overflow: hidden; border-radius: 18px; background: #101827; aspect-ratio: 16 / 9; border: 1px solid var(--line); }
-    .video-stage video, .video-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-    .video-stage canvas { pointer-events: none; }
-    .video-help { display: grid; gap: 10px; }
-    .camera-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .secondary-cta { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: #ffffff; color: var(--ink); font-weight: 800; cursor: pointer; min-height: 46px; }
-    .detection-pill { display: inline-flex; justify-content: space-between; gap: 8px; width: 100%; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; background: #fbfcff; font-weight: 800; }
-    @media (max-width: 860px) { .video-layout { grid-template-columns: 1fr; } }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 12px; }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: 18px;
-      padding: 16px;
-      box-shadow: 0 10px 24px rgba(20, 31, 52, .06);
-    }
-    .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 10px; font-size: 13px; font-weight: 700; }
-    .ok { color: #064e3b; background: #d1fae5; }
-    .warn { color: #7c2d12; background: #ffedd5; }
-    h1 { font-size: 24px; margin: 0; }
-    h2 { font-size: 18px; margin: 0 0 10px; }
-    ul { padding-left: 20px; margin: 8px 0 0; line-height: 1.7; }
-    .metric { font-size: 28px; font-weight: 800; margin: 8px 0 4px; letter-spacing: -0.02em; }
-    .muted { color: var(--muted); font-size: 14px; line-height: 1.55; }
-    .mt-12 { margin-top: 12px; }
-    .cta {
-      display: block;
-      width: 100%;
-      margin-top: 10px;
-      border: 0;
-      border-radius: 14px;
-      padding: 13px 14px;
-      background: var(--accent);
-      color: white;
-      font-size: 16px;
-      font-weight: 800;
-      cursor: pointer;
-      min-height: 48px;
-      touch-action: manipulation;
-    }
-    .cta:active { transform: translateY(1px); filter: brightness(.96); }
-    .cta:focus-visible { outline: 3px solid rgba(255, 56, 92, .35); outline-offset: 3px; }
-    .status { border-radius: 12px; padding: 10px 12px; font-weight: 800; font-size: 14px; margin: 10px 0; }
-    .status.loading { background: #eef2ff; color: #3730a3; }
-    .status.ok { background: #d1fae5; color: #064e3b; }
-    .status.error { background: #fee2e2; color: #991b1b; }
-    .mini-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 10px; }
-    .mini-card { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: #fbfcff; }
-    .mini-card strong { display: block; font-size: 22px; margin-top: 4px; }
-    .mini-card.wide { grid-column: 1 / -1; }
-    .mini-label { color: var(--muted); font-size: 13px; font-weight: 700; }
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-    .chip { border: 0; border-radius: 999px; background: #edf2f7; color: #334155; padding: 9px 12px; font-size: 13px; font-weight: 800; min-height: 40px; cursor: pointer; }
-    .chip.active { background: #152033; color: white; }
-    .chip:focus-visible { outline: 3px solid rgba(21, 32, 51, .25); outline-offset: 2px; }
-    .toolbar { display: grid; gap: 10px; margin-top: 12px; }
-    .filter-group { display: grid; gap: 7px; }
-    .filter-title { color: var(--muted); font-size: 13px; font-weight: 800; }
-    .event-list { display: grid; gap: 10px; margin-top: 12px; }
-    .event-card { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; border: 0; border-left: 5px solid var(--warn); border-radius: 14px; padding: 12px; background: #fffaf0; color: inherit; text-align: left; width: 100%; cursor: pointer; min-height: 76px; }
-    .event-card.severity-high { border-left-color: var(--accent); background: #fff5f7; }
-    .event-card p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
-    .event-card span { white-space: nowrap; border-radius: 999px; padding: 7px 9px; background: white; font-size: 13px; font-weight: 800; }
-    .event-card:focus-visible { outline: 3px solid rgba(255, 56, 92, .28); outline-offset: 2px; }
-    .event-detail { border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-top: 12px; background: #fbfcff; }
-    .event-detail h3 { margin: 0 0 8px; font-size: 16px; }
-    .event-detail dl { display: grid; grid-template-columns: minmax(92px, .7fr) 1.3fr; gap: 8px 10px; margin: 0; font-size: 14px; }
-    .event-detail dt { color: var(--muted); font-weight: 800; }
-    .event-detail dd { margin: 0; font-weight: 700; }
-    .live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 6px rgba(15, 159, 110, .14); }
-    .status-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-    .status-row:last-child { border-bottom: 0; }
-    .status-row strong { display: block; font-size: 14px; }
-    .status-row span { color: var(--muted); font-size: 13px; line-height: 1.45; }
-    .task-list { display: grid; gap: 8px; margin-top: 10px; }
-    .task-item { border: 1px solid var(--line); border-radius: 14px; padding: 11px; background: #fbfcff; }
-    .task-item[data-state="in_progress"] { border-color: #93c5fd; background: #eff6ff; }
-    .task-item[data-state="done"] { border-color: #a7f3d0; background: #ecfdf5; }
-    .task-item[data-state="queued"] { border-color: #fed7aa; background: #fff7ed; }
-    .task-item strong { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
-    .empty { padding: 12px; border-radius: 14px; background: #f1f5f9; color: var(--muted); font-weight: 700; }
-    pre { overflow-x: auto; white-space: pre; background: #101827; color: #dbeafe; border-radius: 14px; padding: 12px; font-size: 12px; line-height: 1.5; }
-    @media (max-width: 520px) {
-      header { padding: 20px 14px 12px; }
-      main { padding: 12px; }
-      .card { border-radius: 16px; padding: 14px; }
-      h1 { font-size: 21px; }
-      .metric { font-size: 24px; }
-    }
+    body { margin:0; font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif; font-feature-settings:"cv01","ss03"; background:radial-gradient(circle at 25% -10%,rgba(113,112,255,.20),transparent 35%),var(--bg); color:var(--ink); }
+    header { position:sticky; top:0; z-index:5; padding:24px 18px 16px; background:rgba(15,16,17,.92); border-bottom:1px solid rgba(255,255,255,.05); backdrop-filter:blur(14px); }
+    header p { margin:8px 0 0; color:var(--soft); line-height:1.45; } .updated { font-size:13px; color:var(--muted); }
+    main { padding:16px; max-width:1180px; margin:0 auto; } h1{font-size:clamp(24px,5vw,40px); line-height:1; letter-spacing:-.704px; margin:0; font-weight:510;} h2{font-size:20px; margin:0 0 10px; letter-spacing:-.24px;} h3{font-size:16px; margin:12px 0 8px;} ul{padding-left:20px; margin:8px 0 0; line-height:1.7;}
+    .top-links{display:flex; gap:8px; flex-wrap:wrap; margin-top:14px}.nav-pill{display:inline-flex; min-height:40px; align-items:center; padding:0 12px; color:var(--soft); text-decoration:none; border:1px solid var(--line); border-radius:999px; background:rgba(255,255,255,.025); font-weight:600}.nav-pill.active{background:var(--accent-strong); color:white;}
+    .grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:12px}.responsive-shell{display:grid; gap:12px}.video-layout{display:grid; grid-template-columns:minmax(0,1.45fr) minmax(260px,.55fr); gap:12px; align-items:start}.video-stage{position:relative; overflow:hidden; border-radius:18px; background:#010102; aspect-ratio:16/9; border:1px solid var(--line); box-shadow:inset 0 0 32px rgba(0,0,0,.45)}.video-stage img,.video-stage canvas{position:absolute; inset:0; width:100%; height:100%; object-fit:cover}.video-stage canvas{pointer-events:none}.video-help{display:grid; gap:10px}.camera-controls{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px}@media(max-width:860px){.video-layout{grid-template-columns:1fr}}
+    .card{background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px; box-shadow:rgba(0,0,0,.2) 0 0 0 1px, rgba(0,0,0,.35) 0 18px 40px}.badge{display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:6px 10px; font-size:13px; font-weight:700}.ok{color:#d1fae5; background:rgba(16,185,129,.16); border:1px solid rgba(16,185,129,.22)}.warn{color:#fed7aa; background:rgba(245,158,11,.14); border:1px solid rgba(245,158,11,.22)}.metric{font-size:28px; font-weight:600; margin:8px 0 4px; letter-spacing:-.03em}.muted{color:var(--muted); font-size:14px; line-height:1.55}.mt-12{margin-top:12px}
+    .cta,.secondary-cta{border-radius:14px; padding:13px 14px; font-size:15px; font-weight:800; cursor:pointer; min-height:48px; touch-action:manipulation}.cta{display:block; width:100%; margin-top:10px; border:0; background:var(--accent-strong); color:white}.secondary-cta{border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--ink)}.status{border-radius:12px; padding:10px 12px; font-weight:800; font-size:14px; margin:10px 0}.status.loading{background:rgba(113,112,255,.14); color:#d0d6ff}.status.ok{background:rgba(16,185,129,.16); color:#d1fae5}.status.error{background:rgba(255,84,112,.16); color:#fecdd3}.mini-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); gap:10px}.mini-card{border:1px solid var(--line); border-radius:14px; padding:12px; background:rgba(255,255,255,.03)}.mini-card strong{display:block; font-size:22px; margin-top:4px}.mini-card.wide{grid-column:1/-1}.mini-label{color:var(--muted); font-size:13px; font-weight:700}.chips{display:flex; flex-wrap:wrap; gap:8px; margin-top:8px}.chip{border:0; border-radius:999px; background:rgba(255,255,255,.05); color:var(--soft); padding:9px 12px; font-size:13px; font-weight:800; min-height:40px; cursor:pointer}.chip.active{background:var(--accent-strong); color:white}.toolbar{display:grid; gap:10px; margin-top:12px}.filter-group{display:grid; gap:7px}.filter-title{color:var(--muted); font-size:13px; font-weight:800}
+    .event-list{display:grid; gap:10px; margin-top:12px}.event-card{display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:center; border:0; border-left:5px solid var(--warn); border-radius:14px; padding:12px; background:rgba(245,158,11,.10); color:inherit; text-align:left; width:100%; cursor:pointer; min-height:76px}.event-card.severity-high{border-left-color:var(--danger); background:rgba(255,84,112,.10)}.event-card p{margin:4px 0 0; color:var(--muted); font-size:13px}.event-card span{white-space:nowrap; border-radius:999px; padding:7px 9px; background:rgba(255,255,255,.06); font-size:13px; font-weight:800}.event-detail{border:1px solid var(--line); border-radius:16px; padding:14px; margin-top:12px; background:rgba(255,255,255,.03)}.event-detail dl{display:grid; grid-template-columns:minmax(92px,.7fr) 1.3fr; gap:8px 10px; margin:0; font-size:14px}.event-detail dt{color:var(--muted); font-weight:800}.event-detail dd{margin:0; font-weight:700}.live-dot{display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 6px rgba(16,185,129,.14)}.status-row{display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:10px 0; border-bottom:1px solid var(--line)}.status-row:last-child{border-bottom:0}.status-row strong{display:block; font-size:14px}.status-row span{color:var(--muted); font-size:13px; line-height:1.45}.task-list{display:grid; gap:8px; margin-top:10px}.task-item{border:1px solid var(--line); border-radius:14px; padding:11px; background:rgba(255,255,255,.03)}.task-item[data-state="in_progress"]{border-color:rgba(96,165,250,.45); background:rgba(96,165,250,.12)}.task-item[data-state="done"]{border-color:rgba(16,185,129,.45); background:rgba(16,185,129,.12)}.task-item[data-state="queued"]{border-color:rgba(245,158,11,.45); background:rgba(245,158,11,.12)}.task-item strong{display:flex; justify-content:space-between; gap:8px; font-size:14px}.empty{padding:12px; border-radius:14px; background:rgba(255,255,255,.05); color:var(--muted); font-weight:700}.detection-pill{display:inline-flex; justify-content:space-between; gap:8px; width:100%; border:1px solid var(--line); border-radius:14px; padding:10px 12px; background:rgba(255,255,255,.03); font-weight:800}pre{overflow-x:auto; white-space:pre; background:#010102; color:#dbeafe; border:1px solid var(--line); border-radius:14px; padding:12px; font-size:12px; line-height:1.5; font-family:"JetBrains Mono",monospace}@media(max-width:520px){header{padding:20px 14px 12px}main{padding:12px}.card{border-radius:16px; padding:14px}.metric{font-size:24px}}
   </style>
 </head>
 <body>
   <header>
-    <h1>ABC_PROJECT 프로젝트 브라우저</h1>
-    <p>실제 영상과 영상 내 객체 탐지 화면, 도로 위험 감지 MVP 진행 상황을 휴대폰·PC·태블릿에서 확인하는 공개 테스트 페이지입니다.</p>
-    <p class="updated">마지막 업데이트: 2026-06-14 15:30 KST · 영상 픽셀은 사용자 브라우저에서만 처리되고 서버로 업로드되지 않음</p>
+    <h1>ABC_PROJECT CCTV 객체탐지 대시보드</h1>
+    <p>작업 PC에 연결된 Logitech C920을 도로 CCTV로 가정해 서버 스트림과 객체 탐지 문제·통계·이벤트를 확인하는 전용 대시보드입니다.</p>
+    <p class="updated">마지막 업데이트: 2026-06-14 16:20 KST · 모바일은 휴대폰 카메라를 열지 않고 작업 PC Logitech CCTV 스트림만 요청</p>
+    <nav class="top-links" aria-label="분리된 브라우저 이동"><a class="nav-pill active" href="/project">CCTV/객체탐지 대시보드</a><a class="nav-pill" href="/hermes">헤르메스 현황·챗봇</a><a class="nav-pill" href="/">브라우저 선택</a></nav>
   </header>
   <main>
     <section class="grid">
-      <article class="card">
-        <span class="badge ok">정상 · 모바일 접속</span>
-        <div class="metric">Online</div>
-        <p class="muted">이 페이지가 휴대폰에서 열리면 Cloudflare 터널 기반 외부 테스트 경로가 정상입니다.</p>
-      </article>
-      <article class="card">
-        <span class="badge ok">정상 · 카메라 입력 검증</span>
-        <div class="metric">720p / 30fps</div>
-        <p class="muted">Windows DirectShow + Logitech C920 테스트에서 1280x720 MJPEG 30fps 캡처 성공.</p>
-      </article>
-      <article class="card">
-        <span class="badge ok">정상 · WSL 분석 검증</span>
-        <div class="metric">41.69 fps</div>
-        <p class="muted">WSL OpenCV 전처리 테스트에서 151프레임을 3.622초에 처리.</p>
-      </article>
-      <article class="card">
-        <span class="badge warn">예정 · 다음 구현</span>
-        <div class="metric">Hybrid</div>
-        <p class="muted">Windows 캡처 → WSL 모델 분석 → 모바일 대시보드 알림 구조로 진행.</p>
-      </article>
+      <article class="card"><span class="badge ok">정상 · 브라우저 분리</span><div class="metric">/project</div><p class="muted">실제 영상/객체 탐지/문제 보고/통계는 이 대시보드에만 표시합니다.</p></article>
+      <article class="card"><span class="badge ok">카메라 정책</span><div class="metric">PC CCTV</div><p class="muted">모바일 브라우저 카메라 API를 쓰지 않고 서버의 Logitech 스트림만 요청합니다.</p></article>
+      <article class="card"><span class="badge ok">WSL 분석 검증</span><div class="metric">41.69 fps</div><p class="muted">WSL OpenCV 전처리 테스트에서 151프레임을 3.622초에 처리.</p></article>
+      <article class="card"><span class="badge warn">주의 · 공개 범위</span><div class="metric">Local</div><p class="muted">실제 CCTV 스트림은 서버 실행 시 명시적으로 활성화한 경우에만 열립니다.</p></article>
     </section>
 
     <section class="card mt-12 responsive-shell" id="live-detection-panel">
-      <h2>실제 영상 · 객체 탐지 화면</h2>
-      <p class="muted">카메라 권한을 허용하면 이 기기의 실제 영상 위에 개인정보 안전 객체 탐지 오버레이를 표시합니다. 프레임은 서버로 전송·저장하지 않으며 브라우저 캔버스에서만 처리합니다. getUserMedia 기반입니다.</p>
+      <h2>작업 PC Logitech CCTV · 객체 탐지 화면</h2>
+      <p class="muted">휴대폰 카메라 권한을 요청하지 않습니다. 시작 버튼을 누르면 서버가 작업 PC에 연결된 Logitech C920 스트림(<code>/api/v1/cctv-stream</code>)을 읽어 CCTV 화면으로 표시하고, 브라우저 캔버스에는 객체 탐지 후보 오버레이를 올립니다.</p>
       <div class="video-layout">
-        <div class="video-stage" aria-label="실제 영상 객체 탐지 미리보기">
-          <video id="project-live-video" playsinline muted autoplay></video>
-          <canvas id="detection-overlay" aria-hidden="true"></canvas>
-        </div>
-        <div class="video-help">
-          <div id="camera-status" class="status loading" aria-live="polite">카메라 대기 중 · 시작 버튼을 누르세요.</div>
-          <div class="camera-controls">
-            <button class="cta" id="start-camera-button" type="button">실제 영상 시작</button>
-            <button class="secondary-cta" id="stop-camera-button" type="button">중지</button>
-          </div>
-          <div id="live-detection-list" class="video-help" aria-label="객체 탐지 결과"></div>
-          <p class="muted">현재 MVP 오버레이는 브라우저 로컬 영상 품질/움직임/화면 위치를 기반으로 위험 후보 박스를 표시합니다. 서버 공개 API와 실제 모델 연동은 다음 단계에서 붙입니다.</p>
-        </div>
+        <div class="video-stage" aria-label="작업 PC CCTV 객체 탐지 미리보기"><img id="project-live-video" alt="작업 PC Logitech CCTV 서버 스트림" /><canvas id="detection-overlay" aria-hidden="true"></canvas></div>
+        <div class="video-help"><div id="camera-status" class="status loading" aria-live="polite">작업 PC CCTV 스트림 대기 중 · 시작 버튼을 누르세요.</div><div class="camera-controls"><button class="cta" id="start-camera-button" type="button">작업 PC CCTV 시작</button><button class="secondary-cta" id="stop-camera-button" type="button">중지</button></div><div id="live-detection-list" class="video-help" aria-label="객체 탐지 결과"></div><p class="muted">현재 MVP 오버레이는 서버 스트림 위에 위험 후보 박스를 표시합니다. 모바일 기기의 전면/후면 카메라는 사용하지 않습니다.</p></div>
       </div>
     </section>
 
-    <section class="card mt-12" id="project-status-panel">
-      <h2><span class="live-dot" aria-hidden="true"></span> 작업 상태 표시창</h2>
-      <p class="muted">10초마다 `/api/v1/project-status`를 다시 불러와 제가 현재 무엇을 진행 중인지, Git 상태와 서비스 상태를 모바일에서 확인합니다.</p>
-      <div id="project-status-message" class="status loading" aria-live="polite">프로젝트 작업 상태를 불러오는 중입니다…</div>
-      <div id="project-status-summary" class="mini-grid" aria-live="polite"></div>
-      <div id="project-service-list" class="mt-12" aria-label="서비스 상태 목록"></div>
-      <div id="project-task-list" class="task-list" aria-label="작업 진행 목록"></div>
-    </section>
-
-    <section class="card mt-12" id="private-capture-panel">
-      <h2>Private 캡처 폴더 집계 상태</h2>
-      <p class="muted">`/api/v1/private-capture-status`에서 프레임 수와 처리 준비 상태만 집계합니다. 공개 경로/파일명/프레임/캡처 명령은 표시하지 않습니다.</p>
-      <div id="capture-status" class="status loading" aria-live="polite">private 캡처 폴더 상태를 확인하는 중입니다…</div>
-      <div id="capture-summary" class="mini-grid" aria-live="polite"></div>
-    </section>
-
-    <section class="card mt-12">
-      <h2>개인정보 보호 데모</h2>
-      <p class="muted">아래 이미지는 실제 카메라 화면이 아니라 공개 링크에 안전한 합성 SVG입니다. 실제 C920 프레임은 로컬 private 폴더에서만 처리하고, 모바일 화면에는 집계 결과만 노출합니다.</p>
-      <img src="synthetic_road_preview.svg" alt="실제 카메라가 아닌 합성 도로 위험 감지 예시" style="width:100%;border-radius:14px;border:1px solid var(--line);margin-top:10px" />
-      <ul>
-        <li>공개 가능: 합성 미리보기, JSON 집계 메타데이터</li>
-        <li>공개 금지: 실제 프레임, 영상 파일, 얼굴/번호판 포함 화면</li>
-        <li>다음 단계: Windows private 캡처 → WSL aggregate-only 분석 → 모바일 집계 표시</li>
-      </ul>
-    </section>
-
-    <section class="card mt-12">
-      <h2>도로 위험 이벤트 대시보드</h2>
-      <p class="muted">`/api/v1/road-hazard-events`에서 공개 가능한 합성/집계 이벤트만 읽어 내비게이션·도로관리 API에 전달할 형태를 미리 보여줍니다.</p>
-      <div id="analysis-status" class="status loading" aria-live="polite">동일 출처 API 이벤트 JSON을 불러오는 중입니다…</div>
-      <div id="risk-summary" class="mini-grid" aria-live="polite"></div>
-      <div class="toolbar" aria-label="도로 위험 이벤트 필터">
-        <div class="filter-group" role="group" aria-labelledby="hazard-filter-title">
-          <span id="hazard-filter-title" class="filter-title">위험 유형</span>
-          <div id="hazard-filters" class="chips"></div>
-        </div>
-        <div class="filter-group" role="group" aria-labelledby="severity-filter-title">
-          <span id="severity-filter-title" class="filter-title">위험도</span>
-          <div id="severity-filters" class="chips"></div>
-        </div>
-        <div class="filter-group" role="group" aria-labelledby="confidence-filter-title">
-          <span id="confidence-filter-title" class="filter-title">서버 필터 · 최소 신뢰도</span>
-          <div id="confidence-filters" class="chips"></div>
-        </div>
-        <div class="filter-group" role="group" aria-labelledby="merge-filter-title">
-          <span id="merge-filter-title" class="filter-title">서버 병합 · 중복 이벤트</span>
-          <div id="merge-filters" class="chips"></div>
-        </div>
-      </div>
-      <div id="event-list" class="event-list" aria-label="합성 도로 위험 이벤트 목록"></div>
-      <div id="event-detail" class="event-detail" aria-live="polite"></div>
-      <h3>업체 연동 페이로드 미리보기</h3>
-      <pre id="nav-payload-preview" aria-label="내비게이션 업체 전송 JSON 미리보기"></pre>
-    </section>
-
-    <section class="card mt-12">
-      <h2>모바일에서 확인할 항목</h2>
-      <ul>
-        <li>카드가 세로 화면에서 깨지지 않는지</li>
-        <li>합성 데모 이미지와 안내 문구가 명확한지</li>
-        <li>실제 영상이 공개되지 않는다는 정책이 이해되는지</li>
-      </ul>
-      <button class="cta" onclick="alert('피드백은 Slack 스레드에 남겨주세요. 다음 작업에 바로 반영합니다.')">피드백 방법 보기</button>
-    </section>
+    <section class="card mt-12" id="project-status-panel"><h2><span class="live-dot" aria-hidden="true"></span> 작업 상태 표시창</h2><p class="muted">10초마다 `/api/v1/project-status`를 다시 불러와 작업 현황, Git 상태와 서비스 상태를 모바일에서 확인합니다.</p><div id="project-status-message" class="status loading" aria-live="polite">프로젝트 작업 상태를 불러오는 중입니다…</div><div id="project-status-summary" class="mini-grid" aria-live="polite"></div><div id="project-service-list" class="mt-12" aria-label="서비스 상태 목록"></div><div id="project-task-list" class="task-list" aria-label="작업 진행 목록"></div></section>
+    <section class="card mt-12" id="private-capture-panel"><h2>Private 캡처 폴더 집계 상태</h2><p class="muted">`/api/v1/private-capture-status`에서 프레임 수와 처리 준비 상태만 집계합니다. 공개 경로/파일명/프레임/캡처 명령은 표시하지 않습니다.</p><div id="capture-status" class="status loading" aria-live="polite">private 캡처 폴더 상태를 확인하는 중입니다…</div><div id="capture-summary" class="mini-grid" aria-live="polite"></div></section>
+    <section class="card mt-12"><h2>도로 위험 이벤트 대시보드</h2><p class="muted">`/api/v1/road-hazard-events`에서 공개 가능한 합성/집계 이벤트만 읽어 내비게이션·도로관리 API에 전달할 형태를 미리 보여줍니다.</p><div id="analysis-status" class="status loading" aria-live="polite">동일 출처 API 이벤트 JSON을 불러오는 중입니다…</div><div id="risk-summary" class="mini-grid" aria-live="polite"></div><div class="toolbar" aria-label="도로 위험 이벤트 필터"><div class="filter-group" role="group" aria-labelledby="hazard-filter-title"><span id="hazard-filter-title" class="filter-title">위험 유형</span><div id="hazard-filters" class="chips"></div></div><div class="filter-group" role="group" aria-labelledby="severity-filter-title"><span id="severity-filter-title" class="filter-title">위험도</span><div id="severity-filters" class="chips"></div></div><div class="filter-group" role="group" aria-labelledby="confidence-filter-title"><span id="confidence-filter-title" class="filter-title">서버 필터 · 최소 신뢰도</span><div id="confidence-filters" class="chips"></div></div><div class="filter-group" role="group" aria-labelledby="merge-filter-title"><span id="merge-filter-title" class="filter-title">서버 병합 · 중복 이벤트</span><div id="merge-filters" class="chips"></div></div></div><div id="event-list" class="event-list" aria-label="합성 도로 위험 이벤트 목록"></div><div id="event-detail" class="event-detail" aria-live="polite"></div><h3>업체 연동 페이로드 미리보기</h3><pre id="nav-payload-preview" aria-label="내비게이션 업체 전송 JSON 미리보기"></pre></section>
+    <section class="card mt-12"><h2>모바일에서 확인할 항목</h2><ul><li>/project와 /hermes가 목적별로 분리되어 보이는지</li><li>CCTV 시작 시 휴대폰 카메라 권한 요청이 뜨지 않는지</li><li>작업 PC Logitech CCTV 스트림이 연결되는지</li></ul><button class="cta" onclick="alert('피드백은 Slack DM으로 남겨주세요. 다음 작업에 바로 반영합니다.')">피드백 방법 보기</button></section>
   </main>
   <script src="app.js" defer></script>
 </body>
