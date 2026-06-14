@@ -16,6 +16,11 @@ from http.server import ThreadingHTTPServer
 from scripts.validate_api_contract import validate_payload
 from scripts.adapt_private_aggregate_to_events import build_contract_payload
 from scripts.check_live_camera_readiness import ReadinessOptions, build_readiness_payload
+from scripts.check_windows_wsl_camera_bridge_readiness import (
+    BridgeReadinessOptions,
+    build_bridge_readiness_payload,
+    validate_bridge_url_local_only,
+)
 
 from mock_api.server import (
     EventFeedConfig,
@@ -80,6 +85,73 @@ class FakeCv2:
         return self.capture
 
 
+class WindowsWslCameraBridgeReadinessTest(unittest.TestCase):
+    def test_bridge_url_validator_allows_only_local_private_http_urls(self) -> None:
+        self.assertTrue(validate_bridge_url_local_only("http://127.0.0.1:8090/stream"))
+        self.assertTrue(validate_bridge_url_local_only("http://localhost:8090/stream"))
+        self.assertTrue(validate_bridge_url_local_only("http://192.168.10.20:8090/stream"))
+        for unsafe_url in [
+            None,
+            "",
+            "file:///tmp/stream.mjpg",
+            "http://0.0.0.0:8090/stream",
+            "http://user:pass@127.0.0.1:8090/stream",
+            "http://8.8.8.8:8090/stream",
+            "https://example.com/stream",
+        ]:
+            with self.subTest(url=unsafe_url):
+                self.assertFalse(validate_bridge_url_local_only(unsafe_url))
+
+    def test_bridge_unconfigured_and_unsafe_outputs_are_redacted(self) -> None:
+        for payload in [
+            build_bridge_readiness_payload(BridgeReadinessOptions(), cv2_module=None),
+            build_bridge_readiness_payload(BridgeReadinessOptions(bridge_url="http://user:pass@127.0.0.1:8090/stream"), cv2_module=None),
+            build_bridge_readiness_payload(BridgeReadinessOptions(bridge_url="http://8.8.8.8:8090/stream"), cv2_module=None),
+        ]:
+            body = json.dumps(payload, ensure_ascii=False)
+            self.assertEqual(payload["schema_version"], "windows-wsl-camera-bridge-readiness.v1")
+            self.assertFalse(payload["privacy"]["contains_real_camera_pixels"])
+            self.assertFalse(payload["privacy"]["publishable"])
+            self.assertTrue(payload["privacy"]["path_redacted"])
+            self.assertNotIn("user", body)
+            self.assertNotIn("pass", body)
+            self.assertNotIn("8.8.8.8", body)
+            self.assertNotIn("127.0.0.1:8090", body)
+            self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_bridge_probe_counts_frames_without_returning_pixels(self) -> None:
+        capture = FakeCapture(opened=True, successful_reads=2)
+        payload = build_bridge_readiness_payload(
+            BridgeReadinessOptions(bridge_url="http://127.0.0.1:8090/stream", frames_to_probe=3),
+            cv2_module=FakeCv2(capture),
+        )
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["status"], "bridge_ready_local_only")
+        self.assertTrue(payload["checks"]["bridge_host_local_only"])
+        self.assertTrue(payload["checks"]["opencv_available"])
+        self.assertTrue(payload["checks"]["bridge_opened"])
+        self.assertEqual(payload["checks"]["frames_read"], 2)
+        self.assertEqual(payload["checks"]["width"], 1280)
+        self.assertEqual(payload["checks"]["height"], 720)
+        self.assertTrue(capture.released)
+        self.assertNotIn("object at", body)
+        self.assertNotIn("127.0.0.1:8090", body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_bridge_probe_fails_closed_when_no_frames(self) -> None:
+        capture = FakeCapture(opened=True, successful_reads=0)
+        payload = build_bridge_readiness_payload(
+            BridgeReadinessOptions(bridge_url="http://127.0.0.1:8090/stream", frames_to_probe=2),
+            cv2_module=FakeCv2(capture),
+        )
+
+        self.assertEqual(payload["status"], "bridge_opened_no_frames")
+        self.assertTrue(payload["checks"]["bridge_opened"])
+        self.assertEqual(payload["checks"]["frames_read"], 0)
+        self.assertTrue(capture.released)
+
+
 class LiveCameraReadinessTest(unittest.TestCase):
     def test_readiness_without_opencv_is_aggregate_only(self) -> None:
         payload = build_readiness_payload(ReadinessOptions(), cv2_module=None)
@@ -140,6 +212,11 @@ class LiveCameraStartupGuardTest(unittest.TestCase):
             self.assertIn("Refusing live camera on non-loopback", script_body)
             self.assertIn("--enable-live-camera", script_body)
             self.assertIn("--camera-index", script_body)
+            self.assertIn("CAMERA_SOURCE", script_body)
+            self.assertIn("CAMERA_BRIDGE_URL", script_body)
+            self.assertIn("--camera-source", script_body)
+            self.assertIn("--camera-bridge-url", script_body)
+            self.assertIn("check_windows_wsl_camera_bridge_readiness.py", script_body)
         self.assertIn("check_live_camera_readiness.py", mobile_script)
 
     def test_start_mock_script_refuses_public_live_camera_before_server_launch(self) -> None:

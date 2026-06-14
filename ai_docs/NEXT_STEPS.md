@@ -66,7 +66,7 @@
 8. 모바일 대시보드가 synthetic fixture와 private aggregate adapter output을 모두 개인정보 안전 모드로 표시하도록 UI 정책을 개선한다. ✅ 완료: `app.js`가 `synthetic_public_demo`/`private_aggregate_only` privacy mode와 대응 source를 allowlist로 검증하고, 요약/상세/상태 문구에 “합성 데모 모드” 또는 “집계 이벤트 모드”를 표시
 9. 작업 PC C920 실제 스트림 활성화 전 OpenCV 의존성/로컬 전용 실행 경로를 점검한다. ✅ 완료: `scripts/check_live_camera_readiness.py` aggregate-only preflight 추가, 모바일 서버 기본 loopback bind로 변경, `/api/v1/cctv-stream` 기본 비활성/privacy-safe 링크 검증 추가
 10. 로컬 venv 기반 OpenCV 설치 절차와 loopback-only live camera startup guard를 추가한다. ✅ 완료: `requirements-local-camera.txt`, `scripts/setup_local_camera_env.sh`, non-loopback live camera 거부, native camera backend stderr suppress, startup guard 테스트 추가
-11. Windows-to-WSL 카메라 passthrough/bridge를 로컬 전용으로 점검한다. 진행 조건: 실제 프레임 저장/공개 링크 노출 없이 aggregate readiness만 사용
+11. Windows-to-WSL 카메라 passthrough/bridge를 로컬 전용으로 점검한다. ✅ 진행 중: bridge URL 안전 validator, aggregate-only readiness checker, loopback-only live camera bridge source guard, 공개 문서의 private path/캡처 명령 비노출 정리 완료
 12. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
 13. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 

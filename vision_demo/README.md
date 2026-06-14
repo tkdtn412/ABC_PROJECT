@@ -8,7 +8,7 @@
 - 10초 캡처: 301 frames, 약 30fps
 - 5초 프레임 저장: 151 frames
 - WSL OpenCV 분석: 151 frames 처리, 약 41.69fps
-- 현재 `/home/jjy_laptop/camera-pipeline`에는 `.venv` 외 공개 가능한 프레임/리포트 파일이 확인되지 않음
+- 별도 로컬 카메라 작업 폴더에는 공개 가능한 프레임/리포트 파일이 없는 상태로 확인됨
 
 ## 공개해도 되는 산출물
 
@@ -60,20 +60,18 @@ python3 scripts/validate_mobile_artifacts.py
 
 검증 스크립트는 이벤트 필터/상세 UI 요소, API contract fixture/schema consistency, 개인정보 안전 플래그, 공개 JSON 내 로컬 경로/캡처 명령 비노출, `mobile_test/` 아래 recursive raster/video 파일 부재를 확인한다.
 
-### 3) Windows 실제 캡처는 private 폴더에만 저장
+### 3) Windows 실제 캡처는 private 작업 영역에서만 수행
 
-PowerShell/CMD 예시:
-
-```powershell
-mkdir C:\ABC_PROJECT_PRIVATE\camera_frames
-ffmpeg -f dshow -video_size 1280x720 -framerate 30 -pixel_format mjpeg -i video="HD Pro Webcam C920" -t 5 -q:v 3 C:\ABC_PROJECT_PRIVATE\camera_frames\frame_%04d.jpg
-```
+Windows 쪽 실제 캡처/브리지 실행 절차는 로컬 운영자 환경에서만 관리한다. 공개 문서, 모바일 JSON, API 응답, Git commit 메시지에는 장치명 전체, 사용자 경로, 캡처 명령, 프레임 파일명을 넣지 않는다.
 
 ### 4) WSL에서는 aggregate-only 분석만 실행
 
+private 입력이 준비된 경우에도 WSL 분석은 프레임 픽셀을 공개 폴더로 복사하지 않고 집계 결과만 생성해야 한다. 실제 입력 위치는 로컬 환경 변수 또는 private 운영 메모로만 전달한다.
+
+### 5) Windows-to-WSL 브리지 readiness 점검
+
 ```bash
-cd /home/jjy_laptop/hrd/ABC_PROJECT/project_file
-python3 vision_demo/privacy_safe_pipeline.py --input-dir /mnt/c/ABC_PROJECT_PRIVATE/camera_frames
+.venv/bin/python scripts/check_windows_wsl_camera_bridge_readiness.py --frames 3
 ```
 
-이 명령은 private 폴더의 프레임 개수만 집계하고, `mobile_test/`에는 실제 프레임 픽셀을 복사하지 않는다.
+브리지 URL은 환경 변수로만 전달하고 결과 JSON에는 포함하지 않는다. 자세한 안전 절차는 `docs/local_windows_wsl_camera_bridge.md`를 따른다.

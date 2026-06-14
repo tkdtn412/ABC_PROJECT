@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from scripts.validate_api_contract import validate_payload
+from scripts.check_windows_wsl_camera_bridge_readiness import validate_bridge_url_local_only
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MOBILE_DIR = PROJECT_ROOT / "mobile_test"
@@ -576,12 +577,19 @@ class MockApiHandler(BaseHTTPRequestHandler):
         if getattr(self.server, "enable_live_camera", False) is not True:
             raise ApiError(HTTPStatus.FORBIDDEN, "live camera stream is disabled on this server")
         camera_index = int(getattr(self.server, "camera_index", 0))
+        camera_source = str(getattr(self.server, "camera_source", "index"))
+        camera_bridge_url = getattr(self.server, "camera_bridge_url", None)
+        if camera_source not in {"index", "bridge_url"}:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "live camera source is not supported")
+        if camera_source == "bridge_url" and not validate_bridge_url_local_only(camera_bridge_url):
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "local camera bridge is not safely configured")
         try:
             import cv2  # type: ignore[import-not-found]
         except ImportError as exc:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "opencv-python is required for live camera streaming") from exc
 
-        capture = cv2.VideoCapture(camera_index)
+        capture_source = camera_bridge_url if camera_source == "bridge_url" else camera_index
+        capture = cv2.VideoCapture(capture_source)
         if not capture.isOpened():
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "work PC Logitech camera is not available")
         capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
@@ -679,11 +687,17 @@ def run(
     event_feed_config: EventFeedConfig | None = None,
     enable_live_camera: bool = False,
     camera_index: int = 0,
+    camera_source: str = "index",
+    camera_bridge_url: str | None = None,
 ) -> None:
     """Run the local mock API + dashboard server."""
     event_feed_config = event_feed_config or EventFeedConfig()
     if enable_live_camera and host not in LOOPBACK_HOSTS:
         raise ValueError("live camera stream is allowed only on loopback host")
+    if camera_source not in {"index", "bridge_url"}:
+        raise ValueError("live camera source is not supported")
+    if enable_live_camera and camera_source == "bridge_url" and not validate_bridge_url_local_only(camera_bridge_url):
+        raise ValueError("local camera bridge is not safely configured")
     load_event_feed(event_feed_config)
     for route_path, (file_path, _content_type) in STATIC_ROUTES.items():
         if not file_path.is_file():
@@ -693,6 +707,8 @@ def run(
     server.event_feed_config = event_feed_config
     server.enable_live_camera = enable_live_camera
     server.camera_index = camera_index
+    server.camera_source = camera_source
+    server.camera_bridge_url = camera_bridge_url
     print(f"ABC_PROJECT mobile dashboard + mock API listening on http://{host}:{port}/")
     print(f"Canonical API: http://{host}:{port}/api/v1/road-hazard-events")
     print(f"Event feed mode: {event_feed_config.mode}")
@@ -713,6 +729,8 @@ def main() -> int:
     parser.add_argument("--aggregate-events-path", type=Path, default=None, help="Adapter-generated public road-hazard-events.v1 JSON; path is never served")
     parser.add_argument("--enable-live-camera", action="store_true", help="Enable work PC Logitech camera MJPEG stream at /api/v1/cctv-stream")
     parser.add_argument("--camera-index", type=int, default=0, help="OpenCV camera index for the work PC Logitech CCTV stream")
+    parser.add_argument("--camera-source", choices=["index", "bridge_url"], default="index", help="Live camera source; bridge_url must remain local/private and is never printed")
+    parser.add_argument("--camera-bridge-url", default=None, help="Local/private Windows-to-WSL bridge URL; value is never printed")
     args = parser.parse_args()
     event_feed_config = EventFeedConfig(mode=args.event_feed_mode, aggregate_events_path=args.aggregate_events_path)
     run(
@@ -722,6 +740,8 @@ def main() -> int:
         event_feed_config=event_feed_config,
         enable_live_camera=args.enable_live_camera,
         camera_index=args.camera_index,
+        camera_source=args.camera_source,
+        camera_bridge_url=args.camera_bridge_url,
     )
     return 0
 
