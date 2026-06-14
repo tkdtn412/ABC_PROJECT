@@ -1,5 +1,6 @@
 {
-  "generated_at": "2026-06-14T05:51:56+00:00",
+  "schema_version": "0.2.0",
+  "generated_at": "2026-06-14T06:10:16+00:00",
   "privacy_mode": "synthetic_public_demo",
   "public_artifacts_contain_real_camera_frames": false,
   "previous_camera_test_summary": {
@@ -17,6 +18,111 @@
       "artifact_dir": "/home/jjy_laptop/camera-pipeline"
     }
   },
+  "risk_summary": {
+    "overall_level": "high",
+    "top_hazard": "pothole",
+    "incident_count": 8,
+    "events_publishable": true,
+    "contains_real_camera_pixels": false
+  },
+  "incidents": [
+    {
+      "event_id": "syn-0000",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "pothole",
+      "severity": "medium",
+      "confidence": 0.725,
+      "timestamp_ms": 0,
+      "source": "synthetic_public_demo",
+      "action": "slow_down",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0001",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "fallen_object",
+      "severity": "high",
+      "confidence": 0.9,
+      "timestamp_ms": 567,
+      "source": "synthetic_public_demo",
+      "action": "avoid_object",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0002",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "stopped_vehicle",
+      "severity": "medium",
+      "confidence": 0.734,
+      "timestamp_ms": 1133,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0003",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "pothole",
+      "severity": "low",
+      "confidence": 0.551,
+      "timestamp_ms": 1700,
+      "source": "synthetic_public_demo",
+      "action": "monitor",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0004",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "fallen_object",
+      "severity": "medium",
+      "confidence": 0.707,
+      "timestamp_ms": 2267,
+      "source": "synthetic_public_demo",
+      "action": "avoid_object",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0005",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "stopped_vehicle",
+      "severity": "high",
+      "confidence": 0.899,
+      "timestamp_ms": 2833,
+      "source": "synthetic_public_demo",
+      "action": "lane_change_alert",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0006",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "pothole",
+      "severity": "medium",
+      "confidence": 0.752,
+      "timestamp_ms": 3400,
+      "source": "synthetic_public_demo",
+      "action": "slow_down",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0007",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "fallen_object",
+      "severity": "low",
+      "confidence": 0.553,
+      "timestamp_ms": 3967,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    }
+  ],
   "synthetic_demo": {
     "frames": 151,
     "nominal_fps": 30,
@@ -103,7 +209,7 @@
     ]
   },
   "recommended_next_step": {
-    "safe_to_publish": "mobile_test/index.html, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
+    "safe_to_publish": "mobile_test/index.html, mobile_test/app.js, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
     "do_not_publish": "data/raw, data/private_captures, real camera frame directories, mp4/avi/mkv files",
     "windows_capture_private_command": "ffmpeg -f dshow -video_size 1280x720 -framerate 30 -pixel_format mjpeg -i video=\"HD Pro Webcam C920\" -t 5 -q:v 3 C:\\ABC_PROJECT_PRIVATE\\camera_frames\\frame_%04d.jpg",
     "wsl_aggregate_command": "python3 vision_demo/privacy_safe_pipeline.py --input-dir /mnt/c/ABC_PROJECT_PRIVATE/camera_frames"

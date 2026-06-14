@@ -106,17 +106,70 @@ def aggregate_private_input(input_dir: Path) -> dict[str, object]:
     }
 
 
+def severity_for(confidence: float) -> str:
+    if confidence >= 0.82:
+        return "high"
+    if confidence >= 0.68:
+        return "medium"
+    return "low"
+
+
+def action_for(label: str, severity: str) -> str:
+    if label == "stopped_vehicle":
+        return "lane_change_alert" if severity == "high" else "caution"
+    if label == "fallen_object":
+        return "avoid_object" if severity in {"medium", "high"} else "caution"
+    return "slow_down" if severity in {"medium", "high"} else "monitor"
+
+
+def build_incidents(detections: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Convert synthetic detections into publishable aggregate MVP events."""
+    incidents: list[dict[str, object]] = []
+    for idx, det in enumerate(detections[:8]):
+        label = str(det["label"])
+        confidence = float(det["confidence"])
+        severity = severity_for(confidence)
+        incidents.append(
+            {
+                "event_id": f"syn-{idx:04d}",
+                "road_segment_id": "synthetic-segment-001",
+                "hazard_type": label,
+                "severity": severity,
+                "confidence": confidence,
+                "timestamp_ms": int(det["timestamp_ms"]),
+                "source": "synthetic_public_demo",
+                "action": action_for(label, severity),
+                "publishable": True,
+                "contains_real_camera_pixels": False,
+            }
+        )
+    return incidents
+
+
 def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
     detections = synthetic_detections(frame_count)
+    incidents = build_incidents(detections)
     per_label: dict[str, int] = {}
     for det in detections:
         per_label[str(det["label"])] = per_label.get(str(det["label"]), 0) + 1
 
+    top_hazard = max(per_label.items(), key=lambda item: item[1])[0] if per_label else "none"
+    highest_severity = "high" if any(i["severity"] == "high" for i in incidents) else "medium" if incidents else "low"
+
     report: dict[str, object] = {
+        "schema_version": "0.2.0",
         "generated_at": iso_now(),
         "privacy_mode": "synthetic_public_demo",
         "public_artifacts_contain_real_camera_frames": False,
         "previous_camera_test_summary": PREVIOUS_CAMERA_TEST,
+        "risk_summary": {
+            "overall_level": highest_severity,
+            "top_hazard": top_hazard,
+            "incident_count": len(incidents),
+            "events_publishable": True,
+            "contains_real_camera_pixels": False,
+        },
+        "incidents": incidents,
         "synthetic_demo": {
             "frames": frame_count,
             "nominal_fps": 30,
@@ -126,7 +179,7 @@ def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
             "sample_events": detections[:6],
         },
         "recommended_next_step": {
-            "safe_to_publish": "mobile_test/index.html, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
+            "safe_to_publish": "mobile_test/index.html, mobile_test/app.js, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
             "do_not_publish": "data/raw, data/private_captures, real camera frame directories, mp4/avi/mkv files",
             "windows_capture_private_command": "ffmpeg -f dshow -video_size 1280x720 -framerate 30 -pixel_format mjpeg -i video=\"HD Pro Webcam C920\" -t 5 -q:v 3 C:\\ABC_PROJECT_PRIVATE\\camera_frames\\frame_%04d.jpg",
             "wsl_aggregate_command": "python3 vision_demo/privacy_safe_pipeline.py --input-dir /mnt/c/ABC_PROJECT_PRIVATE/camera_frames",

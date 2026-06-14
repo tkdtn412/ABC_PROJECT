@@ -65,6 +65,23 @@
     }
     .cta:active { transform: translateY(1px); filter: brightness(.96); }
     .cta:focus-visible { outline: 3px solid rgba(255, 56, 92, .35); outline-offset: 3px; }
+    .status { border-radius: 12px; padding: 10px 12px; font-weight: 800; font-size: 14px; margin: 10px 0; }
+    .status.loading { background: #eef2ff; color: #3730a3; }
+    .status.ok { background: #d1fae5; color: #064e3b; }
+    .status.error { background: #fee2e2; color: #991b1b; }
+    .mini-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 10px; }
+    .mini-card { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: #fbfcff; }
+    .mini-card strong { display: block; font-size: 22px; margin-top: 4px; }
+    .mini-card.wide { grid-column: 1 / -1; }
+    .mini-label { color: var(--muted); font-size: 13px; font-weight: 700; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .chip { border-radius: 999px; background: #edf2f7; color: #334155; padding: 7px 10px; font-size: 13px; font-weight: 700; }
+    .event-list { display: grid; gap: 10px; margin-top: 12px; }
+    .event-card { display: flex; justify-content: space-between; gap: 10px; align-items: center; border-left: 5px solid var(--warn); border-radius: 14px; padding: 12px; background: #fffaf0; }
+    .event-card.severity-high { border-left-color: var(--accent); background: #fff5f7; }
+    .event-card p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .event-card span { white-space: nowrap; border-radius: 999px; padding: 7px 9px; background: white; font-size: 13px; font-weight: 800; }
+    pre { overflow-x: auto; white-space: pre; background: #101827; color: #dbeafe; border-radius: 14px; padding: 12px; font-size: 12px; line-height: 1.5; }
     @media (max-width: 520px) {
       header { padding: 20px 14px 12px; }
       main { padding: 12px; }
@@ -116,6 +133,16 @@
     </section>
 
     <section class="card mt-12">
+      <h2>도로 위험 이벤트 대시보드</h2>
+      <p class="muted">`privacy_safe_analysis.json`에서 공개 가능한 합성/집계 이벤트만 읽어 내비게이션·도로관리 API에 전달할 형태를 미리 보여줍니다.</p>
+      <div id="analysis-status" class="status loading">집계 JSON을 불러오는 중입니다…</div>
+      <div id="risk-summary" class="mini-grid" aria-live="polite"></div>
+      <div id="event-list" class="event-list" aria-label="합성 도로 위험 이벤트 목록"></div>
+      <h3>업체 연동 페이로드 미리보기</h3>
+      <pre id="nav-payload-preview" aria-label="내비게이션 업체 전송 JSON 미리보기"></pre>
+    </section>
+
+    <section class="card mt-12">
       <h2>모바일에서 확인할 항목</h2>
       <ul>
         <li>카드가 세로 화면에서 깨지지 않는지</li>
@@ -125,5 +152,6 @@
       <button class="cta" onclick="alert('피드백은 Slack 스레드에 남겨주세요. 다음 작업에 바로 반영합니다.')">피드백 방법 보기</button>
     </section>
   </main>
+  <script src="app.js" defer></script>
 </body>
 </html>

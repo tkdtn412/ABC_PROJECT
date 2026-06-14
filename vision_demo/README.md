@@ -13,10 +13,11 @@
 ## 공개해도 되는 산출물
 
 - `mobile_test/index.html`
+- `mobile_test/app.js`
 - `mobile_test/privacy_safe_analysis.json`
 - `mobile_test/synthetic_road_preview.svg`
 
-위 파일들은 합성 SVG/집계 메타데이터만 포함하며 실제 카메라 픽셀을 포함하지 않는다.
+위 파일들은 합성 SVG/집계 메타데이터만 포함하며 실제 카메라 픽셀을 포함하지 않는다. `app.js`는 JSON의 개인정보 안전 플래그가 통과될 때만 도로 위험 이벤트 대시보드와 내비게이션 업체 연동 페이로드 미리보기를 렌더링한다.
 
 ## 공개하면 안 되는 산출물
 
@@ -38,11 +39,18 @@ python3 -m json.tool mobile_test/privacy_safe_analysis.json >/tmp/privacy_safe_a
 ### 2) 로컬 모바일 확인 서버
 
 ```bash
-cd /home/jjy_laptop/hrd/ABC_PROJECT/project_file/mobile_test
-python3 -m http.server 8080
+cd /home/jjy_laptop/hrd/ABC_PROJECT/project_file
+./scripts/start_mobile_test_server.sh
 ```
 
-브라우저에서 `http://127.0.0.1:8080/` 또는 같은 네트워크의 WSL 호스트 IP로 확인한다. 외부 공개 터널에는 실제 프레임을 올리지 않는다.
+브라우저에서 `http://127.0.0.1:9510/` 또는 같은 네트워크의 WSL 호스트 IP로 확인한다. 외부 공개 터널에는 실제 프레임을 올리지 않는다.
+
+대시보드 링크 점검:
+
+```bash
+cd /home/jjy_laptop/hrd/ABC_PROJECT/project_file
+./scripts/check_mobile_link.sh
+```
 
 ### 3) Windows 실제 캡처는 private 폴더에만 저장
 

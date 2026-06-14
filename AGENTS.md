@@ -50,7 +50,7 @@
 - 작업 루트: `/home/jjy_laptop/hrd/ABC_PROJECT/project_file`
 - 사용할 GitHub 저장소: `git@github.com:wjswpdbs7-code/ABC_PROJECT.git`
 
-GitHub SSH 원격 접근은 확인 완료되었다. `git@github.com:wjswpdbs7-code/ABC_PROJECT.git`의 HEAD는 `34e21f4a519c543e7069a785cdfbdc602a9f5fcb`로 확인되었다. 단, `project_file` 폴더는 아직 Git 저장소로 초기화/clone되지 않았다.
+GitHub SSH 원격 접근은 확인 완료되었다. `project_file` 폴더는 Git 저장소로 초기화되어 있으며 `main` 브랜치가 `git@github.com:wjswpdbs7-code/ABC_PROJECT.git`의 `origin/main`을 추적한다.
 
 ## 4. 토큰 절약 원칙
 
