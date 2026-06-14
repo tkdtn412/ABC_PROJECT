@@ -175,6 +175,27 @@ check_private_paths_blocked() {
   echo "PASS ${label}: private/static traversal paths blocked"
 }
 
+check_cctv_stream_disabled() {
+  local base_url="$1"
+  local label="$2"
+  local body="$TMP_DIR/${label}.cctv_stream.json"
+  local headers="$TMP_DIR/${label}.cctv_stream.headers"
+  local code
+  code=$(curl -sS --max-time 15 -D "$headers" -o "$body" -w '%{http_code}' "${base_url%/}/api/v1/cctv-stream" || true)
+  if [[ "$code" != "403" ]]; then
+    echo "FAIL ${label}: cctv stream expected HTTP 403 while disabled, got ${code}" >&2
+    exit 1
+  fi
+  if grep -Eiq 'multipart/x-mixed-replace|image/jpeg' "$headers" "$body"; then
+    echo "FAIL ${label}: disabled cctv stream exposed MJPEG/image response markers" >&2
+    exit 1
+  fi
+  python3 -m json.tool "$body" >"$TMP_DIR/${label}.cctv_stream.pretty.json"
+  grep -q 'live camera stream is disabled' "$body"
+  check_forbidden_patterns "$body" "${label} cctv disabled body"
+  echo "PASS ${label}: cctv stream disabled by default and privacy-safe"
+}
+
 check_no_public_media_files() {
   if find mobile_test -maxdepth 1 -type f \( \
     -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.bmp' -o -iname '*.webp' -o \
@@ -196,6 +217,7 @@ check_site() {
   check_private_capture_status_api "$base_url" "$label"
   check_assets "$base_url" "$label"
   check_private_paths_blocked "$base_url" "$label"
+  check_cctv_stream_disabled "$base_url" "$label"
 }
 
 echo "== local mobile page =="

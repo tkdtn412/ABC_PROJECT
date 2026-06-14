@@ -2,9 +2,19 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-HOST="${HOST:-0.0.0.0}"
+HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-9510}"
 EVENT_FEED_MODE="${EVENT_FEED_MODE:-synthetic}"
+ALLOW_PUBLIC_BIND="${ALLOW_PUBLIC_BIND:-0}"
+ENABLE_LIVE_CAMERA="${ENABLE_LIVE_CAMERA:-0}"
+if [[ "$HOST" != "127.0.0.1" && "$HOST" != "localhost" && "$ALLOW_PUBLIC_BIND" != "1" ]]; then
+  echo "Refusing non-loopback bind without ALLOW_PUBLIC_BIND=1" >&2
+  exit 1
+fi
+if [[ "$HOST" != "127.0.0.1" && "$HOST" != "localhost" && ( "$ENABLE_LIVE_CAMERA" == "1" || "$ENABLE_LIVE_CAMERA" == "true" ) ]]; then
+  echo "Refusing live camera on non-loopback bind; keep real frames loopback-only" >&2
+  exit 1
+fi
 echo "Serving ABC_PROJECT mobile dashboard + mock API on http://${HOST}:${PORT}/"
 echo "Canonical API: http://${HOST}:${PORT}/api/v1/road-hazard-events"
 echo "Private capture status API: http://${HOST}:${PORT}/api/v1/private-capture-status"

@@ -13,6 +13,7 @@ from http.server import ThreadingHTTPServer
 
 from scripts.validate_api_contract import validate_payload
 from scripts.adapt_private_aggregate_to_events import build_contract_payload
+from scripts.check_live_camera_readiness import ReadinessOptions, build_readiness_payload
 
 from mock_api.server import (
     EventFeedConfig,
@@ -39,6 +40,84 @@ def _private_aggregate_contract_payload() -> dict:
         },
         generated_at="2026-06-14T00:00:00+00:00",
     )
+
+
+class FakeCapture:
+    def __init__(self, opened: bool = True, successful_reads: int = 3) -> None:
+        self.opened = opened
+        self.successful_reads = successful_reads
+        self.read_calls = 0
+        self.released = False
+
+    def isOpened(self) -> bool:  # noqa: N802 - mirrors OpenCV
+        return self.opened
+
+    def read(self) -> tuple[bool, object | None]:
+        self.read_calls += 1
+        return self.read_calls <= self.successful_reads, object()
+
+    def get(self, prop_id: int) -> float:
+        return {3: 1280.0, 4: 720.0, 5: 30.0}.get(prop_id, 0.0)
+
+    def release(self) -> None:
+        self.released = True
+
+
+class FakeCv2:
+    __version__ = "test-opencv"
+    CAP_PROP_FRAME_WIDTH = 3
+    CAP_PROP_FRAME_HEIGHT = 4
+    CAP_PROP_FPS = 5
+
+    def __init__(self, capture: FakeCapture) -> None:
+        self.capture = capture
+
+    def VideoCapture(self, _camera_index: int) -> FakeCapture:  # noqa: N802 - mirrors OpenCV
+        return self.capture
+
+
+class LiveCameraReadinessTest(unittest.TestCase):
+    def test_readiness_without_opencv_is_aggregate_only(self) -> None:
+        payload = build_readiness_payload(ReadinessOptions(), cv2_module=None)
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["schema_version"], "live-camera-readiness.v1")
+        self.assertFalse(payload["privacy"]["contains_real_camera_pixels"])
+        self.assertFalse(payload["privacy"]["publishable"])
+        self.assertIn(payload["status"], {"missing_opencv", "opencv_ready_probe_not_requested"})
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_readiness_probe_counts_frames_without_returning_pixels(self) -> None:
+        capture = FakeCapture(opened=True, successful_reads=2)
+        payload = build_readiness_payload(
+            ReadinessOptions(probe_camera=True, frames_to_probe=3),
+            cv2_module=FakeCv2(capture),
+        )
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["status"], "ready_local_only")
+        self.assertTrue(payload["checks"]["opencv_available"])
+        self.assertTrue(payload["checks"]["camera_opened"])
+        self.assertEqual(payload["checks"]["frames_read"], 2)
+        self.assertEqual(payload["checks"]["width"], 1280)
+        self.assertEqual(payload["checks"]["height"], 720)
+        self.assertTrue(capture.released)
+        self.assertNotIn("object at", body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_readiness_probe_fails_closed_when_camera_unavailable(self) -> None:
+        capture = FakeCapture(opened=False, successful_reads=0)
+        payload = build_readiness_payload(
+            ReadinessOptions(probe_camera=True),
+            cv2_module=FakeCv2(capture),
+        )
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["status"], "camera_unavailable")
+        self.assertFalse(payload["checks"]["camera_opened"])
+        self.assertEqual(payload["checks"]["frames_read"], 0)
+        self.assertTrue(capture.released)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
 
 
 class MockApiPayloadTest(unittest.TestCase):
@@ -494,6 +573,27 @@ class MockApiHttpTest(unittest.TestCase):
             self.fetch("/api/v1/cctv-stream")
 
         self.assertEqual(ctx.exception.code, 403)
+        self.assertIn("application/json", ctx.exception.headers.get("Content-Type", ""))
+        self.assertNotIn("multipart/x-mixed-replace", ctx.exception.headers.get("Content-Type", ""))
+        body = ctx.exception.read().decode("utf-8")
+        payload = json.loads(body)
+        self.assertIn("disabled", payload["message"])
+        self.assertNotIn("camera_index", body)
+        self.assertNotIn("--enable-live-camera", body)
+        self.assert_no_public_leak(body)
+
+    def test_live_cctv_stream_post_is_not_allowed(self) -> None:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/v1/cctv-stream",
+            data=b"{}",
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(request, timeout=5)
+
+        self.assertEqual(ctx.exception.code, 405)
+        body = ctx.exception.read().decode("utf-8")
+        self.assert_no_public_leak(body)
 
     def test_post_is_not_allowed(self) -> None:
         request = urllib.request.Request(

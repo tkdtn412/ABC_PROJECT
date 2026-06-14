@@ -573,7 +573,7 @@ class MockApiHandler(BaseHTTPRequestHandler):
     def _send_cctv_stream(self) -> None:
         """Stream the work PC Logitech camera as MJPEG when explicitly enabled."""
         if getattr(self.server, "enable_live_camera", False) is not True:
-            raise ApiError(HTTPStatus.FORBIDDEN, "live camera stream is disabled; start server with --enable-live-camera")
+            raise ApiError(HTTPStatus.FORBIDDEN, "live camera stream is disabled on this server")
         camera_index = int(getattr(self.server, "camera_index", 0))
         try:
             import cv2  # type: ignore[import-not-found]
@@ -650,10 +650,6 @@ class MockApiHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/v1/hermes-chatbot":
                 question = _single_query_value(parse_qs(parsed.query, keep_blank_values=False), "q")
                 self._send_json(HTTPStatus.OK, build_hermes_chatbot_payload(question))
-                return
-
-            if parsed.path == "/api/v1/cctv-stream":
-                self._send_cctv_stream()
                 return
 
             if self._send_static(parsed.path):
