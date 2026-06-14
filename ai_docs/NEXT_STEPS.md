@@ -57,10 +57,11 @@
 ## 4. 다음 작업 순서
 
 1. Windows 캡처 → WSL 분석 파이프라인을 작은 데모로 구성하되, 공개 JSON에는 로컬 경로/캡처 명령을 노출하지 않는다. ✅ 진행 중: synthetic/aggregate-only 공개 산출물과 private aggregate-only 옵션 구현 완료
-2. 모바일 이벤트 대시보드의 필터/상세 화면을 실제 API 계약 형태로 확장한다. ✅ 진행 중: `road-hazard-events.v1` 계약 문서/schema/fixture/검증 스크립트 및 로컬 mock API endpoint 추가 완료
-3. 모바일에서 볼 수 있는 테스트 화면을 실행하고 링크 보고
-4. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
-5. 각 단위마다 검증 → 진행일지 갱신 → Git commit
+2. 모바일 이벤트 대시보드의 필터/상세 화면을 실제 API 계약 형태로 확장한다. ✅ 완료: `road-hazard-events.v1` 계약 문서/schema/fixture/검증 스크립트, 로컬 mock API endpoint, same-origin 모바일 대시보드+API 서버 추가 완료
+3. private 캡처 폴더가 있을 때 frame count/처리 상태를 redacted aggregate-only 방식으로 대시보드에 표시한다.
+4. confidence threshold/중복 이벤트 병합 규칙을 mock API/파이프라인에 추가한다.
+5. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
+6. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의
 

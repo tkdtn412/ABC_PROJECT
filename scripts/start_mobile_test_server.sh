@@ -2,6 +2,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-9510}"
-echo "Serving mobile_test on http://127.0.0.1:${PORT}/"
-python3 -m http.server "$PORT" --bind 0.0.0.0 --directory mobile_test
+echo "Serving ABC_PROJECT mobile dashboard + mock API on http://${HOST}:${PORT}/"
+echo "Canonical API: http://${HOST}:${PORT}/api/v1/road-hazard-events"
+python3 -m mock_api.server --host "$HOST" --port "$PORT"

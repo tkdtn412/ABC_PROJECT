@@ -7,6 +7,8 @@
   const detailEl = document.querySelector("#event-detail");
   const payloadEl = document.querySelector("#nav-payload-preview");
 
+  const API_ENDPOINT = "/api/v1/road-hazard-events";
+
   const labelKo = {
     pothole: "포트홀/도로 파손",
     fallen_object: "낙하물/장애물",
@@ -49,33 +51,55 @@
   }
 
   function assertPrivacySafe(data) {
-    if (data.privacy_mode !== "synthetic_public_demo") {
-      throw new Error(`허용되지 않은 privacy_mode: ${data.privacy_mode}`);
+    const privacy = data.privacy || {};
+    if (data.contract_version !== "road-hazard-events.v1") {
+      throw new Error(`허용되지 않은 contract_version: ${data.contract_version}`);
     }
-    if (data.public_artifacts_contain_real_camera_frames !== false) {
-      throw new Error("공개 산출물에 실제 카메라 프레임 포함 플래그가 감지되었습니다.");
+    if (privacy.mode !== "synthetic_public_demo") {
+      throw new Error(`허용되지 않은 privacy.mode: ${privacy.mode}`);
     }
-    if (!data.risk_summary || data.risk_summary.contains_real_camera_pixels !== false) {
-      throw new Error("risk_summary 개인정보 안전 플래그가 올바르지 않습니다.");
+    if (privacy.synthetic_or_aggregate_only !== true || privacy.contains_real_camera_pixels !== false || privacy.contains_private_paths !== false || privacy.publishable !== true) {
+      throw new Error("공개 API 개인정보 안전 플래그가 올바르지 않습니다.");
     }
-    if (!Array.isArray(data.incidents) || data.incidents.some((event) => event.contains_real_camera_pixels !== false || event.publishable !== true)) {
+    if (!data.risk_summary || typeof data.risk_summary.incident_count !== "number") {
+      throw new Error("risk_summary가 올바르지 않습니다.");
+    }
+    if (!Array.isArray(data.events) || !data.events.length) {
+      throw new Error("공개 가능한 합성 이벤트가 없습니다.");
+    }
+    if (data.events.some((event) => event.source !== "synthetic_public_demo")) {
       throw new Error("공개 가능한 합성 이벤트만 렌더링할 수 있습니다.");
     }
   }
 
+  function activeEvents() {
+    return state.data && state.data.events ? state.data.events : [];
+  }
+
   function filteredIncidents() {
-    const incidents = state.data && state.data.incidents ? state.data.incidents : [];
-    return incidents.filter((event) => {
+    return activeEvents().filter((event) => {
       const hazardMatches = state.hazard === "all" || event.hazard_type === state.hazard;
       const severityMatches = state.severity === "all" || event.severity === state.severity;
       return hazardMatches && severityMatches;
     });
   }
 
+  function countByHazard(events) {
+    return events.reduce((counts, event) => {
+      counts[event.hazard_type] = (counts[event.hazard_type] || 0) + 1;
+      return counts;
+    }, {});
+  }
+
+  function meanConfidence(events) {
+    if (!events.length) return 0;
+    return events.reduce((sum, event) => sum + event.confidence, 0) / events.length;
+  }
+
   function renderSummary(data) {
-    const demo = data.synthetic_demo || {};
+    const events = data.events || [];
     const risk = data.risk_summary || {};
-    const labels = demo.detections_by_label || {};
+    const labels = countByHazard(events);
     const labelRows = Object.entries(labels)
       .map(([label, count]) => `<span class="chip" aria-label="${escapeHtml(labelKo[label] || label)} 감지 ${escapeHtml(count)}건">${escapeHtml(labelKo[label] || label)}: ${escapeHtml(count)}</span>`)
       .join("");
@@ -87,11 +111,11 @@
       </article>
       <article class="mini-card">
         <span class="mini-label">감지 이벤트</span>
-        <strong>${demo.detections || 0}건</strong>
+        <strong>${events.length}건</strong>
       </article>
       <article class="mini-card">
         <span class="mini-label">평균 신뢰도</span>
-        <strong>${Math.round((demo.mean_confidence || 0) * 100)}%</strong>
+        <strong>${Math.round(meanConfidence(events) * 100)}%</strong>
       </article>
       <article class="mini-card wide">
         <span class="mini-label">위험 유형</span>
@@ -107,8 +131,9 @@
   }
 
   function renderFilters(data) {
-    const hazards = Array.from(new Set(data.incidents.map((event) => event.hazard_type)));
-    const severities = ["high", "medium", "low"].filter((severity) => data.incidents.some((event) => event.severity === severity));
+    const events = data.events || [];
+    const hazards = Array.from(new Set(events.map((event) => event.hazard_type)));
+    const severities = ["high", "medium", "low"].filter((severity) => events.some((event) => event.severity === severity));
 
     hazardFiltersEl.innerHTML = [filterButton("hazard", "all", "전체", state.hazard)]
       .concat(hazards.map((hazard) => filterButton("hazard", hazard, labelKo[hazard] || hazard, state.hazard)))
@@ -171,40 +196,22 @@
         <dt>권장 조치</dt><dd>${escapeHtml(actionKo[event.action] || event.action)}</dd>
         <dt>도로 구간</dt><dd>${escapeHtml(event.road_segment_id)}</dd>
         <dt>신뢰도</dt><dd>${Math.round(event.confidence * 100)}%</dd>
-        <dt>공개 안전</dt><dd>publishable=${event.publishable}, camera_pixels=${event.contains_real_camera_pixels}</dd>
+        <dt>공개 안전</dt><dd>source=${escapeHtml(event.source)}, camera_pixels=false</dd>
       </dl>
     `;
   }
 
   function renderPayload(incidents) {
-    const risk = state.data.risk_summary;
+    const counts = countByHazard(incidents);
+    const topHazard = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || null;
     const payload = {
-      contract_version: "road-hazard-events.v1",
-      schema_version: state.data.schema_version,
-      feed_type: "road_hazard_events",
-      generated_at: state.data.generated_at,
-      privacy: {
-        mode: "synthetic_public_demo",
-        synthetic_or_aggregate_only: true,
-        contains_real_camera_pixels: false,
-        contains_private_paths: false,
-        publishable: true,
-      },
+      ...state.data,
       risk_summary: {
-        overall_level: risk.overall_level,
-        top_hazard: risk.top_hazard,
+        ...state.data.risk_summary,
         incident_count: incidents.length,
+        top_hazard: topHazard,
       },
-      events: incidents.map(({ event_id, road_segment_id, hazard_type, severity, confidence, timestamp_ms, source, action }) => ({
-        event_id,
-        road_segment_id,
-        hazard_type,
-        severity,
-        confidence,
-        timestamp_ms,
-        source,
-        action,
-      })),
+      events: incidents,
     };
     payloadEl.textContent = JSON.stringify(payload, null, 2);
   }
@@ -236,16 +243,16 @@
 
   async function main() {
     try {
-      setStatus("loading", "집계 JSON을 불러오는 중입니다…");
+      setStatus("loading", "동일 출처 API에서 이벤트 JSON을 불러오는 중입니다…");
       bindInteractions();
-      const response = await fetch("privacy_safe_analysis.json", { cache: "no-store" });
+      const response = await fetch(API_ENDPOINT, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       assertPrivacySafe(data);
       state.data = data;
       renderSummary(data);
       rerenderDashboard();
-      setStatus("ok", `개인정보 안전 확인 완료 · schema ${data.schema_version} · 실제 카메라 프레임 0개 공개`);
+      setStatus("ok", `개인정보 안전 API 확인 완료 · schema ${data.schema_version} · 실제 카메라 프레임 0개 공개`);
     } catch (error) {
       setStatus("error", `대시보드 로드 실패: ${error.message}`);
       summaryEl.innerHTML = "";

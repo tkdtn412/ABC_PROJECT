@@ -10,14 +10,19 @@ ABC_PROJECT MVP에서 도로관리 기관 또는 내비게이션 업체에 전�
 GET /api/v1/road-hazard-events
 ```
 
-현재 MVP에서는 외부 의존성 없는 로컬 mock API 서버와 정적 fixture를 함께 제공한다.
+현재 MVP에서는 외부 의존성 없는 로컬 mock API 서버와 정적 fixture를 함께 제공한다. 모바일 테스트용 서버는 대시보드(`/`)와 canonical API(`/api/v1/road-hazard-events`)를 같은 origin에서 제공하므로 Cloudflare 터널 링크에서도 별도 CORS 설정 없이 API를 바로 확인할 수 있다.
 
 ```bash
+# 모바일 대시보드 + canonical API same-origin 서버
+HOST=127.0.0.1 PORT=9510 ./scripts/start_mobile_test_server.sh
+curl -fsS "http://127.0.0.1:9510/api/v1/road-hazard-events" | python3 -m json.tool
+
+# API 단독 로컬 서버도 유지
 ./scripts/start_mock_api_server.sh
 curl -fsS "http://127.0.0.1:8010/api/v1/road-hazard-events" | python3 -m json.tool
 ```
 
-정적 fixture 파일은 다음 경로에 고정되어 있으며, mock API는 이 fixture를 검증한 뒤 같은 계약 형태로 응답한다.
+정적 fixture 파일은 다음 경로에 고정되어 있으며, mock API는 이 fixture를 검증한 뒤 같은 계약 형태로 응답한다. fixture 파일 자체는 모바일 서버의 정적 route로 직접 공개하지 않고 canonical endpoint를 통해서만 제공한다.
 
 ```text
 mobile_test/api/v1/road_hazard_events.sample.json

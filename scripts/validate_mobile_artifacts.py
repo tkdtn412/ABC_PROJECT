@@ -57,8 +57,12 @@ def validate_dashboard(data: dict) -> None:
         require(token in html, f"index.html missing dashboard token: {token}")
     for token in ["filteredIncidents", "renderFilters", "renderDetail", "data-filter-group", "data-event-id"]:
         require(token in js, f"app.js missing interaction token: {token}")
-    require("fetch(\"privacy_safe_analysis.json\"" in js, "app.js must load local aggregate JSON")
-    require("contains_real_camera_pixels !== false" in js, "app.js must enforce privacy flags")
+    require("fetch(API_ENDPOINT" in js, "app.js must load same-origin canonical API")
+    require("/api/v1/road-hazard-events" in js, "app.js must reference canonical API endpoint")
+    require("fetch(\"privacy_safe_analysis.json\"" not in js, "app.js must not use legacy aggregate JSON as dashboard source of truth")
+    require("contains_real_camera_pixels" in js, "app.js must enforce privacy flags")
+    require("contains_private_paths" in js, "app.js must enforce private path privacy flag")
+    require("source !== \"synthetic_public_demo\"" in js, "app.js must reject non-synthetic event sources")
     require("PRIVACY-SAFE SYNTHETIC DEMO" in svg, "SVG must clearly identify synthetic demo")
 
     hazards_in_json = {incident["hazard_type"] for incident in data["incidents"]}

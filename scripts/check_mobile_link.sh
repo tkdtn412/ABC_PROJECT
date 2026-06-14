@@ -5,6 +5,17 @@ PUBLIC_URL="${1:-${PUBLIC_URL:-}}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+FORBIDDEN_PATTERN='/home/|/mnt/|C:\\Users|ABC_PROJECT_PRIVATE|file://|Bearer |ffmpeg -f dshow|\.jpg|\.png|\.mp4'
+
+check_forbidden_patterns() {
+  local file="$1"
+  local label="$2"
+  if grep -Eiq "$FORBIDDEN_PATTERN" "$file"; then
+    echo "FAIL ${label}: public response contains forbidden private/media pattern" >&2
+    exit 1
+  fi
+}
+
 check_html() {
   local url="$1"
   local label="$2"
@@ -15,30 +26,50 @@ check_html() {
   grep -q '도로 위험 이벤트 대시보드' "$out"
   grep -q 'hazard-filters' "$out"
   grep -q 'event-detail' "$out"
+  grep -q '/api/v1/road-hazard-events' "$out"
+  check_forbidden_patterns "$out" "${label} html"
   echo "PASS ${label}: ${url}"
 }
 
-check_json() {
+check_api() {
   local base_url="$1"
   local label="$2"
-  local out="$TMP_DIR/${label}.json"
-  curl -fsS --max-time 15 "${base_url%/}/privacy_safe_analysis.json" >"$out"
-  python3 -m json.tool "$out" >"$TMP_DIR/${label}.pretty.json"
+  local out="$TMP_DIR/${label}.api.json"
+  curl -fsS --max-time 15 "${base_url%/}/api/v1/road-hazard-events" >"$out"
+  python3 -m json.tool "$out" >"$TMP_DIR/${label}.api.pretty.json"
   python3 - "$out" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-assert data["privacy_mode"] == "synthetic_public_demo"
-assert data["public_artifacts_contain_real_camera_frames"] is False
-assert data["risk_summary"]["events_publishable"] is True
-assert data["risk_summary"]["contains_real_camera_pixels"] is False
-assert data["incidents"], "expected at least one incident"
-assert all(item["publishable"] is True for item in data["incidents"])
-assert all(item["contains_real_camera_pixels"] is False for item in data["incidents"])
-print("PASS json privacy aggregate checks")
+assert data["contract_version"] == "road-hazard-events.v1"
+assert data["privacy"]["mode"] == "synthetic_public_demo"
+assert data["privacy"]["synthetic_or_aggregate_only"] is True
+assert data["privacy"]["contains_real_camera_pixels"] is False
+assert data["privacy"]["contains_private_paths"] is False
+assert data["privacy"]["publishable"] is True
+assert data["events"], "expected at least one event"
+assert data["risk_summary"]["incident_count"] == len(data["events"])
+assert all(item["source"] == "synthetic_public_demo" for item in data["events"])
+print("PASS canonical API privacy contract checks")
 PY
+  check_forbidden_patterns "$out" "${label} api"
+
+  local filtered="$TMP_DIR/${label}.api.filtered.json"
+  curl -fsS --max-time 15 "${base_url%/}/api/v1/road-hazard-events?severity=high&limit=3" >"$filtered"
+  python3 - "$filtered" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert 1 <= len(data["events"]) <= 3
+assert data["risk_summary"]["incident_count"] == len(data["events"])
+assert all(item["severity"] == "high" for item in data["events"])
+print("PASS canonical API filtered query checks")
+PY
+  check_forbidden_patterns "$filtered" "${label} filtered api"
 }
 
 check_assets() {
@@ -46,8 +77,23 @@ check_assets() {
   local label="$2"
   curl -fsS --max-time 15 "${base_url%/}/app.js" >"$TMP_DIR/${label}.js"
   curl -fsS --max-time 15 "${base_url%/}/synthetic_road_preview.svg" >"$TMP_DIR/${label}.svg"
+  grep -q '/api/v1/road-hazard-events' "$TMP_DIR/${label}.js"
   grep -q 'PRIVACY-SAFE SYNTHETIC DEMO' "$TMP_DIR/${label}.svg"
+  check_forbidden_patterns "$TMP_DIR/${label}.js" "${label} app.js"
+  check_forbidden_patterns "$TMP_DIR/${label}.svg" "${label} svg"
   echo "PASS ${label} assets: app.js + synthetic SVG"
+}
+
+check_private_paths_blocked() {
+  local base_url="$1"
+  local label="$2"
+  for path in '/../mock_api/server.py' '/.env' '/scripts/start_mock_api_server.sh'; do
+    if curl -fsS --max-time 10 "${base_url%/}${path}" >"$TMP_DIR/${label}.blocked" 2>/dev/null; then
+      echo "FAIL ${label}: private/static traversal path unexpectedly served: ${path}" >&2
+      exit 1
+    fi
+  done
+  echo "PASS ${label}: private/static traversal paths blocked"
 }
 
 check_no_public_media_files() {
@@ -62,17 +108,22 @@ check_no_public_media_files() {
   echo "PASS no raster/video camera media files in mobile_test"
 }
 
+check_site() {
+  local base_url="$1"
+  local label="$2"
+  check_html "$base_url" "$label"
+  check_api "$base_url" "$label"
+  check_assets "$base_url" "$label"
+  check_private_paths_blocked "$base_url" "$label"
+}
+
 echo "== local mobile page =="
-check_html "$LOCAL_URL" "local"
-check_json "$LOCAL_URL" "local"
-check_assets "$LOCAL_URL" "local"
+check_site "$LOCAL_URL" "local"
 check_no_public_media_files
 
 if [ -n "$PUBLIC_URL" ]; then
   echo "== public mobile page =="
-  check_html "$PUBLIC_URL" "public"
-  check_json "$PUBLIC_URL" "public"
-  check_assets "$PUBLIC_URL" "public"
+  check_site "$PUBLIC_URL" "public"
 fi
 
-echo "privacy_check=PASS synthetic/aggregate-only mobile artifacts; no camera pixels inspected or uploaded"
+echo "privacy_check=PASS same-origin synthetic/aggregate-only mobile API; no camera pixels inspected or uploaded"
