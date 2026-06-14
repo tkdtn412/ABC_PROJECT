@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 from scripts.validate_api_contract import validate_payload
 
-from mock_api.server import MockApiHandler, build_response_payload
+from mock_api.server import MockApiHandler, build_private_capture_status_payload, build_response_payload
 
-FORBIDDEN_PUBLIC_PATTERN = r"/home/|/mnt/|C:\\\\Users|ABC_PROJECT_PRIVATE|\.jpg|\.png|\.mp4|file://|Bearer\s+|ffmpeg\s+-f\s+dshow"
+FORBIDDEN_PUBLIC_PATTERN = r"/home/|/mnt/|C:\\\\Users|ABC_PROJECT_PRIVATE|\.jpg|\.jpeg|\.png|\.bmp|\.webp|\.mp4|\.avi|\.mov|\.mkv|\.webm|file://|Bearer\s+|ffmpeg\s+-f\s+dshow"
 
 
 class MockApiPayloadTest(unittest.TestCase):
@@ -42,6 +44,47 @@ class MockApiPayloadTest(unittest.TestCase):
     def test_empty_filter_combination_is_rejected_before_contract_validation(self) -> None:
         with self.assertRaises(ValueError):
             build_response_payload({"hazard_type": ["pothole"], "severity": ["high"]})
+
+    def test_private_capture_status_unconfigured_is_aggregate_only(self) -> None:
+        payload = build_private_capture_status_payload()
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["schema_version"], "private-capture-status.v1")
+        self.assertFalse(payload["capture_status"]["configured"])
+        self.assertEqual(payload["capture_status"]["status"], "unconfigured")
+        self.assertTrue(payload["capture_status"]["path_redacted"])
+        self.assertEqual(payload["capture_status"]["published_pixels"], 0)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_private_capture_status_counts_supported_files_without_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for name in ["frame-a.jpg", "frame-b.jpeg", "frame-c.png", "ignore.txt", "clip.mp4"]:
+                (root / name).write_text("placeholder", encoding="utf-8")
+
+            payload = build_private_capture_status_payload(root)
+            body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertTrue(payload["capture_status"]["configured"])
+        self.assertTrue(payload["capture_status"]["folder_available"])
+        self.assertEqual(payload["capture_status"]["status"], "ready")
+        self.assertEqual(payload["capture_status"]["frame_count"], 3)
+        self.assertEqual(payload["capture_status"]["supported_image_count"], 3)
+        self.assertNotIn(tmp_dir, body)
+        for leaked_token in ["frame-a", "frame-b", "frame-c", "clip"]:
+            self.assertNotIn(leaked_token, body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_private_capture_status_missing_directory_redacts_path(self) -> None:
+        path = Path(tempfile.gettempdir()) / "abc-project-private-missing-test"
+        payload = build_private_capture_status_payload(path)
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertTrue(payload["capture_status"]["configured"])
+        self.assertFalse(payload["capture_status"]["folder_available"])
+        self.assertEqual(payload["capture_status"]["status"], "missing")
+        self.assertNotIn(str(path), body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
 
 
 class MockApiHttpTest(unittest.TestCase):
@@ -91,12 +134,46 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertLessEqual(len(payload["events"]), 3)
         self.assert_no_public_leak(body)
 
+    def test_project_status_endpoint_returns_mobile_safe_work_state(self) -> None:
+        status, content_type, body = self.fetch("/api/v1/project-status")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        self.assertEqual(payload["schema_version"], "project-status.v1")
+        self.assertEqual(payload["project"], "ABC_PROJECT")
+        self.assertEqual(payload["privacy"]["contains_real_camera_pixels"], False)
+        self.assertEqual(payload["privacy"]["contains_private_paths"], False)
+        self.assertEqual(payload["overall_status"], "working")
+        self.assertTrue(payload["updated_at_kst"])
+        self.assertGreaterEqual(len(payload["tasks"]), 3)
+        self.assertTrue(any(task["status"] == "in_progress" for task in payload["tasks"]))
+        self.assertIn("git", payload)
+        self.assertIn("branch", payload["git"])
+        self.assertIn("last_commit", payload["git"])
+        self.assert_no_public_leak(body)
+
+    def test_private_capture_status_endpoint_returns_aggregate_only_state(self) -> None:
+        status, content_type, body = self.fetch("/api/v1/private-capture-status")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        self.assertEqual(payload["schema_version"], "private-capture-status.v1")
+        self.assertEqual(payload["privacy"]["contains_real_camera_pixels"], False)
+        self.assertEqual(payload["privacy"]["contains_private_paths"], False)
+        self.assertEqual(payload["privacy"]["publishes_frame_files"], False)
+        self.assertEqual(payload["capture_status"]["status"], "unconfigured")
+        self.assertEqual(payload["capture_status"]["published_pixels"], 0)
+        self.assertTrue(payload["capture_status"]["path_redacted"])
+        self.assert_no_public_leak(body)
+
     def test_root_serves_mobile_dashboard(self) -> None:
         status, content_type, body = self.fetch("/")
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["ABC_PROJECT 모바일 테스트", "app.js", "도로 위험 이벤트 대시보드", "hazard-filters", "event-detail", "/api/v1/road-hazard-events"]:
+        for token in ["ABC_PROJECT 모바일 테스트", "app.js", "작업 상태 표시창", "project-status-panel", "private-capture-panel", "capture-status", "도로 위험 이벤트 대시보드", "hazard-filters", "event-detail", "/api/v1/road-hazard-events"]:
             self.assertIn(token, body)
         self.assert_no_public_leak(body)
 
@@ -115,8 +192,15 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("application/javascript", content_type)
         self.assertIn('fetch(API_ENDPOINT', body)
         self.assertIn('/api/v1/road-hazard-events', body)
+        self.assertIn('/api/v1/project-status', body)
+        self.assertIn('/api/v1/private-capture-status', body)
+        self.assertIn('renderProjectStatus', body)
+        self.assertIn('assertCaptureStatusPrivacySafe', body)
+        self.assertIn('renderCaptureStatus', body)
         self.assertNotIn('fetch("privacy_safe_analysis.json"', body)
         self.assertIn("contains_real_camera_pixels", body)
+        self.assertIn("contains_private_paths", body)
+        self.assertIn("publishes_frame_files", body)
         self.assert_no_public_leak(body)
 
     def test_static_asset_serves_synthetic_svg(self) -> None:

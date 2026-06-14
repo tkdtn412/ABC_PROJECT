@@ -6,8 +6,16 @@
   const eventsEl = document.querySelector("#event-list");
   const detailEl = document.querySelector("#event-detail");
   const payloadEl = document.querySelector("#nav-payload-preview");
+  const projectStatusMessageEl = document.querySelector("#project-status-message");
+  const projectStatusSummaryEl = document.querySelector("#project-status-summary");
+  const projectServiceListEl = document.querySelector("#project-service-list");
+  const projectTaskListEl = document.querySelector("#project-task-list");
+  const captureStatusEl = document.querySelector("#capture-status");
+  const captureSummaryEl = document.querySelector("#capture-summary");
 
   const API_ENDPOINT = "/api/v1/road-hazard-events";
+  const PROJECT_STATUS_ENDPOINT = "/api/v1/project-status";
+  const PRIVATE_CAPTURE_STATUS_ENDPOINT = "/api/v1/private-capture-status";
 
   const labelKo = {
     pothole: "포트홀/도로 파손",
@@ -39,6 +47,28 @@
   function setStatus(kind, text) {
     statusEl.className = `status ${kind}`;
     statusEl.textContent = text;
+  }
+
+  function setProjectStatus(kind, text) {
+    projectStatusMessageEl.className = `status ${kind}`;
+    projectStatusMessageEl.textContent = text;
+  }
+
+  function statusLabel(value) {
+    return {
+      working: "작업 중",
+      online: "온라인",
+      in_progress: "진행 중",
+      done: "완료",
+      queued: "대기",
+      clean: "깨끗함",
+      dirty: "변경 있음",
+      unconfigured: "미설정",
+      missing: "폴더 없음",
+      empty: "비어 있음",
+      ready: "준비됨",
+      error: "오류",
+    }[value] || value;
   }
 
   function escapeHtml(value) {
@@ -221,6 +251,138 @@
     renderEvents();
   }
 
+  function assertProjectStatusSafe(data) {
+    const privacy = data.privacy || {};
+    if (data.schema_version !== "project-status.v1") {
+      throw new Error(`허용되지 않은 status schema: ${data.schema_version}`);
+    }
+    if (privacy.contains_real_camera_pixels !== false || privacy.contains_private_paths !== false || privacy.publishable !== true) {
+      throw new Error("프로젝트 상태 API 개인정보 안전 플래그가 올바르지 않습니다.");
+    }
+    if (!Array.isArray(data.tasks) || !Array.isArray(data.services)) {
+      throw new Error("프로젝트 상태 목록이 올바르지 않습니다.");
+    }
+  }
+
+  function renderProjectStatus(data) {
+    const git = data.git || {};
+    projectStatusSummaryEl.innerHTML = `
+      <article class="mini-card">
+        <span class="mini-label">현재 상태</span>
+        <strong>${escapeHtml(statusLabel(data.overall_status))}</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">마지막 갱신</span>
+        <strong>${escapeHtml(data.updated_at_kst || "확인 중")}</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">Git 브랜치</span>
+        <strong>${escapeHtml(git.branch || "확인 중")}</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">작업트리</span>
+        <strong>${escapeHtml(statusLabel(git.working_tree || "확인 중"))} · ${escapeHtml(git.changed_file_count ?? 0)}개</strong>
+      </article>
+      <article class="mini-card wide">
+        <span class="mini-label">현재 포커스</span>
+        <strong>${escapeHtml(data.current_focus || "작업 확인 중")}</strong>
+      </article>
+    `;
+
+    projectServiceListEl.innerHTML = (data.services || []).map((service) => `
+      <div class="status-row">
+        <div><strong>${escapeHtml(service.name)}</strong><span>${escapeHtml(service.endpoint)}</span></div>
+        <span class="badge ok">${escapeHtml(statusLabel(service.status))}</span>
+      </div>
+    `).join("");
+
+    projectTaskListEl.innerHTML = (data.tasks || []).map((task) => `
+      <article class="task-item" data-state="${escapeHtml(task.status)}">
+        <strong>${escapeHtml(task.label)} <span>${escapeHtml(statusLabel(task.status))}</span></strong>
+        <span class="muted">${escapeHtml(task.detail)}</span>
+      </article>
+    `).join("");
+  }
+
+  async function refreshProjectStatus() {
+    try {
+      const response = await fetch(PROJECT_STATUS_ENDPOINT, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      assertProjectStatusSafe(data);
+      renderProjectStatus(data);
+      setProjectStatus("ok", `작업 상태 갱신 완료 · ${statusLabel(data.overall_status)} · ${data.refresh_interval_seconds}초마다 자동 새로고침`);
+      window.setTimeout(refreshProjectStatus, (data.refresh_interval_seconds || 10) * 1000);
+    } catch (error) {
+      setProjectStatus("error", `프로젝트 상태 로드 실패: ${error.message}`);
+      window.setTimeout(refreshProjectStatus, 10000);
+    }
+  }
+
+  function setCaptureStatus(kind, text) {
+    captureStatusEl.className = `status ${kind}`;
+    captureStatusEl.textContent = text;
+  }
+
+  function assertCaptureStatusPrivacySafe(data) {
+    const privacy = data.privacy || {};
+    const capture = data.capture_status || {};
+    if (data.schema_version !== "private-capture-status.v1") {
+      throw new Error(`허용되지 않은 capture status schema: ${data.schema_version}`);
+    }
+    if (privacy.synthetic_or_aggregate_only !== true || privacy.contains_real_camera_pixels !== false || privacy.contains_private_paths !== false || privacy.contains_private_filenames !== false || privacy.contains_private_media_urls !== false || privacy.contains_commands !== false || privacy.publishes_frame_files !== false || privacy.publishable !== true) {
+      throw new Error("private 캡처 상태 개인정보 안전 플래그가 올바르지 않습니다.");
+    }
+    if (capture.path_redacted !== true || capture.published_pixels !== 0 || capture.public_media_files !== 0) {
+      throw new Error("private 캡처 상태가 경로/픽셀 비공개 조건을 만족하지 않습니다.");
+    }
+    if (!Number.isInteger(capture.frame_count) || capture.frame_count < 0 || !Number.isInteger(capture.supported_image_count) || capture.supported_image_count < 0) {
+      throw new Error("private 캡처 집계 수치가 올바르지 않습니다.");
+    }
+  }
+
+  function renderCaptureStatus(data) {
+    const capture = data.capture_status;
+    const configuredLabel = capture.configured ? "설정됨" : "미설정";
+    const folderLabel = capture.folder_available ? "확인됨" : "사용 불가/미설정";
+    captureSummaryEl.innerHTML = `
+      <article class="mini-card">
+        <span class="mini-label">집계 상태</span>
+        <strong>${escapeHtml(statusLabel(capture.status))}</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">Private 입력</span>
+        <strong>${escapeHtml(configuredLabel)}</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">폴더 확인</span>
+        <strong>${escapeHtml(folderLabel)}</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">집계 프레임 수</span>
+        <strong>${escapeHtml(capture.frame_count)}개</strong>
+      </article>
+      <article class="mini-card wide">
+        <span class="mini-label">공개 안전</span>
+        <strong>경로/파일명/프레임 미노출 · 공개 픽셀 ${escapeHtml(capture.published_pixels)}개</strong>
+      </article>
+    `;
+  }
+
+  async function refreshCaptureStatus() {
+    try {
+      const response = await fetch(PRIVATE_CAPTURE_STATUS_ENDPOINT, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      assertCaptureStatusPrivacySafe(data);
+      renderCaptureStatus(data);
+      setCaptureStatus("ok", `private 캡처 집계 확인 완료 · ${statusLabel(data.capture_status.status)} · 실제 프레임 공개 0개`);
+    } catch (error) {
+      setCaptureStatus("error", `private 캡처 상태 로드 실패: ${error.message}`);
+      captureSummaryEl.innerHTML = "";
+    }
+  }
+
   function bindInteractions() {
     document.addEventListener("click", (event) => {
       const filterButtonEl = event.target.closest("[data-filter-group]");
@@ -265,4 +427,6 @@
   }
 
   main();
+  refreshProjectStatus();
+  refreshCaptureStatus();
 })();

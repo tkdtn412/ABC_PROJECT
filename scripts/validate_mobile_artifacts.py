@@ -53,16 +53,22 @@ def validate_dashboard(data: dict) -> None:
     js = (MOBILE_DIR / "app.js").read_text(encoding="utf-8")
     svg = (MOBILE_DIR / "synthetic_road_preview.svg").read_text(encoding="utf-8")
 
-    for token in ["hazard-filters", "severity-filters", "event-detail", "nav-payload-preview"]:
+    for token in ["hazard-filters", "severity-filters", "event-detail", "nav-payload-preview", "project-status-panel", "private-capture-panel", "capture-status", "capture-summary"]:
         require(token in html, f"index.html missing dashboard token: {token}")
-    for token in ["filteredIncidents", "renderFilters", "renderDetail", "data-filter-group", "data-event-id"]:
+    for token in ["filteredIncidents", "renderFilters", "renderDetail", "renderProjectStatus", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "data-filter-group", "data-event-id"]:
         require(token in js, f"app.js missing interaction token: {token}")
     require("fetch(API_ENDPOINT" in js, "app.js must load same-origin canonical API")
     require("/api/v1/road-hazard-events" in js, "app.js must reference canonical API endpoint")
+    require("/api/v1/project-status" in js, "app.js must reference same-origin project status endpoint")
+    require("/api/v1/private-capture-status" in js, "app.js must reference same-origin private capture aggregate endpoint")
     require("fetch(\"privacy_safe_analysis.json\"" not in js, "app.js must not use legacy aggregate JSON as dashboard source of truth")
     require("contains_real_camera_pixels" in js, "app.js must enforce privacy flags")
     require("contains_private_paths" in js, "app.js must enforce private path privacy flag")
+    require("publishes_frame_files" in js, "app.js must enforce private frame file privacy flag")
+    require("path_redacted" in js, "app.js must enforce private capture path redaction")
     require("source !== \"synthetic_public_demo\"" in js, "app.js must reject non-synthetic event sources")
+    for forbidden_ui_token in ["input_dir", "private_capture_dir", "absolute_path", "file_path"]:
+        require(forbidden_ui_token not in js, f"app.js must not expose private capture field token: {forbidden_ui_token}")
     require("PRIVACY-SAFE SYNTHETIC DEMO" in svg, "SVG must clearly identify synthetic demo")
 
     hazards_in_json = {incident["hazard_type"] for incident in data["incidents"]}

@@ -5,7 +5,7 @@ PUBLIC_URL="${1:-${PUBLIC_URL:-}}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-FORBIDDEN_PATTERN='/home/|/mnt/|C:\\Users|ABC_PROJECT_PRIVATE|file://|Bearer |ffmpeg -f dshow|\.jpg|\.png|\.mp4'
+FORBIDDEN_PATTERN='/home/|/mnt/|C:\\Users|ABC_PROJECT_PRIVATE|file://|Bearer |ffmpeg -f dshow|\.jpg|\.jpeg|\.png|\.bmp|\.webp|\.mp4|\.avi|\.mov|\.mkv|\.webm'
 
 check_forbidden_patterns() {
   local file="$1"
@@ -23,6 +23,10 @@ check_html() {
   curl -fsS --max-time 15 "$url" >"$out"
   grep -q 'ABC_PROJECT 모바일 테스트' "$out"
   grep -q 'app.js' "$out"
+  grep -q '작업 상태 표시창' "$out"
+  grep -q 'project-status-panel' "$out"
+  grep -q 'private-capture-panel' "$out"
+  grep -q 'capture-status' "$out"
   grep -q '도로 위험 이벤트 대시보드' "$out"
   grep -q 'hazard-filters' "$out"
   grep -q 'event-detail' "$out"
@@ -72,12 +76,72 @@ PY
   check_forbidden_patterns "$filtered" "${label} filtered api"
 }
 
+check_project_status_api() {
+  local base_url="$1"
+  local label="$2"
+  local out="$TMP_DIR/${label}.project_status.json"
+  curl -fsS --max-time 15 "${base_url%/}/api/v1/project-status" >"$out"
+  python3 -m json.tool "$out" >"$TMP_DIR/${label}.project_status.pretty.json"
+  python3 - "$out" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert data["schema_version"] == "project-status.v1"
+assert data["project"] == "ABC_PROJECT"
+assert data["overall_status"] == "working"
+assert data["privacy"]["contains_real_camera_pixels"] is False
+assert data["privacy"]["contains_private_paths"] is False
+assert data["privacy"]["publishable"] is True
+assert any(task["status"] == "in_progress" for task in data["tasks"])
+assert data["git"]["branch"]
+print("PASS project status API checks")
+PY
+  check_forbidden_patterns "$out" "${label} project status api"
+}
+
+check_private_capture_status_api() {
+  local base_url="$1"
+  local label="$2"
+  local out="$TMP_DIR/${label}.private_capture_status.json"
+  curl -fsS --max-time 15 "${base_url%/}/api/v1/private-capture-status" >"$out"
+  python3 -m json.tool "$out" >"$TMP_DIR/${label}.private_capture_status.pretty.json"
+  python3 - "$out" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert data["schema_version"] == "private-capture-status.v1"
+assert data["privacy"]["synthetic_or_aggregate_only"] is True
+assert data["privacy"]["contains_real_camera_pixels"] is False
+assert data["privacy"]["contains_private_paths"] is False
+assert data["privacy"]["contains_private_filenames"] is False
+assert data["privacy"]["contains_private_media_urls"] is False
+assert data["privacy"]["contains_commands"] is False
+assert data["privacy"]["publishes_frame_files"] is False
+assert data["privacy"]["publishable"] is True
+status = data["capture_status"]
+assert status["path_redacted"] is True
+assert status["published_pixels"] == 0
+assert status["public_media_files"] == 0
+assert isinstance(status["frame_count"], int) and status["frame_count"] >= 0
+print("PASS private capture status aggregate privacy checks")
+PY
+  check_forbidden_patterns "$out" "${label} private capture status api"
+}
+
 check_assets() {
   local base_url="$1"
   local label="$2"
   curl -fsS --max-time 15 "${base_url%/}/app.js" >"$TMP_DIR/${label}.js"
   curl -fsS --max-time 15 "${base_url%/}/synthetic_road_preview.svg" >"$TMP_DIR/${label}.svg"
   grep -q '/api/v1/road-hazard-events' "$TMP_DIR/${label}.js"
+  grep -q '/api/v1/project-status' "$TMP_DIR/${label}.js"
+  grep -q '/api/v1/private-capture-status' "$TMP_DIR/${label}.js"
+  grep -q 'renderProjectStatus' "$TMP_DIR/${label}.js"
+  grep -q 'assertCaptureStatusPrivacySafe' "$TMP_DIR/${label}.js"
   grep -q 'PRIVACY-SAFE SYNTHETIC DEMO' "$TMP_DIR/${label}.svg"
   check_forbidden_patterns "$TMP_DIR/${label}.js" "${label} app.js"
   check_forbidden_patterns "$TMP_DIR/${label}.svg" "${label} svg"
@@ -113,6 +177,8 @@ check_site() {
   local label="$2"
   check_html "$base_url" "$label"
   check_api "$base_url" "$label"
+  check_project_status_api "$base_url" "$label"
+  check_private_capture_status_api "$base_url" "$label"
   check_assets "$base_url" "$label"
   check_private_paths_blocked "$base_url" "$label"
 }

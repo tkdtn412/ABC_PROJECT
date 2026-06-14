@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Privacy-safe local mock API and mobile dashboard server for ABC_PROJECT.
 
-The server only returns validated synthetic public fixtures and an allowlisted
-mobile dashboard bundle. It does not read private capture folders, camera
-frames, credentials, or environment secrets.
+The server only returns validated synthetic public fixtures, aggregate-only
+private capture status, and an allowlisted mobile dashboard bundle. When an
+explicit private capture folder is configured it counts supported image files
+only; it never serves paths, filenames, frames, pixels, credentials, or
+environment secrets.
 """
 from __future__ import annotations
 
 import argparse
 import copy
 import json
+import subprocess
+from datetime import UTC, datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,6 +29,7 @@ FIXTURE_PATH = MOBILE_DIR / "api" / "v1" / "road_hazard_events.sample.json"
 ALLOWED_HAZARD_TYPES = {"pothole", "fallen_object", "stopped_vehicle"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 MAX_LIMIT = 100
+KST = timezone(timedelta(hours=9), name="KST")
 
 STATIC_ROUTES = {
     "/": (MOBILE_DIR / "index.html", "text/html; charset=utf-8"),
@@ -38,9 +43,22 @@ FORBIDDEN_RESPONSE_PATTERNS = (
     b"C:\\Users",
     b"ABC_PROJECT_PRIVATE",
     b"file://",
+    b"data:image/",
     b"Bearer ",
     b"ffmpeg -f dshow",
+    b".jpg",
+    b".jpeg",
+    b".png",
+    b".bmp",
+    b".webp",
+    b".mp4",
+    b".avi",
+    b".mov",
+    b".mkv",
+    b".webm",
 )
+SUPPORTED_FRAME_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+CAPTURE_STATUS_VALUES = {"unconfigured", "missing", "empty", "ready", "error"}
 
 
 class ApiError(ValueError):
@@ -122,6 +140,165 @@ def _json_bytes(payload: dict[str, Any]) -> bytes:
     return (json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=False) + "\n").encode("utf-8")
 
 
+def _run_git(args: list[str]) -> str:
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=PROJECT_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return "unavailable"
+    return completed.stdout.strip() or "none"
+
+
+def _safe_git_status() -> dict[str, Any]:
+    branch = _run_git(["branch", "--show-current"])
+    last_commit = _run_git(["log", "-1", "--format=%h %s"])
+    changed_files = [line for line in _run_git(["status", "--short"]).splitlines() if line]
+    return {
+        "branch": branch,
+        "last_commit": last_commit,
+        "working_tree": "dirty" if changed_files else "clean",
+        "changed_file_count": len(changed_files),
+    }
+
+
+def build_project_status_payload() -> dict[str, Any]:
+    """Build a mobile-safe live work status payload without private paths or frames."""
+    updated_at = datetime.now(UTC).astimezone(KST).isoformat(timespec="seconds")
+    tasks = [
+        {
+            "id": "status-dashboard",
+            "label": "작업 상태 표시창 구현",
+            "status": "in_progress",
+            "detail": "모바일 페이지에서 자동 새로고침되는 작업 상태와 Git 상태를 표시합니다.",
+        },
+        {
+            "id": "mobile-demo",
+            "label": "모바일 합성 이벤트 데모",
+            "status": "done",
+            "detail": "실제 카메라 프레임 없이 합성/집계 이벤트 API를 표시합니다.",
+        },
+        {
+            "id": "privacy-guard",
+            "label": "공개 링크 개인정보 보호",
+            "status": "done",
+            "detail": "공개 응답에 실제 영상, 개인 경로, 토큰 패턴을 내보내지 않습니다.",
+        },
+        {
+            "id": "next-pipeline",
+            "label": "Windows 캡처 → WSL 분석 연동",
+            "status": "queued",
+            "detail": "로컬/무료 범위에서 다음 자동 진행 대상입니다.",
+        },
+    ]
+    return {
+        "schema_version": "project-status.v1",
+        "project": "ABC_PROJECT",
+        "overall_status": "working",
+        "updated_at_kst": updated_at,
+        "current_focus": "모바일에서 실시간으로 확인 가능한 프로젝트 상태 표시창 구축",
+        "refresh_interval_seconds": 10,
+        "git": _safe_git_status(),
+        "services": [
+            {"name": "mobile_dashboard", "status": "online", "endpoint": "/"},
+            {"name": "road_hazard_mock_api", "status": "online", "endpoint": "/api/v1/road-hazard-events"},
+            {"name": "project_status_api", "status": "online", "endpoint": "/api/v1/project-status"},
+            {"name": "private_capture_status_api", "status": "online", "endpoint": "/api/v1/private-capture-status"},
+        ],
+        "tasks": tasks,
+        "privacy": {
+            "mode": "synthetic_or_aggregate_only",
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "publishable": True,
+        },
+    }
+
+
+def build_private_capture_status_payload(capture_dir: Path | None = None) -> dict[str, Any]:
+    """Build an aggregate-only private capture status without exposing private details."""
+    configured = capture_dir is not None
+    folder_available = False
+    frame_count = 0
+    status = "unconfigured"
+
+    if configured:
+        try:
+            folder_available = capture_dir.is_dir()
+            if not folder_available:
+                status = "missing"
+            else:
+                frame_count = sum(
+                    1
+                    for child in capture_dir.iterdir()
+                    if child.is_file() and child.suffix.lower() in SUPPORTED_FRAME_SUFFIXES
+                )
+                status = "ready" if frame_count else "empty"
+        except OSError:
+            folder_available = False
+            frame_count = 0
+            status = "error"
+
+    payload = {
+        "schema_version": "private-capture-status.v1",
+        "service": "abc-project-mobile-mock-api",
+        "privacy": {
+            "mode": "private_aggregate_only",
+            "synthetic_or_aggregate_only": True,
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "contains_private_filenames": False,
+            "contains_private_media_urls": False,
+            "contains_commands": False,
+            "publishes_frame_files": False,
+            "publishable": True,
+        },
+        "capture_status": {
+            "configured": configured,
+            "folder_available": folder_available,
+            "status": status,
+            "frame_count": frame_count,
+            "supported_image_count": frame_count,
+            "published_pixels": 0,
+            "public_media_files": 0,
+            "path_redacted": True,
+        },
+    }
+    _assert_private_capture_status_payload(payload)
+    return payload
+
+
+def _assert_private_capture_status_payload(payload: dict[str, Any]) -> None:
+    privacy = payload.get("privacy", {})
+    status = payload.get("capture_status", {})
+    required_false = (
+        "contains_real_camera_pixels",
+        "contains_private_paths",
+        "contains_private_filenames",
+        "contains_private_media_urls",
+        "contains_commands",
+        "publishes_frame_files",
+    )
+    if payload.get("schema_version") != "private-capture-status.v1":
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid private capture status schema")
+    if privacy.get("synthetic_or_aggregate_only") is not True or privacy.get("publishable") is not True:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "private capture status privacy flags are unsafe")
+    if any(privacy.get(key) is not False for key in required_false):
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "private capture status exposes private data")
+    if status.get("path_redacted") is not True or status.get("published_pixels") != 0 or status.get("public_media_files") != 0:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "private capture status redaction failed")
+    if status.get("status") not in CAPTURE_STATUS_VALUES:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid private capture status value")
+    for key in ("frame_count", "supported_image_count"):
+        if not isinstance(status.get(key), int) or status[key] < 0:
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid private capture aggregate count")
+
+
 def _assert_public_response_safe(body: bytes, route: str) -> None:
     for pattern in FORBIDDEN_RESPONSE_PATTERNS:
         if pattern in body:
@@ -187,6 +364,15 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, payload)
                 return
 
+            if parsed.path == "/api/v1/project-status":
+                self._send_json(HTTPStatus.OK, build_project_status_payload())
+                return
+
+            if parsed.path == "/api/v1/private-capture-status":
+                capture_dir = getattr(self.server, "private_capture_dir", None)
+                self._send_json(HTTPStatus.OK, build_private_capture_status_payload(capture_dir))
+                return
+
             if self._send_static(parsed.path):
                 return
         except ApiError as exc:
@@ -206,15 +392,17 @@ class MockApiHandler(BaseHTTPRequestHandler):
     do_DELETE = do_POST
 
 
-def run(host: str = "127.0.0.1", port: int = 8010) -> None:
+def run(host: str = "127.0.0.1", port: int = 8010, private_capture_dir: Path | None = None) -> None:
     """Run the local mock API + dashboard server."""
     load_fixture()
     for route_path, (file_path, _content_type) in STATIC_ROUTES.items():
         if not file_path.is_file():
             raise FileNotFoundError(f"static route {route_path} missing file: {file_path}")
     server = ThreadingHTTPServer((host, port), MockApiHandler)
+    server.private_capture_dir = private_capture_dir
     print(f"ABC_PROJECT mobile dashboard + mock API listening on http://{host}:{port}/")
     print(f"Canonical API: http://{host}:{port}/api/v1/road-hazard-events")
+    print(f"Private capture status API: http://{host}:{port}/api/v1/private-capture-status")
     try:
         server.serve_forever()
     finally:
@@ -225,8 +413,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run ABC_PROJECT privacy-safe mobile dashboard + mock API server")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host; default keeps the API local-only")
     parser.add_argument("--port", type=int, default=8010, help="Bind port")
+    parser.add_argument("--private-capture-dir", type=Path, default=None, help="Optional private folder to count aggregate frame status only; path is never served")
     args = parser.parse_args()
-    run(host=args.host, port=args.port)
+    run(host=args.host, port=args.port, private_capture_dir=args.private_capture_dir)
     return 0
 
 

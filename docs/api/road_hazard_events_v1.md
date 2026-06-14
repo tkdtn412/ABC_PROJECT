@@ -145,8 +145,43 @@ python3 scripts/validate_mobile_artifacts.py
 - public 디렉터리의 raster/video 파일 부재 확인
 - 공개 JSON/HTML/JS/SVG/schema 내 private path, media reference, credential-like string, raw frame reference 차단
 
+## Related local MVP endpoints
+
+### `GET /api/v1/project-status`
+
+모바일 테스트 화면에서 현재 작업 상태, Git 상태, 서비스 상태를 aggregate-only로 확인하기 위한 read-only endpoint다. 실제 카메라 프레임, private path, 토큰은 반환하지 않는다.
+
+### `GET /api/v1/private-capture-status`
+
+private 캡처 폴더가 명시적으로 설정된 경우에도 top-level supported image count와 준비 상태만 집계해서 반환한다. 응답은 항상 `private-capture-status.v1`이며, 경로/파일명/프레임/픽셀/캡처 명령은 반환하지 않는다.
+
+핵심 privacy 플래그:
+
+```json
+{
+  "mode": "private_aggregate_only",
+  "synthetic_or_aggregate_only": true,
+  "contains_real_camera_pixels": false,
+  "contains_private_paths": false,
+  "contains_private_filenames": false,
+  "contains_private_media_urls": false,
+  "contains_commands": false,
+  "publishes_frame_files": false,
+  "publishable": true
+}
+```
+
+예시 실행:
+
+```bash
+PRIVATE_CAPTURE_DIR=<redacted-private-capture-dir> ./scripts/start_mobile_test_server.sh
+curl -fsS "http://127.0.0.1:9510/api/v1/private-capture-status" | python3 -m json.tool
+```
+
+주의: 위 명령에서 private path는 서버 입력으로만 사용하며, public response와 모바일 화면에는 노출되지 않아야 한다.
+
 ## 다음 확장 후보
 
 1. 실제 모델 분석 결과는 private pipeline에서 aggregate event만 추출한 뒤 같은 계약으로 변환
-2. mock API와 모바일 페이지를 한 프로세스에서 함께 제공하거나 프록시로 연결
+2. confidence threshold와 중복 이벤트 병합 규칙을 mock API/파이프라인에 추가
 3. 외부 업체 연동 전 rate limit, 서명, 재전송 정책 별도 설계
