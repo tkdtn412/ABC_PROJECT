@@ -32,6 +32,8 @@ data/private_captures/
 data/generated_detection_tests/
 data/live_monitor/
 data/debug_*.jpg
+data/aihub_selection/
+data/aihub_downloads/
 ABC_PROJECT_PRIVATE/
 *.mp4
 *.avi
@@ -48,3 +50,4 @@ Thumbs.db
 .hermes/
 kanban.db
 *.log
+tools/aihubshell
