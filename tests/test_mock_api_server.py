@@ -21,6 +21,15 @@ from scripts.check_windows_wsl_camera_bridge_readiness import (
     build_bridge_readiness_payload,
     validate_bridge_url_local_only,
 )
+from vision_demo.model_inference import (
+    COCO_CLASS_NAMES,
+    ModelConfig,
+    build_model_status_payload,
+    draw_detections_on_jpeg,
+    detections_to_contract_events,
+    infer_detections_from_jpeg,
+    parse_yolov8_output,
+)
 
 from mock_api.server import (
     EventFeedConfig,
@@ -31,6 +40,7 @@ from mock_api.server import (
     load_event_feed,
     merge_duplicate_events,
     run,
+    stabilize_live_detections,
     validate_partner_alerts_payload,
 )
 
@@ -198,6 +208,278 @@ class LiveCameraReadinessTest(unittest.TestCase):
         self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
 
 
+class FakeDnnNet:
+    def __init__(self) -> None:
+        self.input_seen = False
+
+    def setInput(self, _blob: object) -> None:  # noqa: N802 - OpenCV API shape
+        self.input_seen = True
+
+    def forward(self) -> list[list[list[float]]]:
+        output = [[[0.0] for _ in range(84)]]
+        output[0][0] = [320.0]
+        output[0][1] = [240.0]
+        output[0][2] = [160.0]
+        output[0][3] = [80.0]
+        output[0][4 + 24] = [0.88]  # backpack -> fallen_object
+        return output
+
+
+class FakeDnn:
+    def __init__(self) -> None:
+        self.net = FakeDnnNet()
+
+    def readNetFromONNX(self, _path: str) -> FakeDnnNet:  # noqa: N802 - OpenCV API shape
+        return self.net
+
+    def blobFromImage(self, _frame: object, _scale: float, _size: tuple[int, int], swapRB: bool, crop: bool) -> object:  # noqa: N802 - OpenCV API shape
+        self.swap_rb = swapRB
+        self.crop = crop
+        return {"blob": True}
+
+
+class FakeCv2ForInference:
+    IMREAD_COLOR = 1
+
+    def __init__(self) -> None:
+        self.dnn = FakeDnn()
+
+    def imdecode(self, _buffer: object, _flags: int) -> object:
+        class Frame:
+            shape = (480, 640, 3)
+        return Frame()
+
+
+class FakeNpForInference:
+    uint8 = "uint8"
+
+    def frombuffer(self, data: bytes, dtype: object) -> object:
+        return {"data_len": len(data), "dtype": dtype}
+
+
+class ModelInferenceAdapterTest(unittest.TestCase):
+    def test_model_status_without_path_fails_closed_without_leaking_pixels(self) -> None:
+        payload = build_model_status_payload(ModelConfig(model_path=None), cv2_module=None)
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["schema_version"], "model-inference-status.v1")
+        self.assertEqual(payload["status"], "model_unconfigured")
+        self.assertFalse(payload["checks"]["model_configured"])
+        self.assertFalse(payload["privacy"]["contains_real_camera_pixels"])
+        self.assertFalse(payload["privacy"]["contains_private_paths"])
+        self.assertFalse(payload["privacy"]["publishes_frame_files"])
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_model_status_redacts_configured_model_path(self) -> None:
+        payload = build_model_status_payload(
+            ModelConfig(model_path=Path("/mnt/c/ABC_PROJECT_PRIVATE/models/yolov8n.onnx")),
+            cv2_module=None,
+        )
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["status"], "opencv_unavailable")
+        self.assertTrue(payload["checks"]["model_configured"])
+        self.assertTrue(payload["checks"]["model_path_redacted"])
+        self.assertNotIn("ABC_PROJECT_PRIVATE", body)
+        self.assertNotIn("yolov8n.onnx", body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_yolov8_output_parser_maps_vehicle_to_road_hazard_event(self) -> None:
+        # YOLOv8 ONNX shape: [1, 84, N]. Class 2 is COCO car.
+        output = [[[0.0, 0.0] for _ in range(84)]]
+        output[0][0] = [320.0, 120.0]
+        output[0][1] = [240.0, 80.0]
+        output[0][2] = [160.0, 80.0]
+        output[0][3] = [80.0, 40.0]
+        output[0][4 + 2] = [0.92, 0.40]
+
+        detections = parse_yolov8_output(output, frame_width=640, frame_height=480, confidence_threshold=0.7)
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0]["hazard_type"], "stopped_vehicle")
+        self.assertEqual(detections[0]["model_class"], "car")
+        self.assertEqual(detections[0]["confidence"], 0.92)
+        self.assertEqual(detections[0]["bbox_norm"], [0.375, 0.417, 0.25, 0.167])
+
+    def test_single_class_pothole_model_output_maps_to_pothole(self) -> None:
+        output = [[[0.0, 0.0] for _ in range(5)]]
+        output[0][0] = [320.0, 200.0]
+        output[0][1] = [240.0, 200.0]
+        output[0][2] = [160.0, 80.0]
+        output[0][3] = [80.0, 40.0]
+        output[0][4] = [0.91, 0.40]
+
+        detections = parse_yolov8_output(output, frame_width=640, frame_height=480, confidence_threshold=0.6, class_names=["pothole"])
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0]["hazard_type"], "pothole")
+        self.assertEqual(detections[0]["label"], "포트홀 후보")
+
+    def test_yolov8_output_parser_accepts_numpy_like_tolist_shape(self) -> None:
+        class NumpyLikeOutput:
+            def tolist(self) -> list[list[list[float]]]:
+                output = [[[0.0] for _ in range(84)]]
+                output[0][0] = [320.0]
+                output[0][1] = [240.0]
+                output[0][2] = [160.0]
+                output[0][3] = [80.0]
+                output[0][4 + 24] = [0.88]
+                return output
+
+        detections = parse_yolov8_output(NumpyLikeOutput(), frame_width=640, frame_height=480, confidence_threshold=0.7)
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0]["hazard_type"], "fallen_object")
+        self.assertEqual(detections[0]["label"], "낙하물 후보")
+
+    def test_yolov8_output_parser_maps_screen_photo_to_object_candidate(self) -> None:
+        output = [[[0.0] for _ in range(84)]]
+        output[0][0] = [320.0]
+        output[0][1] = [240.0]
+        output[0][2] = [200.0]
+        output[0][3] = [150.0]
+        output[0][4 + 62] = [0.12]  # tv/screen-like photo shown to camera
+
+        detections = parse_yolov8_output(output, frame_width=640, frame_height=480, confidence_threshold=0.10)
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0]["hazard_type"], "fallen_object")
+        self.assertEqual(detections[0]["label"], "낙하물 후보")
+        self.assertEqual(detections[0]["model_class"], "tv")
+
+    def test_yolov8_output_parser_suppresses_duplicate_tv_background_but_keeps_large_object_candidates(self) -> None:
+        output = [[[0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(84)]]
+        output[0][0] = [320.0, 322.0, 320.0, 320.0, 320.0]
+        output[0][1] = [240.0, 242.0, 240.0, 240.0, 240.0]
+        output[0][2] = [635.0, 630.0, 620.0, 120.0, 350.0]
+        output[0][3] = [470.0, 468.0, 470.0, 90.0, 280.0]
+        output[0][4 + 62] = [0.45, 0.40, 0.0, 0.0, 0.0]  # full-screen tv/background boxes should be ignored
+        output[0][4 + 63] = [0.0, 0.0, 0.0, 0.0, 0.61]  # large laptop/monitor background should be ignored
+        output[0][4 + 67] = [0.0, 0.0, 0.38, 0.0, 0.0]  # large phone/photo object should remain visible
+        output[0][4 + 65] = [0.0, 0.0, 0.0, 0.51, 0.0]  # remote-like obstacle should remain
+
+        detections = parse_yolov8_output(output, frame_width=640, frame_height=480, confidence_threshold=0.10)
+
+        self.assertEqual([d["model_class"] for d in detections], ["remote", "cell phone"])
+        self.assertTrue(all(d["hazard_type"] == "fallen_object" for d in detections))
+
+    def test_yolov8_output_parser_suppresses_tiny_edge_noise_boxes(self) -> None:
+        output = [[[0.0, 0.0] for _ in range(84)]]
+        output[0][0] = [20.0, 320.0]
+        output[0][1] = [10.0, 240.0]
+        output[0][2] = [40.0, 120.0]
+        output[0][3] = [25.0, 90.0]
+        output[0][4 + 36] = [0.73, 0.0]  # tiny top-edge skateboard noise
+        output[0][4 + 65] = [0.0, 0.51]
+
+        detections = parse_yolov8_output(output, frame_width=640, frame_height=480, confidence_threshold=0.08)
+
+        self.assertEqual([d["model_class"] for d in detections], ["remote"])
+
+    def test_yolov8_output_parser_keeps_unmapped_coco_objects_as_generic_candidates(self) -> None:
+        output = [[[0.0] for _ in range(84)]]
+        output[0][0] = [320.0]
+        output[0][1] = [240.0]
+        output[0][2] = [200.0]
+        output[0][3] = [150.0]
+        output[0][4 + 72] = [0.18]  # refrigerator is not road-specific but should still show as a generic object candidate
+
+        detections = parse_yolov8_output(output, frame_width=640, frame_height=480, confidence_threshold=0.08)
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0]["hazard_type"], "object_candidate")
+        self.assertEqual(detections[0]["label"], "객체 후보")
+
+    def test_draw_detections_on_jpeg_renders_current_frame_overlay(self) -> None:
+        import cv2
+        import numpy as np
+
+        frame = np.zeros((100, 200, 3), dtype=np.uint8)
+        ok, encoded = cv2.imencode(".jpg", frame)
+        self.assertTrue(ok)
+
+        annotated = draw_detections_on_jpeg(
+            encoded.tobytes(),
+            [{"bbox_norm": [0.25, 0.25, 0.5, 0.5], "label": "야생동물 후보", "confidence": 0.89, "hazard_type": "wild_animal"}],
+            cv2_module=cv2,
+            np_module=np,
+        )
+        decoded = cv2.imdecode(np.frombuffer(annotated, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+        self.assertIsNotNone(decoded)
+        self.assertGreater(int(decoded.sum()), 0)
+
+    def test_live_detection_stabilizer_does_not_hold_empty_dropouts(self) -> None:
+        detection = {"hazard_type": "fallen_object", "confidence": 0.2, "bbox_norm": [0.1, 0.1, 0.2, 0.2]}
+
+        current, snapshot, held = stabilize_live_detections([detection], None, now=10.0)
+        self.assertEqual(current, [detection])
+        self.assertFalse(held)
+
+        current, snapshot, held = stabilize_live_detections([], snapshot, now=10.1)
+        self.assertEqual(current, [])
+        self.assertFalse(held)
+
+    def test_detections_convert_to_public_contract_events_without_boxes_or_paths(self) -> None:
+        events = detections_to_contract_events([
+            {"hazard_type": "stopped_vehicle", "confidence": 0.91, "model_class": "car", "bbox_norm": [0.1, 0.2, 0.3, 0.4]},
+            {"hazard_type": "fallen_object", "confidence": 0.73, "model_class": "backpack", "bbox_norm": [0.2, 0.3, 0.1, 0.1]},
+        ])
+        body = json.dumps(events, ensure_ascii=False)
+
+        self.assertEqual(events[0]["event_id"], "model-0000")
+        self.assertEqual(events[0]["hazard_type"], "stopped_vehicle")
+        self.assertEqual(events[0]["source"], "local_model_adapter")
+        self.assertNotIn("bbox", body)
+        self.assertNotIn("car", body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_jpeg_inference_returns_live_overlay_boxes_without_private_data(self) -> None:
+        cv2_module = FakeCv2ForInference()
+        detections = infer_detections_from_jpeg(
+            b"fake-jpeg-bytes",
+            ModelConfig(model_path=Path("/mnt/c/ABC_PROJECT_PRIVATE/models/yolov8n.onnx"), confidence_threshold=0.45),
+            cv2_module=cv2_module,
+            np_module=FakeNpForInference(),
+        )
+        body = json.dumps(detections, ensure_ascii=False)
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0]["hazard_type"], "fallen_object")
+        self.assertEqual(detections[0]["label"], "낙하물 후보")
+        self.assertEqual(detections[0]["confidence"], 0.88)
+        self.assertEqual(detections[0]["bbox_norm"], [0.375, 0.417, 0.25, 0.167])
+        self.assertTrue(cv2_module.dnn.net.input_seen)
+        self.assertNotIn("ABC_PROJECT_PRIVATE", body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_yolov8_output_parser_adds_action_centered_risk_metadata(self) -> None:
+        rows = [
+            [320, 260, 280, 220, *([0.0] * 80)],
+            [120, 420, 55, 40, *([0.0] * 80)],
+            [500, 420, 220, 120, *([0.0] * 80)],
+        ]
+        rows[0][4 + COCO_CLASS_NAMES.index("cow")] = 0.72
+        rows[1][4 + COCO_CLASS_NAMES.index("bottle")] = 0.70
+        rows[2][4 + COCO_CLASS_NAMES.index("suitcase")] = 0.76
+
+        detections = parse_yolov8_output(rows, frame_width=640, frame_height=480, confidence_threshold=0.4)
+
+        by_class = {detection["model_class"]: detection for detection in detections}
+        animal = by_class["cow"]
+        light_trash = by_class["bottle"]
+        obstacle = by_class["suitcase"]
+        self.assertEqual(animal["risk_group"], "animal_on_road")
+        self.assertEqual(animal["recommended_action"], "slow_down_watch")
+        self.assertEqual(animal["fine_class_policy"], "debug_only")
+        self.assertEqual(light_trash["risk_group"], "light_debris")
+        self.assertEqual(light_trash["recommended_action"], "monitor")
+        self.assertEqual(light_trash["severity"], "low")
+        self.assertEqual(obstacle["risk_group"], "solid_obstacle")
+        self.assertEqual(obstacle["recommended_action"], "avoid_object")
+        self.assertIn("risk_reason", obstacle)
+
+
 class LiveCameraStartupGuardTest(unittest.TestCase):
     def test_mock_server_refuses_live_camera_on_non_loopback_host(self) -> None:
         with self.assertRaises(ValueError) as ctx:
@@ -216,6 +498,8 @@ class LiveCameraStartupGuardTest(unittest.TestCase):
             self.assertIn("--camera-index", script_body)
             self.assertIn("CAMERA_SOURCE", script_body)
             self.assertIn("CAMERA_BRIDGE_URL", script_body)
+            self.assertIn("LIVE_DETECTOR_TARGET_FPS", script_body)
+            self.assertIn("--live-detector-target-fps", script_body)
             self.assertIn("--camera-source", script_body)
             self.assertIn("--camera-bridge-url", script_body)
             self.assertIn("check_windows_wsl_camera_bridge_readiness.py", script_body)
@@ -251,6 +535,19 @@ class MockApiPayloadTest(unittest.TestCase):
         self.assertEqual(payload["contract_version"], "road-hazard-events.v1")
         self.assertEqual(payload["privacy"]["contains_real_camera_pixels"], False)
         self.assertEqual(payload["privacy"]["contains_private_paths"], False)
+
+    def test_detection_model_taxonomy_includes_obstacle_classes(self) -> None:
+        payload = build_response_payload({})
+
+        validate_payload(payload)
+        hazards = {event["hazard_type"] for event in payload["events"]}
+        self.assertGreaterEqual(hazards, {"trash", "wild_animal", "road_damage"})
+
+        for hazard_type in ["trash", "wild_animal", "road_damage"]:
+            filtered = build_response_payload({"hazard_type": [hazard_type], "limit": ["2"]})
+            validate_payload(filtered)
+            self.assertTrue(filtered["events"])
+            self.assertTrue(all(event["hazard_type"] == hazard_type for event in filtered["events"]))
 
     def test_filters_update_incident_count_without_breaking_contract(self) -> None:
         payload = build_response_payload({"hazard_type": ["pothole"], "severity": ["medium"], "limit": ["2"]})
@@ -610,10 +907,14 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertEqual(payload["project"], "ABC_PROJECT")
         self.assertEqual(payload["privacy"]["contains_real_camera_pixels"], False)
         self.assertEqual(payload["privacy"]["contains_private_paths"], False)
-        self.assertEqual(payload["overall_status"], "working")
+        self.assertIn(payload["overall_status"], {"paused", "idle", "working", "unknown"})
         self.assertTrue(payload["updated_at_kst"])
+        self.assertIn("automation", payload)
+        self.assertIn("active_count", payload["automation"])
+        self.assertIn("paused_count", payload["automation"])
         self.assertGreaterEqual(len(payload["tasks"]), 3)
-        self.assertTrue(any(task["status"] == "in_progress" for task in payload["tasks"]))
+        if payload["overall_status"] == "paused":
+            self.assertFalse(any(task["status"] == "in_progress" for task in payload["tasks"]))
         self.assertIn("git", payload)
         self.assertIn("branch", payload["git"])
         self.assertIn("last_commit", payload["git"])
@@ -635,6 +936,31 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertTrue(payload["capture_status"]["path_redacted"])
         self.assert_no_public_leak(body)
 
+    def test_model_status_endpoint_returns_redacted_model_readiness(self) -> None:
+        status, content_type, body = self.fetch("/api/v1/model-status")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        self.assertEqual(payload["schema_version"], "model-inference-status.v1")
+        self.assertIn(payload["status"], {"model_unconfigured", "opencv_unavailable", "model_file_missing", "model_ready_local_only", "model_load_failed", "opencv_dnn_unavailable"})
+        self.assertFalse(payload["privacy"]["contains_real_camera_pixels"])
+        self.assertFalse(payload["privacy"]["contains_private_paths"])
+        self.assertTrue(payload["checks"]["model_path_redacted"])
+        self.assert_no_public_leak(body)
+
+    def test_live_detections_endpoint_is_available_for_real_overlay(self) -> None:
+        status, content_type, body = self.fetch("/api/v1/live-detections")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        self.assertEqual(payload["schema_version"], "live-detections.v1")
+        self.assertFalse(payload["privacy"]["contains_private_paths"])
+        self.assertFalse(payload["privacy"]["contains_real_camera_pixels"])
+        self.assertIn("detections", payload)
+        self.assert_no_public_leak(body)
+
     def test_root_serves_public_browser_launcher(self) -> None:
         status, content_type, body = self.fetch("/")
 
@@ -649,8 +975,10 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["CCTV 객체탐지 대시보드", "작업 PC Logitech CCTV", "객체 탐지", "/api/v1/cctv-stream", "project-live-video", "detection-overlay", "responsive-shell", "app.js", "/api/v1/road-hazard-events"]:
+        for token in ["CCTV 객체탐지 대시보드", "작업 PC Logitech CCTV", "객체 탐지", "/api/v1/cctv-stream", "/api/v1/model-status", "project-live-video", "detection-overlay", "model-status", "responsive-shell", "app.js", "/api/v1/road-hazard-events"]:
             self.assertIn(token, body)
+        self.assertNotIn("project-status-panel", body)
+        self.assertNotIn("작업 상태 표시창", body)
         self.assertNotIn("getUserMedia", body)
         self.assert_no_public_leak(body)
 
@@ -659,7 +987,7 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["헤르메스 프로젝트 현황", "질문만 가능", "민감정보", "hermes-chat-form", "hermes-chatbot.js", "/api/v1/hermes-chatbot"]:
+        for token in ["헤르메스 프로젝트 현황", "작업 상태 표시창", "질문만 가능", "민감정보", "hermes-chat-form", "hermes-dashboard.js", "hermes-chatbot.js", "/api/v1/hermes-chatbot", "/api/v1/project-status"]:
             self.assertIn(token, body)
         self.assert_no_public_leak(body)
 
@@ -680,15 +1008,18 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn('/api/v1/road-hazard-events', body)
         self.assertIn('min_confidence', body)
         self.assertIn('merge_duplicates', body)
-        self.assertIn('/api/v1/project-status', body)
         self.assertIn('/api/v1/private-capture-status', body)
-        self.assertIn('renderProjectStatus', body)
+        self.assertNotIn('renderProjectStatus', body)
         self.assertIn('assertCaptureStatusPrivacySafe', body)
         self.assertIn('renderCaptureStatus', body)
         self.assertIn('project-live-video', body)
         self.assertIn('detection-overlay', body)
         self.assertIn('startProjectCamera', body)
         self.assertIn('/api/v1/cctv-stream', body)
+        self.assertIn('/api/v1/model-status', body)
+        self.assertIn('/api/v1/live-detections', body)
+        self.assertIn('refreshModelStatus', body)
+        self.assertNotIn('currentDemoDetections', body)
         self.assertNotIn('getUserMedia', body)
         self.assertNotIn('navigator.mediaDevices', body)
         self.assertNotIn('fetch("privacy_safe_analysis.json"', body)
@@ -705,6 +1036,17 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("/api/v1/hermes-chatbot", body)
         self.assertIn("question", body)
         self.assertIn("민감정보", body)
+        self.assert_no_public_leak(body)
+
+    def test_hermes_dashboard_js_uses_project_status_api(self) -> None:
+        status, content_type, body = self.fetch("/hermes-dashboard.js")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/javascript", content_type)
+        self.assertIn("/api/v1/project-status", body)
+        self.assertIn("project-automation-list", body)
+        self.assertIn("자동작업 중지", body)
+        self.assertIn("renderStatus", body)
         self.assert_no_public_leak(body)
 
     def test_hermes_chatbot_answers_project_status_but_refuses_sensitive_questions(self) -> None:

@@ -26,7 +26,7 @@ from scripts.validate_api_contract import validate_payload  # noqa: E402
 
 ALLOWED_TOP_LEVEL_KEYS = {"schema_version", "generated_at", "privacy_mode", "incidents", "aggregate_events"}
 ALLOWED_INPUT_EVENT_KEYS = {"hazard_type", "confidence", "timestamp_ms", "first_seen_ms", "road_segment_id"}
-ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle"}
+ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"}
 ALLOWED_SEGMENT_PATTERN = re.compile(r"^(synthetic|redacted)-segment-[0-9]{3}$")
 FORBIDDEN_INPUT_PATTERNS = [
     ("private_path", re.compile(r"/home/|/mnt/|[A-Za-z]:[\\/]+Users[\\/]|ABC_PROJECT_PRIVATE", re.IGNORECASE)),
@@ -86,8 +86,10 @@ def severity_for(confidence: float) -> str:
 def action_for(hazard_type: str, severity: str) -> str:
     if hazard_type == "stopped_vehicle":
         return "lane_change_alert" if severity == "high" else "caution"
-    if hazard_type == "fallen_object":
+    if hazard_type in {"fallen_object", "trash"}:
         return "avoid_object" if severity in {"medium", "high"} else "caution"
+    if hazard_type == "wild_animal":
+        return "avoid_object" if severity == "high" else "caution"
     return "slow_down" if severity in {"medium", "high"} else "monitor"
 
 
@@ -217,7 +219,7 @@ def build_contract_payload(
 
     payload = {
         "contract_version": "road-hazard-events.v1",
-        "schema_version": "0.3.0",
+        "schema_version": "0.4.0",
         "feed_type": "road_hazard_events",
         "generated_at": generated_at or datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "privacy": {

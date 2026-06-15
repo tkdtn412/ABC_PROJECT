@@ -103,11 +103,15 @@ from pathlib import Path
 data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 assert data["schema_version"] == "project-status.v1"
 assert data["project"] == "ABC_PROJECT"
-assert data["overall_status"] == "working"
+assert data["overall_status"] in {"working", "paused", "idle", "unknown"}
 assert data["privacy"]["contains_real_camera_pixels"] is False
 assert data["privacy"]["contains_private_paths"] is False
 assert data["privacy"]["publishable"] is True
-assert any(task["status"] == "in_progress" for task in data["tasks"])
+assert "automation" in data
+assert "active_count" in data["automation"]
+assert "paused_count" in data["automation"]
+if data["overall_status"] == "paused":
+    assert not any(task["status"] == "in_progress" for task in data["tasks"])
 assert any(service["endpoint"] == "/api/v1/partner-road-alerts" for service in data["services"])
 assert data["git"]["branch"]
 print("PASS project status API checks")
@@ -186,16 +190,18 @@ check_assets() {
   local base_url="$1"
   local label="$2"
   curl -fsS --max-time 15 "${base_url%/}/app.js" >"$TMP_DIR/${label}.js"
+  curl -fsS --max-time 15 "${base_url%/}/hermes-dashboard.js" >"$TMP_DIR/${label}.hermes_dashboard.js"
   curl -fsS --max-time 15 "${base_url%/}/synthetic_road_preview.svg" >"$TMP_DIR/${label}.svg"
   grep -q '/api/v1/road-hazard-events' "$TMP_DIR/${label}.js"
-  grep -q '/api/v1/project-status' "$TMP_DIR/${label}.js"
+  grep -q '/api/v1/project-status' "$TMP_DIR/${label}.hermes_dashboard.js"
   grep -q '/api/v1/private-capture-status' "$TMP_DIR/${label}.js"
   grep -q 'min_confidence' "$TMP_DIR/${label}.js"
   grep -q 'merge_duplicates' "$TMP_DIR/${label}.js"
-  grep -q 'renderProjectStatus' "$TMP_DIR/${label}.js"
+  grep -q 'renderStatus' "$TMP_DIR/${label}.hermes_dashboard.js"
   grep -q 'assertCaptureStatusPrivacySafe' "$TMP_DIR/${label}.js"
   grep -q 'PRIVACY-SAFE SYNTHETIC DEMO' "$TMP_DIR/${label}.svg"
   check_forbidden_patterns "$TMP_DIR/${label}.js" "${label} app.js"
+  check_forbidden_patterns "$TMP_DIR/${label}.hermes_dashboard.js" "${label} hermes-dashboard.js"
   check_forbidden_patterns "$TMP_DIR/${label}.svg" "${label} svg"
   echo "PASS ${label} assets: app.js + synthetic SVG"
 }

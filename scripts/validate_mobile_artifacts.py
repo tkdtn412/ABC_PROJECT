@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MOBILE_DIR = PROJECT_ROOT / "mobile_test"
 FORBIDDEN_MEDIA_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4", ".avi", ".mov", ".mkv", ".webm"}
 FORBIDDEN_PUBLIC_JSON_PATTERNS = ("/home/", "/mnt/", "C:\\\\", "ABC_PROJECT_PRIVATE", "frame_%", "ffmpeg -f dshow")
-ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle"}
+ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_ACTIONS = {"slow_down", "monitor", "caution", "avoid_object", "lane_change_alert"}
 
@@ -50,18 +50,25 @@ def validate_json() -> dict:
 
 def validate_dashboard(data: dict) -> None:
     html = (MOBILE_DIR / "index.html").read_text(encoding="utf-8")
+    hermes_html = (MOBILE_DIR / "hermes.html").read_text(encoding="utf-8")
     js = (MOBILE_DIR / "app.js").read_text(encoding="utf-8")
+    hermes_js = (MOBILE_DIR / "hermes-dashboard.js").read_text(encoding="utf-8")
     svg = (MOBILE_DIR / "synthetic_road_preview.svg").read_text(encoding="utf-8")
 
-    for token in ["hazard-filters", "severity-filters", "confidence-filters", "merge-filters", "event-detail", "nav-payload-preview", "project-status-panel", "private-capture-panel", "capture-status", "capture-summary"]:
+    for token in ["hazard-filters", "severity-filters", "confidence-filters", "merge-filters", "event-detail", "nav-payload-preview", "private-capture-panel", "capture-status", "capture-summary"]:
         require(token in html, f"index.html missing dashboard token: {token}")
-    for token in ["filteredIncidents", "renderFilters", "renderDetail", "renderProjectStatus", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "buildApiEndpoint", "min_confidence", "merge_duplicates", "data-filter-group", "data-event-id"]:
+    require("project-status-panel" not in html, "project CCTV dashboard must not contain Hermes work status panel")
+    for token in ["project-status-panel", "project-automation-list", "hermes-dashboard.js", "/api/v1/project-status", "자동 작업이 paused면"]:
+        require(token in hermes_html, f"hermes.html missing status token: {token}")
+    for token in ["filteredIncidents", "renderFilters", "renderDetail", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "buildApiEndpoint", "min_confidence", "merge_duplicates", "data-filter-group", "data-event-id"]:
         require(token in js, f"app.js missing interaction token: {token}")
+    for token in ["renderStatus", "project-automation-list", "statusLabel", "자동작업 중지", "/api/v1/project-status"]:
+        require(token in hermes_js, f"hermes-dashboard.js missing status token: {token}")
     for token in ["ALLOWED_EVENT_PRIVACY_MODES", "private_aggregate_only", "private_aggregate_adapter", "eventFeedModeLabel", "집계 이벤트 모드"]:
         require(token in js, f"app.js missing private aggregate UI policy token: {token}")
     require("fetch(buildApiEndpoint()" in js, "app.js must load same-origin canonical API with server query controls")
     require("/api/v1/road-hazard-events" in js, "app.js must reference canonical API endpoint")
-    require("/api/v1/project-status" in js, "app.js must reference same-origin project status endpoint")
+    require("/api/v1/project-status" in hermes_js, "hermes-dashboard.js must reference same-origin project status endpoint")
     require("/api/v1/private-capture-status" in js, "app.js must reference same-origin private capture aggregate endpoint")
     require("fetch(\"privacy_safe_analysis.json\"" not in js, "app.js must not use legacy aggregate JSON as dashboard source of truth")
     require("contains_real_camera_pixels" in js, "app.js must enforce privacy flags")
@@ -74,7 +81,7 @@ def validate_dashboard(data: dict) -> None:
     require("PRIVACY-SAFE SYNTHETIC DEMO" in svg, "SVG must clearly identify synthetic demo")
 
     hazards_in_json = {incident["hazard_type"] for incident in data["incidents"]}
-    labels_in_js = set(re.findall(r"\b(pothole|fallen_object|stopped_vehicle)\b", js))
+    labels_in_js = set(re.findall(r"\b(pothole|fallen_object|stopped_vehicle|trash|wild_animal|road_damage)\b", js))
     require(hazards_in_json.issubset(labels_in_js), "all JSON hazard labels need Korean UI labels")
 
 

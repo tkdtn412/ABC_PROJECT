@@ -1,6 +1,6 @@
 {
   "contract_version": "road-hazard-events.v1",
-  "schema_version": "0.3.0",
+  "schema_version": "0.4.0",
   "feed_type": "road_hazard_events",
   "generated_at": "2026-06-14T00:00:00+00:00",
   "privacy": {
@@ -49,32 +49,32 @@
     {
       "event_id": "syn-0003",
       "road_segment_id": "synthetic-segment-001",
-      "hazard_type": "pothole",
+      "hazard_type": "trash",
       "severity": "low",
       "confidence": 0.551,
       "timestamp_ms": 1700,
       "source": "synthetic_public_demo",
-      "action": "monitor"
+      "action": "caution"
     },
     {
       "event_id": "syn-0004",
       "road_segment_id": "synthetic-segment-001",
-      "hazard_type": "fallen_object",
+      "hazard_type": "wild_animal",
       "severity": "medium",
       "confidence": 0.707,
       "timestamp_ms": 2267,
       "source": "synthetic_public_demo",
-      "action": "avoid_object"
+      "action": "caution"
     },
     {
       "event_id": "syn-0005",
       "road_segment_id": "synthetic-segment-001",
-      "hazard_type": "stopped_vehicle",
+      "hazard_type": "road_damage",
       "severity": "high",
       "confidence": 0.899,
       "timestamp_ms": 2833,
       "source": "synthetic_public_demo",
-      "action": "lane_change_alert"
+      "action": "slow_down"
     },
     {
       "event_id": "syn-0006",

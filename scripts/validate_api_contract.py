@@ -41,7 +41,7 @@ ALLOWED_EVENT_KEYS = {
     "source",
     "action",
 }
-ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle"}
+ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_TOP_HAZARDS = ALLOWED_HAZARDS | {"none"}
 ALLOWED_ACTIONS = {"slow_down", "monitor", "caution", "avoid_object", "lane_change_alert"}
@@ -86,7 +86,7 @@ def validate_schema_file() -> None:
 def validate_payload(data: dict[str, Any]) -> None:
     require(set(data) == ALLOWED_TOP_LEVEL_KEYS, f"unexpected top-level keys: {sorted(set(data) - ALLOWED_TOP_LEVEL_KEYS)}")
     require(data["contract_version"] == "road-hazard-events.v1", "contract version mismatch")
-    require(data["schema_version"] == "0.3.0", "schema version mismatch")
+    require(data["schema_version"] == "0.4.0", "schema version mismatch")
     require(data["feed_type"] == "road_hazard_events", "feed_type mismatch")
     require(isinstance(data["generated_at"], str) and data["generated_at"].endswith("+00:00"), "generated_at must be UTC ISO string")
 

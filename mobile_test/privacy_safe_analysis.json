@@ -1,6 +1,6 @@
 {
-  "schema_version": "0.3.0",
-  "generated_at": "2026-06-14T07:27:03+00:00",
+  "schema_version": "0.4.0",
+  "generated_at": "2026-06-14T16:35:09+00:00",
   "privacy_mode": "synthetic_public_demo",
   "public_artifacts_contain_real_camera_frames": false,
   "previous_camera_test_summary": {
@@ -65,36 +65,36 @@
     {
       "event_id": "syn-0003",
       "road_segment_id": "synthetic-segment-001",
-      "hazard_type": "pothole",
+      "hazard_type": "trash",
       "severity": "low",
       "confidence": 0.551,
       "timestamp_ms": 1700,
       "source": "synthetic_public_demo",
-      "action": "monitor",
+      "action": "caution",
       "publishable": true,
       "contains_real_camera_pixels": false
     },
     {
       "event_id": "syn-0004",
       "road_segment_id": "synthetic-segment-001",
-      "hazard_type": "fallen_object",
+      "hazard_type": "wild_animal",
       "severity": "medium",
       "confidence": 0.707,
       "timestamp_ms": 2267,
       "source": "synthetic_public_demo",
-      "action": "avoid_object",
+      "action": "caution",
       "publishable": true,
       "contains_real_camera_pixels": false
     },
     {
       "event_id": "syn-0005",
       "road_segment_id": "synthetic-segment-001",
-      "hazard_type": "stopped_vehicle",
+      "hazard_type": "road_damage",
       "severity": "high",
       "confidence": 0.899,
       "timestamp_ms": 2833,
       "source": "synthetic_public_demo",
-      "action": "lane_change_alert",
+      "action": "slow_down",
       "publishable": true,
       "contains_real_camera_pixels": false
     },
@@ -140,9 +140,12 @@
     "nominal_fps": 30,
     "detections": 9,
     "detections_by_label": {
-      "pothole": 3,
-      "fallen_object": 3,
-      "stopped_vehicle": 3
+      "pothole": 2,
+      "fallen_object": 2,
+      "stopped_vehicle": 2,
+      "trash": 1,
+      "wild_animal": 1,
+      "road_damage": 1
     },
     "mean_confidence": 0.723,
     "sample_events": [
@@ -185,7 +188,7 @@
       {
         "frame": 51,
         "timestamp_ms": 1700,
-        "label": "pothole",
+        "label": "trash",
         "confidence": 0.551,
         "bbox_norm": [
           0.18,
@@ -197,7 +200,7 @@
       {
         "frame": 68,
         "timestamp_ms": 2267,
-        "label": "fallen_object",
+        "label": "wild_animal",
         "confidence": 0.707,
         "bbox_norm": [
           0.24,
@@ -209,7 +212,7 @@
       {
         "frame": 85,
         "timestamp_ms": 2833,
-        "label": "stopped_vehicle",
+        "label": "road_damage",
         "confidence": 0.899,
         "bbox_norm": [
           0.3,

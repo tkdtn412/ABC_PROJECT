@@ -15,7 +15,7 @@
   ],
   "properties": {
     "contract_version": { "const": "road-hazard-events.v1" },
-    "schema_version": { "type": "string", "pattern": "^0\\.3\\.0$" },
+    "schema_version": { "type": "string", "pattern": "^0\\.4\\.0$" },
     "feed_type": { "const": "road_hazard_events" },
     "generated_at": { "type": "string", "format": "date-time" },
     "privacy": {
@@ -42,7 +42,7 @@
       "required": ["overall_level", "top_hazard", "incident_count"],
       "properties": {
         "overall_level": { "enum": ["low", "medium", "high"] },
-        "top_hazard": { "enum": ["pothole", "fallen_object", "stopped_vehicle", "none"] },
+        "top_hazard": { "enum": ["pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage", "none"] },
         "incident_count": { "type": "integer", "minimum": 0 }
       }
     },
@@ -69,7 +69,7 @@
       "properties": {
         "event_id": { "type": "string", "pattern": "^(syn|agg)-[0-9]{4}$" },
         "road_segment_id": { "type": "string", "pattern": "^(synthetic|redacted)-segment-[0-9]{3}$" },
-        "hazard_type": { "enum": ["pothole", "fallen_object", "stopped_vehicle"] },
+        "hazard_type": { "enum": ["pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"] },
         "severity": { "enum": ["low", "medium", "high"] },
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "timestamp_ms": { "type": "integer", "minimum": 0 },

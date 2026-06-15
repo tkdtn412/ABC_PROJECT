@@ -45,7 +45,7 @@ def iso_now() -> str:
 def synthetic_detections(frame_count: int) -> list[dict[str, object]]:
     """Create deterministic fake detections that resemble road-risk events."""
     detections: list[dict[str, object]] = []
-    labels = ["pothole", "fallen_object", "stopped_vehicle"]
+    labels = ["pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"]
     for idx in range(frame_count):
         # Three smooth confidence waves; no random data for reproducible demos.
         confidence = 0.55 + 0.35 * (0.5 + 0.5 * math.sin(idx / 11.0))
@@ -120,8 +120,10 @@ def severity_for(confidence: float) -> str:
 def action_for(label: str, severity: str) -> str:
     if label == "stopped_vehicle":
         return "lane_change_alert" if severity == "high" else "caution"
-    if label == "fallen_object":
+    if label in {"fallen_object", "trash"}:
         return "avoid_object" if severity in {"medium", "high"} else "caution"
+    if label == "wild_animal":
+        return "avoid_object" if severity == "high" else "caution"
     return "slow_down" if severity in {"medium", "high"} else "monitor"
 
 
@@ -196,7 +198,7 @@ def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
     highest_severity = "high" if any(i["severity"] == "high" for i in incidents) else "medium" if incidents else "low"
 
     report: dict[str, object] = {
-        "schema_version": "0.3.0",
+        "schema_version": "0.4.0",
         "generated_at": iso_now(),
         "privacy_mode": "synthetic_public_demo",
         "public_artifacts_contain_real_camera_frames": False,

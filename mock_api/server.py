@@ -13,8 +13,13 @@ import argparse
 import copy
 import json
 import math
+import os
+import select
 import subprocess
+import threading
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from http import HTTPStatus
@@ -25,12 +30,18 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from scripts.validate_api_contract import validate_payload
 from scripts.check_windows_wsl_camera_bridge_readiness import validate_bridge_url_local_only
+from vision_demo.model_inference import (
+    ModelConfig,
+    build_model_status_payload,
+    draw_detections_on_jpeg,
+    infer_detections_from_jpeg,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MOBILE_DIR = PROJECT_ROOT / "mobile_test"
 FIXTURE_PATH = MOBILE_DIR / "api" / "v1" / "road_hazard_events.sample.json"
 
-ALLOWED_HAZARD_TYPES = {"pothole", "fallen_object", "stopped_vehicle"}
+ALLOWED_HAZARD_TYPES = {"pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_PARTNER_AUDIENCES = {"all", "navigation", "road_authority"}
 MAX_LIMIT = 100
@@ -47,6 +58,15 @@ ACTION_BY_HAZARD_SEVERITY = {
     ("stopped_vehicle", "low"): "caution",
     ("stopped_vehicle", "medium"): "caution",
     ("stopped_vehicle", "high"): "lane_change_alert",
+    ("trash", "low"): "caution",
+    ("trash", "medium"): "avoid_object",
+    ("trash", "high"): "avoid_object",
+    ("wild_animal", "low"): "caution",
+    ("wild_animal", "medium"): "caution",
+    ("wild_animal", "high"): "avoid_object",
+    ("road_damage", "low"): "monitor",
+    ("road_damage", "medium"): "slow_down",
+    ("road_damage", "high"): "slow_down",
 }
 AUTHORITY_ACTION_BY_HAZARD_SEVERITY = {
     ("pothole", "low"): "monitor",
@@ -58,11 +78,116 @@ AUTHORITY_ACTION_BY_HAZARD_SEVERITY = {
     ("stopped_vehicle", "low"): "monitor",
     ("stopped_vehicle", "medium"): "traffic_control_review",
     ("stopped_vehicle", "high"): "dispatch_incident_response",
+    ("trash", "low"): "monitor",
+    ("trash", "medium"): "dispatch_inspection",
+    ("trash", "high"): "dispatch_clearance",
+    ("wild_animal", "low"): "monitor",
+    ("wild_animal", "medium"): "traffic_control_review",
+    ("wild_animal", "high"): "dispatch_incident_response",
+    ("road_damage", "low"): "monitor",
+    ("road_damage", "medium"): "schedule_inspection",
+    ("road_damage", "high"): "dispatch_repair",
 }
 ALLOWED_AUTHORITY_ACTIONS = set(AUTHORITY_ACTION_BY_HAZARD_SEVERITY.values())
 PRIORITY_BY_SEVERITY = {"low": "monitor", "medium": "normal", "high": "urgent"}
 TTL_BY_SEVERITY = {"low": 60, "medium": 180, "high": 300}
 KST = timezone(timedelta(hours=9), name="KST")
+
+
+def stabilize_live_detections(
+    detections: list[dict[str, object]],
+    last_non_empty: dict[str, object] | None,
+    now: float,
+    hold_seconds: float = 0.0,
+) -> tuple[list[dict[str, object]], dict[str, object] | None, bool]:
+    """Return only detections from the current frame so overlays cannot freeze."""
+    if detections:
+        snapshot = {"at": now, "detections": detections}
+        return detections, snapshot, False
+    return [], last_non_empty, False
+
+
+class MjpegBridgeRelay:
+    """Single-upstream MJPEG relay so multiple browsers can share one ffmpeg bridge."""
+
+    def __init__(self, bridge_url: str) -> None:
+        self.bridge_url = bridge_url
+        self._condition = threading.Condition()
+        self._frame: bytes | None = None
+        self._frame_id = 0
+        self._last_error = "not connected"
+        self._started = False
+        self._first_frame_at = 0.0
+        self._last_frame_at = 0.0
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self._started = True
+        thread = threading.Thread(target=self._run, name="abc-project-mjpeg-bridge-relay", daemon=True)
+        thread.start()
+
+    def wait_for_frame(self, previous_id: int = 0, timeout: float = 8.0) -> tuple[int, bytes | None, str]:
+        deadline = time.monotonic() + timeout
+        with self._condition:
+            while self._frame_id <= previous_id and time.monotonic() < deadline:
+                self._condition.wait(timeout=max(0.05, deadline - time.monotonic()))
+            return self._frame_id, self._frame, self._last_error
+
+    def _set_error(self, message: str) -> None:
+        with self._condition:
+            self._last_error = message
+            self._condition.notify_all()
+
+    def _set_frame(self, frame: bytes) -> None:
+        with self._condition:
+            self._frame = frame
+            self._frame_id += 1
+            now = time.monotonic()
+            if self._first_frame_at <= 0.0:
+                self._first_frame_at = now
+            self._last_frame_at = now
+            self._last_error = "ok"
+            self._condition.notify_all()
+
+    def stats(self) -> dict[str, Any]:
+        with self._condition:
+            elapsed = max(0.001, self._last_frame_at - self._first_frame_at) if self._first_frame_at > 0 else 0.0
+            return {
+                "frame_id": self._frame_id,
+                "stream_fps": round(self._frame_id / elapsed, 2) if elapsed > 0 else 0.0,
+                "last_error": self._last_error,
+            }
+
+    def _run(self) -> None:
+        buffer = b""
+        while True:
+            try:
+                request = urllib.request.Request(self.bridge_url, headers={"User-Agent": "ABC_PROJECT-local-camera-relay/1"})
+                with urllib.request.urlopen(request, timeout=8) as response:
+                    self._set_error("connected")
+                    while True:
+                        chunk = response.read(16384)
+                        if not chunk:
+                            raise EOFError("camera bridge closed")
+                        buffer += chunk
+                        while True:
+                            start = buffer.find(b"\xff\xd8")
+                            if start < 0:
+                                buffer = buffer[-2048:]
+                                break
+                            end = buffer.find(b"\xff\xd9", start + 2)
+                            if end < 0:
+                                if start > 0:
+                                    buffer = buffer[start:]
+                                if len(buffer) > 4_000_000:
+                                    buffer = buffer[-1_000_000:]
+                                break
+                            self._set_frame(buffer[start:end + 2])
+                            buffer = buffer[end + 2:]
+            except Exception as exc:  # noqa: BLE001 - relay must keep retrying in background
+                self._set_error(type(exc).__name__)
+                time.sleep(0.5)
 
 STATIC_ROUTES = {
     "/": (MOBILE_DIR / "index.html", "text/html; charset=utf-8"),
@@ -100,6 +225,7 @@ STATIC_ROUTES.update({
     "/hermes": (MOBILE_DIR / "hermes.html", "text/html; charset=utf-8"),
     "/hermes/": (MOBILE_DIR / "hermes.html", "text/html; charset=utf-8"),
     "/hermes-chatbot.js": (MOBILE_DIR / "hermes-chatbot.js", "application/javascript; charset=utf-8"),
+    "/hermes-dashboard.js": (MOBILE_DIR / "hermes-dashboard.js", "application/javascript; charset=utf-8"),
 })
 
 
@@ -498,15 +624,58 @@ def _safe_git_status() -> dict[str, Any]:
     }
 
 
+def _safe_cron_status() -> dict[str, Any]:
+    """Summarize manager cron state without exposing prompts, Slack IDs, or paths."""
+    jobs_path = Path(os.environ.get("HERMES_MANAGER_CRON_JOBS_JSON", "/home/jjy_laptop/.hermes/profiles/manager/cron/jobs.json"))
+    try:
+        data = json.loads(jobs_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"available": False, "overall": "unknown", "active_count": 0, "paused_count": 0, "error_count": 0, "jobs": []}
+
+    jobs = []
+    active_count = paused_count = error_count = 0
+    for raw_job in data.get("jobs", []):
+        state = str(raw_job.get("state") or "unknown")
+        enabled = bool(raw_job.get("enabled"))
+        last_status = str(raw_job.get("last_status") or "unknown")
+        if enabled and state != "paused":
+            active_count += 1
+        if state == "paused" or not enabled:
+            paused_count += 1
+        if last_status == "error":
+            error_count += 1
+        jobs.append({
+            "id": str(raw_job.get("id") or "unknown"),
+            "name": str(raw_job.get("name") or "unnamed job"),
+            "schedule": str(raw_job.get("schedule_display") or "unknown"),
+            "state": state,
+            "enabled": enabled,
+            "last_status": last_status,
+            "last_run_at": raw_job.get("last_run_at"),
+            "paused_at": raw_job.get("paused_at"),
+        })
+
+    if active_count > 0:
+        overall = "working"
+    elif paused_count > 0 and active_count == 0:
+        overall = "paused"
+    else:
+        overall = "idle"
+    return {"available": True, "overall": overall, "active_count": active_count, "paused_count": paused_count, "error_count": error_count, "jobs": jobs}
+
+
 def build_project_status_payload() -> dict[str, Any]:
     """Build a mobile-safe live work status payload without private paths or frames."""
     updated_at = datetime.now(UTC).astimezone(KST).isoformat(timespec="seconds")
+    cron = _safe_cron_status()
+    automation_status = cron["overall"]
+    active_automation = automation_status == "working"
     tasks = [
         {
             "id": "status-dashboard",
             "label": "헤르메스 현황/챗봇 브라우저 분리",
-            "status": "in_progress",
-            "detail": "현황/챗봇은 /hermes, CCTV 객체탐지 대시보드는 /project로 분리했습니다.",
+            "status": "done",
+            "detail": "작업 상태 표시창은 /hermes로 이동했고, CCTV 객체탐지 대시보드는 /project에만 남겼습니다.",
         },
         {
             "id": "mobile-demo",
@@ -530,11 +699,12 @@ def build_project_status_payload() -> dict[str, Any]:
     return {
         "schema_version": "project-status.v1",
         "project": "ABC_PROJECT",
-        "overall_status": "working",
+        "overall_status": automation_status,
         "updated_at_kst": updated_at,
-        "current_focus": "분리된 현황/챗봇 브라우저와 작업 PC Logitech CCTV 대시보드 구축",
+        "current_focus": "자동 작업 일시중단" if not active_automation else "자동 작업 실행 중",
         "refresh_interval_seconds": 10,
         "git": _safe_git_status(),
+        "automation": cron,
         "services": [
             {"name": "mobile_dashboard", "status": "online", "endpoint": "/"},
             {"name": "road_hazard_mock_api", "status": "online", "endpoint": "/api/v1/road-hazard-events"},
@@ -746,18 +916,152 @@ class MockApiHandler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.BAD_REQUEST, "live camera source is not supported")
         if camera_source == "bridge_url" and not validate_bridge_url_local_only(camera_bridge_url):
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "local camera bridge is not safely configured")
-        try:
-            import cv2  # type: ignore[import-not-found]
-        except ImportError as exc:
-            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "opencv-python is required for live camera streaming") from exc
+        if camera_source == "index":
+            self._send_cctv_stream_from_ffmpeg(camera_index)
+            return
+        self._send_cctv_stream_from_bridge(str(camera_bridge_url))
+        return
 
-        capture_source = camera_bridge_url if camera_source == "bridge_url" else camera_index
-        capture = cv2.VideoCapture(capture_source)
-        if not capture.isOpened():
-            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "work PC Logitech camera is not available")
-        capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        capture.set(cv2.CAP_PROP_FPS, 30)
+    def _get_bridge_relay(self, camera_bridge_url: str) -> MjpegBridgeRelay:
+        relay = getattr(self.server, "mjpeg_bridge_relay", None)
+        if relay is None or getattr(relay, "bridge_url", None) != camera_bridge_url:
+            relay = MjpegBridgeRelay(camera_bridge_url)
+            relay.start()
+            setattr(self.server, "mjpeg_bridge_relay", relay)
+        return relay
+
+    def _ensure_live_detector(self, relay: MjpegBridgeRelay) -> None:
+        thread = getattr(self.server, "live_detector_thread", None)
+        if isinstance(thread, threading.Thread) and thread.is_alive():
+            return
+
+        def worker() -> None:
+            previous_id = 0
+            started_at = time.monotonic()
+            processed = 0
+            last_inference_at = 0.0
+            while True:
+                try:
+                    frame_id, frame, _relay_error = relay.wait_for_frame(previous_id=previous_id, timeout=2.0)
+                    if frame is None or frame_id <= previous_id:
+                        continue
+                    previous_id = frame_id
+                    target_fps = float(getattr(self.server, "live_detector_target_fps", 1.0))
+                    min_interval = 0.0 if target_fps <= 0 else 1.0 / max(0.1, target_fps)
+                    now = time.monotonic()
+                    if min_interval > 0 and now - last_inference_at < min_interval:
+                        continue
+                    last_inference_at = now
+                    model_path = getattr(self.server, "model_path", None)
+                    confidence_threshold = float(getattr(self.server, "model_confidence_threshold", 0.60))
+                    if model_path is None:
+                        detections: list[dict[str, Any]] = []
+                        inference_ms = 0.0
+                    else:
+                        input_size = int(getattr(self.server, "model_input_size", 640))
+                        try:
+                            t0 = time.perf_counter()
+                            detections = infer_detections_from_jpeg(
+                                frame,
+                                ModelConfig(model_path=model_path, confidence_threshold=confidence_threshold, input_size=input_size),
+                            )
+                            inference_ms = (time.perf_counter() - t0) * 1000.0
+                        except Exception as exc:  # noqa: BLE001 - fail closed for metadata while the stream keeps running
+                            detections = []
+                            inference_ms = 0.0
+                            setattr(self.server, "latest_detector_error", type(exc).__name__)
+                    processed += 1
+                    elapsed = max(0.001, time.monotonic() - started_at)
+                    now = time.monotonic()
+                    setattr(self.server, "latest_stream_detections", detections)
+                    setattr(self.server, "latest_stream_detections_at", now)
+                    setattr(self.server, "latest_stream_frame_id", frame_id)
+                    setattr(self.server, "latest_detector_stats", {
+                        "frame_id": frame_id,
+                        "detection_fps": round(processed / elapsed, 2),
+                        "inference_ms": round(inference_ms, 1),
+                        "confidence_threshold": confidence_threshold,
+                        "target_fps": target_fps,
+                        "updated_age_ms": 0,
+                        "last_error": getattr(self.server, "latest_detector_error", "ok"),
+                    })
+                except Exception as exc:  # noqa: BLE001 - keep detector thread alive and report state
+                    setattr(self.server, "latest_detector_stats", {
+                        "frame_id": previous_id,
+                        "detection_fps": round(processed / max(0.001, time.monotonic() - started_at), 2),
+                        "inference_ms": 0.0,
+                        "confidence_threshold": float(getattr(self.server, "model_confidence_threshold", 0.60)),
+                        "target_fps": float(getattr(self.server, "live_detector_target_fps", 1.0)),
+                        "updated_age_ms": 0,
+                        "last_error": type(exc).__name__,
+                    })
+                    time.sleep(0.2)
+
+        thread = threading.Thread(target=worker, name="abc-project-live-detector", daemon=True)
+        setattr(self.server, "live_detector_thread", thread)
+        thread.start()
+
+    def _latest_overlay_detections(self, ttl_seconds: float = 1.0) -> list[dict[str, Any]]:
+        detections = getattr(self.server, "latest_stream_detections", [])
+        updated_at = float(getattr(self.server, "latest_stream_detections_at", 0.0))
+        if not isinstance(detections, list) or time.monotonic() - updated_at > ttl_seconds:
+            return []
+        return detections
+
+    def _run_detection_once_from_relay(self, relay: MjpegBridgeRelay) -> None:
+        frame_id, frame, _relay_error = relay.wait_for_frame(timeout=0.25)
+        if frame is None:
+            return
+        model_path = getattr(self.server, "model_path", None)
+        confidence_threshold = float(getattr(self.server, "model_confidence_threshold", 0.60))
+        input_size = int(getattr(self.server, "model_input_size", 640))
+        detections: list[dict[str, Any]] = []
+        inference_ms = 0.0
+        if model_path is not None:
+            try:
+                t0 = time.perf_counter()
+                detections = infer_detections_from_jpeg(
+                    frame,
+                    ModelConfig(model_path=model_path, confidence_threshold=confidence_threshold, input_size=input_size),
+                )
+                inference_ms = (time.perf_counter() - t0) * 1000.0
+            except Exception as exc:  # noqa: BLE001
+                setattr(self.server, "latest_detector_error", type(exc).__name__)
+        now = time.monotonic()
+        setattr(self.server, "latest_stream_detections", detections)
+        setattr(self.server, "latest_stream_detections_at", now)
+        setattr(self.server, "latest_stream_frame_id", frame_id)
+        setattr(self.server, "latest_detector_stats", {
+            "frame_id": frame_id,
+            "detection_fps": 0.0,
+            "inference_ms": round(inference_ms, 1),
+            "confidence_threshold": confidence_threshold,
+            "target_fps": float(getattr(self.server, "live_detector_target_fps", 1.0)),
+            "updated_age_ms": 0,
+            "last_error": getattr(self.server, "latest_detector_error", "ok"),
+            "mode": "sync_fallback",
+        })
+
+    def _record_stream_delivery(self, delivered_frames: int, started_at: float, source_fps: float) -> None:
+        elapsed = max(0.001, time.monotonic() - started_at)
+        setattr(self.server, "latest_stream_stats", {
+            "output_fps": round(delivered_frames / elapsed, 2),
+            "source_fps": source_fps,
+            "delivered_frames": delivered_frames,
+        })
+
+    def _annotate_stream_frame(self, frame: bytes) -> bytes:
+        """Return raw MJPEG frames; browser canvas draws latest async detections for 20+ FPS video."""
+        return frame
+
+    def _send_cctv_stream_from_bridge(self, camera_bridge_url: str) -> None:
+        """Fan out a local/private Windows MJPEG bridge without requiring OpenCV in WSL."""
+        relay = self._get_bridge_relay(camera_bridge_url)
+        self._ensure_live_detector(relay)
+
+        frame_id, first_frame, relay_error = relay.wait_for_frame(timeout=8.0)
+        if first_frame is None:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, f"local camera bridge is not returning frames ({relay_error})")
 
         boundary = "abcprojectframe"
         self.send_response(HTTPStatus.OK)
@@ -768,25 +1072,194 @@ class MockApiHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
         try:
+            current_id = frame_id
+            frame = first_frame
+            delivered_frames = 0
+            delivery_started_at = time.monotonic()
+            target_interval = 1.0 / 25.0
             while True:
-                ok, frame = capture.read()
-                if not ok:
-                    time.sleep(0.05)
-                    continue
-                encoded_ok, encoded = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
-                if not encoded_ok:
-                    continue
-                chunk = encoded.tobytes()
+                loop_started_at = time.monotonic()
+                output_frame = self._annotate_stream_frame(frame)
                 self.wfile.write(f"--{boundary}\r\n".encode("ascii"))
                 self.wfile.write(b"Content-Type: image/jpeg\r\n")
-                self.wfile.write(f"Content-Length: {len(chunk)}\r\n\r\n".encode("ascii"))
-                self.wfile.write(chunk)
+                self.wfile.write(f"Content-Length: {len(output_frame)}\r\n\r\n".encode("ascii"))
+                self.wfile.write(output_frame)
                 self.wfile.write(b"\r\n")
                 self.wfile.flush()
+                delivered_frames += 1
+                self._record_stream_delivery(delivered_frames, delivery_started_at, float(relay.stats().get("stream_fps", 0.0)))
+                next_id, next_frame, _relay_error = relay.wait_for_frame(previous_id=current_id, timeout=target_interval)
+                if next_frame is not None and next_id > current_id:
+                    current_id = next_id
+                    frame = next_frame
+                remaining = target_interval - (time.monotonic() - loop_started_at)
+                if remaining > 0:
+                    time.sleep(remaining)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def _read_jpeg_from_pipe(self, process: subprocess.Popen[bytes], buffer: bytes, timeout_seconds: float) -> tuple[bytes | None, bytes]:
+        """Read one JPEG frame from an ffmpeg image2pipe stream without writing frames to disk."""
+        stdout = process.stdout
+        if stdout is None:
+            return None, buffer
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            start = buffer.find(b"\xff\xd8")
+            end = buffer.find(b"\xff\xd9", start + 2 if start >= 0 else 0)
+            if start >= 0 and end >= 0:
+                frame = buffer[start:end + 2]
+                return frame, buffer[end + 2:]
+            next_start = buffer.find(b"\xff\xd8", start + 2 if start >= 0 else 0)
+            if start >= 0 and next_start > start:
+                frame = buffer[start:next_start]
+                if not frame.endswith(b"\xff\xd9"):
+                    frame += b"\xff\xd9"
+                return frame, buffer[next_start:]
+            if process.poll() is not None:
+                return None, buffer
+            remaining = max(0.05, deadline - time.monotonic())
+            readable, _, _ = select.select([stdout], [], [], min(0.25, remaining))
+            if not readable:
+                continue
+            chunk = os.read(stdout.fileno(), 8192)
+            if not chunk:
+                return None, buffer
+            buffer += chunk
+            if len(buffer) > 4_000_000:
+                buffer = buffer[-1_000_000:]
+        return None, buffer
+
+    def _send_cctv_stream_from_ffmpeg(self, camera_index: int) -> None:
+        """Stream a local V4L2 camera through ffmpeg when OpenCV cannot read WSL USB frames."""
+        command = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "v4l2",
+            "-input_format",
+            "mjpeg",
+            "-video_size",
+            "640x480",
+            "-framerate",
+            "30",
+            "-i",
+            f"/dev/video{camera_index}",
+            "-an",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "copy",
+            "-",
+        ]
+        try:
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
+        except FileNotFoundError as exc:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "ffmpeg is required for WSL live camera streaming") from exc
+
+        buffer = b""
+        first_frame, buffer = self._read_jpeg_from_pipe(process, buffer, timeout_seconds=8.0)
+        if first_frame is None:
+            process.kill()
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "work PC Logitech camera is not returning frames")
+
+        boundary = "abcprojectframe"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
+        try:
+            frame = first_frame
+            while frame is not None:
+                output_frame = self._annotate_stream_frame(frame)
+                self.wfile.write(f"--{boundary}\r\n".encode("ascii"))
+                self.wfile.write(b"Content-Type: image/jpeg\r\n")
+                self.wfile.write(f"Content-Length: {len(output_frame)}\r\n\r\n".encode("ascii"))
+                self.wfile.write(output_frame)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+                frame, buffer = self._read_jpeg_from_pipe(process, buffer, timeout_seconds=3.0)
         except (BrokenPipeError, ConnectionResetError):
             return
         finally:
-            capture.release()
+            process.kill()
+
+    def _send_live_detections(self) -> None:
+        model_path = getattr(self.server, "model_path", None)
+        confidence_threshold = float(getattr(self.server, "model_confidence_threshold", 0.60))
+        input_size = int(getattr(self.server, "model_input_size", 640))
+        payload = {
+            "schema_version": "live-detections.v1",
+            "status": "stream_disabled",
+            "privacy": {
+                "mode": "local_live_overlay_metadata_only",
+                "contains_real_camera_pixels": False,
+                "contains_private_paths": False,
+                "contains_private_filenames": False,
+                "contains_private_media_urls": False,
+                "contains_commands": False,
+                "publishes_frame_files": False,
+                "publishable": True,
+            },
+            "detections": [],
+        }
+        if getattr(self.server, "enable_live_camera", False) is not True:
+            self._send_json(HTTPStatus.OK, payload)
+            return
+        if model_path is None:
+            payload["status"] = "model_unconfigured"
+            self._send_json(HTTPStatus.OK, payload)
+            return
+
+        camera_source = str(getattr(self.server, "camera_source", "index"))
+        camera_bridge_url = getattr(self.server, "camera_bridge_url", None)
+        relay_stats: dict[str, Any] = {}
+        relay: MjpegBridgeRelay | None = None
+        if camera_source == "bridge_url" and validate_bridge_url_local_only(camera_bridge_url):
+            relay = self._get_bridge_relay(str(camera_bridge_url))
+            self._ensure_live_detector(relay)
+            relay_stats = relay.stats()
+            stream_stats = getattr(self.server, "latest_stream_stats", None)
+            if isinstance(stream_stats, dict):
+                relay_stats = {**relay_stats, **stream_stats}
+        elif camera_source != "bridge_url":
+            payload["status"] = "stream_source_not_supported_for_live_detection"
+            self._send_json(HTTPStatus.OK, payload)
+            return
+
+        latest_stream_detections = self._latest_overlay_detections(ttl_seconds=1.0)
+        latest_stream_detections_at = float(getattr(self.server, "latest_stream_detections_at", 0.0))
+        detector_stats = getattr(self.server, "latest_detector_stats", {})
+        if isinstance(detector_stats, dict):
+            detector_stats = dict(detector_stats)
+        else:
+            detector_stats = {}
+        if not detector_stats or time.monotonic() - latest_stream_detections_at > 1.0:
+            if relay is not None and camera_source == "bridge_url" and validate_bridge_url_local_only(camera_bridge_url):
+                self._run_detection_once_from_relay(relay)
+                latest_stream_detections = self._latest_overlay_detections(ttl_seconds=1.0)
+                latest_stream_detections_at = float(getattr(self.server, "latest_stream_detections_at", 0.0))
+                detector_stats = getattr(self.server, "latest_detector_stats", {})
+                detector_stats = dict(detector_stats) if isinstance(detector_stats, dict) else {}
+        if latest_stream_detections_at > 0.0:
+            detector_stats["updated_age_ms"] = int((time.monotonic() - latest_stream_detections_at) * 1000)
+        payload["detections"] = latest_stream_detections
+        payload["status"] = "ok_async_overlay"
+        payload["held_previous_detections"] = False
+        payload["frame_id"] = detector_stats.get("frame_id") or relay_stats.get("frame_id")
+        payload["stream"] = relay_stats
+        payload["detector"] = detector_stats
+        self._send_json(HTTPStatus.OK, payload)
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib method name
         parsed = urlparse(self.path)
@@ -821,6 +1294,17 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, build_private_capture_status_payload(capture_dir))
                 return
 
+            if parsed.path == "/api/v1/model-status":
+                model_path = getattr(self.server, "model_path", None)
+                confidence_threshold = float(getattr(self.server, "model_confidence_threshold", 0.60))
+                input_size = int(getattr(self.server, "model_input_size", 640))
+                self._send_json(HTTPStatus.OK, build_model_status_payload(ModelConfig(model_path=model_path, confidence_threshold=confidence_threshold, input_size=input_size)))
+                return
+
+            if parsed.path == "/api/v1/live-detections":
+                self._send_live_detections()
+                return
+
             if parsed.path == "/api/v1/cctv-stream":
                 self._send_cctv_stream()
                 return
@@ -833,10 +1317,16 @@ class MockApiHandler(BaseHTTPRequestHandler):
             if self._send_static(parsed.path):
                 return
         except ApiError as exc:
-            self._send_error_json(exc.status, exc.message)
+            try:
+                self._send_error_json(exc.status, exc.message)
+            except (BrokenPipeError, ConnectionResetError):
+                return
             return
         except ValueError as exc:
-            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            try:
+                self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+            except (BrokenPipeError, ConnectionResetError):
+                return
             return
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "unknown endpoint")
@@ -858,10 +1348,15 @@ def run(
     camera_index: int = 0,
     camera_source: str = "index",
     camera_bridge_url: str | None = None,
+    model_path: Path | None = None,
+    model_confidence_threshold: float = 0.60,
+    model_input_size: int = 640,
+    live_detector_target_fps: float = 1.0,
+    allow_public_live_camera: bool = False,
 ) -> None:
     """Run the local mock API + dashboard server."""
     event_feed_config = event_feed_config or EventFeedConfig()
-    if enable_live_camera and host not in LOOPBACK_HOSTS:
+    if enable_live_camera and host not in LOOPBACK_HOSTS and not allow_public_live_camera:
         raise ValueError("live camera stream is allowed only on loopback host")
     if camera_source not in {"index", "bridge_url"}:
         raise ValueError("live camera source is not supported")
@@ -872,16 +1367,21 @@ def run(
         if not file_path.is_file():
             raise FileNotFoundError(f"static route {route_path} missing file: {file_path}")
     server = ThreadingHTTPServer((host, port), MockApiHandler)
-    server.private_capture_dir = private_capture_dir
-    server.event_feed_config = event_feed_config
-    server.enable_live_camera = enable_live_camera
-    server.camera_index = camera_index
-    server.camera_source = camera_source
-    server.camera_bridge_url = camera_bridge_url
+    setattr(server, "private_capture_dir", private_capture_dir)
+    setattr(server, "event_feed_config", event_feed_config)
+    setattr(server, "enable_live_camera", enable_live_camera)
+    setattr(server, "camera_index", camera_index)
+    setattr(server, "camera_source", camera_source)
+    setattr(server, "camera_bridge_url", camera_bridge_url)
+    setattr(server, "model_path", model_path)
+    setattr(server, "model_confidence_threshold", model_confidence_threshold)
+    setattr(server, "model_input_size", model_input_size)
+    setattr(server, "live_detector_target_fps", live_detector_target_fps)
     print(f"ABC_PROJECT mobile dashboard + mock API listening on http://{host}:{port}/")
     print(f"Canonical API: http://{host}:{port}/api/v1/road-hazard-events")
     print(f"Event feed mode: {event_feed_config.mode}")
     print(f"Private capture status API: http://{host}:{port}/api/v1/private-capture-status")
+    print(f"Model status API: http://{host}:{port}/api/v1/model-status")
     print(f"Live CCTV stream: {'enabled' if enable_live_camera else 'disabled'}")
     try:
         server.serve_forever()
@@ -900,6 +1400,11 @@ def main() -> int:
     parser.add_argument("--camera-index", type=int, default=0, help="OpenCV camera index for the work PC Logitech CCTV stream")
     parser.add_argument("--camera-source", choices=["index", "bridge_url"], default="index", help="Live camera source; bridge_url must remain local/private and is never printed")
     parser.add_argument("--camera-bridge-url", default=None, help="Local/private Windows-to-WSL bridge URL; value is never printed")
+    parser.add_argument("--allow-public-live-camera", action="store_true", help="Explicitly allow live camera stream on non-loopback bind for trusted LAN testing")
+    parser.add_argument("--model-path", type=Path, default=None, help="Optional local YOLOv8 ONNX model path; path is never served")
+    parser.add_argument("--model-confidence-threshold", type=float, default=0.60, help="Local model confidence threshold")
+    parser.add_argument("--model-input-size", type=int, default=640, help="Local model square input size matching the exported ONNX")
+    parser.add_argument("--live-detector-target-fps", type=float, default=1.0, help="Limit live detector inference FPS so video streaming stays responsive; <=0 disables throttling")
     args = parser.parse_args()
     event_feed_config = EventFeedConfig(mode=args.event_feed_mode, aggregate_events_path=args.aggregate_events_path)
     run(
@@ -911,6 +1416,11 @@ def main() -> int:
         camera_index=args.camera_index,
         camera_source=args.camera_source,
         camera_bridge_url=args.camera_bridge_url,
+        allow_public_live_camera=args.allow_public_live_camera,
+        model_path=args.model_path,
+        model_confidence_threshold=args.model_confidence_threshold,
+        model_input_size=args.model_input_size,
+        live_detector_target_fps=args.live_detector_target_fps,
     )
     return 0
 

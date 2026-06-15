@@ -8,16 +8,14 @@
   const eventsEl = document.querySelector("#event-list");
   const detailEl = document.querySelector("#event-detail");
   const payloadEl = document.querySelector("#nav-payload-preview");
-  const projectStatusMessageEl = document.querySelector("#project-status-message");
-  const projectStatusSummaryEl = document.querySelector("#project-status-summary");
-  const projectServiceListEl = document.querySelector("#project-service-list");
-  const projectTaskListEl = document.querySelector("#project-task-list");
   const captureStatusEl = document.querySelector("#capture-status");
   const captureSummaryEl = document.querySelector("#capture-summary");
+  const modelStatusEl = document.querySelector("#model-status");
+  const modelSummaryEl = document.querySelector("#model-summary");
 
   const API_ENDPOINT = "/api/v1/road-hazard-events";
-  const PROJECT_STATUS_ENDPOINT = "/api/v1/project-status";
   const PRIVATE_CAPTURE_STATUS_ENDPOINT = "/api/v1/private-capture-status";
+  const MODEL_STATUS_ENDPOINT = "/api/v1/model-status";
   const ALLOWED_EVENT_PRIVACY_MODES = new Set(["synthetic_public_demo", "private_aggregate_only"]);
   const ALLOWED_EVENT_SOURCES = {
     synthetic_public_demo: "synthetic_public_demo",
@@ -28,6 +26,9 @@
     pothole: "포트홀/도로 파손",
     fallen_object: "낙하물/장애물",
     stopped_vehicle: "정차/사고 의심 차량",
+    trash: "쓰레기/적재물",
+    wild_animal: "야생동물",
+    road_damage: "도로 파손",
   };
 
   const severityKo = {
@@ -58,11 +59,6 @@
     statusEl.textContent = text;
   }
 
-  function setProjectStatus(kind, text) {
-    projectStatusMessageEl.className = `status ${kind}`;
-    projectStatusMessageEl.textContent = text;
-  }
-
   function statusLabel(value) {
     return {
       working: "작업 중",
@@ -77,6 +73,12 @@
       empty: "비어 있음",
       ready: "준비됨",
       error: "오류",
+      model_unconfigured: "모델 미설정",
+      opencv_unavailable: "OpenCV 미사용",
+      opencv_dnn_unavailable: "DNN 미지원",
+      model_file_missing: "모델 파일 없음",
+      model_load_failed: "모델 로드 실패",
+      model_ready_local_only: "모델 준비됨",
     }[value] || value;
   }
 
@@ -307,74 +309,6 @@
     setStatus("ok", `개인정보 안전 API 확인 완료 · ${eventFeedModeLabel(data)} · ${thresholdLabel} · ${mergeLabel} · 실제 카메라 프레임 0개 공개`);
   }
 
-  function assertProjectStatusSafe(data) {
-    const privacy = data.privacy || {};
-    if (data.schema_version !== "project-status.v1") {
-      throw new Error(`허용되지 않은 status schema: ${data.schema_version}`);
-    }
-    if (privacy.contains_real_camera_pixels !== false || privacy.contains_private_paths !== false || privacy.publishable !== true) {
-      throw new Error("프로젝트 상태 API 개인정보 안전 플래그가 올바르지 않습니다.");
-    }
-    if (!Array.isArray(data.tasks) || !Array.isArray(data.services)) {
-      throw new Error("프로젝트 상태 목록이 올바르지 않습니다.");
-    }
-  }
-
-  function renderProjectStatus(data) {
-    const git = data.git || {};
-    projectStatusSummaryEl.innerHTML = `
-      <article class="mini-card">
-        <span class="mini-label">현재 상태</span>
-        <strong>${escapeHtml(statusLabel(data.overall_status))}</strong>
-      </article>
-      <article class="mini-card">
-        <span class="mini-label">마지막 갱신</span>
-        <strong>${escapeHtml(data.updated_at_kst || "확인 중")}</strong>
-      </article>
-      <article class="mini-card">
-        <span class="mini-label">Git 브랜치</span>
-        <strong>${escapeHtml(git.branch || "확인 중")}</strong>
-      </article>
-      <article class="mini-card">
-        <span class="mini-label">작업트리</span>
-        <strong>${escapeHtml(statusLabel(git.working_tree || "확인 중"))} · ${escapeHtml(git.changed_file_count ?? 0)}개</strong>
-      </article>
-      <article class="mini-card wide">
-        <span class="mini-label">현재 포커스</span>
-        <strong>${escapeHtml(data.current_focus || "작업 확인 중")}</strong>
-      </article>
-    `;
-
-    projectServiceListEl.innerHTML = (data.services || []).map((service) => `
-      <div class="status-row">
-        <div><strong>${escapeHtml(service.name)}</strong><span>${escapeHtml(service.endpoint)}</span></div>
-        <span class="badge ok">${escapeHtml(statusLabel(service.status))}</span>
-      </div>
-    `).join("");
-
-    projectTaskListEl.innerHTML = (data.tasks || []).map((task) => `
-      <article class="task-item" data-state="${escapeHtml(task.status)}">
-        <strong>${escapeHtml(task.label)} <span>${escapeHtml(statusLabel(task.status))}</span></strong>
-        <span class="muted">${escapeHtml(task.detail)}</span>
-      </article>
-    `).join("");
-  }
-
-  async function refreshProjectStatus() {
-    try {
-      const response = await fetch(PROJECT_STATUS_ENDPOINT, { cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      assertProjectStatusSafe(data);
-      renderProjectStatus(data);
-      setProjectStatus("ok", `작업 상태 갱신 완료 · ${statusLabel(data.overall_status)} · ${data.refresh_interval_seconds}초마다 자동 새로고침`);
-      window.setTimeout(refreshProjectStatus, (data.refresh_interval_seconds || 10) * 1000);
-    } catch (error) {
-      setProjectStatus("error", `프로젝트 상태 로드 실패: ${error.message}`);
-      window.setTimeout(refreshProjectStatus, 10000);
-    }
-  }
-
   function setCaptureStatus(kind, text) {
     captureStatusEl.className = `status ${kind}`;
     captureStatusEl.textContent = text;
@@ -439,6 +373,53 @@
     }
   }
 
+  function setModelStatus(kind, text) {
+    if (!modelStatusEl) return;
+    modelStatusEl.className = `status ${kind}`;
+    modelStatusEl.textContent = text;
+  }
+
+  function assertModelStatusPrivacySafe(data) {
+    const privacy = data.privacy || {};
+    const checks = data.checks || {};
+    if (data.schema_version !== "model-inference-status.v1") {
+      throw new Error(`허용되지 않은 model status schema: ${data.schema_version}`);
+    }
+    if (privacy.contains_real_camera_pixels !== false || privacy.contains_private_paths !== false || privacy.contains_private_filenames !== false || privacy.contains_private_media_urls !== false || privacy.contains_commands !== false || privacy.publishes_frame_files !== false || privacy.publishable !== true) {
+      throw new Error("모델 상태 개인정보 안전 플래그가 올바르지 않습니다.");
+    }
+    if (checks.model_path_redacted !== true) {
+      throw new Error("모델 경로가 공개되지 않아야 합니다.");
+    }
+  }
+
+  function renderModelStatus(data) {
+    if (!modelSummaryEl) return;
+    const checks = data.checks || {};
+    modelSummaryEl.innerHTML = `
+      <article class="mini-card"><span class="mini-label">모델 상태</span><strong>${escapeHtml(statusLabel(data.status))}</strong></article>
+      <article class="mini-card"><span class="mini-label">OpenCV DNN</span><strong>${checks.opencv_dnn_available ? "사용 가능" : "대기"}</strong></article>
+      <article class="mini-card"><span class="mini-label">모델 파일</span><strong>${checks.model_file_present ? "확인됨" : "미설정/없음"}</strong></article>
+      <article class="mini-card"><span class="mini-label">신뢰도 기준</span><strong>${Math.round(Number(checks.confidence_threshold || 0) * 100)}%</strong></article>
+      <article class="mini-card wide"><span class="mini-label">공개 안전</span><strong>모델 경로/파일명/프레임 미노출 · 실제 픽셀 공개 0개</strong></article>
+    `;
+  }
+
+  async function refreshModelStatus() {
+    try {
+      const response = await fetch(MODEL_STATUS_ENDPOINT, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      assertModelStatusPrivacySafe(data);
+      renderModelStatus(data);
+      const ok = data.status === "model_ready_local_only";
+      setModelStatus(ok ? "ok" : "loading", `로컬 모델 상태: ${statusLabel(data.status)} · 실제 프레임 공개 0개`);
+    } catch (error) {
+      setModelStatus("error", `모델 상태 로드 실패: ${error.message}`);
+      if (modelSummaryEl) modelSummaryEl.innerHTML = "";
+    }
+  }
+
   function bindInteractions() {
     document.addEventListener("click", (event) => {
       const filterButtonEl = event.target.closest("[data-filter-group]");
@@ -486,8 +467,8 @@
   }
 
   main();
-  refreshProjectStatus();
   refreshCaptureStatus();
+  refreshModelStatus();
 })();
 
 (() => {
@@ -498,14 +479,97 @@
   const cameraStatusEl = document.querySelector("#camera-status");
   const liveDetectionListEl = document.querySelector("#live-detection-list");
   const CCTV_STREAM_ENDPOINT = "/api/v1/cctv-stream";
+  const LIVE_DETECTIONS_ENDPOINT = "/api/v1/live-detections";
+  const colorByHazard = { stopped_vehicle: "#10b981", fallen_object: "#f59e0b", wild_animal: "#a78bfa", object_candidate: "#60a5fa", pothole: "#ff5470", road_damage: "#ff5470", trash: "#f59e0b" };
+  const labelByHazard = { stopped_vehicle: "정차 차량", fallen_object: "낙하물", wild_animal: "야생동물", object_candidate: "객체 후보", pothole: "포트홀", road_damage: "도로 파손", trash: "쓰레기/적재물" };
   let animationFrameId = null;
+  let detectionTimerId = null;
   let streamRunning = false;
+  let latestDetections = [];
+  let latestStats = { stream: {}, detector: {}, status: "idle" };
+  let latestDetectionsReceivedAt = 0;
+  const STALE_OVERLAY_MS = 1600;
+
   function setCameraStatus(kind, text) { if (!cameraStatusEl) return; cameraStatusEl.className = `status ${kind}`; cameraStatusEl.textContent = text; }
-  function resizeDetectionOverlay() { if (!liveVideoEl || !detectionOverlayEl) return false; const width = liveVideoEl.clientWidth || detectionOverlayEl.clientWidth || 1280; const height = liveVideoEl.clientHeight || detectionOverlayEl.clientHeight || 720; detectionOverlayEl.width = width; detectionOverlayEl.height = height; return width > 0 && height > 0; }
   function escapeLocal(value) { return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[ch])); }
-  function currentDemoDetections() { const tick = Date.now() / 1000; return [{ label: "도로 파손 후보", confidence: 0.78, x: 0.12 + Math.sin(tick) * 0.015, y: 0.58, w: 0.22, h: 0.18, color: "#ff5470" }, { label: "낙하물 후보", confidence: 0.66, x: 0.58, y: 0.50, w: 0.18, h: 0.16, color: "#f59e0b" }, { label: "정차 차량 후보", confidence: 0.71, x: 0.35, y: 0.28, w: 0.20, h: 0.20, color: "#10b981" }]; }
-  function drawLoop() { if (!detectionOverlayEl || !liveVideoEl || !streamRunning) return; if (!resizeDetectionOverlay()) { animationFrameId = requestAnimationFrame(drawLoop); return; } const ctx = detectionOverlayEl.getContext("2d"); const { width, height } = detectionOverlayEl; ctx.clearRect(0, 0, width, height); const detections = currentDemoDetections(); detections.forEach((box) => { const x = box.x * width, y = box.y * height, w = box.w * width, h = box.h * height; ctx.strokeStyle = box.color; ctx.lineWidth = Math.max(2, Math.round(width / 320)); ctx.strokeRect(x, y, w, h); ctx.fillStyle = box.color; ctx.fillRect(x, Math.max(0, y - 28), Math.min(190, width - x), 26); ctx.fillStyle = "#fff"; ctx.font = "14px Inter, system-ui"; ctx.fillText(`${box.label} ${Math.round(box.confidence * 100)}%`, x + 6, Math.max(18, y - 9)); }); if (liveDetectionListEl) liveDetectionListEl.innerHTML = detections.map((item) => `<div class="detection-pill"><span>${escapeLocal(item.label)}</span><span>${Math.round(item.confidence * 100)}%</span></div>`).join(""); setCameraStatus("ok", "작업 PC Logitech CCTV 표시 중 · 모바일 카메라 사용 안 함"); animationFrameId = requestAnimationFrame(drawLoop); }
-  function startProjectCamera() { if (!liveVideoEl) return; streamRunning = true; liveVideoEl.src = `${CCTV_STREAM_ENDPOINT}?ts=${Date.now()}`; liveVideoEl.onload = () => { if (streamRunning) drawLoop(); }; liveVideoEl.onerror = () => { stopProjectCamera(); setCameraStatus("error", "작업 PC CCTV 스트림 연결 실패 · 서버를 --enable-live-camera 옵션으로 실행했는지 확인하세요."); }; setCameraStatus("loading", "작업 PC Logitech CCTV 스트림 연결 중… 휴대폰 카메라는 열지 않습니다."); drawLoop(); }
-  function stopProjectCamera() { streamRunning = false; if (animationFrameId) cancelAnimationFrame(animationFrameId); animationFrameId = null; if (liveVideoEl) { liveVideoEl.removeAttribute("src"); liveVideoEl.onload = null; liveVideoEl.onerror = null; } if (detectionOverlayEl) detectionOverlayEl.getContext("2d")?.clearRect(0, 0, detectionOverlayEl.width, detectionOverlayEl.height); setCameraStatus("loading", "작업 PC CCTV 스트림 중지됨 · 다시 시작할 수 있습니다."); }
+  function formatPercent(value) { return `${Math.round(Number(value || 0) * 100)}%`; }
+  function displayLabel(item) {
+    const hazard = item.hazard_type || "object_candidate";
+    const base = item.risk_label || labelByHazard[hazard] || hazard;
+    return item.model_class ? `${base} (${item.model_class})` : base;
+  }
+  function displayAction(item) {
+    const action = item.recommended_action || "caution";
+    const labels = { monitor: "관찰", caution: "주의", slow_down: "감속", slow_down_watch: "감속·주시", avoid_object: "회피", lane_change_alert: "차선 변경 주의" };
+    return labels[action] || action;
+  }
+  function resizeDetectionOverlay() { if (!liveVideoEl || !detectionOverlayEl) return false; const width = liveVideoEl.clientWidth || detectionOverlayEl.clientWidth || 1280; const height = liveVideoEl.clientHeight || detectionOverlayEl.clientHeight || 720; if (detectionOverlayEl.width !== width) detectionOverlayEl.width = width; if (detectionOverlayEl.height !== height) detectionOverlayEl.height = height; return width > 0 && height > 0; }
+  function renderDetectionPanel() {
+    if (!liveDetectionListEl) return;
+    const streamFps = Number(latestStats.stream?.output_fps || latestStats.stream?.stream_fps || 0).toFixed(1);
+    const sourceFps = Number(latestStats.stream?.source_fps || latestStats.stream?.stream_fps || 0).toFixed(1);
+    const detectionFps = Number(latestStats.detector?.detection_fps || 0).toFixed(1);
+    const inferenceMs = Number(latestStats.detector?.inference_ms || 0).toFixed(0);
+    const ageMs = Number(latestStats.detector?.updated_age_ms || 0);
+    const thresholdPercent = Math.round(Number(latestStats.detector?.confidence_threshold || 0.6) * 100);
+    const targetFps = Number(latestStats.detector?.target_fps || 0).toFixed(1);
+    const header = `<div class="detection-pill"><span>영상 송출 FPS</span><span>${streamFps}</span></div><div class="detection-pill"><span>원본 수신 FPS</span><span>${sourceFps}</span></div><div class="detection-pill"><span>탐지 FPS</span><span>${detectionFps}/${targetFps} · ${inferenceMs}ms</span></div><div class="detection-pill"><span>탐지 지연</span><span>${ageMs}ms</span></div>`;
+    const rows = latestDetections.length ? latestDetections.map((item, idx) => `<div class="detection-pill"><span>${idx + 1}. ${escapeLocal(displayLabel(item))}</span><span>${escapeLocal(displayAction(item))} · ${formatPercent(item.confidence)}</span></div>`).join("") : `<div class="detection-pill"><span>${thresholdPercent}% 이상 실시간 감지 없음</span><span>0</span></div>`;
+    liveDetectionListEl.innerHTML = header + rows;
+  }
+  async function refreshLiveDetections() {
+    if (!streamRunning) return;
+    try {
+      const response = await fetch(`${LIVE_DETECTIONS_ENDPOINT}?ts=${Date.now()}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = await response.json();
+      if (payload.schema_version !== "live-detections.v1") throw new Error("invalid live detections schema");
+      latestDetections = Array.isArray(payload.detections) ? payload.detections : [];
+      latestStats = { stream: payload.stream || {}, detector: payload.detector || {}, status: payload.status || "unknown" };
+      latestDetectionsReceivedAt = Date.now();
+      renderDetectionPanel();
+    } catch (error) {
+      latestDetections = [];
+      latestStats = { stream: {}, detector: {}, status: "error" };
+      if (liveDetectionListEl) liveDetectionListEl.innerHTML = `<div class="detection-pill"><span>실제 탐지 대기</span><span>${escapeLocal(error.message)}</span></div>`;
+    } finally {
+      if (streamRunning) detectionTimerId = setTimeout(refreshLiveDetections, 500);
+    }
+  }
+  function drawLoop() {
+    if (!detectionOverlayEl || !liveVideoEl || !streamRunning) return;
+    if (!resizeDetectionOverlay()) { animationFrameId = requestAnimationFrame(drawLoop); return; }
+    const ctx = detectionOverlayEl.getContext("2d");
+    const { width, height } = detectionOverlayEl;
+    ctx.clearRect(0, 0, width, height);
+    const detectorAgeMs = Number(latestStats.detector?.updated_age_ms || 0);
+    const payloadAgeMs = latestDetectionsReceivedAt ? Date.now() - latestDetectionsReceivedAt : Number.POSITIVE_INFINITY;
+    const visibleDetections = (payloadAgeMs <= STALE_OVERLAY_MS && detectorAgeMs <= STALE_OVERLAY_MS) ? latestDetections : [];
+    ctx.font = "700 16px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.lineWidth = 3;
+    visibleDetections.forEach((item) => {
+      const bbox = Array.isArray(item.bbox_norm) ? item.bbox_norm : null;
+      if (!bbox || bbox.length !== 4) return;
+      const x = Math.max(0, Math.min(width, Number(bbox[0]) * width));
+      const y = Math.max(0, Math.min(height, Number(bbox[1]) * height));
+      const w = Math.max(0, Math.min(width - x, Number(bbox[2]) * width));
+      const h = Math.max(0, Math.min(height - y, Number(bbox[3]) * height));
+      if (w < 2 || h < 2) return;
+      const color = colorByHazard[item.hazard_type] || colorByHazard.object_candidate;
+      const text = `${displayLabel(item)} ${formatPercent(item.confidence)}`;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.strokeRect(x, y, w, h);
+      const textWidth = Math.min(width - x, Math.max(120, ctx.measureText(text).width + 18));
+      const labelY = Math.max(0, y - 28);
+      ctx.fillRect(x, labelY, textWidth, 28);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(text, x + 8, labelY + 20);
+    });
+    setCameraStatus("ok", "작업 PC Logitech CCTV 표시 중 · 20fps 목표 비동기 탐지 오버레이 모드");
+    animationFrameId = requestAnimationFrame(drawLoop);
+  }
+  function startProjectCamera() { if (!liveVideoEl) return; streamRunning = true; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "starting" }; latestDetectionsReceivedAt = 0; liveVideoEl.src = `${CCTV_STREAM_ENDPOINT}?ts=${Date.now()}`; liveVideoEl.onload = () => { if (streamRunning) drawLoop(); }; liveVideoEl.onerror = () => { stopProjectCamera(); setCameraStatus("error", "작업 PC CCTV 스트림 연결 실패 · Windows bridge URL/카메라 점유/프레임 반환 상태를 확인하세요."); }; setCameraStatus("loading", "작업 PC Logitech CCTV 스트림 연결 중… 실제 객체탐지를 준비합니다."); renderDetectionPanel(); refreshLiveDetections(); drawLoop(); }
+  function stopProjectCamera() { streamRunning = false; if (animationFrameId) cancelAnimationFrame(animationFrameId); if (detectionTimerId) clearTimeout(detectionTimerId); animationFrameId = null; detectionTimerId = null; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "stopped" }; latestDetectionsReceivedAt = 0; if (liveVideoEl) { liveVideoEl.removeAttribute("src"); liveVideoEl.onload = null; liveVideoEl.onerror = null; } if (detectionOverlayEl) detectionOverlayEl.getContext("2d")?.clearRect(0, 0, detectionOverlayEl.width, detectionOverlayEl.height); if (liveDetectionListEl) liveDetectionListEl.innerHTML = ""; setCameraStatus("loading", "작업 PC CCTV 스트림 중지됨 · 다시 시작할 수 있습니다."); }
   if (startCameraButtonEl && stopCameraButtonEl) { startCameraButtonEl.addEventListener("click", startProjectCamera); stopCameraButtonEl.addEventListener("click", stopProjectCamera); }
 })();

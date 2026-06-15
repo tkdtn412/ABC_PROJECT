@@ -13,6 +13,8 @@ import ipaddress
 import json
 import os
 import socket
+import urllib.error
+import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -73,6 +75,23 @@ def _safe_int(value: Any) -> int:
     except (TypeError, ValueError, OverflowError):
         return 0
     return numeric if numeric > 0 else 0
+
+
+def _count_mjpeg_frames_from_http(bridge_url: str, frames_to_probe: int, timeout_seconds: float) -> int:
+    """Count JPEG start markers from a local MJPEG bridge without decoding or saving frames."""
+    request = urllib.request.Request(bridge_url, headers={"User-Agent": "ABC_PROJECT-local-bridge-readiness/1"})
+    frames_read = 0
+    buffer = b""
+    max_bytes = 2_000_000
+    with _suppress_native_stderr():
+        with urllib.request.urlopen(request, timeout=max(1, timeout_seconds)) as response:
+            while frames_read < max(1, frames_to_probe) and len(buffer) < max_bytes:
+                chunk = response.read(8192)
+                if not chunk:
+                    break
+                buffer += chunk
+                frames_read = buffer.count(b"\xff\xd8")
+    return frames_read
 
 
 def _is_local_or_private_host(host: str | None) -> bool:
@@ -139,12 +158,25 @@ def build_bridge_readiness_payload(
         try:
             import cv2 as cv2_module  # type: ignore[import-not-found,no-redef]
         except ImportError:
-            payload["status"] = "missing_opencv"
-            payload["safe_next_action"] = "Run scripts/setup_local_camera_env.sh before probing a local bridge."
-            return payload
+            cv2_module = None
     elif cv2_module is None:
-        payload["status"] = "missing_opencv"
-        payload["safe_next_action"] = "Run scripts/setup_local_camera_env.sh before probing a local bridge."
+        cv2_module = None
+
+    if cv2_module is None:
+        try:
+            frames_read = _count_mjpeg_frames_from_http(options.bridge_url, options.frames_to_probe, options.timeout_seconds)
+        except (OSError, urllib.error.URLError, TimeoutError):
+            payload["status"] = "bridge_unreachable"
+            payload["safe_next_action"] = "Keep live stream disabled; verify the Windows bridge is running locally without exposing frames."
+            return payload
+        payload["checks"]["bridge_opened"] = frames_read > 0
+        payload["checks"]["frames_read"] = frames_read
+        if frames_read > 0:
+            payload["status"] = "bridge_ready_local_only"
+            payload["safe_next_action"] = "Bridge can feed local-only processing; do not route real frames through public tunnels."
+        else:
+            payload["status"] = "bridge_opened_no_frames"
+            payload["safe_next_action"] = "Keep live stream disabled until the local bridge returns frames reliably."
         return payload
 
     payload["checks"]["opencv_available"] = True
