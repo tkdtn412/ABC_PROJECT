@@ -29,6 +29,9 @@ data/snapshots/
 data/videos/
 data/raw/
 data/private_captures/
+data/generated_detection_tests/
+data/live_monitor/
+data/debug_*.jpg
 ABC_PROJECT_PRIVATE/
 *.mp4
 *.avi
