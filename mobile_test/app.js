@@ -488,6 +488,7 @@
   let latestDetections = [];
   let latestStats = { stream: {}, detector: {}, status: "idle" };
   let latestDetectionsReceivedAt = 0;
+  let latestFrameMeta = { fresh: false, frameId: null, streamFrameId: null, detectorFrameId: null };
   const STALE_OVERLAY_MS = 1600;
 
   function setCameraStatus(kind, text) { if (!cameraStatusEl) return; cameraStatusEl.className = `status ${kind}`; cameraStatusEl.textContent = text; }
@@ -512,8 +513,11 @@
     const inferenceMs = Number(latestStats.detector?.inference_ms || 0).toFixed(0);
     const ageMs = Number(latestStats.detector?.updated_age_ms || 0);
     const thresholdPercent = Math.round(Number(latestStats.detector?.confidence_threshold || 0.6) * 100);
+    const inputSize = Number(latestStats.detector?.input_size || 640);
     const targetFps = Number(latestStats.detector?.target_fps || 0).toFixed(1);
-    const header = `<div class="detection-pill"><span>영상 송출 FPS</span><span>${streamFps}</span></div><div class="detection-pill"><span>원본 수신 FPS</span><span>${sourceFps}</span></div><div class="detection-pill"><span>탐지 FPS</span><span>${detectionFps}/${targetFps} · ${inferenceMs}ms</span></div><div class="detection-pill"><span>탐지 지연</span><span>${ageMs}ms</span></div>`;
+    const freshness = latestFrameMeta.fresh ? "fresh" : "cleared";
+    const framePair = latestFrameMeta.detectorFrameId || latestFrameMeta.streamFrameId ? `${latestFrameMeta.detectorFrameId || "-"} / ${latestFrameMeta.streamFrameId || "-"}` : "-";
+    const header = `<div class="detection-pill"><span>영상 송출 FPS</span><span>${streamFps}</span></div><div class="detection-pill"><span>원본 수신 FPS</span><span>${sourceFps}</span></div><div class="detection-pill"><span>탐지 FPS</span><span>${detectionFps}/${targetFps} · ${inferenceMs}ms</span></div><div class="detection-pill"><span>모델 설정</span><span>${thresholdPercent}% · ${inputSize}px</span></div><div class="detection-pill"><span>탐지 최신성</span><span>${freshness} · ${ageMs}ms · ${framePair}</span></div>`;
     const rows = latestDetections.length ? latestDetections.map((item, idx) => `<div class="detection-pill"><span>${idx + 1}. ${escapeLocal(displayLabel(item))}</span><span>${escapeLocal(displayAction(item))} · ${formatPercent(item.confidence)}</span></div>`).join("") : `<div class="detection-pill"><span>${thresholdPercent}% 이상 실시간 감지 없음</span><span>0</span></div>`;
     liveDetectionListEl.innerHTML = header + rows;
   }
@@ -524,13 +528,21 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
       if (payload.schema_version !== "live-detections.v1") throw new Error("invalid live detections schema");
-      latestDetections = Array.isArray(payload.detections) ? payload.detections : [];
+      latestFrameMeta = {
+        fresh: payload.fresh === true,
+        frameId: payload.frame_id ?? null,
+        streamFrameId: payload.stream_frame_id ?? null,
+        detectorFrameId: payload.detector_frame_id ?? null,
+      };
+      latestDetections = latestFrameMeta.fresh && Array.isArray(payload.detections) ? payload.detections : [];
       latestStats = { stream: payload.stream || {}, detector: payload.detector || {}, status: payload.status || "unknown" };
       latestDetectionsReceivedAt = Date.now();
       renderDetectionPanel();
     } catch (error) {
       latestDetections = [];
       latestStats = { stream: {}, detector: {}, status: "error" };
+      latestFrameMeta = { fresh: false, frameId: null, streamFrameId: null, detectorFrameId: null };
+      latestDetectionsReceivedAt = 0;
       if (liveDetectionListEl) liveDetectionListEl.innerHTML = `<div class="detection-pill"><span>실제 탐지 대기</span><span>${escapeLocal(error.message)}</span></div>`;
     } finally {
       if (streamRunning) detectionTimerId = setTimeout(refreshLiveDetections, 500);
@@ -544,7 +556,7 @@
     ctx.clearRect(0, 0, width, height);
     const detectorAgeMs = Number(latestStats.detector?.updated_age_ms || 0);
     const payloadAgeMs = latestDetectionsReceivedAt ? Date.now() - latestDetectionsReceivedAt : Number.POSITIVE_INFINITY;
-    const visibleDetections = (payloadAgeMs <= STALE_OVERLAY_MS && detectorAgeMs <= STALE_OVERLAY_MS) ? latestDetections : [];
+    const visibleDetections = (latestFrameMeta.fresh && payloadAgeMs <= STALE_OVERLAY_MS && detectorAgeMs <= STALE_OVERLAY_MS) ? latestDetections : [];
     ctx.font = "700 16px system-ui, -apple-system, Segoe UI, sans-serif";
     ctx.lineWidth = 3;
     visibleDetections.forEach((item) => {
@@ -566,10 +578,13 @@
       ctx.fillStyle = "#ffffff";
       ctx.fillText(text, x + 8, labelY + 20);
     });
-    setCameraStatus("ok", "작업 PC Logitech CCTV 표시 중 · 20fps 목표 비동기 탐지 오버레이 모드");
+    const statusText = visibleDetections.length
+      ? "작업 PC Logitech CCTV 표시 중 · 현재 프레임 기준 fresh 탐지 오버레이"
+      : "작업 PC Logitech CCTV 표시 중 · fresh 탐지 없음, 오버레이 비움";
+    setCameraStatus("ok", statusText);
     animationFrameId = requestAnimationFrame(drawLoop);
   }
-  function startProjectCamera() { if (!liveVideoEl) return; streamRunning = true; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "starting" }; latestDetectionsReceivedAt = 0; liveVideoEl.src = `${CCTV_STREAM_ENDPOINT}?ts=${Date.now()}`; liveVideoEl.onload = () => { if (streamRunning) drawLoop(); }; liveVideoEl.onerror = () => { stopProjectCamera(); setCameraStatus("error", "작업 PC CCTV 스트림 연결 실패 · Windows bridge URL/카메라 점유/프레임 반환 상태를 확인하세요."); }; setCameraStatus("loading", "작업 PC Logitech CCTV 스트림 연결 중… 실제 객체탐지를 준비합니다."); renderDetectionPanel(); refreshLiveDetections(); drawLoop(); }
-  function stopProjectCamera() { streamRunning = false; if (animationFrameId) cancelAnimationFrame(animationFrameId); if (detectionTimerId) clearTimeout(detectionTimerId); animationFrameId = null; detectionTimerId = null; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "stopped" }; latestDetectionsReceivedAt = 0; if (liveVideoEl) { liveVideoEl.removeAttribute("src"); liveVideoEl.onload = null; liveVideoEl.onerror = null; } if (detectionOverlayEl) detectionOverlayEl.getContext("2d")?.clearRect(0, 0, detectionOverlayEl.width, detectionOverlayEl.height); if (liveDetectionListEl) liveDetectionListEl.innerHTML = ""; setCameraStatus("loading", "작업 PC CCTV 스트림 중지됨 · 다시 시작할 수 있습니다."); }
+  function startProjectCamera() { if (!liveVideoEl) return; streamRunning = true; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "starting" }; latestFrameMeta = { fresh: false, frameId: null, streamFrameId: null, detectorFrameId: null }; latestDetectionsReceivedAt = 0; liveVideoEl.src = `${CCTV_STREAM_ENDPOINT}?ts=${Date.now()}`; liveVideoEl.onload = () => { if (streamRunning) drawLoop(); }; liveVideoEl.onerror = () => { stopProjectCamera(); setCameraStatus("error", "작업 PC CCTV 스트림 연결 실패 · Windows bridge URL/카메라 점유/프레임 반환 상태를 확인하세요."); }; setCameraStatus("loading", "작업 PC Logitech CCTV 스트림 연결 중… 실제 객체탐지를 준비합니다."); renderDetectionPanel(); refreshLiveDetections(); drawLoop(); }
+  function stopProjectCamera() { streamRunning = false; if (animationFrameId) cancelAnimationFrame(animationFrameId); if (detectionTimerId) clearTimeout(detectionTimerId); animationFrameId = null; detectionTimerId = null; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "stopped" }; latestFrameMeta = { fresh: false, frameId: null, streamFrameId: null, detectorFrameId: null }; latestDetectionsReceivedAt = 0; if (liveVideoEl) { liveVideoEl.removeAttribute("src"); liveVideoEl.onload = null; liveVideoEl.onerror = null; } if (detectionOverlayEl) detectionOverlayEl.getContext("2d")?.clearRect(0, 0, detectionOverlayEl.width, detectionOverlayEl.height); if (liveDetectionListEl) liveDetectionListEl.innerHTML = ""; setCameraStatus("loading", "작업 PC CCTV 스트림 중지됨 · 다시 시작할 수 있습니다."); }
   if (startCameraButtonEl && stopCameraButtonEl) { startCameraButtonEl.addEventListener("click", startProjectCamera); stopCameraButtonEl.addEventListener("click", stopProjectCamera); }
 })();

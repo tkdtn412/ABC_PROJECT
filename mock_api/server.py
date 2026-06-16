@@ -46,6 +46,7 @@ ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_PARTNER_AUDIENCES = {"all", "navigation", "road_authority"}
 MAX_LIMIT = 100
 DUPLICATE_MERGE_WINDOW_MS = 1000
+LIVE_OVERLAY_TTL_SECONDS = 1.0
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3}
 ACTION_BY_HAZARD_SEVERITY = {
@@ -1201,6 +1202,13 @@ class MockApiHandler(BaseHTTPRequestHandler):
         payload = {
             "schema_version": "live-detections.v1",
             "status": "stream_disabled",
+            "server_time_ms": int(time.time() * 1000),
+            "fresh": False,
+            "held_previous_detections": False,
+            "overlay_ttl_ms": int(LIVE_OVERLAY_TTL_SECONDS * 1000),
+            "frame_id": None,
+            "stream_frame_id": None,
+            "detector_frame_id": None,
             "privacy": {
                 "mode": "local_live_overlay_metadata_only",
                 "contains_real_camera_pixels": False,
@@ -1212,6 +1220,8 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 "publishable": True,
             },
             "detections": [],
+            "stream": {},
+            "detector": {},
         }
         if getattr(self.server, "enable_live_camera", False) is not True:
             self._send_json(HTTPStatus.OK, payload)
@@ -1237,26 +1247,31 @@ class MockApiHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, payload)
             return
 
-        latest_stream_detections = self._latest_overlay_detections(ttl_seconds=1.0)
+        latest_stream_detections = self._latest_overlay_detections(ttl_seconds=LIVE_OVERLAY_TTL_SECONDS)
         latest_stream_detections_at = float(getattr(self.server, "latest_stream_detections_at", 0.0))
         detector_stats = getattr(self.server, "latest_detector_stats", {})
         if isinstance(detector_stats, dict):
             detector_stats = dict(detector_stats)
         else:
             detector_stats = {}
-        if not detector_stats or time.monotonic() - latest_stream_detections_at > 1.0:
+        if not detector_stats or time.monotonic() - latest_stream_detections_at > LIVE_OVERLAY_TTL_SECONDS:
             if relay is not None and camera_source == "bridge_url" and validate_bridge_url_local_only(camera_bridge_url):
                 self._run_detection_once_from_relay(relay)
-                latest_stream_detections = self._latest_overlay_detections(ttl_seconds=1.0)
+                latest_stream_detections = self._latest_overlay_detections(ttl_seconds=LIVE_OVERLAY_TTL_SECONDS)
                 latest_stream_detections_at = float(getattr(self.server, "latest_stream_detections_at", 0.0))
                 detector_stats = getattr(self.server, "latest_detector_stats", {})
                 detector_stats = dict(detector_stats) if isinstance(detector_stats, dict) else {}
         if latest_stream_detections_at > 0.0:
             detector_stats["updated_age_ms"] = int((time.monotonic() - latest_stream_detections_at) * 1000)
+        detector_stats["input_size"] = input_size
+        fresh = bool(latest_stream_detections_at > 0.0 and detector_stats.get("updated_age_ms", 999999) <= payload["overlay_ttl_ms"])
         payload["detections"] = latest_stream_detections
-        payload["status"] = "ok_async_overlay"
+        payload["status"] = "ok_async_overlay" if fresh else "ok_no_fresh_detections"
+        payload["fresh"] = fresh
         payload["held_previous_detections"] = False
         payload["frame_id"] = detector_stats.get("frame_id") or relay_stats.get("frame_id")
+        payload["stream_frame_id"] = relay_stats.get("frame_id")
+        payload["detector_frame_id"] = detector_stats.get("frame_id")
         payload["stream"] = relay_stats
         payload["detector"] = detector_stats
         self._send_json(HTTPStatus.OK, payload)

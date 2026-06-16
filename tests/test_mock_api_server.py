@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -391,8 +392,11 @@ class ModelInferenceAdapterTest(unittest.TestCase):
         self.assertEqual(detections[0]["label"], "객체 후보")
 
     def test_draw_detections_on_jpeg_renders_current_frame_overlay(self) -> None:
-        import cv2
-        import numpy as np
+        try:
+            import cv2
+            import numpy as np
+        except ModuleNotFoundError as exc:
+            raise unittest.SkipTest("OpenCV/numpy are not installed in this Python environment") from exc
 
         frame = np.zeros((100, 200, 3), dtype=np.uint8)
         ok, encoded = cv2.imencode(".jpg", frame)
@@ -788,7 +792,10 @@ class MockApiPayloadTest(unittest.TestCase):
 class MockApiHttpTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), MockApiHandler)
+        try:
+            cls.server = ThreadingHTTPServer(("127.0.0.1", 0), MockApiHandler)
+        except PermissionError as exc:
+            raise unittest.SkipTest("loopback socket creation is not permitted in this sandbox") from exc
         cls.port = cls.server.server_port
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
@@ -958,8 +965,80 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "live-detections.v1")
         self.assertFalse(payload["privacy"]["contains_private_paths"])
         self.assertFalse(payload["privacy"]["contains_real_camera_pixels"])
+        self.assertFalse(payload["fresh"])
+        self.assertFalse(payload["held_previous_detections"])
+        self.assertIsNone(payload["frame_id"])
+        self.assertIsNone(payload["stream_frame_id"])
+        self.assertIsNone(payload["detector_frame_id"])
+        self.assertEqual(payload["stream"], {})
+        self.assertEqual(payload["detector"], {})
+        self.assertIsInstance(payload["server_time_ms"], int)
         self.assertIn("detections", payload)
         self.assert_no_public_leak(body)
+
+    def test_latest_overlay_detections_expire_after_ttl(self) -> None:
+        detection = {"hazard_type": "fallen_object", "confidence": 0.8, "bbox_norm": [0.1, 0.1, 0.2, 0.2]}
+
+        class FakeHandler:
+            server = type("Server", (), {})()
+
+        handler = FakeHandler()
+        handler.server.latest_stream_detections = [detection]
+        handler.server.latest_stream_detections_at = time.monotonic()
+        self.assertEqual(MockApiHandler._latest_overlay_detections(handler, ttl_seconds=1.0), [detection])
+
+        handler.server.latest_stream_detections_at = time.monotonic() - 1.5
+        self.assertEqual(MockApiHandler._latest_overlay_detections(handler, ttl_seconds=1.0), [])
+
+    def test_live_detections_response_clears_stale_overlay_boxes(self) -> None:
+        detection = {"hazard_type": "fallen_object", "confidence": 0.8, "bbox_norm": [0.1, 0.1, 0.2, 0.2]}
+
+        class FakeRelay:
+            def stats(self) -> dict:
+                return {"frame_id": 42, "stream_fps": 20.0, "last_error": "ok"}
+
+        class FakeHandler:
+            _send_live_detections = MockApiHandler._send_live_detections
+            _latest_overlay_detections = MockApiHandler._latest_overlay_detections
+
+            def __init__(self) -> None:
+                self.server = type("Server", (), {})()
+                self.sent: tuple[int, dict] | None = None
+
+            def _send_json(self, status: int, payload: dict) -> None:
+                self.sent = (status, payload)
+
+            def _get_bridge_relay(self, _bridge_url: str) -> FakeRelay:
+                return FakeRelay()
+
+            def _ensure_live_detector(self, _relay: FakeRelay) -> None:
+                return None
+
+            def _run_detection_once_from_relay(self, _relay: FakeRelay) -> None:
+                return None
+
+        handler = FakeHandler()
+        handler.server.enable_live_camera = True
+        handler.server.model_path = object()
+        handler.server.camera_source = "bridge_url"
+        handler.server.camera_bridge_url = "http://127.0.0.1:8090/stream"
+        handler.server.latest_stream_detections = [detection]
+        handler.server.latest_stream_detections_at = time.monotonic() - 1.5
+        handler.server.latest_detector_stats = {"frame_id": 41, "detection_fps": 1.0}
+
+        handler._send_live_detections()
+
+        self.assertIsNotNone(handler.sent)
+        status, payload = handler.sent
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["schema_version"], "live-detections.v1")
+        self.assertFalse(payload["fresh"])
+        self.assertFalse(payload["held_previous_detections"])
+        self.assertEqual(payload["detections"], [])
+        self.assertEqual(payload["status"], "ok_no_fresh_detections")
+        self.assertEqual(payload["stream_frame_id"], 42)
+        self.assertEqual(payload["detector_frame_id"], 41)
+        self.assertGreaterEqual(payload["detector"]["updated_age_ms"], 1000)
 
     def test_root_serves_public_browser_launcher(self) -> None:
         status, content_type, body = self.fetch("/")
@@ -1018,6 +1097,9 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn('/api/v1/cctv-stream', body)
         self.assertIn('/api/v1/model-status', body)
         self.assertIn('/api/v1/live-detections', body)
+        self.assertIn('latestFrameMeta.fresh && Array.isArray(payload.detections) ? payload.detections : []', body)
+        self.assertIn('payloadAgeMs <= STALE_OVERLAY_MS && detectorAgeMs <= STALE_OVERLAY_MS', body)
+        self.assertIn('fresh 탐지 없음, 오버레이 비움', body)
         self.assertIn('refreshModelStatus', body)
         self.assertNotIn('currentDemoDetections', body)
         self.assertNotIn('getUserMedia', body)
