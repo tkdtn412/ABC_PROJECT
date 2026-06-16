@@ -37,7 +37,14 @@ def sh(cmd: str, timeout: int = 5) -> str:
 def latest_log() -> Path | None:
     if not LOG_DIR.exists():
         return None
-    logs = sorted(LOG_DIR.glob('*20k*smoke*.log'), key=lambda p: p.stat().st_mtime, reverse=True)
+    run_hint = RUN_DIR.name
+    candidates = [
+        *LOG_DIR.glob(f'*{run_hint}*.log'),
+        *LOG_DIR.glob('*balanced*candidate*.log'),
+        *LOG_DIR.glob('*20k*.log'),
+        *LOG_DIR.glob('*.log'),
+    ]
+    logs = sorted(set(candidates), key=lambda p: p.stat().st_mtime, reverse=True)
     return logs[0] if logs else None
 
 
@@ -74,15 +81,28 @@ def latest_metrics() -> dict:
 
 def parse_progress(log_text: str) -> dict:
     # Ultralytics tqdm lines often contain:
-    # 1/1 ... 3889/5888 3.9it/s 14:21<8:31
-    progress = {'epoch': '', 'batch': '', 'total': '', 'pct': '', 'speed': '', 'elapsed': '', 'eta': '', 'raw': ''}
+    # 1/10 ... 3889/5888 3.9it/s 14:21<8:31
+    def fmt_seconds(seconds: float) -> str:
+        seconds = max(0, int(seconds))
+        h, rem = divmod(seconds, 3600)
+        m, s = divmod(rem, 60)
+        if h:
+            return f'{h}시간 {m}분 {s}초'
+        if m:
+            return f'{m}분 {s}초'
+        return f'{s}초'
+
+    progress = {
+        'epoch': '', 'batch': '', 'total': '', 'pct': '', 'epoch_pct': '',
+        'speed': '', 'elapsed': '', 'eta': '', 'eta_epoch': '', 'raw': ''
+    }
     for line in reversed(log_text.splitlines()):
         if ('it/s' in line or 's/it' in line) and '/' in line:
             progress['raw'] = line[-300:]
             epoch_match = re.search(r'\b(\d+)/(\d+)\b', line)
             batch_match = re.search(r'(\d+)/(\d+)\s+([0-9.]+(?:it/s|s/it))', line)
             pct_match = re.search(r'(\d+)%', line)
-            time_match = re.search(r'([0-9:]+)<([0-9:]+)', line)
+            time_match = re.search(r'([0-9:.a-zA-Z]+)<([0-9:.a-zA-Z]+)', line)
             if epoch_match:
                 progress['epoch'] = f"{epoch_match.group(1)}/{epoch_match.group(2)}"
             if batch_match:
@@ -90,10 +110,33 @@ def parse_progress(log_text: str) -> dict:
                 progress['total'] = batch_match.group(2)
                 progress['speed'] = batch_match.group(3)
             if pct_match:
+                progress['epoch_pct'] = pct_match.group(1)
                 progress['pct'] = pct_match.group(1)
             if time_match:
                 progress['elapsed'] = time_match.group(1)
+                progress['eta_epoch'] = time_match.group(2)
                 progress['eta'] = time_match.group(2)
+            if epoch_match and batch_match:
+                epoch_cur = int(epoch_match.group(1))
+                epoch_total = int(epoch_match.group(2))
+                batch_cur = int(batch_match.group(1))
+                batch_total = max(1, int(batch_match.group(2)))
+                progress['epoch_pct'] = str(round(batch_cur / batch_total * 100, 1))
+                overall = ((epoch_cur - 1) + batch_cur / batch_total) / max(1, epoch_total) * 100
+                progress['pct'] = str(round(overall, 1))
+                speed_text = batch_match.group(3)
+                try:
+                    if speed_text.endswith('it/s'):
+                        iter_per_sec = float(speed_text[:-4])
+                    elif speed_text.endswith('s/it'):
+                        iter_per_sec = 1.0 / max(0.001, float(speed_text[:-4]))
+                    else:
+                        iter_per_sec = 0.0
+                    remaining_batches = (epoch_total - epoch_cur) * batch_total + max(0, batch_total - batch_cur)
+                    if iter_per_sec > 0:
+                        progress['eta'] = fmt_seconds(remaining_batches / iter_per_sec)
+                except Exception:
+                    pass
             break
     return progress
 
@@ -110,7 +153,7 @@ def build_status() -> dict:
         'best': (RUN_DIR / 'weights/best.pt').exists(),
         'last': (RUN_DIR / 'weights/last.pt').exists(),
     }
-    if weights['last'] or 'Results saved to' in log_text or '1 epochs completed' in log_text:
+    if weights['last'] and ('Results saved to' in log_text or 'epochs completed' in log_text):
         status = 'done'
     if 'Traceback' in log_text or 'ERROR' in log_text or 'RuntimeError' in log_text:
         status = 'check'
@@ -131,8 +174,8 @@ def build_status() -> dict:
         'updated_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'status': status,
         'plain_stage': {
-            'running': 'AI가 20,000장 도로 사진 문제집을 1번 훑으며 학습 중입니다.',
-            'done': '20k 1 epoch 학습이 끝났습니다. 결과 모델 파일을 확인할 수 있습니다.',
+            'running': os.environ.get('ABC_TRAIN_RUNNING_TEXT', 'AI가 balanced 도로 데이터셋을 반복 학습 중입니다.'),
+            'done': os.environ.get('ABC_TRAIN_DONE_TEXT', 'balanced 후보 학습이 끝났습니다. 결과 모델 파일을 확인할 수 있습니다.'),
             'check': '학습 로그에 오류가 보입니다. 원인 확인이 필요합니다.',
             'waiting_or_done': '현재 감지된 학습 프로세스가 없습니다. 시작 직전이거나 방금 종료됐을 수 있습니다.',
         }.get(status, status),
@@ -155,8 +198,8 @@ def build_status() -> dict:
         'system': {'c_free_gb': c_free, 'wsl_free_gb': wsl_free, 'memory': memory},
         'warnings': warnings,
         'estimate': {
-            'purpose': '이번 실행은 20k 데이터셋 1 epoch smoke train입니다. 실제 속도 측정이 목적입니다.',
-            'expected': 'CPU 기준 수 시간 이상 가능. 첫 실행 후 results.csv/로그로 다음 5 epoch 시간을 재산정합니다.',
+            'purpose': os.environ.get('ABC_TRAIN_PURPOSE', 'balanced 데이터셋 CPU 학습 진행 상황 확인'),
+            'expected': os.environ.get('ABC_TRAIN_EXPECTED', '기준 실측 1 epoch 약 22분 44초. 설정/부하에 따라 달라질 수 있습니다.'),
         }
     }
 
