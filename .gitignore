@@ -31,6 +31,7 @@ data/raw/
 data/private_captures/
 data/generated_detection_tests/
 data/generated_aihub_yolo/
+data/aihub_cleanup/
 data/live_monitor/
 data/debug_*.jpg
 data/aihub_selection/
@@ -50,5 +51,7 @@ Thumbs.db
 # Hermes/local runtime
 .hermes/
 kanban.db
+logs/
+runs/
 *.log
 tools/aihubshell

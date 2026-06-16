@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 
 from scripts.convert_aihub_to_yolo import _bbox_from_annotation, _to_yolo_line, _unified_class, convert_dataset
+from scripts.convert_extracted_aihub_to_yolo import bbox_from_annotation as extracted_bbox_from_annotation
+from scripts.convert_extracted_aihub_to_yolo import convert_extracted_dataset
 from scripts.check_yolo_training_readiness import build_readiness_report
 from scripts.create_yolo_balanced_subset import create_balanced_subset
 from scripts.inspect_aihub_zip_inventory import build_inventory
@@ -300,6 +302,34 @@ class AihubYoloConverterTest(unittest.TestCase):
             self.assertTrue(summary["dry_run"])
             self.assertEqual(summary["images"], 1)
             self.assertEqual(summary["class_counts"]["pothole"], 1)
+
+    def test_extracted_converter_hardlinks_flat_segmentation_facility_data(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            image_dir = root / "dataset_71786_road_facility_video" / "filekey_image" / "extracted" / "VS"
+            label_dir = root / "dataset_71786_road_facility_video" / "filekey_label" / "extracted" / "VL"
+            image_dir.mkdir(parents=True)
+            label_dir.mkdir(parents=True)
+            image_path = image_dir / "facility.jpg"
+            image_path.write_bytes(b"fake-image")
+            payload = {
+                "images": [{"id": 1, "file_name": "facility.jpg", "width": 100, "height": 100}],
+                "categories": [{"id": 13, "name": "방호울타리"}],
+                "annotations": [{"image_id": 1, "category_id": 13, "bbox": [], "segmentation": [10, 10, 40, 10, 40, 30, 10, 30]}],
+            }
+            (label_dir / "facility.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+            output = root / "generated"
+            stats = convert_extracted_dataset(root, output, max_images=1, mode="hardlink", clean=True, train_ratio=0.8, seed=3)
+            validation = validate_dataset(output / "dataset.yaml")
+
+            self.assertEqual(stats.images_written, 1)
+            self.assertEqual(stats.class_counts["barrier"], 1)
+            self.assertEqual(extracted_bbox_from_annotation(payload["annotations"][0]), (10.0, 10.0, 30.0, 20.0))
+            generated_images = list((output / "images").glob("*/*.jpg"))
+            self.assertEqual(len(generated_images), 1)
+            self.assertEqual(generated_images[0].stat().st_ino, image_path.stat().st_ino)
+            self.assertEqual(validation["errors"], [])
 
     def test_balanced_subset_prioritizes_rare_classes_without_rewriting_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
