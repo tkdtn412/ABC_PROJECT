@@ -505,6 +505,21 @@
     return labels[action] || action;
   }
   function resizeDetectionOverlay() { if (!liveVideoEl || !detectionOverlayEl) return false; const width = liveVideoEl.clientWidth || detectionOverlayEl.clientWidth || 1280; const height = liveVideoEl.clientHeight || detectionOverlayEl.clientHeight || 720; if (detectionOverlayEl.width !== width) detectionOverlayEl.width = width; if (detectionOverlayEl.height !== height) detectionOverlayEl.height = height; return width > 0 && height > 0; }
+  function renderedImageRect() {
+    const canvasWidth = detectionOverlayEl?.width || liveVideoEl?.clientWidth || 0;
+    const canvasHeight = detectionOverlayEl?.height || liveVideoEl?.clientHeight || 0;
+    const naturalWidth = liveVideoEl?.naturalWidth || canvasWidth;
+    const naturalHeight = liveVideoEl?.naturalHeight || canvasHeight;
+    if (!canvasWidth || !canvasHeight || !naturalWidth || !naturalHeight) return { x: 0, y: 0, width: canvasWidth, height: canvasHeight };
+    const fit = window.getComputedStyle(liveVideoEl).objectFit || "fill";
+    if (fit === "contain" || fit === "cover") {
+      const scale = fit === "cover" ? Math.max(canvasWidth / naturalWidth, canvasHeight / naturalHeight) : Math.min(canvasWidth / naturalWidth, canvasHeight / naturalHeight);
+      const width = naturalWidth * scale;
+      const height = naturalHeight * scale;
+      return { x: (canvasWidth - width) / 2, y: (canvasHeight - height) / 2, width, height };
+    }
+    return { x: 0, y: 0, width: canvasWidth, height: canvasHeight };
+  }
   function renderDetectionPanel() {
     if (!liveDetectionListEl) return;
     const streamFps = Number(latestStats.stream?.output_fps || latestStats.stream?.stream_fps || 0).toFixed(1);
@@ -557,15 +572,21 @@
     const detectorAgeMs = Number(latestStats.detector?.updated_age_ms || 0);
     const payloadAgeMs = latestDetectionsReceivedAt ? Date.now() - latestDetectionsReceivedAt : Number.POSITIVE_INFINITY;
     const visibleDetections = (latestFrameMeta.fresh && payloadAgeMs <= STALE_OVERLAY_MS && detectorAgeMs <= STALE_OVERLAY_MS) ? latestDetections : [];
+    const imageRect = renderedImageRect();
     ctx.font = "700 16px system-ui, -apple-system, Segoe UI, sans-serif";
     ctx.lineWidth = 3;
     visibleDetections.forEach((item) => {
       const bbox = Array.isArray(item.bbox_norm) ? item.bbox_norm : null;
       if (!bbox || bbox.length !== 4) return;
-      const x = Math.max(0, Math.min(width, Number(bbox[0]) * width));
-      const y = Math.max(0, Math.min(height, Number(bbox[1]) * height));
-      const w = Math.max(0, Math.min(width - x, Number(bbox[2]) * width));
-      const h = Math.max(0, Math.min(height - y, Number(bbox[3]) * height));
+      const rawX = imageRect.x + Number(bbox[0]) * imageRect.width;
+      const rawY = imageRect.y + Number(bbox[1]) * imageRect.height;
+      const rawW = Number(bbox[2]) * imageRect.width;
+      const rawH = Number(bbox[3]) * imageRect.height;
+      if (rawW < 2 || rawH < 2 || rawX + rawW <= 0 || rawY + rawH <= 0 || rawX >= width || rawY >= height) return;
+      const x = Math.max(0, rawX);
+      const y = Math.max(0, rawY);
+      const w = Math.min(width - x, rawW - Math.max(0, -rawX));
+      const h = Math.min(height - y, rawH - Math.max(0, -rawY));
       if (w < 2 || h < 2) return;
       const color = colorByHazard[item.hazard_type] || colorByHazard.object_candidate;
       const text = `${displayLabel(item)} ${formatPercent(item.confidence)}`;
@@ -587,4 +608,8 @@
   function startProjectCamera() { if (!liveVideoEl) return; streamRunning = true; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "starting" }; latestFrameMeta = { fresh: false, frameId: null, streamFrameId: null, detectorFrameId: null }; latestDetectionsReceivedAt = 0; liveVideoEl.src = `${CCTV_STREAM_ENDPOINT}?ts=${Date.now()}`; liveVideoEl.onload = () => { if (streamRunning) drawLoop(); }; liveVideoEl.onerror = () => { stopProjectCamera(); setCameraStatus("error", "작업 PC CCTV 스트림 연결 실패 · Windows bridge URL/카메라 점유/프레임 반환 상태를 확인하세요."); }; setCameraStatus("loading", "작업 PC Logitech CCTV 스트림 연결 중… 실제 객체탐지를 준비합니다."); renderDetectionPanel(); refreshLiveDetections(); drawLoop(); }
   function stopProjectCamera() { streamRunning = false; if (animationFrameId) cancelAnimationFrame(animationFrameId); if (detectionTimerId) clearTimeout(detectionTimerId); animationFrameId = null; detectionTimerId = null; latestDetections = []; latestStats = { stream: {}, detector: {}, status: "stopped" }; latestFrameMeta = { fresh: false, frameId: null, streamFrameId: null, detectorFrameId: null }; latestDetectionsReceivedAt = 0; if (liveVideoEl) { liveVideoEl.removeAttribute("src"); liveVideoEl.onload = null; liveVideoEl.onerror = null; } if (detectionOverlayEl) detectionOverlayEl.getContext("2d")?.clearRect(0, 0, detectionOverlayEl.width, detectionOverlayEl.height); if (liveDetectionListEl) liveDetectionListEl.innerHTML = ""; setCameraStatus("loading", "작업 PC CCTV 스트림 중지됨 · 다시 시작할 수 있습니다."); }
   if (startCameraButtonEl && stopCameraButtonEl) { startCameraButtonEl.addEventListener("click", startProjectCamera); stopCameraButtonEl.addEventListener("click", stopProjectCamera); }
+  const autoStartCamera = new URLSearchParams(window.location.search).get("autostart") === "1";
+  if (autoStartCamera) {
+    window.setTimeout(startProjectCamera, 300);
+  }
 })();
