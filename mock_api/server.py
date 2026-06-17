@@ -964,7 +964,12 @@ class MockApiHandler(BaseHTTPRequestHandler):
                             t0 = time.perf_counter()
                             detections = infer_detections_from_jpeg(
                                 frame,
-                                ModelConfig(model_path=model_path, confidence_threshold=confidence_threshold, input_size=input_size),
+                                ModelConfig(
+                                    model_path=model_path,
+                                    confidence_threshold=confidence_threshold,
+                                    input_size=input_size,
+                                    class_names=getattr(self.server, "model_class_names", None),
+                                ),
                             )
                             inference_ms = (time.perf_counter() - t0) * 1000.0
                         except Exception as exc:  # noqa: BLE001 - fail closed for metadata while the stream keeps running
@@ -1023,7 +1028,12 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 t0 = time.perf_counter()
                 detections = infer_detections_from_jpeg(
                     frame,
-                    ModelConfig(model_path=model_path, confidence_threshold=confidence_threshold, input_size=input_size),
+                    ModelConfig(
+                        model_path=model_path,
+                        confidence_threshold=confidence_threshold,
+                        input_size=input_size,
+                        class_names=getattr(self.server, "model_class_names", None),
+                    ),
                 )
                 inference_ms = (time.perf_counter() - t0) * 1000.0
             except Exception as exc:  # noqa: BLE001
@@ -1313,7 +1323,12 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 model_path = getattr(self.server, "model_path", None)
                 confidence_threshold = float(getattr(self.server, "model_confidence_threshold", 0.60))
                 input_size = int(getattr(self.server, "model_input_size", 640))
-                self._send_json(HTTPStatus.OK, build_model_status_payload(ModelConfig(model_path=model_path, confidence_threshold=confidence_threshold, input_size=input_size)))
+                self._send_json(HTTPStatus.OK, build_model_status_payload(ModelConfig(
+                    model_path=model_path,
+                    confidence_threshold=confidence_threshold,
+                    input_size=input_size,
+                    class_names=getattr(self.server, "model_class_names", None),
+                )))
                 return
 
             if parsed.path == "/api/v1/live-detections":
@@ -1366,6 +1381,7 @@ def run(
     model_path: Path | None = None,
     model_confidence_threshold: float = 0.60,
     model_input_size: int = 640,
+    model_class_names: tuple[str, ...] | None = None,
     live_detector_target_fps: float = 1.0,
     allow_public_live_camera: bool = False,
 ) -> None:
@@ -1391,6 +1407,7 @@ def run(
     setattr(server, "model_path", model_path)
     setattr(server, "model_confidence_threshold", model_confidence_threshold)
     setattr(server, "model_input_size", model_input_size)
+    setattr(server, "model_class_names", model_class_names)
     setattr(server, "live_detector_target_fps", live_detector_target_fps)
     print(f"ABC_PROJECT mobile dashboard + mock API listening on http://{host}:{port}/")
     print(f"Canonical API: http://{host}:{port}/api/v1/road-hazard-events")
@@ -1419,9 +1436,11 @@ def main() -> int:
     parser.add_argument("--model-path", type=Path, default=None, help="Optional local YOLOv8 ONNX model path; path is never served")
     parser.add_argument("--model-confidence-threshold", type=float, default=0.60, help="Local model confidence threshold")
     parser.add_argument("--model-input-size", type=int, default=640, help="Local model square input size matching the exported ONNX")
+    parser.add_argument("--model-class-names", default=None, help="Comma-separated local model class names; values are never served as private paths")
     parser.add_argument("--live-detector-target-fps", type=float, default=1.0, help="Limit live detector inference FPS so video streaming stays responsive; <=0 disables throttling")
     args = parser.parse_args()
     event_feed_config = EventFeedConfig(mode=args.event_feed_mode, aggregate_events_path=args.aggregate_events_path)
+    model_class_names = tuple(name.strip() for name in args.model_class_names.split(",") if name.strip()) if args.model_class_names else None
     run(
         host=args.host,
         port=args.port,
@@ -1435,6 +1454,7 @@ def main() -> int:
         model_path=args.model_path,
         model_confidence_threshold=args.model_confidence_threshold,
         model_input_size=args.model_input_size,
+        model_class_names=model_class_names,
         live_detector_target_fps=args.live_detector_target_fps,
     )
     return 0

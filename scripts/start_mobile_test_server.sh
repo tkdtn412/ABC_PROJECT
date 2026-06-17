@@ -18,6 +18,7 @@ CAMERA_BRIDGE_URL="${CAMERA_BRIDGE_URL:-}"
 MODEL_PATH="${MODEL_PATH:-models/yolo11n.onnx}"
 MODEL_CONFIDENCE_THRESHOLD="${MODEL_CONFIDENCE_THRESHOLD:-0.40}"
 MODEL_INPUT_SIZE="${MODEL_INPUT_SIZE:-640}"
+MODEL_CLASS_NAMES="${MODEL_CLASS_NAMES:-}"
 LIVE_DETECTOR_TARGET_FPS="${LIVE_DETECTOR_TARGET_FPS:-1.0}"
 REQUIRE_LIVE_CAMERA_READINESS="${REQUIRE_LIVE_CAMERA_READINESS:-1}"
 REQUIRE_CAMERA_BRIDGE_READINESS="${REQUIRE_CAMERA_BRIDGE_READINESS:-1}"
@@ -45,6 +46,9 @@ if [[ -n "${PRIVATE_AGGREGATE_EVENTS_PATH:-}" ]]; then
 fi
 if [[ -n "$MODEL_PATH" ]]; then
   args+=(--model-path "$MODEL_PATH" --model-confidence-threshold "$MODEL_CONFIDENCE_THRESHOLD" --model-input-size "$MODEL_INPUT_SIZE" --live-detector-target-fps "$LIVE_DETECTOR_TARGET_FPS")
+  if [[ -n "$MODEL_CLASS_NAMES" ]]; then
+    args+=(--model-class-names "$MODEL_CLASS_NAMES")
+  fi
 fi
 if [[ "$ENABLE_LIVE_CAMERA" == "1" || "$ENABLE_LIVE_CAMERA" == "true" ]]; then
   if [[ "$CAMERA_SOURCE" != "index" && "$CAMERA_SOURCE" != "bridge_url" ]]; then

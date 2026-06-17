@@ -67,11 +67,13 @@ fi
 model_path="runs/cpu_road_hazard/combined_20k_balanced_candidate30_img320_b1_from_candidate10/weights/best.onnx"
 model_input="320"
 model_conf="0.25"
+model_class_names="crack,pothole,road_obstacle,wildlife_gorani,wildlife_boar,manhole,barrier,traffic_safety_facility,road_facility_damage"
 target_fps="0.7"
 if [[ ! -f "$model_path" ]]; then
   model_path="models/yolo11n.onnx"
   model_input="640"
   model_conf="0.40"
+  model_class_names=""
   target_fps="1.0"
 fi
 
@@ -90,6 +92,7 @@ nohup env \
   MODEL_PATH="$model_path" \
   MODEL_INPUT_SIZE="$model_input" \
   MODEL_CONFIDENCE_THRESHOLD="$model_conf" \
+  MODEL_CLASS_NAMES="$model_class_names" \
   LIVE_DETECTOR_TARGET_FPS="$target_fps" \
   ./scripts/start_mobile_test_server.sh >"$server_log" 2>&1 &
 echo $! > /tmp/abc_project_dashboard_server.pid
