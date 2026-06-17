@@ -18,6 +18,11 @@ venv/
 .ruff_cache/
 
 # Data / models / runtime outputs
+dataset/
+datasets/
+data/aihub*/
+data/generated*/
+data/staging/
 *.pt
 *.pth
 *.onnx
@@ -41,6 +46,10 @@ ABC_PROJECT_PRIVATE/
 *.avi
 *.mov
 *.mkv
+*.zip
+*.tar
+*.tar.gz
+*.7z
 
 # OS / editor
 .DS_Store
