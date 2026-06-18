@@ -1,4 +1,4 @@
-# Secrets and local environment
+# Secrets / local environment
 .env
 .env.*
 !.env.example
@@ -8,7 +8,7 @@
 auth.json
 credentials.json
 
-# Python
+# Python / build cache
 __pycache__/
 *.py[cod]
 .venv/
@@ -17,35 +17,34 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
-# Data / models / runtime outputs
+# Local data, datasets, models, and heavy artifacts
+data/raw/
+data/datasets/
+data/generated/
+data/staging/
+data/private_captures/
+data/aihub*/
+data/generated_aihub_yolo/
+data/aihub_downloads/
 dataset/
 datasets/
-data/aihub*/
-data/generated*/
-data/staging/
+models/
+runs/
+logs/
+local_storage/
+
+# Model / media / archives
 *.pt
 *.pth
 *.onnx
 *.engine
-models/*.pt
-models/*.pth
-models/*.onnx
-data/snapshots/
-data/videos/
-data/raw/
-data/private_captures/
-data/generated_detection_tests/
-data/generated_aihub_yolo/
-data/aihub_cleanup/
-data/live_monitor/
-data/debug_*.jpg
-data/aihub_selection/
-data/aihub_downloads/
-ABC_PROJECT_PRIVATE/
 *.mp4
 *.avi
 *.mov
 *.mkv
+*.jpg
+*.jpeg
+*.png
 *.zip
 *.tar
 *.tar.gz
@@ -57,10 +56,7 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Hermes/local runtime
+# Hermes/runtime
 .hermes/
 kanban.db
-logs/
-runs/
 *.log
-tools/aihubshell

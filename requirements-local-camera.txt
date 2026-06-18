@@ -1,3 +1,0 @@
-# Local-only optional camera dependencies for loopback CCTV testing.
-# Install only inside .venv; never install into the system Python.
-opencv-python-headless>=4.9,<5
