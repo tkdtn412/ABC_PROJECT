@@ -1,0 +1,9 @@
+{
+  "manager": {"state": "idle", "task": null, "last_heartbeat": null},
+  "backendworker": {"state": "offline", "task": null, "last_heartbeat": null},
+  "visionworker": {"state": "offline", "task": null, "last_heartbeat": null},
+  "dashboardworker": {"state": "offline", "task": null, "last_heartbeat": null},
+  "devopsworker": {"state": "offline", "task": null, "last_heartbeat": null},
+  "qaworker": {"state": "offline", "task": null, "last_heartbeat": null},
+  "docsworker": {"state": "offline", "task": null, "last_heartbeat": null}
+}

@@ -1,0 +1,4 @@
+{
+  "abc-hermes-server": {"provider": "aws", "state": "unknown", "estimated_cost": null, "last_checked": null},
+  "abc-yolo-gpu-worker": {"provider": "aws", "state": "unknown", "estimated_cost": null, "last_checked": null}
+}

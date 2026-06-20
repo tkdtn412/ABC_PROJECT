@@ -1,0 +1,10 @@
+{
+  "project": "ABC_ROAD_CCTV_PROJECT",
+  "phase": "harness-setup",
+  "overall_status": "idle",
+  "progress_percent": 0,
+  "last_3h_achievements": ["Hermes harness documentation created"],
+  "next_actions": ["Implement local dashboard status page", "Implement API/DB skeleton", "Create 3-hour report cron after user approval"],
+  "blockers": ["No runnable CCTV/dashboard app exists in this root yet"],
+  "updated_at": null
+}
