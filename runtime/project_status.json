@@ -1,10 +1,32 @@
 {
   "project": "ABC_ROAD_CCTV_PROJECT",
-  "phase": "harness-setup",
-  "overall_status": "idle",
-  "progress_percent": 0,
-  "last_3h_achievements": ["Hermes harness documentation created"],
-  "next_actions": ["Implement local dashboard status page", "Implement API/DB skeleton", "Create 3-hour report cron after user approval"],
-  "blockers": ["No runnable CCTV/dashboard app exists in this root yet"],
-  "updated_at": null
+  "phase": "background-started-cpu-local",
+  "overall_status": "blocked",
+  "progress_percent": 5,
+  "last_3h_achievements": [
+    "Hermes harness documentation created",
+    "백그라운드 프로세서 시작 및 heartbeat 기록",
+    "로컬 진행상황 대시보드 상태 확인"
+  ],
+  "next_actions": [
+    "로컬 진행상황 대시보드 검증",
+    "SQLite DB와 카메라 등록 API 설계/구현",
+    "노트북 1대 카메라 기준 Windows 송출 경로 설계",
+    "GPU 서버 준비 전까지 CPU/문서/API 작업 진행"
+  ],
+  "blockers": [
+    "GPU 서버는 아직 생성/승인 대기 상태이므로 GPU 작업은 건너뜀",
+    "현재 카메라는 노트북 1대 기준으로 계획하며 다중 카메라 실측은 나중에 진행",
+    "진행상황 대시보드 포트 9520이 아직 열려 있지 않음",
+    "카메라/영상 서버 포트 9510/9511은 현재 열려 있지 않음"
+  ],
+  "updated_at": "2026-06-20T17:56:57.999522+00:00",
+  "observations": {
+    "dashboard_9520": "closed",
+    "camera_ports": {
+      "9510": "closed",
+      "9511": "closed"
+    },
+    "git_status": "## main...origin/main\n?? scripts/"
+  }
 }
