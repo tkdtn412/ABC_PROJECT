@@ -921,6 +921,15 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("automation", payload)
         self.assertIn("active_count", payload["automation"])
         self.assertIn("paused_count", payload["automation"])
+        self.assertIn("camera_readiness", payload)
+        camera = payload["camera_readiness"]
+        self.assertEqual(camera["schema_version"], "redacted-camera-readiness-summary.v1")
+        self.assertIn(camera["status"], {"ready", "partial", "not_ready", "unknown"})
+        self.assertEqual(camera["privacy"]["contains_real_camera_pixels"], False)
+        self.assertEqual(camera["privacy"]["contains_private_paths"], False)
+        self.assertEqual(camera["privacy"]["contains_device_details"], False)
+        self.assertEqual(camera["privacy"]["publishes_frame_files"], False)
+        self.assertTrue(camera["privacy"]["publishable"])
         self.assertGreaterEqual(len(payload["tasks"]), 3)
         if payload["overall_status"] == "paused":
             self.assertFalse(any(task["status"] == "in_progress" for task in payload["tasks"]))
@@ -928,6 +937,49 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("branch", payload["git"])
         self.assertIn("last_commit", payload["git"])
         self.assertNotIn("--enable-live-camera", body)
+        self.assert_no_public_leak(body)
+
+    def test_project_status_redacts_configured_multi_camera_readiness(self) -> None:
+        raw_payload = {
+            "schema_version": "multi-live-camera-frame-check.v1",
+            "status": "multi_camera_target_met",
+            "checks": {
+                "camera_count_requested": 2,
+                "camera_indexes": [0, 2],
+                "all_minimum_met": True,
+                "all_target_met": True,
+            },
+            "cameras": [
+                {"camera_index": 0, "frames_read": 31, "width": 1280, "height": 720, "fps": 30},
+                {"camera_index": 2, "frames_read": 30, "width": 1280, "height": 720, "fps": 30},
+            ],
+            "privacy": {"publishable": False, "contains_real_camera_pixels": False},
+        }
+        previous = os.environ.get("ABC_CAMERA_READINESS_STATUS_JSON")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            readiness_path = Path(tmp_dir) / "private-readiness.json"
+            readiness_path.write_text(json.dumps(raw_payload), encoding="utf-8")
+            os.environ["ABC_CAMERA_READINESS_STATUS_JSON"] = str(readiness_path)
+            try:
+                status, content_type, body = self.fetch("/api/v1/project-status")
+            finally:
+                if previous is None:
+                    os.environ.pop("ABC_CAMERA_READINESS_STATUS_JSON", None)
+                else:
+                    os.environ["ABC_CAMERA_READINESS_STATUS_JSON"] = previous
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        camera = payload["camera_readiness"]
+        self.assertEqual(camera["status"], "ready")
+        self.assertEqual(camera["camera_count_requested"], 2)
+        self.assertEqual(camera["camera_count_ready"], 2)
+        self.assertEqual(camera["min_frames_observed"], 30)
+        self.assertEqual(camera["total_frames_read"], 61)
+        self.assertTrue(camera["all_target_met"])
+        for forbidden in [str(readiness_path), tmp_dir, "camera_index", "camera_indexes", "127.0.0.1", "/dev/video", "1280", "720", "private-readiness"]:
+            self.assertNotIn(forbidden, body)
         self.assert_no_public_leak(body)
 
     def test_private_capture_status_endpoint_returns_aggregate_only_state(self) -> None:
@@ -1140,6 +1192,10 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("project-automation-list", body)
         self.assertIn("자동작업 중지", body)
         self.assertIn("renderStatus", body)
+        self.assertIn("redacted-camera-readiness-summary.v1", body)
+        self.assertIn("2대 카메라 준비", body)
+        self.assertIn("contains_device_details", body)
+        self.assertIn("publishes_frame_files", body)
         self.assert_no_public_leak(body)
 
     def test_hermes_chatbot_answers_project_status_but_refuses_sensitive_questions(self) -> None:

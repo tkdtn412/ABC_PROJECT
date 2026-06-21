@@ -26,12 +26,17 @@ data/private_captures/
 data/aihub*/
 data/generated_aihub_yolo/
 data/aihub_downloads/
+data/generated_detection_tests/
+data/live_monitor/
+data/debug_*
+data/**/*.jsonl
 dataset/
 datasets/
 models/
 runs/
 logs/
 local_storage/
+tools/aihubshell
 
 # Model / media / archives
 *.pt

@@ -665,6 +665,137 @@ def _safe_cron_status() -> dict[str, Any]:
     return {"available": True, "overall": overall, "active_count": active_count, "paused_count": paused_count, "error_count": error_count, "jobs": jobs}
 
 
+def _read_json_file_safely(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _nonnegative_int(value: Any) -> int:
+    try:
+        numeric = int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return numeric if numeric > 0 else 0
+
+
+def _read_camera_readiness_raw_payload() -> dict[str, Any] | None:
+    """Read the latest local readiness payload without exposing its source path."""
+    candidates: list[Path] = []
+    configured_path = os.environ.get("ABC_CAMERA_READINESS_STATUS_JSON")
+    if configured_path:
+        candidates.append(Path(configured_path))
+    candidates.extend(
+        [
+            Path("/tmp/abc_project_multi_camera_readiness.json"),
+            Path("/tmp/abc_project_camera_bridge_readiness.json"),
+        ]
+    )
+    for candidate in candidates:
+        payload = _read_json_file_safely(candidate)
+        if payload is not None:
+            return payload
+    return None
+
+
+def _public_camera_readiness_summary(raw_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Convert local-only camera probes into a public-safe aggregate summary."""
+    raw_payload = raw_payload if raw_payload is not None else _read_camera_readiness_raw_payload()
+    privacy = {
+        "mode": "redacted_aggregate_only",
+        "synthetic_or_aggregate_only": True,
+        "contains_real_camera_pixels": False,
+        "contains_private_paths": False,
+        "contains_private_filenames": False,
+        "contains_private_media_urls": False,
+        "contains_device_details": False,
+        "contains_commands": False,
+        "publishes_frame_files": False,
+        "publishable": True,
+    }
+    if not raw_payload:
+        summary = {
+            "schema_version": "redacted-camera-readiness-summary.v1",
+            "source": "local_probe_summary",
+            "status": "unknown",
+            "camera_count_requested": 2,
+            "camera_count_ready": 0,
+            "all_minimum_met": False,
+            "all_target_met": False,
+            "min_frames_observed": 0,
+            "total_frames_read": 0,
+            "latest_probe_available": False,
+            "privacy": privacy,
+        }
+        _assert_camera_readiness_summary(summary)
+        return summary
+
+    raw_checks = raw_payload.get("checks")
+    checks: dict[str, Any] = raw_checks if isinstance(raw_checks, dict) else {}
+    raw_cameras = raw_payload.get("cameras")
+    cameras: list[Any] = raw_cameras if isinstance(raw_cameras, list) else []
+    frames_by_camera = [_nonnegative_int(camera.get("frames_read")) for camera in cameras if isinstance(camera, dict)]
+    camera_count_requested = _nonnegative_int(checks.get("camera_count_requested")) or len(frames_by_camera) or 1
+    camera_count_ready = sum(1 for frames in frames_by_camera if frames > 0)
+    if not frames_by_camera and "frames_read" in checks:
+        frames = _nonnegative_int(checks.get("frames_read"))
+        frames_by_camera = [frames]
+        camera_count_ready = 1 if frames > 0 else 0
+
+    all_minimum_met = bool(checks.get("all_minimum_met"))
+    all_target_met = bool(checks.get("all_target_met"))
+    source_status = str(raw_payload.get("status") or "unknown")
+    if all_target_met or source_status.endswith("target_met") or source_status == "bridge_ready_local_only":
+        status = "ready"
+    elif all_minimum_met or "minimum_met" in source_status or camera_count_ready == camera_count_requested:
+        status = "partial"
+    elif camera_count_ready > 0:
+        status = "partial"
+    elif source_status in {"missing_opencv", "bridge_unconfigured", "camera_unavailable", "bridge_unreachable", "unsafe_bridge_url"}:
+        status = "not_ready"
+    else:
+        status = "unknown"
+
+    summary = {
+        "schema_version": "redacted-camera-readiness-summary.v1",
+        "source": "local_probe_summary",
+        "status": status,
+        "camera_count_requested": max(1, camera_count_requested),
+        "camera_count_ready": min(max(0, camera_count_ready), max(1, camera_count_requested)),
+        "all_minimum_met": all_minimum_met,
+        "all_target_met": all_target_met,
+        "min_frames_observed": min(frames_by_camera) if frames_by_camera else 0,
+        "total_frames_read": sum(frames_by_camera),
+        "latest_probe_available": True,
+        "privacy": privacy,
+    }
+    _assert_camera_readiness_summary(summary)
+    return summary
+
+
+def _assert_camera_readiness_summary(payload: dict[str, Any]) -> None:
+    privacy = payload.get("privacy", {})
+    required_false = (
+        "contains_real_camera_pixels",
+        "contains_private_paths",
+        "contains_private_filenames",
+        "contains_private_media_urls",
+        "contains_device_details",
+        "contains_commands",
+        "publishes_frame_files",
+    )
+    if payload.get("schema_version") != "redacted-camera-readiness-summary.v1":
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid camera readiness summary schema")
+    if privacy.get("synthetic_or_aggregate_only") is not True or privacy.get("publishable") is not True:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "unsafe camera readiness privacy flags")
+    if any(privacy.get(key) is not False for key in required_false):
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "camera readiness summary exposes private data")
+    if payload.get("status") not in {"ready", "partial", "not_ready", "unknown"}:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid camera readiness status")
+
+
 def build_project_status_payload() -> dict[str, Any]:
     """Build a mobile-safe live work status payload without private paths or frames."""
     updated_at = datetime.now(UTC).astimezone(KST).isoformat(timespec="seconds")
@@ -693,10 +824,11 @@ def build_project_status_payload() -> dict[str, Any]:
         {
             "id": "next-pipeline",
             "label": "작업 PC Logitech CCTV 스트림 연동",
-            "status": "queued",
-            "detail": "로컬 전용 live-camera 모드에서만 작업 PC 카메라를 확인합니다.",
+            "status": "in_progress",
+            "detail": "실제 프레임 공개 없이 2대 카메라 준비 상태를 집계값으로만 확인합니다.",
         },
     ]
+    camera_readiness = _public_camera_readiness_summary()
     return {
         "schema_version": "project-status.v1",
         "project": "ABC_PROJECT",
@@ -706,12 +838,14 @@ def build_project_status_payload() -> dict[str, Any]:
         "refresh_interval_seconds": 10,
         "git": _safe_git_status(),
         "automation": cron,
+        "camera_readiness": camera_readiness,
         "services": [
             {"name": "mobile_dashboard", "status": "online", "endpoint": "/"},
             {"name": "road_hazard_mock_api", "status": "online", "endpoint": "/api/v1/road-hazard-events"},
             {"name": "partner_road_alerts_api", "status": "online", "endpoint": "/api/v1/partner-road-alerts"},
             {"name": "project_status_api", "status": "online", "endpoint": "/api/v1/project-status"},
             {"name": "private_capture_status_api", "status": "online", "endpoint": "/api/v1/private-capture-status"},
+            {"name": "camera_readiness_summary", "status": camera_readiness["status"], "endpoint": "/api/v1/project-status"},
             {"name": "work_pc_cctv_stream", "status": "queued", "endpoint": "/api/v1/cctv-stream"},
         ],
         "tasks": tasks,

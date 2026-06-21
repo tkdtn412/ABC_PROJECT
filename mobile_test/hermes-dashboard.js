@@ -18,6 +18,9 @@
     clean: "깨끗함",
     dirty: "변경 있음",
     ok: "정상",
+    ready: "준비됨",
+    partial: "부분 준비",
+    not_ready: "준비 안 됨",
     error: "오류",
   };
 
@@ -26,8 +29,8 @@
   }
 
   function statusClass(value) {
-    if (value === "paused" || value === "queued" || value === "idle") return "paused";
-    if (value === "error" || value === "unknown") return "error";
+    if (value === "paused" || value === "queued" || value === "idle" || value === "partial") return "paused";
+    if (value === "error" || value === "unknown" || value === "not_ready") return "error";
     return "ok";
   }
 
@@ -56,11 +59,20 @@
     if (!Array.isArray(data.tasks) || !Array.isArray(data.services)) {
       throw new Error("프로젝트 상태 목록이 올바르지 않습니다.");
     }
+    const cameraReadiness = data.camera_readiness || {};
+    const cameraPrivacy = cameraReadiness.privacy || {};
+    if (cameraReadiness.schema_version !== "redacted-camera-readiness-summary.v1") {
+      throw new Error("카메라 준비 상태 schema가 올바르지 않습니다.");
+    }
+    if (cameraPrivacy.publishable !== true || cameraPrivacy.contains_real_camera_pixels !== false || cameraPrivacy.contains_private_paths !== false || cameraPrivacy.contains_device_details !== false || cameraPrivacy.publishes_frame_files !== false) {
+      throw new Error("카메라 준비 상태 개인정보 안전 플래그가 올바르지 않습니다.");
+    }
   }
 
   function renderStatus(data) {
     const git = data.git || {};
     const automation = data.automation || {};
+    const cameraReadiness = data.camera_readiness || {};
     const overall = data.overall_status || "unknown";
     summaryEl.innerHTML = `
       <article class="mini-card">
@@ -78,6 +90,10 @@
       <article class="mini-card">
         <span class="mini-label">Git</span>
         <strong>${escapeHtml(git.branch || "확인 중")} · ${escapeHtml(statusLabel(git.working_tree))}</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">2대 카메라 준비</span>
+        <strong>${escapeHtml(statusLabel(cameraReadiness.status))} · ${escapeHtml(cameraReadiness.camera_count_ready ?? 0)}/${escapeHtml(cameraReadiness.camera_count_requested ?? 2)}대 · ${escapeHtml(cameraReadiness.min_frames_observed ?? 0)}프레임+</strong>
       </article>
       <article class="mini-card wide">
         <span class="mini-label">현재 포커스</span>
