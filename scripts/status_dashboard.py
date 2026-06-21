@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
 LOGS = ROOT / "logs"
 DEFAULT_PORT = 9520
+DEFAULT_APP_PORT = 9620
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 OLD_PROJECT_PATH = "/home/jjy_laptop/hrd/ABC_PROJECT/project_file"
 
@@ -62,7 +63,10 @@ def configured_ports() -> list[int]:
     checkout. Do not probe them by default, because that would make this
     dashboard look influenced by the wrong project.
     """
-    ports = [int(os.getenv("ABC_STATUS_DASHBOARD_PORT", DEFAULT_PORT))]
+    ports = [
+        int(os.getenv("ABC_STATUS_DASHBOARD_PORT", DEFAULT_PORT)),
+        int(os.getenv("ABC_ROAD_CCTV_PORT", DEFAULT_APP_PORT)),
+    ]
     extra = os.getenv("ABC_ROAD_CCTV_EXTRA_PORTS", "")
     for raw in extra.split(","):
         raw = raw.strip()
@@ -80,8 +84,13 @@ def process_lines(pattern: str) -> list[str]:
 
 def current_project_processes() -> str:
     lines = []
-    for line in process_lines("status_dashboard.py|background_processor.py"):
-        if "ABC_ROAD_CCTV_PROJECT" in line or "scripts/status_dashboard.py" in line or "scripts/background_processor.py" in line:
+    for line in process_lines("python3 -m app.server|status_dashboard.py|background_processor.py"):
+        if (
+            "ABC_ROAD_CCTV_PROJECT" in line
+            or "python3 -m app.server" in line
+            or "scripts/status_dashboard.py" in line
+            or "scripts/background_processor.py" in line
+        ):
             lines.append(line)
     return "\n".join(lines) if lines else "no current-project harness processes found"
 
@@ -112,6 +121,14 @@ def status_snapshot() -> dict[str, Any]:
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "root": str(ROOT),
+        "runtime_mode": {
+            "app_server": f"python3 -m app.server --host 0.0.0.0 --port {int(os.getenv('ABC_ROAD_CCTV_PORT', DEFAULT_APP_PORT))}",
+            "status_dashboard": f"python3 scripts/status_dashboard.py --host 0.0.0.0 --port {int(os.getenv('ABC_STATUS_DASHBOARD_PORT', DEFAULT_PORT))}",
+            "rds_used": False,
+            "gpu_used": False,
+            "camera_hardware_on_aws": False,
+            "camera_ingest": "laptop sender pushes metadata or approved private frame metadata to AWS API",
+        },
         "project": project,
         "workers": workers,
         "cost": cost,
@@ -153,6 +170,7 @@ def render_html(data: dict[str, Any]) -> bytes:
     workers = data.get("workers", {})
     cost = data.get("cost", {})
     codex = data.get("codex", {})
+    runtime_mode = data.get("runtime_mode", {})
     isolation = data.get("isolation_warnings") or []
     worker_rows = "".join(
         f"<tr><td>{html.escape(name)}</td><td>{badge(info.get('state','unknown'))}</td><td>{html.escape(str(info.get('task')))}</td><td>{html.escape(str(info.get('last_heartbeat')))}</td></tr>"
@@ -179,6 +197,7 @@ pre{{background:#111;color:#eee;padding:12px;border-radius:10px;overflow:auto}}
 <h1>{PROJECT_NAME} 작업 현황 대시보드</h1>
 <p class="small">자동 새로고침: 15초 / 생성시각 UTC: {html.escape(str(data.get('generated_at')))}</p>
 <div class="card"><h2>프로젝트 격리 상태</h2><p>이 화면은 <b>{PROJECT_NAME}</b>의 `runtime/*.json`과 현재 하네스 프로세스만 표시합니다.</p><ul>{list_items(isolation) if isolation else '<li>기존 ABC_PROJECT 프로세스 영향 없음</li>'}</ul></div>
+<div class="card"><h2>AWS CPU 실행 모드</h2><p>App: <code>{html.escape(str(runtime_mode.get('app_server')))}</code></p><p>Status: <code>{html.escape(str(runtime_mode.get('status_dashboard')))}</code></p><p>{badge('RDS unused')} {badge('GPU unused')} {badge('no AWS camera hardware')}</p><p class="small">{html.escape(str(runtime_mode.get('camera_ingest')))}</p></div>
 <div class="grid">
   <div class="card"><h2>전체 상태</h2><p>{badge(project.get('overall_status','unknown'))}</p><p>진행률: <b>{html.escape(str(project.get('progress_percent','unknown')))}%</b></p><p>단계: {html.escape(str(project.get('phase','unknown')))}</p></div>
   <div class="card"><h2>Codex 사용량</h2><p>5시간 기준: <b>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</b></p><p>주간 기준: <b>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</b></p><p class="small">모르면 unknown으로 표시합니다. 추정값을 지어내지 않습니다.</p></div>

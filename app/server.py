@@ -434,6 +434,61 @@ def _main_nav(active: str) -> str:
     )
 
 
+def dashboard_route_contract() -> dict[str, Any]:
+    """Return the user-visible page/API map for split dashboard navigation."""
+    pages = [
+        {
+            "path": "/",
+            "name": "home",
+            "concern": "entrypoint and mode summary",
+            "primary_apis": ["/api/health", "/api/summary", "/api/dashboard-state", "/api/public-status"],
+        },
+        {
+            "path": "/dashboard",
+            "name": "dashboard",
+            "concern": "live operator console",
+            "primary_apis": ["/api/dashboard-state", "/api/detect-metadata", "/api/events/status", "/api/cameras/settings"],
+        },
+        {
+            "path": "/admin",
+            "name": "admin",
+            "concern": "local auth, model status, and security policy",
+            "primary_apis": ["/api/auth/status", "/api/detector/status", "/api/model/status"],
+        },
+        {
+            "path": "/events",
+            "name": "events",
+            "concern": "privacy-safe event queue",
+            "primary_apis": ["/api/events", "/api/events/status"],
+        },
+        {
+            "path": "/cameras",
+            "name": "cameras",
+            "concern": "camera inventory and laptop sender workflow",
+            "primary_apis": ["/api/cameras", "/api/cameras/config", "/api/cameras/heartbeat", "/api/cameras/probe-report"],
+        },
+        {
+            "path": "/ops",
+            "name": "ops",
+            "concern": "AWS CPU process, smoke checks, and cost guardrails",
+            "primary_apis": ["/api/health", "/api/summary", "/api/dashboard-state", "/api/public-status"],
+        },
+    ]
+    return {
+        "generated_at": utc_now(),
+        "project": PROJECT_NAME,
+        "pages": pages,
+        "policy": {
+            "split_concerns": True,
+            "rds_used": False,
+            "gpu_used": False,
+            "aws_camera_hardware_available": False,
+            "required_camera_flow": "laptop_sender_pushes_metadata_or_approved_private_frame_metadata",
+            "public_payloads_hide_stream_urls_private_paths_and_pixels": True,
+        },
+    }
+
+
 def _page_shell(*, title: str, active: str, content: str) -> bytes:
     body = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -467,7 +522,7 @@ def render_home(db_path: Path) -> bytes:
   <section class="card"><h2>현재 요약</h2><p>카메라 <b>{summary.get('camera_count', 0)}</b>대 / 이벤트 <b>{summary.get('event_count', 0)}</b>건 / 신규 <b>{summary.get('new_event_count', 0)}</b>건</p><p class="muted">polling API는 stream URL, 로컬 경로, 프레임 픽셀을 노출하지 않습니다.</p></section>
   <section class="card"><h2>AWS CPU 모드</h2><p><span class="badge">RDS unused</span> <span class="badge">GPU unused</span></p><p class="muted">이 EC2는 서버/API/대시보드 수신 로직을 담당합니다. 노트북 카메라 프레임은 laptop sender가 API로 push해야 합니다.</p></section>
 </div>
-<section class="card"><h2>빠른 API</h2><p><a class="button" href="/api/health">health</a><a class="button" href="/api/summary">summary</a><a class="button" href="/api/dashboard-state">dashboard-state</a><a class="button" href="/api/public-status">public-status</a></p></section>
+<section class="card"><h2>빠른 API</h2><p><a class="button" href="/api/health">health</a><a class="button" href="/api/summary">summary</a><a class="button" href="/api/dashboard-state">dashboard-state</a><a class="button" href="/api/public-status">public-status</a><a class="button" href="/api/dashboard-routes">dashboard-routes</a></p></section>
 """
     return _page_shell(title=f"{PROJECT_NAME} 홈", active="home", content=content)
 
@@ -550,6 +605,9 @@ def render_dashboard(db_path: Path) -> bytes:
 body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101318;color:#f4f7fb;margin:24px}}
 .card{{background:#171d26;border:1px solid #2b3544;border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 10px 30px #0005}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}}
+nav{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px}}
+nav a{{color:#dbeafe;background:#1f2937;border:1px solid #334155;border-radius:8px;padding:8px 10px;text-decoration:none}}
+nav a.active{{background:#2563eb;color:white;border-color:#2563eb}}
 table{{width:100%;border-collapse:collapse}}th,td{{border-bottom:1px solid #2b3544;padding:8px;text-align:left}}th{{color:#9ed0ff}}
 a,button,select,input{{background:#2563eb;color:white;padding:8px 12px;border-radius:10px;text-decoration:none;border:0}}
 select,input{{background:#111827;border:1px solid #334155}}
@@ -558,6 +616,7 @@ select,input{{background:#111827;border:1px solid #334155}}
 .small{{color:#a8b3c5;font-size:13px}}
 </style></head><body>
 <h1>{PROJECT_NAME} 관리자 대시보드</h1>
+<nav>{_main_nav("dashboard")}</nav>
 <p class="small">현재 노트북 로컬 MVP / 기존 ABC_PROJECT와 격리 / 자동 새로고침 10초</p>
 <div class="grid">
  <div class="card"><h2>카메라</h2><p><span class="badge">online <span id="online-camera-count">{summary['online_camera_count']}</span></span></p><p>총 <span id="camera-count">{summary['camera_count']}</span>대</p></div>
@@ -574,7 +633,7 @@ select,input{{background:#111827;border:1px solid #334155}}
 <div class="card"><h2>카메라 목록</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>probe/capture</th><th>last_seen</th><th>heartbeat(초)</th></tr></thead><tbody id="camera-rows">{camera_rows}</tbody></table></div>
 <div class="card"><h2>카메라 설정</h2><p class="small">stream_url은 화면에 표시하지 않고 DB에 보존합니다. ROI/threshold/FPS/cooldown만 metadata 정책으로 갱신합니다.</p><form id="camera-settings-form"><p><label>카메라 ID <input id="settings-camera-id" value="laptop-cam-1"></label> <label>FPS <input id="settings-fps" type="number" min="1" max="30" value="2"></label> <label>threshold <input id="settings-threshold" type="number" min="0" max="1" step="0.01" value="0.55"></label> <label>cooldown(초) <input id="settings-cooldown" type="number" min="0" value="30"></label> <label>heartbeat(초) <input id="settings-heartbeat" type="number" min="1" value="30"></label></p><p><button type="submit">설정 저장</button> <span class="small" id="settings-update-result">아직 저장 안 함</span></p></form></div>
 <div class="card"><h2>이벤트 목록</h2><p class="small">필터: <select id="risk-filter"><option value="all">모든 위험도</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="none">none</option><option value="unknown">unknown</option></select> <select id="status-filter"><option value="all">모든 상태</option><option value="new">new</option><option value="acknowledged">acknowledged</option><option value="resolved">resolved</option></select> <span id="visible-event-count">{len(events)}</span>건 표시 / 상태 변경: <span id="event-status-update-result">대기</span></p><table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody id="event-rows">{event_rows}</tbody></table></div>
-<div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all: 로컬 mock 세션 검증용. me/sessions/logout/logout-all은 Authorization: Bearer 토큰도 허용합니다.</p></div>
+<div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/dashboard-routes">dashboard-routes</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all: 로컬 mock 세션 검증용. me/sessions/logout/logout-all은 Authorization: Bearer 토큰도 허용합니다.</p></div>
 <script>
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]));
 function cameraProbeSummary(c) {{
@@ -844,6 +903,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(get_summary(self.db_path))
         elif path == "/api/dashboard-state":
             self.send_json(dashboard_state(self.db_path))
+        elif path == "/api/dashboard-routes":
+            self.send_json(dashboard_route_contract())
         elif path == "/api/captures/recent":
             self.send_json(list_local_capture_records(limit=int(params.get("limit", ["10"])[0] or 10)))
         elif path == "/api/public-status":

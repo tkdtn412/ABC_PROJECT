@@ -17,6 +17,19 @@ This worker may keep building server, API, dashboard, tests, and receiver logic 
 
 AWS EC2 does not have the user's laptop camera hardware. Real camera verification requires the laptop sender to push data to the AWS API when the laptop is on.
 
+The receiver/dashboard must stay split by concern:
+
+| Page | Purpose |
+|---|---|
+| `/` | entrypoint, current mode, quick API links |
+| `/dashboard` | live operator console, polling state, event actions, camera settings |
+| `/admin` | local mock auth, model status, security policy |
+| `/events` | privacy-safe event queue |
+| `/cameras` | camera inventory and laptop sender workflow |
+| `/ops` | AWS CPU guardrails, local smoke links, cost/data policy |
+
+`/api/dashboard-routes` publishes this page/API contract without stream URLs, private paths, pixels, credentials, RDS, or GPU usage.
+
 Supported safe sender workflow:
 
 ```bash

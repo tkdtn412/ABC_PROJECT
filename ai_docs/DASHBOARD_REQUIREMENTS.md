@@ -15,6 +15,20 @@ At harness setup time, no runnable web dashboard code was found in this root and
 
 So the all-device progress dashboard is a requirement/design, not a working artifact yet.
 
+Current AWS CPU implementation now has a stdlib app/dashboard slice:
+
+| Route | Current role |
+|---|---|
+| `/` | product home and current AWS CPU mode |
+| `/dashboard` | live operator console using `/api/dashboard-state` |
+| `/admin` | local mock auth/model/security status |
+| `/events` | event queue view without private details |
+| `/cameras` | camera status and laptop sender workflow |
+| `/ops` | RDS/GPU/camera hardware guardrails and smoke links |
+| `/api/dashboard-routes` | privacy-safe page/API route contract |
+
+External access can still be blocked by the EC2 security group. Local smoke on `127.0.0.1:9520` and `127.0.0.1:9620` is sufficient until the user opens ports or approves HTTPS access control work.
+
 ## CCTV product dashboard must show
 
 - camera list

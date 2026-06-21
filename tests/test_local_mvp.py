@@ -409,6 +409,28 @@ class LocalMvpDbTests(unittest.TestCase):
         self.assertIn("healthy_heartbeats_update_camera_only", raw)
 
 
+class StatusDashboardTests(unittest.TestCase):
+    def test_status_snapshot_tracks_only_current_project_ports_and_guardrails(self):
+        from scripts import status_dashboard
+
+        snapshot = status_dashboard.status_snapshot()
+        rendered = status_dashboard.render_html(snapshot).decode("utf-8")
+        raw = json.dumps(snapshot, ensure_ascii=False)
+
+        self.assertIn("9520", snapshot["ports"])
+        self.assertIn("9620", snapshot["ports"])
+        self.assertNotIn("9510", snapshot["ports"])
+        self.assertNotIn("9511", snapshot["ports"])
+        self.assertFalse(snapshot["runtime_mode"]["rds_used"])
+        self.assertFalse(snapshot["runtime_mode"]["gpu_used"])
+        self.assertFalse(snapshot["runtime_mode"]["camera_hardware_on_aws"])
+        self.assertIn("laptop sender pushes metadata", snapshot["runtime_mode"]["camera_ingest"])
+        self.assertIn("AWS CPU 실행 모드", rendered)
+        self.assertIn("python3 -m app.server --host 0.0.0.0 --port 9620", rendered)
+        self.assertNotIn("ABC_PROJECT/project_file", rendered)
+        self.assertNotIn('"stream_url"', raw)
+
+
 class LocalMvpHttpTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -494,7 +516,7 @@ class LocalMvpHttpTests(unittest.TestCase):
 
     def test_split_pages_keep_core_features_reachable(self):
         pages = {
-            "/": ["ABC_ROAD_CCTV_PROJECT 홈", "/dashboard", "/admin", "/events", "/cameras", "/ops", "RDS unused", "GPU unused"],
+            "/": ["ABC_ROAD_CCTV_PROJECT 홈", "/dashboard", "/admin", "/events", "/cameras", "/ops", "RDS unused", "GPU unused", "/api/dashboard-routes"],
             "/admin": ["ABC_ROAD_CCTV_PROJECT admin", "/api/auth/status", "/api/model/status", "local mock only"],
             "/events": ["ABC_ROAD_CCTV_PROJECT events", "/api/events", "/api/events/status", "이벤트 큐"],
             "/cameras": ["ABC_ROAD_CCTV_PROJECT cameras", "/api/cameras", "/api/cameras/heartbeat", "laptop sender"],
@@ -507,10 +529,32 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertIn(fragment, html)
             self.assertNotIn("ABC_PROJECT/project_file", html)
 
+    def test_dashboard_routes_contract_documents_split_concerns_and_guardrails(self):
+        routes = self.get_json("/api/dashboard-routes")
+        raw = json.dumps(routes, ensure_ascii=False)
+        pages = {page["path"]: page for page in routes["pages"]}
+
+        self.assertEqual(routes["project"], "ABC_ROAD_CCTV_PROJECT")
+        self.assertEqual(set(pages), {"/", "/dashboard", "/admin", "/events", "/cameras", "/ops"})
+        self.assertIn("/api/dashboard-state", pages["/dashboard"]["primary_apis"])
+        self.assertIn("/api/events/status", pages["/events"]["primary_apis"])
+        self.assertIn("/api/cameras/config", pages["/cameras"]["primary_apis"])
+        self.assertTrue(routes["policy"]["split_concerns"])
+        self.assertFalse(routes["policy"]["rds_used"])
+        self.assertFalse(routes["policy"]["gpu_used"])
+        self.assertFalse(routes["policy"]["aws_camera_hardware_available"])
+        self.assertTrue(routes["policy"]["public_payloads_hide_stream_urls_private_paths_and_pixels"])
+        self.assertIn("laptop_sender_pushes_metadata", routes["policy"]["required_camera_flow"])
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("ABC_PROJECT/project_file", raw)
+
     def test_dashboard_renders_project_only_title(self):
         with request.urlopen(f"http://127.0.0.1:{self.port}/dashboard", timeout=5) as resp:
             html = resp.read().decode("utf-8")
         self.assertIn("ABC_ROAD_CCTV_PROJECT 관리자 대시보드", html)
+        self.assertIn('<a class="active" href="/dashboard">dashboard</a>', html)
+        self.assertIn("/api/dashboard-routes", html)
         self.assertIn("노트북 카메라", html)
         self.assertIn("probe/capture", html)
         self.assertIn("cameraProbeSummary", html)
