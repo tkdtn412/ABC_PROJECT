@@ -69,7 +69,8 @@
 11. Windows-to-WSL 카메라 passthrough/bridge를 로컬 전용으로 점검한다. ✅ 완료: bridge URL 안전 validator, aggregate-only readiness checker, loopback-only live camera bridge source guard, 공개 문서의 private path/캡처 명령 비노출 정리, `/hermes`의 redacted aggregate-only 2대 카메라 readiness 카드 추가 완료
 12. 도로관리 기관/내비게이션 업체용 partner alert feed를 canonical event API에서 파생한다. ✅ 완료: `/api/v1/partner-road-alerts` read-only endpoint, TTL/priority/navigation_action/authority_action 변환, synthetic/private aggregate privacy 검증, 모바일 링크 smoke check, `/project` 파트너 알림 미리보기 패널 및 hazard/severity/confidence API 쿼리 연동 추가
 13. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행 ✅ 진행 중: `/api/v1/project-status`와 `/hermes`에 모델/라이브 탐지 redacted aggregate summary 추가, `road-hazard-events.v1`에 privacy-safe 도로 ROI preset 필터(`road_roi=all|lower_road|center_lane`) 추가 완료
-14. 각 단위마다 검증 → 진행일지 갱신 → Git commit
+14. ROI preset을 실제 live detection adapter 앞단의 로컬-only metadata 필터와 연결한다. ✅ 완료: 내부 `bbox_norm`은 local overlay/필터에만 사용하고 `/api/v1/live-detections?road_roi=...`는 redacted `roi_filter` summary만 추가 노출하도록 구현, 모바일 live polling도 현재 ROI 버튼 상태를 전달
+15. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의
 

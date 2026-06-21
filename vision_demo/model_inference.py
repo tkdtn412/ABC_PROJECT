@@ -308,6 +308,49 @@ def _box_iou(left: list[float], right: list[float]) -> float:
     return 0.0 if union <= 0 else intersection / union
 
 
+ALLOWED_ROAD_ROI_PRESETS = {"all", "lower_road", "center_lane"}
+
+
+def validate_road_roi_preset(preset: str) -> str:
+    """Validate a server-side ROI preset without echoing unsafe user input."""
+    normalized = str(preset or "all").strip().lower()
+    if normalized not in ALLOWED_ROAD_ROI_PRESETS:
+        raise ValueError("road_roi preset is not supported")
+    return normalized
+
+
+def detection_matches_road_roi_preset(detection: dict[str, Any], road_roi: str) -> bool:
+    """Filter live detections by coarse preset using bbox metadata locally only.
+
+    The numeric thresholds are deliberately internal implementation details: public
+    APIs expose only the allowlisted preset name and redacted counts, never the
+    ROI geometry, masks, or raw calibration data.
+    """
+    preset = validate_road_roi_preset(road_roi)
+    if preset == "all":
+        return True
+    bbox = detection.get("bbox_norm")
+    if not isinstance(bbox, list) or len(bbox) != 4:
+        return False
+    try:
+        x, y, w, h = [float(value) for value in bbox]
+    except (TypeError, ValueError):
+        return False
+    center_x = _clip01(x + w / 2)
+    bottom_y = _clip01(y + h)
+    if preset == "lower_road":
+        return bottom_y >= 0.58
+    if preset == "center_lane":
+        return 0.35 <= center_x <= 0.65 and bottom_y >= 0.55
+    return False
+
+
+def filter_detections_by_road_roi(detections: Iterable[dict[str, Any]], road_roi: str = "all") -> list[dict[str, Any]]:
+    """Apply a local-only ROI preset before returning live overlay detections."""
+    preset = validate_road_roi_preset(road_roi)
+    return [detection for detection in detections if detection_matches_road_roi_preset(detection, preset)]
+
+
 def _is_oversized_background_box(model_class: str, box: list[float]) -> bool:
     area = _box_area(box)
     if model_class in {"tv", "laptop"}:
@@ -401,8 +444,9 @@ def infer_detections_from_jpeg(
     config: ModelConfig,
     cv2_module: Any = _AUTO_CV2,
     np_module: Any = None,
+    road_roi: str = "all",
 ) -> list[dict[str, Any]]:
-    """Run local YOLO inference on one JPEG frame and return live overlay boxes."""
+    """Run local YOLO inference on one JPEG frame and return ROI-filtered live overlay boxes."""
     if not jpeg_bytes:
         return []
     if cv2_module is _AUTO_CV2:
@@ -432,6 +476,7 @@ def infer_detections_from_jpeg(
         confidence_threshold=config.confidence_threshold,
         class_names=config.class_names,
     )
+    detections = filter_detections_by_road_roi(detections, road_roi)
     return sorted(detections, key=lambda item: item["confidence"], reverse=True)[:8]
 
 

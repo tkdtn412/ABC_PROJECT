@@ -34,6 +34,7 @@ from vision_demo.model_inference import (
     ModelConfig,
     build_model_status_payload,
     draw_detections_on_jpeg,
+    filter_detections_by_road_roi,
     infer_detections_from_jpeg,
 )
 
@@ -1637,7 +1638,8 @@ class MockApiHandler(BaseHTTPRequestHandler):
         finally:
             process.kill()
 
-    def _send_live_detections(self) -> None:
+    def _send_live_detections(self, query: dict[str, list[str]] | None = None) -> None:
+        road_roi = _parse_road_roi(query or {})
         model_path = getattr(self.server, "model_path", None)
         confidence_threshold = float(getattr(self.server, "model_confidence_threshold", 0.60))
         input_size = int(getattr(self.server, "model_input_size", 640))
@@ -1662,6 +1664,7 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 "publishable": True,
             },
             "detections": [],
+            "roi_filter": _build_roi_filter_summary(road_roi, 0, 0),
             "stream": {},
             "detector": {},
         }
@@ -1707,7 +1710,10 @@ class MockApiHandler(BaseHTTPRequestHandler):
             detector_stats["updated_age_ms"] = int((time.monotonic() - latest_stream_detections_at) * 1000)
         detector_stats["input_size"] = input_size
         fresh = bool(latest_stream_detections_at > 0.0 and detector_stats.get("updated_age_ms", 999999) <= payload["overlay_ttl_ms"])
-        payload["detections"] = latest_stream_detections
+        roi_candidate_count = len(latest_stream_detections)
+        roi_filtered_detections = filter_detections_by_road_roi(latest_stream_detections, road_roi)
+        payload["detections"] = roi_filtered_detections
+        payload["roi_filter"] = _build_roi_filter_summary(road_roi, roi_candidate_count, len(roi_filtered_detections))
         payload["status"] = "ok_async_overlay" if fresh else "ok_no_fresh_detections"
         payload["fresh"] = fresh
         payload["held_previous_detections"] = False
@@ -1764,7 +1770,7 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed.path == "/api/v1/live-detections":
-                self._send_live_detections()
+                self._send_live_detections(parse_qs(parsed.query, keep_blank_values=False))
                 return
 
             if parsed.path == "/api/v1/cctv-stream":

@@ -29,6 +29,7 @@ from vision_demo.model_inference import (
     build_model_status_payload,
     draw_detections_on_jpeg,
     detections_to_contract_events,
+    filter_detections_by_road_roi,
     infer_detections_from_jpeg,
     parse_yolov8_output,
 )
@@ -425,6 +426,41 @@ class ModelInferenceAdapterTest(unittest.TestCase):
         current, snapshot, held = stabilize_live_detections([], snapshot, now=10.1)
         self.assertEqual(current, [])
         self.assertFalse(held)
+
+    def test_live_detection_roi_filter_uses_local_boxes_without_exposing_geometry_config(self) -> None:
+        detections = [
+            {"hazard_type": "fallen_object", "confidence": 0.93, "bbox_norm": [0.45, 0.64, 0.12, 0.12]},
+            {"hazard_type": "fallen_object", "confidence": 0.82, "bbox_norm": [0.08, 0.12, 0.18, 0.18]},
+            {"hazard_type": "stopped_vehicle", "confidence": 0.88, "bbox_norm": [0.76, 0.70, 0.10, 0.10]},
+        ]
+
+        lower_road = filter_detections_by_road_roi(detections, "lower_road")
+        center_lane = filter_detections_by_road_roi(detections, "center_lane")
+
+        self.assertEqual([item["confidence"] for item in lower_road], [0.93, 0.88])
+        self.assertEqual([item["confidence"] for item in center_lane], [0.93])
+        with self.assertRaises(ValueError) as ctx:
+            filter_detections_by_road_roi(detections, "/mnt/c/ABC_PROJECT_PRIVATE/roi.json")
+        self.assertIn("road_roi", str(ctx.exception))
+        self.assertNotIn("ABC_PROJECT_PRIVATE", str(ctx.exception))
+        self.assertNotIn("roi.json", str(ctx.exception))
+
+    def test_jpeg_inference_can_apply_center_lane_roi_before_returning_overlay_metadata(self) -> None:
+        cv2_module = FakeCv2ForInference()
+        detections = infer_detections_from_jpeg(
+            b"fake-jpeg-bytes",
+            ModelConfig(model_path=Path("/mnt/c/ABC_PROJECT_PRIVATE/models/yolov8n-center-lane-test.onnx"), confidence_threshold=0.45),
+            cv2_module=cv2_module,
+            np_module=FakeNpForInference(),
+            road_roi="center_lane",
+        )
+        body = json.dumps(detections, ensure_ascii=False)
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0]["hazard_type"], "fallen_object")
+        self.assertNotIn("ABC_PROJECT_PRIVATE", body)
+        self.assertNotIn("polygon", body)
+        self.assertNotIn("mask", body)
 
     def test_detections_convert_to_public_contract_events_without_boxes_or_paths(self) -> None:
         events = detections_to_contract_events([
@@ -1145,7 +1181,7 @@ class MockApiHttpTest(unittest.TestCase):
             _latest_overlay_detections = MockApiHandler._latest_overlay_detections
 
             def __init__(self) -> None:
-                self.server = type("Server", (), {})()
+                self.server = SimpleNamespace()
                 self.sent: tuple[int, dict] | None = None
 
             def _send_json(self, status: int, payload: dict) -> None:
@@ -1182,6 +1218,66 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertEqual(payload["stream_frame_id"], 42)
         self.assertEqual(payload["detector_frame_id"], 41)
         self.assertGreaterEqual(payload["detector"]["updated_age_ms"], 1000)
+
+    def test_live_detections_endpoint_filters_road_roi_without_geometry_config_leak(self) -> None:
+        detections = [
+            {"hazard_type": "fallen_object", "confidence": 0.8, "bbox_norm": [0.1, 0.1, 0.2, 0.2]},
+            {"hazard_type": "pothole", "confidence": 0.9, "bbox_norm": [0.45, 0.70, 0.1, 0.1]},
+        ]
+
+        class FakeRelay:
+            def stats(self) -> dict:
+                return {"frame_id": 42, "stream_fps": 20.0, "last_error": "ok"}
+
+        class FakeHandler:
+            _send_live_detections = MockApiHandler._send_live_detections
+            _latest_overlay_detections = MockApiHandler._latest_overlay_detections
+
+            def __init__(self) -> None:
+                self.server = SimpleNamespace()
+                self.sent: tuple[int, dict] | None = None
+
+            def _send_json(self, status: int, payload: dict) -> None:
+                self.sent = (status, payload)
+
+            def _get_bridge_relay(self, _bridge_url: str) -> FakeRelay:
+                return FakeRelay()
+
+            def _ensure_live_detector(self, _relay: FakeRelay) -> None:
+                return None
+
+            def _run_detection_once_from_relay(self, _relay: FakeRelay) -> None:
+                return None
+
+        handler = FakeHandler()
+        handler.server.enable_live_camera = True
+        handler.server.model_path = object()
+        handler.server.camera_source = "bridge_url"
+        handler.server.camera_bridge_url = "http://127.0.0.1:8090/stream"
+        handler.server.latest_stream_detections = detections
+        handler.server.latest_stream_detections_at = time.monotonic()
+        handler.server.latest_detector_stats = {"frame_id": 41, "detection_fps": 1.0}
+
+        handler._send_live_detections({"road_roi": ["center_lane"]})
+
+        self.assertIsNotNone(handler.sent)
+        status, payload = handler.sent
+        body = json.dumps(payload, ensure_ascii=False)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["schema_version"], "live-detections.v1")
+        self.assertTrue(payload["fresh"])
+        self.assertEqual([item["hazard_type"] for item in payload["detections"]], ["pothole"])
+        self.assertEqual(payload["roi_filter"]["schema_version"], "redacted-road-roi-filter.v1")
+        self.assertEqual(payload["roi_filter"]["preset"], "center_lane")
+        self.assertEqual(payload["roi_filter"]["candidate_count"], 2)
+        self.assertEqual(payload["roi_filter"]["included_count"], 1)
+        self.assertFalse(payload["roi_filter"]["contains_roi_geometry"])
+        self.assertFalse(payload["roi_filter"]["contains_bounding_boxes"])
+        self.assertFalse(payload["roi_filter"]["contains_private_paths"])
+        self.assertFalse(payload["roi_filter"]["contains_media_references"])
+        self.assertNotIn("polygon", body)
+        self.assertNotIn("mask", body)
+        self.assertNotIn("/mnt", body)
 
     def test_project_status_includes_privacy_safe_model_and_live_detection_summaries(self) -> None:
         payload = build_project_status_payload()

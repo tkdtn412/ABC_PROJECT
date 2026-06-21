@@ -666,7 +666,9 @@
   async function refreshLiveDetections() {
     if (!streamRunning) return;
     try {
-      const response = await fetch(`${LIVE_DETECTIONS_ENDPOINT}?ts=${Date.now()}`, { cache: "no-store" });
+      const params = new URLSearchParams({ ts: String(Date.now()) });
+      if (state.roadRoi && state.roadRoi !== "all") params.set("road_roi", state.roadRoi);
+      const response = await fetch(`${LIVE_DETECTIONS_ENDPOINT}?${params.toString()}`, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
       if (payload.schema_version !== "live-detections.v1") throw new Error("invalid live detections schema");
