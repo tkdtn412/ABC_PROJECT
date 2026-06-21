@@ -1,0 +1,232 @@
+{
+  "schema_version": "0.4.0",
+  "generated_at": "2026-06-14T16:35:09+00:00",
+  "privacy_mode": "synthetic_public_demo",
+  "public_artifacts_contain_real_camera_frames": false,
+  "previous_camera_test_summary": {
+    "windows_capture": {
+      "device": "HD Pro Webcam C920",
+      "backend": "Windows FFmpeg DirectShow",
+      "format": "1280x720 MJPEG 30fps",
+      "duration_seconds": 10,
+      "frames": 301
+    },
+    "wsl_analysis": {
+      "tool": "OpenCV preprocessing smoke test",
+      "frames": 151,
+      "fps": 41.69,
+      "artifact_location": "local_private_workspace_redacted"
+    }
+  },
+  "risk_summary": {
+    "overall_level": "high",
+    "top_hazard": "pothole",
+    "incident_count": 9,
+    "events_publishable": true,
+    "contains_real_camera_pixels": false
+  },
+  "incidents": [
+    {
+      "event_id": "syn-0000",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "pothole",
+      "severity": "medium",
+      "confidence": 0.725,
+      "timestamp_ms": 0,
+      "source": "synthetic_public_demo",
+      "action": "slow_down",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0001",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "fallen_object",
+      "severity": "high",
+      "confidence": 0.9,
+      "timestamp_ms": 567,
+      "source": "synthetic_public_demo",
+      "action": "avoid_object",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0002",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "stopped_vehicle",
+      "severity": "medium",
+      "confidence": 0.734,
+      "timestamp_ms": 1133,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0003",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "trash",
+      "severity": "low",
+      "confidence": 0.551,
+      "timestamp_ms": 1700,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0004",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "wild_animal",
+      "severity": "medium",
+      "confidence": 0.707,
+      "timestamp_ms": 2267,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0005",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "road_damage",
+      "severity": "high",
+      "confidence": 0.899,
+      "timestamp_ms": 2833,
+      "source": "synthetic_public_demo",
+      "action": "slow_down",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0006",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "pothole",
+      "severity": "medium",
+      "confidence": 0.752,
+      "timestamp_ms": 3400,
+      "source": "synthetic_public_demo",
+      "action": "slow_down",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0007",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "fallen_object",
+      "severity": "low",
+      "confidence": 0.553,
+      "timestamp_ms": 3967,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    },
+    {
+      "event_id": "syn-0008",
+      "road_segment_id": "synthetic-segment-001",
+      "hazard_type": "stopped_vehicle",
+      "severity": "medium",
+      "confidence": 0.69,
+      "timestamp_ms": 4533,
+      "source": "synthetic_public_demo",
+      "action": "caution",
+      "publishable": true,
+      "contains_real_camera_pixels": false
+    }
+  ],
+  "synthetic_demo": {
+    "frames": 151,
+    "nominal_fps": 30,
+    "detections": 9,
+    "detections_by_label": {
+      "pothole": 2,
+      "fallen_object": 2,
+      "stopped_vehicle": 2,
+      "trash": 1,
+      "wild_animal": 1,
+      "road_damage": 1
+    },
+    "mean_confidence": 0.723,
+    "sample_events": [
+      {
+        "frame": 0,
+        "timestamp_ms": 0,
+        "label": "pothole",
+        "confidence": 0.725,
+        "bbox_norm": [
+          0.18,
+          0.58,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 17,
+        "timestamp_ms": 567,
+        "label": "fallen_object",
+        "confidence": 0.9,
+        "bbox_norm": [
+          0.24,
+          0.6,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 34,
+        "timestamp_ms": 1133,
+        "label": "stopped_vehicle",
+        "confidence": 0.734,
+        "bbox_norm": [
+          0.3,
+          0.58,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 51,
+        "timestamp_ms": 1700,
+        "label": "trash",
+        "confidence": 0.551,
+        "bbox_norm": [
+          0.18,
+          0.6,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 68,
+        "timestamp_ms": 2267,
+        "label": "wild_animal",
+        "confidence": 0.707,
+        "bbox_norm": [
+          0.24,
+          0.58,
+          0.18,
+          0.1
+        ]
+      },
+      {
+        "frame": 85,
+        "timestamp_ms": 2833,
+        "label": "road_damage",
+        "confidence": 0.899,
+        "bbox_norm": [
+          0.3,
+          0.6,
+          0.18,
+          0.1
+        ]
+      }
+    ]
+  },
+  "recommended_next_step": {
+    "safe_to_publish": "mobile_test/index.html, mobile_test/app.js, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",
+    "do_not_publish": "raw/private camera frames, real video files, credential files, or any face/license-plate pixels",
+    "private_capture_storage": "local_private_directory_only_redacted_from_public_json",
+    "operator_runbook": "See vision_demo/README.md for private Windows capture and WSL aggregate-only commands."
+  }
+}
