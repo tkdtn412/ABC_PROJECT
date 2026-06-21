@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only ABC project status dashboard.
+"""Read-only ABC Road CCTV project status dashboard.
 
 Stdlib-only so it can run in the current WSL environment without installing packages.
 It serves:
@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
 LOGS = ROOT / "logs"
 DEFAULT_PORT = 9520
+PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
+OLD_PROJECT_PATH = "/home/jjy_laptop/hrd/ABC_PROJECT/project_file"
 
 
 def read_json(path: Path, default: Any) -> Any:
@@ -53,6 +55,45 @@ def port_state(port: int) -> str:
         sock.close()
 
 
+def configured_ports() -> list[int]:
+    """Return only ports owned by this harness.
+
+    Legacy ports such as 9510/9511 may belong to the older ABC_PROJECT
+    checkout. Do not probe them by default, because that would make this
+    dashboard look influenced by the wrong project.
+    """
+    ports = [int(os.getenv("ABC_STATUS_DASHBOARD_PORT", DEFAULT_PORT))]
+    extra = os.getenv("ABC_ROAD_CCTV_EXTRA_PORTS", "")
+    for raw in extra.split(","):
+        raw = raw.strip()
+        if raw:
+            ports.append(int(raw))
+    return sorted(set(ports))
+
+
+def process_lines(pattern: str) -> list[str]:
+    out = run(["bash", "-lc", f"pgrep -af {json.dumps(pattern)} | grep -v grep || true"])
+    if not out or out.startswith("unavailable:"):
+        return []
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def current_project_processes() -> str:
+    lines = []
+    for line in process_lines("status_dashboard.py|background_processor.py"):
+        if "ABC_ROAD_CCTV_PROJECT" in line or "scripts/status_dashboard.py" in line or "scripts/background_processor.py" in line:
+            lines.append(line)
+    return "\n".join(lines) if lines else "no current-project harness processes found"
+
+
+def isolation_warnings() -> list[str]:
+    old_lines = process_lines(f"{OLD_PROJECT_PATH}|abc_project_tcp_proxy_9511|mock_api.server.*951|cloudflared tunnel .*127\\.0\\.0\\.1:951")
+    old_lines = [line for line in old_lines if "pgrep -af" not in line]
+    if old_lines:
+        return ["legacy ABC_PROJECT processes detected; do not treat their ports/design as this harness"]
+    return []
+
+
 def newest_log_tail() -> list[str]:
     candidates = sorted(LOGS.glob("abc_background_processor_*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not candidates:
@@ -66,8 +107,8 @@ def status_snapshot() -> dict[str, Any]:
     workers = read_json(RUNTIME / "worker_status.json", {})
     cost = read_json(RUNTIME / "cost_status.json", {})
     codex = read_json(RUNTIME / "codex_usage_status.json", {})
-    ports = {str(p): port_state(p) for p in [9510, 9511, 9520, 8000, 8080, 3000, 5000]}
-    processes = run(["bash", "-lc", "pgrep -af 'abc_background_processor|status_dashboard|uvicorn|python.*951|node|vite' | grep -v grep || true"])
+    ports = {str(p): port_state(p) for p in configured_ports()}
+    processes = current_project_processes()
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "root": str(ROOT),
@@ -78,6 +119,7 @@ def status_snapshot() -> dict[str, Any]:
         "ports": ports,
         "git_status": run(["git", "status", "--short", "--branch"], timeout=2.0),
         "processes": processes,
+        "isolation_warnings": isolation_warnings(),
         "latest_processor_log_tail": newest_log_tail(),
     }
 
@@ -111,6 +153,7 @@ def render_html(data: dict[str, Any]) -> bytes:
     workers = data.get("workers", {})
     cost = data.get("cost", {})
     codex = data.get("codex", {})
+    isolation = data.get("isolation_warnings") or []
     worker_rows = "".join(
         f"<tr><td>{html.escape(name)}</td><td>{badge(info.get('state','unknown'))}</td><td>{html.escape(str(info.get('task')))}</td><td>{html.escape(str(info.get('last_heartbeat')))}</td></tr>"
         for name, info in workers.items()
@@ -123,7 +166,7 @@ def render_html(data: dict[str, Any]) -> bytes:
     log = "\n".join(data.get("latest_processor_log_tail", [])) or "로그 없음"
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ABC_PROJECT 작업 현황</title>
+<title>{PROJECT_NAME} 작업 현황</title>
 <meta http-equiv="refresh" content="15">
 <style>
 body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:24px;background:#f6f7f9;color:#111}}
@@ -133,8 +176,9 @@ pre{{background:#111;color:#eee;padding:12px;border-radius:10px;overflow:auto}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}}
 .small{{color:#666;font-size:13px}}
 </style></head><body>
-<h1>ABC_PROJECT 작업 현황 대시보드</h1>
+<h1>{PROJECT_NAME} 작업 현황 대시보드</h1>
 <p class="small">자동 새로고침: 15초 / 생성시각 UTC: {html.escape(str(data.get('generated_at')))}</p>
+<div class="card"><h2>프로젝트 격리 상태</h2><p>이 화면은 <b>{PROJECT_NAME}</b>의 `runtime/*.json`과 현재 하네스 프로세스만 표시합니다.</p><ul>{list_items(isolation) if isolation else '<li>기존 ABC_PROJECT 프로세스 영향 없음</li>'}</ul></div>
 <div class="grid">
   <div class="card"><h2>전체 상태</h2><p>{badge(project.get('overall_status','unknown'))}</p><p>진행률: <b>{html.escape(str(project.get('progress_percent','unknown')))}%</b></p><p>단계: {html.escape(str(project.get('phase','unknown')))}</p></div>
   <div class="card"><h2>Codex 사용량</h2><p>5시간 기준: <b>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</b></p><p>주간 기준: <b>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</b></p><p class="small">모르면 unknown으로 표시합니다. 추정값을 지어내지 않습니다.</p></div>

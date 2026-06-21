@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <rect width="1200" height="675" fill="#101318"/>
+  <text x="60" y="70" fill="#f4f7fb" font-family="DejaVu Sans, Arial" font-size="34" font-weight="700">Week 3 Dashboard &amp; Privacy Checks</text>
+  <text x="60" y="110" fill="#9ca3af" font-family="DejaVu Sans, Arial" font-size="21">Admin view reads safe polling API; stream URLs and local paths are hidden.</text>
+  <rect x="70" y="155" width="1060" height="430" rx="26" fill="#171d26" stroke="#2b3544" stroke-width="4"/>
+  <g font-family="DejaVu Sans, Arial">
+    <rect x="105" y="205" width="300" height="130" rx="18" fill="#0a7f35"/>
+    <text x="130" y="250" fill="white" font-size="26" font-weight="700">Camera Status</text>
+    <text x="130" y="288" fill="#dcfce7" font-size="20">online / offline</text>
+    <text x="130" y="316" fill="#dcfce7" font-size="20">last updated</text>
+    <rect x="450" y="205" width="300" height="130" rx="18" fill="#2563eb"/>
+    <text x="475" y="250" fill="white" font-size="26" font-weight="700">Event List</text>
+    <text x="475" y="288" fill="#dbeafe" font-size="20">label / risk / time</text>
+    <text x="475" y="316" fill="#dbeafe" font-size="20">confidence score</text>
+    <rect x="795" y="205" width="300" height="130" rx="18" fill="#b45309"/>
+    <text x="820" y="250" fill="white" font-size="26" font-weight="700">API Polling</text>
+    <text x="820" y="288" fill="#fef3c7" font-size="20">/api/dashboard-state</text>
+    <text x="820" y="316" fill="#fef3c7" font-size="20">refresh every 5 sec</text>
+    <rect x="105" y="390" width="990" height="125" rx="18" fill="#0f172a" stroke="#334155"/>
+    <text x="135" y="435" fill="#f8fafc" font-size="25" font-weight="700">Public-blog safe design</text>
+    <text x="135" y="472" fill="#cbd5e1" font-size="20">No real camera pixels, no video clips, no stream_url, no local private path in polling response.</text>
+    <text x="135" y="505" fill="#cbd5e1" font-size="20">Real image storage will require a separate approval policy later.</text>
+  </g>
+</svg>

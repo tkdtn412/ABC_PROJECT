@@ -1,0 +1,1841 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+from urllib import request
+from urllib.error import HTTPError
+
+from app.db import (
+    create_event,
+    create_session,
+    get_auth_summary,
+    create_user,
+    get_session_summary,
+    get_summary,
+    get_user_by_session,
+    init_db,
+    list_user_sessions,
+    list_events,
+    revoke_session,
+    revoke_user_sessions,
+    update_event_status,
+    upsert_camera,
+    verify_user_password,
+)
+from app.detector import detect_from_metadata
+from app.event_policy import apply_event_policy
+from app.server import create_server
+
+
+class LocalMvpDbTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "abc.db"
+        init_db(self.db_path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_init_db_creates_cameras_and_events_tables(self):
+        with sqlite3.connect(self.db_path) as conn:
+            tables = {row[0] for row in conn.execute("select name from sqlite_master where type='table'")}
+        self.assertIn("cameras", tables)
+        self.assertIn("events", tables)
+
+    def test_camera_upsert_and_event_summary(self):
+        upsert_camera(self.db_path, camera_id="laptop-cam-1", name="노트북 카메라", location="local")
+        create_event(
+            self.db_path,
+            camera_id="laptop-cam-1",
+            label="road_obstacle",
+            confidence=0.82,
+            risk="high",
+            status="new",
+            details={"source": "synthetic"},
+        )
+
+        summary = get_summary(self.db_path)
+        events = list_events(self.db_path)
+
+        self.assertEqual(summary["camera_count"], 1)
+        self.assertEqual(summary["event_count"], 1)
+        self.assertEqual(summary["new_event_count"], 1)
+        self.assertEqual(summary["event_status_counts"]["new"], 1)
+        self.assertEqual(summary["event_status_counts"]["acknowledged"], 0)
+        self.assertEqual(summary["event_status_counts"]["resolved"], 0)
+        self.assertEqual(events[0]["label"], "road_obstacle")
+        self.assertEqual(events[0]["details"]["source"], "synthetic")
+
+    def test_auth_tables_password_hash_and_session_lookup(self):
+        with sqlite3.connect(self.db_path) as conn:
+            tables = {row[0] for row in conn.execute("select name from sqlite_master where type='table'")}
+        self.assertIn("users", tables)
+        self.assertIn("sessions", tables)
+
+        user = create_user(self.db_path, email="admin@example.local", password="local-test-password", display_name="관리자")
+        self.assertEqual(user["email"], "admin@example.local")
+        self.assertNotIn("password", user)
+        self.assertNotIn("password_hash", user)
+        self.assertTrue(verify_user_password(self.db_path, email="admin@example.local", password="local-test-password"))
+        self.assertFalse(verify_user_password(self.db_path, email="admin@example.local", password="wrong-password"))
+
+        session = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
+        self.assertNotIn("token_hash", session)
+        self.assertGreater(len(session["session_token"]), 20)
+        self.assertEqual(get_user_by_session(self.db_path, session["session_token"])["email"], "admin@example.local")
+
+    def test_session_listing_summary_and_revoke_never_expose_token_hash(self):
+        user = create_user(self.db_path, email="admin@example.local", password="local-test-password", display_name="관리자")
+        session = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
+        sessions_before = list_user_sessions(self.db_path, user_id=user["id"])
+        summary_before = get_session_summary(self.db_path, user_id=user["id"])
+        revoked = revoke_session(self.db_path, session["session_token"])
+        sessions_after = list_user_sessions(self.db_path, user_id=user["id"])
+        summary_after = get_session_summary(self.db_path, user_id=user["id"])
+        raw = json.dumps({"before": sessions_before, "after": sessions_after}, ensure_ascii=False)
+
+        self.assertTrue(revoked)
+        self.assertEqual(summary_before["active"], 1)
+        self.assertEqual(summary_after["active"], 0)
+        self.assertEqual(summary_after["revoked"], 1)
+        self.assertIsNone(get_user_by_session(self.db_path, session["session_token"]))
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(session["session_token"], raw)
+
+    def test_revoke_user_sessions_invalidates_all_active_sessions_without_hash(self):
+        user = create_user(self.db_path, email="admin@example.local", password="local-test-password", display_name="관리자")
+        first = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
+        second = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
+
+        revoked_count = revoke_user_sessions(self.db_path, user_id=user["id"])
+        summary = get_session_summary(self.db_path, user_id=user["id"])
+        sessions = list_user_sessions(self.db_path, user_id=user["id"])
+        raw = json.dumps({"summary": summary, "sessions": sessions}, ensure_ascii=False)
+
+        self.assertEqual(revoked_count, 2)
+        self.assertEqual(summary["active"], 0)
+        self.assertEqual(summary["revoked"], 2)
+        self.assertIsNone(get_user_by_session(self.db_path, first["session_token"]))
+        self.assertIsNone(get_user_by_session(self.db_path, second["session_token"]))
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(first["session_token"], raw)
+        self.assertNotIn(second["session_token"], raw)
+
+    def test_auth_summary_is_aggregate_only_without_identity_or_hash(self):
+        user = create_user(self.db_path, email="admin@example.local", password="local-test-password", display_name="관리자")
+        session = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
+        summary_before = get_auth_summary(self.db_path)
+        revoke_session(self.db_path, session["session_token"])
+        summary_after = get_auth_summary(self.db_path)
+        raw = json.dumps({"before": summary_before, "after": summary_after}, ensure_ascii=False)
+
+        self.assertEqual(summary_before["user_count"], 1)
+        self.assertEqual(summary_before["session_count"], 1)
+        self.assertEqual(summary_before["active_session_count"], 1)
+        self.assertEqual(summary_after["active_session_count"], 0)
+        self.assertEqual(summary_after["revoked_session_count"], 1)
+        self.assertNotIn("admin@example.local", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(session["session_token"], raw)
+
+    def test_init_db_creates_query_indexes(self):
+        with sqlite3.connect(self.db_path) as conn:
+            indexes = {row[1] for row in conn.execute("pragma index_list(events)").fetchall()}
+            session_indexes = {row[1] for row in conn.execute("pragma index_list(sessions)").fetchall()}
+
+        self.assertIn("idx_events_camera_created_at", indexes)
+        self.assertIn("idx_events_status_created_at", indexes)
+        self.assertIn("idx_sessions_token_hash", session_indexes)
+        self.assertIn("idx_sessions_user_active", session_indexes)
+
+    def test_init_db_migrates_legacy_tables_before_creating_indexes(self):
+        legacy_db = Path(self.tmp.name) / "legacy.db"
+        created_at = datetime(2026, 6, 22, 1, 0, 0, tzinfo=timezone.utc).isoformat()
+        with sqlite3.connect(legacy_db) as conn:
+            conn.executescript(
+                """
+                create table cameras (
+                    camera_id text primary key,
+                    name text not null,
+                    location text not null default '',
+                    status text not null default 'online',
+                    stream_url text,
+                    created_at text not null,
+                    updated_at text not null
+                );
+                create table events (
+                    id integer primary key autoincrement,
+                    camera_id text not null,
+                    label text not null,
+                    confidence real not null,
+                    risk text not null,
+                    created_at text not null
+                );
+                create table users (
+                    id integer primary key autoincrement,
+                    email text not null unique,
+                    password_salt text not null,
+                    password_hash text not null,
+                    created_at text not null
+                );
+                create table sessions (
+                    id integer primary key autoincrement,
+                    user_id integer not null,
+                    token_hash text not null unique,
+                    created_at text not null,
+                    expires_at text not null
+                );
+                """
+            )
+            conn.execute(
+                "insert into cameras(camera_id, name, location, status, stream_url, created_at, updated_at) values(?, ?, ?, ?, ?, ?, ?)",
+                ("legacy-cam", "Legacy Cam", "local", "online", "http://127.0.0.1/private", created_at, created_at),
+            )
+            conn.execute(
+                "insert into events(camera_id, label, confidence, risk, created_at) values(?, ?, ?, ?, ?)",
+                ("legacy-cam", "road_obstacle", 0.9, "high", created_at),
+            )
+            conn.commit()
+
+        init_db(legacy_db)
+        summary = get_summary(legacy_db)
+        migrated_event = list_events(legacy_db)[0]
+        updated = update_event_status(legacy_db, event_id=migrated_event["id"], status="acknowledged")
+        with sqlite3.connect(legacy_db) as conn:
+            camera_columns = {row[1] for row in conn.execute("pragma table_info(cameras)").fetchall()}
+            event_columns = {row[1] for row in conn.execute("pragma table_info(events)").fetchall()}
+            user_columns = {row[1] for row in conn.execute("pragma table_info(users)").fetchall()}
+            session_columns = {row[1] for row in conn.execute("pragma table_info(sessions)").fetchall()}
+            event_indexes = {row[1] for row in conn.execute("pragma index_list(events)").fetchall()}
+            session_indexes = {row[1] for row in conn.execute("pragma index_list(sessions)").fetchall()}
+
+        self.assertEqual(summary["event_count"], 1)
+        self.assertEqual(migrated_event["status"], "new")
+        self.assertEqual(migrated_event["details"], {})
+        self.assertEqual(updated["status"], "acknowledged")
+        self.assertIn("settings_json", camera_columns)
+        self.assertIn("heartbeat_interval_seconds", camera_columns)
+        self.assertIn("last_seen_at", camera_columns)
+        self.assertIn("status", event_columns)
+        self.assertIn("details_json", event_columns)
+        self.assertIn("display_name", user_columns)
+        self.assertIn("updated_at", user_columns)
+        self.assertIn("revoked_at", session_columns)
+        self.assertIn("idx_events_status_created_at", event_indexes)
+        self.assertIn("idx_sessions_user_active", session_indexes)
+
+    def test_update_event_status_allows_acknowledge_and_resolve_only(self):
+        upsert_camera(self.db_path, camera_id="status-cam", name="상태 테스트", location="local")
+        event = create_event(
+            self.db_path,
+            camera_id="status-cam",
+            label="road_obstacle",
+            confidence=0.88,
+            risk="high",
+            status="new",
+            details={"privacy": "metadata_only_no_frame_storage"},
+        )
+
+        acknowledged = update_event_status(self.db_path, event_id=event["id"], status="acknowledged")
+        resolved = update_event_status(self.db_path, event_id=event["id"], status="resolved")
+        rejected = update_event_status(self.db_path, event_id=event["id"], status="deleted")
+        missing = update_event_status(self.db_path, event_id=999999, status="acknowledged")
+        summary = get_summary(self.db_path)
+
+        self.assertEqual(acknowledged["status"], "acknowledged")
+        self.assertEqual(resolved["status"], "resolved")
+        self.assertIsNone(rejected)
+        self.assertIsNone(missing)
+        self.assertEqual(summary["new_event_count"], 0)
+
+    def test_event_status_transitions_require_acknowledge_before_resolve(self):
+        upsert_camera(self.db_path, camera_id="transition-cam", name="전이 테스트", location="local")
+        event = create_event(
+            self.db_path,
+            camera_id="transition-cam",
+            label="road_obstacle",
+            confidence=0.88,
+            risk="high",
+            status="new",
+            details={"privacy": "metadata_only_no_frame_storage"},
+        )
+
+        direct_resolve = update_event_status(self.db_path, event_id=event["id"], status="resolved")
+        acknowledged = update_event_status(self.db_path, event_id=event["id"], status="acknowledged")
+        resolved = update_event_status(self.db_path, event_id=event["id"], status="resolved")
+        reopened = update_event_status(self.db_path, event_id=event["id"], status="new")
+
+        self.assertIsNone(direct_resolve)
+        self.assertEqual(acknowledged["status"], "acknowledged")
+        self.assertEqual(resolved["status"], "resolved")
+        self.assertIsNone(reopened)
+
+    def test_public_status_marks_stale_camera_without_private_fields(self):
+        from app.server import public_status
+
+        upsert_camera(
+            self.db_path,
+            camera_id="stale-cam",
+            name="오래된 카메라",
+            location="local",
+            status="online",
+            stream_url="http://127.0.0.1:9621/private-video",
+            settings={"fps": 2, "private_path": "/home/jjy_laptop/private/frame.jpg"},
+            heartbeat_interval_seconds=10,
+        )
+        old_seen = (datetime.now(timezone.utc) - timedelta(seconds=35)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update cameras set last_seen_at=? where camera_id='stale-cam'", (old_seen,))
+            conn.commit()
+        create_event(
+            self.db_path,
+            camera_id="stale-cam",
+            label="road_obstacle",
+            confidence=0.9,
+            risk="high",
+            details={
+                "stream_url": "http://127.0.0.1:9621/private-video",
+                "private_path": "/home/jjy_laptop/private/frame.jpg",
+            },
+        )
+
+        status = public_status(self.db_path)
+        raw = json.dumps(status, ensure_ascii=False)
+        stale_camera = next(camera for camera in status["cameras"] if camera["camera_id"] == "stale-cam")
+
+        self.assertEqual(stale_camera["health"]["health_status"], "stale")
+        self.assertTrue(stale_camera["health"]["is_stale"])
+        self.assertEqual(status["camera_health_counts"]["stale"], 1)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-video", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"private_path"', raw)
+
+    def test_public_camera_and_event_helpers_hide_private_fields_without_http(self):
+        from app.server import camera_connection_status, camera_probe_summary_text, public_camera, public_event
+
+        camera = upsert_camera(
+            self.db_path,
+            camera_id="safe-list-cam",
+            name="안전 목록 카메라",
+            location="local",
+            status="online",
+            stream_url="http://127.0.0.1:9621/private-video",
+            settings={
+                "fps": 2,
+                "confidence_threshold": 0.62,
+                "private_path": "/home/jjy_laptop/local/private/frame.jpg",
+            },
+        )
+        event = create_event(
+            self.db_path,
+            camera_id="safe-list-cam",
+            label="road_obstacle",
+            confidence=0.91,
+            risk="high",
+            status="new",
+            details={
+                "stream_url": "http://127.0.0.1:9621/private-video",
+                "private_path": "/home/jjy_laptop/local/private/frame.jpg",
+                "token_hash": "must-not-leak",
+            },
+        )
+
+        safe_camera = public_camera(camera)
+        safe_event = public_event(event)
+        raw = json.dumps({"camera": safe_camera, "event": safe_event}, ensure_ascii=False)
+
+        self.assertEqual(safe_camera["settings"], {"fps": 2, "confidence_threshold": 0.62})
+        self.assertEqual(safe_camera["connection"]["status"], "unknown")
+        self.assertEqual(safe_camera["connection"]["reason"], "no_probe_report")
+        self.assertEqual(camera_connection_status(safe_camera)["status"], "unknown")
+        self.assertEqual(camera_probe_summary_text(safe_camera), "no report")
+        self.assertEqual(safe_event["label"], "road_obstacle")
+        self.assertNotIn("details", safe_event)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-video", raw)
+        self.assertNotIn("/home/jjy_laptop/local/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
+    def test_sanitize_probe_report_hides_paths_and_stream_urls(self):
+        from app.server import sanitize_probe_report
+
+        report = sanitize_probe_report(
+            {
+                "source": "unit-test",
+                "probe": {
+                    "available": True,
+                    "backend": "ffmpeg_directshow",
+                    "device_name": "Integrated Camera",
+                    "frame_path": "/home/jjy_laptop/private/probe.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                },
+                "capture": {
+                    "captured": True,
+                    "frame_saved": True,
+                    "file_name": "laptop-cam-1_20260622T010000Z.jpg",
+                    "frame_path": "/home/jjy_laptop/private/frame.jpg",
+                    "capture_dir": "/home/jjy_laptop/private",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                },
+            }
+        )
+        raw = json.dumps(report, ensure_ascii=False)
+
+        self.assertEqual(report["source"], "unit-test")
+        self.assertTrue(report["probe"]["available"])
+        self.assertTrue(report["capture"]["captured"])
+        self.assertIn("laptop-cam-1_20260622T010000Z.jpg", raw)
+        self.assertNotIn("frame_path", raw)
+        self.assertNotIn("capture_dir", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn("http://127.0.0.1:9621/private", raw)
+
+    def test_heartbeat_event_payload_only_emits_when_unavailable(self):
+        from app.server import heartbeat_event_payload
+
+        healthy = heartbeat_event_payload("cam-1", {"available": True})
+        unavailable = heartbeat_event_payload("cam-1", {"available": False, "reason": "camera_not_opened"})
+        raw = json.dumps(unavailable, ensure_ascii=False)
+
+        self.assertIsNone(healthy)
+        self.assertEqual(unavailable["label"], "camera_unavailable")
+        self.assertEqual(unavailable["risk"], "medium")
+        self.assertIn("healthy_heartbeats_update_camera_only", raw)
+
+
+class LocalMvpHttpTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "abc.db"
+        init_db(self.db_path)
+        upsert_camera(self.db_path, camera_id="laptop-cam-1", name="노트북 카메라", location="local")
+        try:
+            self.httpd = create_server("127.0.0.1", 0, self.db_path)
+        except PermissionError as exc:
+            self.tmp.cleanup()
+            self.skipTest(f"local socket binding unavailable in this sandbox: {exc}")
+        self.port = self.httpd.server_address[1]
+        import threading
+
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=3)
+        self.tmp.cleanup()
+
+    def get_json(self, path, headers=None):
+        req = request.Request(f"http://127.0.0.1:{self.port}{path}", headers=headers or {})
+        with request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            return json.loads(resp.read().decode("utf-8"))
+
+    def get_json_error(self, path, expected_status=400, headers=None):
+        req = request.Request(f"http://127.0.0.1:{self.port}{path}", headers=headers or {})
+        with self.assertRaises(HTTPError) as raised:
+            request.urlopen(req, timeout=5)
+        self.assertEqual(raised.exception.code, expected_status)
+        return json.loads(raised.exception.read().decode("utf-8"))
+
+    def post_json(self, path, payload, headers=None):
+        body = json.dumps(payload).encode("utf-8")
+        request_headers = {"Content-Type": "application/json"}
+        if headers:
+            request_headers.update(headers)
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=body,
+            method="POST",
+            headers=request_headers,
+        )
+        with request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            return json.loads(resp.read().decode("utf-8"))
+
+    def post_json_error(self, path, payload, expected_status=400, headers=None):
+        body = json.dumps(payload).encode("utf-8")
+        request_headers = {"Content-Type": "application/json"}
+        if headers:
+            request_headers.update(headers)
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=body,
+            method="POST",
+            headers=request_headers,
+        )
+        with self.assertRaises(HTTPError) as raised:
+            request.urlopen(req, timeout=5)
+        self.assertEqual(raised.exception.code, expected_status)
+        return json.loads(raised.exception.read().decode("utf-8"))
+
+    def test_health_summary_and_synthetic_detection_api(self):
+        health = self.get_json("/api/health")
+        summary = self.get_json("/api/summary")
+        generated = self.get_json("/api/simulate-detection?camera_id=laptop-cam-1")
+        events = self.get_json("/api/events")
+
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(health["mode"], "aws-cpu-background-receiver")
+        self.assertFalse(health["rds"]["used"])
+        self.assertFalse(health["gpu"]["used"])
+        self.assertFalse(health["camera_hardware"]["available_on_aws"])
+        self.assertEqual(summary["camera_count"], 1)
+        self.assertEqual(generated["event"]["camera_id"], "laptop-cam-1")
+        self.assertGreaterEqual(generated["event"]["confidence"], 0.5)
+        self.assertEqual(len(events["events"]), 1)
+
+    def test_split_pages_keep_core_features_reachable(self):
+        pages = {
+            "/": ["ABC_ROAD_CCTV_PROJECT 홈", "/dashboard", "/admin", "/events", "/cameras", "/ops", "RDS unused", "GPU unused"],
+            "/admin": ["ABC_ROAD_CCTV_PROJECT admin", "/api/auth/status", "/api/model/status", "local mock only"],
+            "/events": ["ABC_ROAD_CCTV_PROJECT events", "/api/events", "/api/events/status", "이벤트 큐"],
+            "/cameras": ["ABC_ROAD_CCTV_PROJECT cameras", "/api/cameras", "/api/cameras/heartbeat", "laptop sender"],
+            "/ops": ["ABC_ROAD_CCTV_PROJECT ops", "/api/health", "GPU not approved", "RDS not used"],
+        }
+        for path, expected_fragments in pages.items():
+            with request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as resp:
+                html = resp.read().decode("utf-8")
+            for fragment in expected_fragments:
+                self.assertIn(fragment, html)
+            self.assertNotIn("ABC_PROJECT/project_file", html)
+
+    def test_dashboard_renders_project_only_title(self):
+        with request.urlopen(f"http://127.0.0.1:{self.port}/dashboard", timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+        self.assertIn("ABC_ROAD_CCTV_PROJECT 관리자 대시보드", html)
+        self.assertIn("노트북 카메라", html)
+        self.assertIn("probe/capture", html)
+        self.assertIn("cameraProbeSummary", html)
+        self.assertIn("/api/dashboard-state", html)
+        self.assertIn("metadata-only", html)
+        self.assertIn("detect-metadata-test-button", html)
+        self.assertIn("detect-metadata-result", html)
+        self.assertIn("마지막 검증", html)
+        self.assertIn("camera-settings-form", html)
+        self.assertIn("settings-update-result", html)
+        self.assertIn("/api/cameras/settings", html)
+        self.assertIn("/api/detector/status", html)
+        self.assertIn("/api/model/status", html)
+        self.assertIn("/api/auth/status", html)
+        self.assertIn("모델 상태", html)
+        self.assertIn("model-status", html)
+        self.assertIn("/api/public-status", html)
+        self.assertIn("event-status-update-result", html)
+        self.assertIn("/api/events/status", html)
+        self.assertIn("auth-form", html)
+        self.assertIn("auth-login-button", html)
+        self.assertIn("auth-sessions-button", html)
+        self.assertIn("auth-logout-all-button", html)
+        self.assertIn("/api/auth/login", html)
+        self.assertIn("/api/auth/logout-all", html)
+        self.assertIn("abcRoadCctvSessionToken", html)
+        self.assertNotIn("ABC_PROJECT/project_file", html)
+
+    def test_detector_status_endpoint_reports_mock_fallback_without_private_paths(self):
+        status = self.get_json("/api/detector/status")
+        model_status = self.get_json("/api/model/status")
+        raw = json.dumps(status, ensure_ascii=False)
+
+        self.assertEqual(status["detector"]["mode"], "mock_metadata_fallback")
+        self.assertEqual(status["detector"]["current_mode"], "mock_metadata_fallback")
+        self.assertEqual(status["detector"]["backend_type"], "metadata_fallback")
+        self.assertEqual(status["detector"]["model_status"], "not_configured")
+        self.assertFalse(status["detector"]["real_model_inference_active"])
+        self.assertEqual(status["detector"]["inference_activation"], "disabled_until_real_model_loader_is_added")
+        self.assertFalse(status["detector"]["model_path_configured"])
+        self.assertTrue(status["detector"]["safe_to_publish"])
+        self.assertTrue(status["detector"]["model_path_redacted"])
+        self.assertIn(status["detector"]["yolo_status"], {"skipped_no_model_path_configured", "skipped_model_file_missing", "model_present_yolo_loader_not_enabled"})
+        self.assertEqual(model_status["detector"]["model_status"], status["detector"]["model_status"])
+        self.assertEqual(status["detector"]["privacy"], "metadata_only_no_frame_storage")
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_dashboard_state_is_privacy_safe_for_polling(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "camera-laptop-002",
+                "name": "테스트 카메라 2",
+                "location": "Windows laptop",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/video",
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "camera-laptop-002",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "camera-laptop-002",
+                "label": "camera_heartbeat",
+                "confidence": 1.0,
+                "risk": "none",
+                "status": "acknowledged",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        state = self.get_json("/api/dashboard-state")
+        raw = json.dumps(state, ensure_ascii=False)
+
+        self.assertEqual(state["privacy"]["metadata_only"], True)
+        self.assertEqual(state["detector"]["backend_type"], "metadata_fallback")
+        self.assertIn(state["detector"]["model_status"], {"not_configured", "missing", "present_not_enabled"})
+        self.assertFalse(state["detector"]["real_model_inference_active"])
+        self.assertTrue(state["detector"]["safe_to_publish"])
+        self.assertTrue(state["detector"]["model_path_redacted"])
+        self.assertEqual(state["privacy"]["contains_real_camera_pixels"], False)
+        self.assertEqual(state["privacy"]["contains_stream_urls"], False)
+        self.assertEqual(state["summary"]["camera_count"], 2)
+        self.assertEqual(state["risk_counts"], {"high": 1, "medium": 0, "low": 0, "none": 1, "unknown": 0})
+        self.assertEqual(state["status_counts"]["new"], 1)
+        self.assertEqual(state["status_counts"]["acknowledged"], 1)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("http://127.0.0.1:9621/video", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_public_camera_and_event_lists_hide_private_fields(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "private-list-cam",
+                "name": "비공개 경로 테스트",
+                "location": "Windows laptop",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/private-video",
+                "settings": {
+                    "fps": 2,
+                    "confidence_threshold": 0.61,
+                    "private_path": "/home/jjy_laptop/local/private/frame.jpg",
+                },
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "private-list-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "stream_url": "http://127.0.0.1:9621/private-video",
+                    "private_path": "/home/jjy_laptop/local/private/frame.jpg",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+
+        cameras = self.get_json("/api/cameras")
+        events = self.get_json("/api/events")
+        raw = json.dumps({"cameras": cameras, "events": events}, ensure_ascii=False)
+        listed_camera = next(camera for camera in cameras["cameras"] if camera["camera_id"] == "private-list-cam")
+        listed_event = next(event for event in events["events"] if event["camera_id"] == "private-list-cam")
+
+        self.assertFalse(cameras["privacy"]["contains_stream_urls"])
+        self.assertFalse(events["privacy"]["contains_private_details"])
+        self.assertEqual(listed_camera["settings"], {"fps": 2, "confidence_threshold": 0.61})
+        self.assertEqual(listed_event["label"], "road_obstacle")
+        self.assertNotIn("details", listed_event)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-video", raw)
+        self.assertNotIn("/home/jjy_laptop/local/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
+    def test_public_status_marks_stale_camera_and_hides_private_fields(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "stale-cam",
+                "name": "오래된 카메라",
+                "location": "Windows laptop",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/private-video",
+                "settings": {"fps": 2, "private_path": "/home/jjy_laptop/private/frame.jpg"},
+                "heartbeat_interval_seconds": 10,
+            },
+        )
+        old_seen = (datetime.now(timezone.utc) - timedelta(seconds=35)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update cameras set last_seen_at=? where camera_id='stale-cam'", (old_seen,))
+            conn.commit()
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "stale-cam",
+                "label": "road_obstacle",
+                "confidence": 0.9,
+                "risk": "high",
+                "details": {
+                    "stream_url": "http://127.0.0.1:9621/private-video",
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                },
+            },
+        )
+
+        status = self.get_json("/api/public-status")
+        state = self.get_json("/api/dashboard-state")
+        raw = json.dumps({"status": status, "state": state}, ensure_ascii=False)
+        stale_camera = next(camera for camera in status["cameras"] if camera["camera_id"] == "stale-cam")
+
+        self.assertEqual(stale_camera["health"]["health_status"], "stale")
+        self.assertEqual(status["mode"], "aws-cpu-background-receiver")
+        self.assertFalse(status["cost_policy"]["rds_used"])
+        self.assertFalse(status["cost_policy"]["gpu_used"])
+        self.assertFalse(status["camera_ingest_policy"]["aws_camera_hardware_available"])
+        self.assertTrue(stale_camera["health"]["is_stale"])
+        self.assertGreaterEqual(stale_camera["health"]["seconds_since_seen"], 20)
+        self.assertEqual(status["camera_health_counts"]["stale"], 1)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-video", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"private_path"', raw)
+
+    def test_recent_capture_manifest_api_is_local_metadata_only(self):
+        from app import server
+        from scripts import camera_sender
+
+        capture_dir = Path(self.tmp.name) / "local_storage" / "camera_frames"
+        capture_dir.mkdir(parents=True, exist_ok=True)
+        frame_path = capture_dir / "laptop-cam-1_20260622T010000Z.jpg"
+        frame_path.write_bytes(b"fake-local-frame")
+        with patch.object(camera_sender, "ALLOWED_CAPTURE_ROOTS", (Path(self.tmp.name) / "local_storage",)):
+            camera_sender.write_capture_manifest(
+                capture_dir=capture_dir,
+                camera_id="laptop-cam-1",
+                frame_path=frame_path,
+                captured_at=datetime(2026, 6, 22, 1, 0, 0, tzinfo=timezone.utc),
+            )
+
+        with patch.object(server, "CAPTURE_DIR", capture_dir):
+            recent = self.get_json("/api/captures/recent")
+            state = self.get_json("/api/dashboard-state")
+            public = self.get_json("/api/public-status")
+        raw_recent = json.dumps(recent, ensure_ascii=False)
+        raw_state = json.dumps(state, ensure_ascii=False)
+        raw_public = json.dumps(public, ensure_ascii=False)
+
+        self.assertEqual(recent["record_count"], 1)
+        self.assertEqual(recent["records"][0]["camera_id"], "laptop-cam-1")
+        self.assertEqual(recent["records"][0]["file_name"], frame_path.name)
+        self.assertEqual(recent["records"][0]["privacy"], "local_private_frame_storage_manifest_only")
+        self.assertFalse(recent["privacy"]["contains_private_paths"])
+        self.assertEqual(state["captures"]["record_count"], 1)
+        self.assertIn(frame_path.name, raw_recent)
+        self.assertIn(frame_path.name, raw_state)
+        self.assertNotIn(str(capture_dir), raw_recent)
+        self.assertNotIn(str(capture_dir), raw_state)
+        self.assertNotIn("fake-local-frame", raw_recent)
+        self.assertNotIn(frame_path.name, raw_public)
+
+    def test_camera_registration_and_event_post_api(self):
+        camera = self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "camera-laptop-002",
+                "name": "테스트 카메라 2",
+                "location": "Windows laptop",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/video",
+                "settings": {"fps": 2, "roi": "lower_half", "confidence_threshold": 0.55},
+                "heartbeat_interval_seconds": 15,
+            },
+        )
+        updated_settings = self.post_json(
+            "/api/cameras/settings",
+            {
+                "camera_id": "camera-laptop-002",
+                "settings": {
+                    "fps": 3,
+                    "confidence_threshold": 0.66,
+                    "roi": {"x1": 0.0, "y1": 0.45, "x2": 1.0, "y2": 1.0},
+                    "event_cooldown_seconds": 45,
+                },
+                "heartbeat_interval_seconds": 20,
+            },
+        )
+        heartbeat = self.post_json(
+            "/api/cameras/heartbeat",
+            {
+                "camera_id": "camera-laptop-002",
+                "status": "online",
+                "metadata": {"available": True, "privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        event = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "camera-laptop-002",
+                "label": "camera_heartbeat",
+                "confidence": 1.0,
+                "risk": "none",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        summary = self.get_json("/api/summary")
+        state = self.get_json("/api/dashboard-state")
+        raw_state = json.dumps(state, ensure_ascii=False)
+
+        self.assertEqual(camera["camera"]["camera_id"], "camera-laptop-002")
+        self.assertEqual(camera["camera"]["stream_url"], "http://127.0.0.1:9621/video")
+        self.assertEqual(camera["camera"]["settings"]["roi"], "lower_half")
+        self.assertEqual(camera["camera"]["heartbeat_interval_seconds"], 15)
+        self.assertEqual(updated_settings["camera"]["settings"]["fps"], 3)
+        self.assertEqual(updated_settings["camera"]["settings"]["confidence_threshold"], 0.66)
+        self.assertEqual(updated_settings["camera"]["settings"]["event_cooldown_seconds"], 45)
+        self.assertEqual(updated_settings["camera"]["heartbeat_interval_seconds"], 20)
+        self.assertEqual(updated_settings["camera"]["stream_url"], "http://127.0.0.1:9621/video")
+        self.assertEqual(heartbeat["camera"]["status"], "online")
+        self.assertIsNotNone(heartbeat["camera"]["last_seen_at"])
+        self.assertIsNone(heartbeat["event"])
+        self.assertEqual(heartbeat["policy"]["status"], "heartbeat_camera_state_only")
+        self.assertEqual(event["event"]["label"], "camera_heartbeat")
+        self.assertEqual(event["event"]["details"]["privacy"], "metadata_only_no_frame_storage")
+        self.assertEqual(summary["camera_count"], 2)
+        self.assertEqual(summary["event_count"], 1)
+        self.assertIn('"last_seen_at"', raw_state)
+        self.assertIn('"heartbeat_interval_seconds"', raw_state)
+        self.assertNotIn("http://127.0.0.1:9621/video", raw_state)
+
+    def test_camera_config_endpoint_returns_sender_settings_without_private_fields(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "sync-cam",
+                "name": "설정 동기화 카메라",
+                "location": "local",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/private-stream",
+                "heartbeat_interval_seconds": 12,
+                "settings": {
+                    "fps": 5,
+                    "confidence_threshold": 0.7,
+                    "event_cooldown_seconds": 33,
+                    "roi": {"x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 1.0},
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+
+        config = self.get_json("/api/cameras/config?camera_id=sync-cam")
+        missing = self.get_json_error("/api/cameras/config?camera_id=missing-cam", expected_status=404)
+        raw = json.dumps({"config": config, "missing": missing}, ensure_ascii=False)
+
+        self.assertEqual(config["camera_config"]["camera_id"], "sync-cam")
+        self.assertEqual(config["camera_config"]["heartbeat_interval_seconds"], 12)
+        self.assertEqual(config["camera_config"]["settings"]["fps"], 5)
+        self.assertEqual(config["camera_config"]["settings"]["confidence_threshold"], 0.7)
+        self.assertEqual(config["camera_config"]["settings"]["event_cooldown_seconds"], 33)
+        self.assertTrue(config["camera_config"]["policy"]["sender_may_apply"])
+        self.assertFalse(config["camera_config"]["policy"]["contains_stream_url"])
+        self.assertEqual(missing["error"], "camera_not_found")
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-stream", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
+    def test_camera_heartbeat_unavailable_creates_health_event(self):
+        heartbeat = self.post_json(
+            "/api/cameras/heartbeat",
+            {
+                "camera_id": "unavailable-cam",
+                "status": "offline",
+                "metadata": {"available": False, "reason": "camera_not_opened", "privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        summary = self.get_json("/api/summary")
+        state = self.get_json("/api/dashboard-state")
+        raw = json.dumps({"heartbeat": heartbeat, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(heartbeat["camera"]["status"], "offline")
+        self.assertEqual(heartbeat["event"]["label"], "camera_unavailable")
+        self.assertEqual(heartbeat["event"]["risk"], "medium")
+        self.assertEqual(heartbeat["policy"]["status"], "camera_health_event_created")
+        self.assertEqual(summary["event_count"], 1)
+        self.assertIn("camera_unavailable", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_camera_probe_report_api_updates_public_connection_status_without_paths(self):
+        report = self.post_json(
+            "/api/cameras/probe-report",
+            {
+                "camera_id": "probe-cam",
+                "name": "프로브 카메라",
+                "location": "Windows laptop",
+                "status": "online",
+                "probe": {
+                    "available": True,
+                    "backend": "ffmpeg_directshow",
+                    "device_count": 1,
+                    "frame_path": "/home/jjy_laptop/private/probe.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                },
+                "capture": {
+                    "captured": True,
+                    "frame_saved": True,
+                    "file_name": "probe-cam_20260622T010000Z.jpg",
+                    "size_bytes": 1234,
+                    "frame_path": "/home/jjy_laptop/private/frame.jpg",
+                    "capture_dir": "/home/jjy_laptop/private",
+                },
+            },
+        )
+        state = self.get_json("/api/dashboard-state")
+        listed = next(camera for camera in state["cameras"] if camera["camera_id"] == "probe-cam")
+        raw = json.dumps({"report": report, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(report["probe_report"]["probe"]["backend"], "ffmpeg_directshow")
+        self.assertEqual(report["probe_report"]["capture"]["file_name"], "probe-cam_20260622T010000Z.jpg")
+        self.assertEqual(listed["settings"]["last_probe"]["capture"]["size_bytes"], 1234)
+        self.assertEqual(listed["connection"]["status"], "capture_ready")
+        self.assertTrue(listed["connection"]["probe_available"])
+        self.assertTrue(listed["connection"]["capture_ready"])
+        self.assertEqual(listed["connection"]["backend"], "ffmpeg_directshow")
+        self.assertEqual(listed["connection"]["last_capture_file"], "probe-cam_20260622T010000Z.jpg")
+        self.assertFalse(report["policy"]["contains_private_paths"])
+        self.assertNotIn("frame_path", raw)
+        self.assertNotIn("capture_dir", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn("http://127.0.0.1:9621/private", raw)
+
+    def test_camera_probe_report_unavailable_marks_connection_without_paths(self):
+        report = self.post_json(
+            "/api/cameras/probe-report",
+            {
+                "camera_id": "probe-unavailable-cam",
+                "name": "프로브 실패 카메라",
+                "location": "Windows laptop",
+                "status": "offline",
+                "probe": {
+                    "available": False,
+                    "backend": "ffmpeg_directshow",
+                    "reason": "requested_windows_camera_not_found",
+                    "frame_path": "/home/jjy_laptop/private/probe.jpg",
+                },
+                "capture": {
+                    "captured": False,
+                    "reason": "windows_directshow_device_required",
+                    "capture_dir": "/home/jjy_laptop/private",
+                },
+            },
+        )
+        public_status = self.get_json("/api/public-status")
+        listed = next(camera for camera in public_status["cameras"] if camera["camera_id"] == "probe-unavailable-cam")
+        raw = json.dumps({"report": report, "public_status": public_status}, ensure_ascii=False)
+
+        self.assertEqual(listed["connection"]["status"], "unavailable")
+        self.assertFalse(listed["connection"]["probe_available"])
+        self.assertFalse(listed["connection"]["capture_ready"])
+        self.assertEqual(listed["connection"]["reason"], "requested_windows_camera_not_found")
+        self.assertEqual(listed["health"]["health_status"], "offline")
+        self.assertNotIn("frame_path", raw)
+        self.assertNotIn("capture_dir", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+
+    def test_metadata_detector_endpoint_emits_only_when_threshold_is_met(self):
+        low = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "laptop-cam-1",
+                "metadata": {"motion_score": 0.2, "obstruction_score": 0.1, "camera_available": True},
+            },
+        )
+        high = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "laptop-cam-1",
+                "metadata": {"motion_score": 0.6, "obstruction_score": 0.86, "camera_available": True},
+            },
+        )
+        summary = self.get_json("/api/summary")
+
+        self.assertIsNone(low["event"])
+        self.assertFalse(low["detection"]["should_emit"])
+        self.assertEqual(high["event"]["label"], "road_obstacle")
+        self.assertEqual(high["event"]["risk"], "high")
+        self.assertEqual(high["event"]["details"]["privacy"], "metadata_only_no_frame_storage")
+        self.assertEqual(summary["event_count"], 1)
+
+    def test_detect_metadata_applies_roi_and_cooldown_policy(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "roi-cam",
+                "name": "ROI 테스트",
+                "location": "local",
+                "settings": {
+                    "roi": {"x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 1.0},
+                    "event_cooldown_seconds": 60,
+                },
+            },
+        )
+        outside = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "roi-cam",
+                "metadata": {
+                    "motion_score": 0.9,
+                    "obstruction_score": 0.9,
+                    "bbox": {"x": 0.25, "y": 0.10, "w": 0.2, "h": 0.2},
+                },
+            },
+        )
+        first_inside = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "roi-cam",
+                "metadata": {
+                    "motion_score": 0.9,
+                    "obstruction_score": 0.9,
+                    "bbox": {"x": 0.25, "y": 0.70, "w": 0.2, "h": 0.2},
+                },
+            },
+        )
+        duplicate = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "roi-cam",
+                "metadata": {
+                    "motion_score": 0.88,
+                    "obstruction_score": 0.88,
+                    "bbox": {"x": 0.30, "y": 0.72, "w": 0.2, "h": 0.2},
+                },
+            },
+        )
+        summary = self.get_json("/api/summary")
+
+        self.assertIsNone(outside["event"])
+        self.assertEqual(outside["policy"]["status"], "filtered_outside_roi")
+        self.assertEqual(first_inside["policy"]["status"], "emit")
+        self.assertEqual(first_inside["event"]["details"]["event_policy"]["roi"]["matched"], True)
+        self.assertIsNone(duplicate["event"])
+        self.assertEqual(duplicate["policy"]["status"], "deduped_cooldown")
+        self.assertEqual(summary["event_count"], 1)
+
+    def test_detect_metadata_applies_polygon_roi_policy(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "polygon-road-cam",
+                "name": "도로 다각형 ROI 테스트",
+                "location": "local",
+                "settings": {
+                    "roi": {
+                        "polygon": [
+                            {"x": 0.20, "y": 0.55},
+                            {"x": 0.80, "y": 0.55},
+                            {"x": 1.00, "y": 1.00},
+                            {"x": 0.00, "y": 1.00},
+                        ]
+                    }
+                },
+            },
+        )
+        outside = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "polygon-road-cam",
+                "metadata": {
+                    "motion_score": 0.9,
+                    "obstruction_score": 0.9,
+                    "bbox": {"x": 0.42, "y": 0.20, "w": 0.10, "h": 0.10},
+                },
+            },
+        )
+        inside = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "polygon-road-cam",
+                "metadata": {
+                    "motion_score": 0.9,
+                    "obstruction_score": 0.9,
+                    "bbox": {"x": 0.42, "y": 0.72, "w": 0.10, "h": 0.10},
+                },
+            },
+        )
+        summary = self.get_json("/api/summary")
+
+        self.assertIsNone(outside["event"])
+        self.assertEqual(outside["policy"]["status"], "filtered_outside_roi")
+        self.assertEqual(outside["policy"]["roi"]["type"], "polygon")
+        self.assertFalse(outside["policy"]["roi"]["matched"])
+        self.assertEqual(inside["event"]["label"], "road_obstacle")
+        self.assertEqual(inside["event"]["details"]["event_policy"]["roi"]["type"], "polygon")
+        self.assertTrue(inside["event"]["details"]["event_policy"]["roi"]["matched"])
+        self.assertEqual(summary["event_count"], 1)
+
+    def test_signup_login_and_session_me_are_local_mock_only(self):
+        signup = self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        me = self.post_json("/api/auth/me", {"session_token": login["session"]["session_token"]})
+        raw = json.dumps({"signup": signup, "login": login, "me": me}, ensure_ascii=False)
+
+        self.assertEqual(signup["user"]["email"], "admin@example.local")
+        self.assertEqual(login["user"]["email"], "admin@example.local")
+        self.assertEqual(me["user"]["email"], "admin@example.local")
+        self.assertIn("session_token", login["session"])
+        self.assertNotIn("local-test-password", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertEqual(signup["policy"]["local_mock_only"], True)
+
+    def test_auth_rejects_duplicate_short_password_and_bad_login(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        duplicate = self.post_json_error(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "another-local-password"},
+            expected_status=400,
+        )
+        short_password = self.post_json_error(
+            "/api/auth/signup",
+            {"email": "short@example.local", "password": "short"},
+            expected_status=400,
+        )
+        bad_login = self.post_json_error(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "wrong-password"},
+            expected_status=401,
+        )
+
+        self.assertEqual(duplicate["error"], "email_already_registered")
+        self.assertEqual(short_password["error"], "password_too_short")
+        self.assertEqual(bad_login["error"], "invalid_credentials")
+
+    def test_auth_bearer_me_sessions_and_logout_invalidates_token(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        token = login["session"]["session_token"]
+        bearer_headers = {"Authorization": f"Bearer {token}"}
+
+        me = self.post_json("/api/auth/me", {}, headers=bearer_headers)
+        sessions = self.post_json("/api/auth/sessions", {}, headers=bearer_headers)
+        logout = self.post_json("/api/auth/logout", {}, headers=bearer_headers)
+        invalid_me = self.post_json_error("/api/auth/me", {}, expected_status=401, headers=bearer_headers)
+        raw = json.dumps({"me": me, "sessions": sessions, "logout": logout, "invalid_me": invalid_me}, ensure_ascii=False)
+
+        self.assertEqual(me["user"]["email"], "admin@example.local")
+        self.assertEqual(sessions["summary"]["active"], 1)
+        self.assertEqual(sessions["summary"]["total"], 1)
+        self.assertEqual(len(sessions["sessions"]), 1)
+        self.assertTrue(logout["revoked"])
+        self.assertEqual(invalid_me["error"], "invalid_session")
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(token, raw)
+
+    def test_auth_logout_all_invalidates_every_active_session(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        first_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        second_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        first_token = first_login["session"]["session_token"]
+        second_token = second_login["session"]["session_token"]
+
+        logout_all = self.post_json("/api/auth/logout-all", {}, headers={"Authorization": f"Bearer {first_token}"})
+        first_invalid = self.post_json_error("/api/auth/me", {}, expected_status=401, headers={"Authorization": f"Bearer {first_token}"})
+        second_invalid = self.post_json_error("/api/auth/me", {}, expected_status=401, headers={"Authorization": f"Bearer {second_token}"})
+        raw = json.dumps({"logout_all": logout_all, "first_invalid": first_invalid, "second_invalid": second_invalid}, ensure_ascii=False)
+
+        self.assertTrue(logout_all["revoked"])
+        self.assertEqual(logout_all["revoked_count"], 2)
+        self.assertEqual(logout_all["summary"]["active"], 0)
+        self.assertEqual(logout_all["summary"]["revoked"], 2)
+        self.assertEqual(first_invalid["error"], "invalid_session")
+        self.assertEqual(second_invalid["error"], "invalid_session")
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(first_token, raw)
+        self.assertNotIn(second_token, raw)
+
+    def test_auth_get_me_and_sessions_accept_bearer_without_token_leak(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        token = login["session"]["session_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        me = self.get_json("/api/auth/me", headers=headers)
+        sessions = self.get_json("/api/auth/sessions", headers=headers)
+        missing = self.get_json_error("/api/auth/me", expected_status=401)
+        raw = json.dumps({"me": me, "sessions": sessions, "missing": missing}, ensure_ascii=False)
+
+        self.assertEqual(me["user"]["email"], "admin@example.local")
+        self.assertEqual(sessions["summary"], {"total": 1, "active": 1, "revoked": 0, "expired": 0})
+        self.assertEqual(sessions["sessions"][0]["user_id"], me["user"]["id"])
+        self.assertEqual(missing["error"], "invalid_session")
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(token, raw)
+
+    def test_auth_status_endpoint_and_dashboard_state_are_aggregate_only(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        first_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        second_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        self.post_json("/api/auth/logout", {}, headers={"Authorization": f"Bearer {second_login['session']['session_token']}"})
+
+        status = self.get_json("/api/auth/status")
+        state = self.get_json("/api/dashboard-state")
+        raw = json.dumps({"status": status, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(status["auth"]["user_count"], 1)
+        self.assertEqual(status["auth"]["session_count"], 2)
+        self.assertEqual(status["auth"]["active_session_count"], 1)
+        self.assertEqual(status["auth"]["revoked_session_count"], 1)
+        self.assertEqual(state["auth"], status["auth"])
+        self.assertFalse(status["policy"]["contains_user_identities"])
+        self.assertNotIn("admin@example.local", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(first_login["session"]["session_token"], raw)
+        self.assertNotIn(second_login["session"]["session_token"], raw)
+
+    def test_event_status_update_api_changes_dashboard_counts(self):
+        created = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "laptop-cam-1",
+                "label": "road_obstacle",
+                "confidence": 0.9,
+                "risk": "high",
+                "status": "new",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        acknowledged = self.post_json(
+            "/api/events/status",
+            {"event_id": created["event"]["id"], "status": "acknowledged"},
+        )
+        state = self.get_json("/api/dashboard-state")
+        raw = json.dumps({"acknowledged": acknowledged, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(acknowledged["event"]["status"], "acknowledged")
+        self.assertEqual(state["summary"]["new_event_count"], 0)
+        self.assertEqual(state["summary"]["event_status_counts"]["new"], 0)
+        self.assertEqual(state["summary"]["event_status_counts"]["acknowledged"], 1)
+        self.assertEqual(state["summary"]["event_status_counts"]["resolved"], 0)
+        self.assertEqual(state["status_counts"]["acknowledged"], 1)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn('"stream_url"', raw)
+
+    def test_event_status_api_rejects_invalid_transition_and_dashboard_hides_resolved_actions(self):
+        created = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "laptop-cam-1",
+                "label": "road_obstacle",
+                "confidence": 0.9,
+                "risk": "high",
+                "status": "new",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        body = json.dumps({"event_id": created["event"]["id"], "status": "resolved"}).encode("utf-8")
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}/api/events/status",
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with self.assertRaises(HTTPError) as raised:
+            request.urlopen(req, timeout=5)
+        self.assertEqual(raised.exception.code, 409)
+
+        acknowledged = self.post_json(
+            "/api/events/status",
+            {"event_id": created["event"]["id"], "status": "acknowledged"},
+        )
+        resolved = self.post_json(
+            "/api/events/status",
+            {"event_id": created["event"]["id"], "status": "resolved"},
+        )
+        with request.urlopen(f"http://127.0.0.1:{self.port}/dashboard", timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+
+        self.assertEqual(acknowledged["policy"]["transition"], "new->acknowledged")
+        self.assertEqual(resolved["policy"]["transition"], "acknowledged->resolved")
+        self.assertEqual(self.get_json("/api/summary")["event_status_counts"]["resolved"], 1)
+        self.assertIn("처리 완료", html)
+
+
+class CameraSenderTests(unittest.TestCase):
+    def test_camera_sender_explicit_actions_are_metadata_only(self):
+        from scripts.camera_sender import build_parser, metadata_payload, selected_actions
+
+        parser = build_parser()
+        args = parser.parse_args([
+            "--register",
+            "--heartbeat",
+            "--detect-metadata",
+            "--motion-score",
+            "0.62",
+            "--obstruction-score",
+            "0.87",
+            "--dry-run",
+        ])
+        actions = selected_actions(args)
+        metadata = metadata_payload(args, {"available": "not_probed"})
+        raw = json.dumps({"actions": actions, "metadata": metadata}, ensure_ascii=False)
+
+        self.assertTrue(actions["register"])
+        self.assertTrue(actions["heartbeat"])
+        self.assertTrue(actions["detect_metadata"])
+        self.assertFalse(actions["capture_frame"])
+        self.assertEqual(metadata["privacy"], "metadata_only_no_frame_storage")
+        self.assertEqual(metadata["source"], "camera_sender_cli_metadata_only")
+        self.assertNotIn("frame_saved", raw.lower())
+        self.assertNotIn("clip", raw.lower())
+
+    def test_camera_sender_can_run_detect_metadata_without_forced_register(self):
+        from scripts.camera_sender import build_parser, run
+
+        args = build_parser().parse_args([
+            "--server-url",
+            "http://127.0.0.1:9620",
+            "--camera-id",
+            "sender-cam",
+            "--detect-metadata",
+            "--motion-score",
+            "0.7",
+            "--obstruction-score",
+            "0.9",
+        ])
+        calls = []
+
+        def fake_post_json(server_url, path, payload, timeout=5.0):
+            calls.append((server_url, path, payload, timeout))
+            return {"ok": True, "path": path}
+
+        with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+            exit_code = run(args)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual([call[1] for call in calls], ["/api/detect-metadata"])
+        self.assertEqual(calls[0][2]["camera_id"], "sender-cam")
+        self.assertEqual(calls[0][2]["metadata"]["privacy"], "metadata_only_no_frame_storage")
+
+    def test_camera_sender_sync_settings_fetches_safe_config_and_applies_metadata(self):
+        from scripts import camera_sender
+
+        args = camera_sender.build_parser().parse_args([
+            "--server-url",
+            "http://127.0.0.1:9620",
+            "--camera-id",
+            "sender-sync-cam",
+            "--sync-settings",
+            "--detect-metadata",
+            "--motion-score",
+            "0.8",
+        ])
+        calls = []
+
+        def fake_get_json(server_url, path, timeout=5.0):
+            self.assertEqual(server_url, "http://127.0.0.1:9620")
+            self.assertEqual(path, "/api/cameras/config?camera_id=sender-sync-cam")
+            return {
+                "camera_config": {
+                    "camera_id": "sender-sync-cam",
+                    "heartbeat_interval_seconds": 14,
+                    "settings": {
+                        "fps": 4,
+                        "confidence_threshold": 0.64,
+                        "event_cooldown_seconds": 22,
+                        "roi": {"x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 1.0},
+                    },
+                }
+            }
+
+        def fake_post_json(server_url, path, payload, timeout=5.0):
+            calls.append((server_url, path, payload, timeout))
+            return {"ok": True}
+
+        with patch("scripts.camera_sender.get_json", side_effect=fake_get_json):
+            with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+                exit_code = camera_sender.run(args)
+
+        metadata = calls[0][2]["metadata"]
+        raw = json.dumps(metadata, ensure_ascii=False)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(calls[0][1], "/api/detect-metadata")
+        self.assertEqual(metadata["sender_settings"]["fps"], 4.0)
+        self.assertEqual(metadata["sender_settings"]["confidence_threshold"], 0.64)
+        self.assertEqual(metadata["sender_settings"]["event_cooldown_seconds"], 22.0)
+        self.assertEqual(metadata["sender_settings"]["roi"]["y1"], 0.5)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("token_hash", raw)
+
+    def test_camera_sender_capture_frame_requires_safe_private_storage(self):
+        from scripts.camera_sender import _safe_capture_dir, build_parser, selected_actions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            args = build_parser().parse_args([
+                "--capture-frame",
+                "--capture-dir",
+                "local_storage/camera_frames",
+                "--dry-run",
+            ])
+            actions = selected_actions(args)
+            safe_dir = _safe_capture_dir(args.capture_dir)
+
+            self.assertTrue(actions["capture_frame"])
+            self.assertIn("local_storage", str(safe_dir))
+            with self.assertRaises(ValueError):
+                _safe_capture_dir(Path(tmp) / "outside-project")
+
+    def test_camera_sender_capture_frame_reports_opencv_skip_without_saving_when_missing(self):
+        from scripts import camera_sender
+
+        with tempfile.TemporaryDirectory() as tmp:
+            private_dir = Path(tmp)
+            with patch.object(camera_sender, "ALLOWED_CAPTURE_ROOTS", (private_dir,)):
+                with patch.dict("sys.modules", {"cv2": None}):
+                    result = camera_sender.capture_camera_frame(
+                        device_index=0,
+                        camera_id="test/camera:1",
+                        capture_dir=private_dir / "camera_frames",
+                    )
+
+        self.assertFalse(result["captured"])
+        self.assertFalse(result["frame_saved"])
+        self.assertIn("opencv_unavailable", result["reason"])
+        self.assertEqual(result["privacy"], "local_private_frame_storage")
+
+    def test_camera_sender_capture_manifest_hides_parent_path(self):
+        from scripts import camera_sender
+
+        with tempfile.TemporaryDirectory() as tmp:
+            private_dir = Path(tmp)
+            capture_dir = private_dir / "camera_frames"
+            capture_dir.mkdir()
+            frame_path = capture_dir / "camera_20260622T010000Z.jpg"
+            frame_path.write_bytes(b"fake-local-frame")
+            with patch.object(camera_sender, "ALLOWED_CAPTURE_ROOTS", (private_dir,)):
+                record = camera_sender.write_capture_manifest(
+                    capture_dir=capture_dir,
+                    camera_id="camera/one",
+                    frame_path=frame_path,
+                    captured_at=datetime(2026, 6, 22, 1, 0, 0, tzinfo=timezone.utc),
+                )
+
+            raw = json.dumps(record, ensure_ascii=False)
+
+        self.assertEqual(record["file_name"], frame_path.name)
+        self.assertEqual(record["size_bytes"], len(b"fake-local-frame"))
+        self.assertEqual(record["privacy"], "local_private_frame_storage_manifest_only")
+        self.assertNotIn(str(private_dir), raw)
+
+    def test_camera_sender_heartbeat_sends_capture_filename_without_private_paths(self):
+        from scripts import camera_sender
+
+        config = camera_sender.CameraConfig(
+            camera_id="camera-private-capture",
+            name="노트북 카메라",
+            location="local",
+            server_url="http://127.0.0.1:9620",
+        )
+        capture = {
+            "available": True,
+            "captured": True,
+            "frame_saved": True,
+            "frame_path": "/home/jjy_laptop/hrd/ABC_ROAD_CCTV_PROJECT/local_storage/camera_frames/private.jpg",
+            "capture_dir": "/home/jjy_laptop/hrd/ABC_ROAD_CCTV_PROJECT/local_storage/camera_frames",
+            "manifest": {
+                "camera_id": "camera-private-capture",
+                "captured_at": "2026-06-22T01:02:03+00:00",
+                "file_name": "private.jpg",
+                "size_bytes": 1234,
+                "privacy": "local_private_frame_storage_manifest_only",
+            },
+            "privacy": "local_private_frame_storage",
+        }
+        calls = []
+
+        def fake_post_json(server_url, path, payload, timeout=5.0):
+            calls.append((server_url, path, payload, timeout))
+            return {"ok": True}
+
+        with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+            result = camera_sender.send_heartbeat_event(config, {"available": True}, capture)
+
+        payload = calls[0][2]
+        raw_payload = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(result["ok"], True)
+        self.assertEqual(calls[0][1], "/api/cameras/heartbeat")
+        self.assertEqual(payload["metadata"]["capture"]["file_name"], "private.jpg")
+        self.assertEqual(payload["metadata"]["capture"]["size_bytes"], 1234)
+        self.assertEqual(payload["metadata"]["capture"]["privacy"], "metadata_only_no_private_capture_path")
+        self.assertNotIn("frame_path", raw_payload)
+        self.assertNotIn("capture_dir", raw_payload)
+        self.assertNotIn("/home/jjy_laptop", raw_payload)
+
+    def test_camera_sender_probe_report_sends_only_public_probe_and_capture_metadata(self):
+        from scripts import camera_sender
+
+        config = camera_sender.CameraConfig(
+            camera_id="camera-probe-report",
+            name="노트북 카메라",
+            location="local",
+            server_url="http://127.0.0.1:9620",
+        )
+        probe = {
+            "available": True,
+            "backend": "ffmpeg_directshow",
+            "device_name": "Integrated Camera",
+            "frame_path": "/home/jjy_laptop/private/probe.jpg",
+            "width": 1280,
+            "height": 720,
+        }
+        capture = {
+            "available": True,
+            "captured": True,
+            "frame_saved": True,
+            "frame_path": "/home/jjy_laptop/private/frame.jpg",
+            "capture_dir": "/home/jjy_laptop/private",
+            "manifest": {"file_name": "probe.jpg", "size_bytes": 321},
+        }
+        calls = []
+
+        def fake_post_json(server_url, path, payload, timeout=5.0):
+            calls.append((server_url, path, payload, timeout))
+            return {"ok": True}
+
+        with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+            result = camera_sender.send_probe_report(config, probe, capture)
+
+        payload = calls[0][2]
+        raw_payload = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(result["ok"], True)
+        self.assertEqual(calls[0][1], "/api/cameras/probe-report")
+        self.assertEqual(payload["probe"]["backend"], "ffmpeg_directshow")
+        self.assertEqual(payload["probe"]["width"], 1280)
+        self.assertEqual(payload["capture"]["file_name"], "probe.jpg")
+        self.assertEqual(payload["capture"]["size_bytes"], 321)
+        self.assertNotIn("device_name", raw_payload)
+        self.assertNotIn("frame_path", raw_payload)
+        self.assertNotIn("capture_dir", raw_payload)
+        self.assertNotIn("/home/jjy_laptop/private", raw_payload)
+
+    def test_public_probe_metadata_strips_private_fields(self):
+        from scripts.camera_sender import public_probe_metadata
+
+        public = public_probe_metadata(
+            {
+                "available": True,
+                "backend": "ffmpeg_directshow",
+                "device_name": "Integrated Camera",
+                "frame_path": "/tmp/private/probe.jpg",
+                "stream_url": "http://127.0.0.1:9621/private",
+                "fps": 30.0,
+            }
+        )
+        raw = json.dumps(public, ensure_ascii=False)
+
+        self.assertEqual(public["backend"], "ffmpeg_directshow")
+        self.assertEqual(public["fps"], 30.0)
+        self.assertEqual(public["privacy"], "metadata_only_no_private_path")
+        self.assertNotIn("device_name", raw)
+        self.assertNotIn("frame_path", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/tmp/private", raw)
+
+    def test_public_capture_metadata_strips_private_capture_paths(self):
+        from scripts.camera_sender import public_capture_metadata
+
+        public = public_capture_metadata(
+            {
+                "available": True,
+                "captured": True,
+                "frame_saved": True,
+                "frame_path": "/tmp/private/frame.jpg",
+                "capture_dir": "/tmp/private",
+                "backend": "ffmpeg_directshow",
+                "manifest": {"file_name": "frame.jpg", "size_bytes": 17},
+            }
+        )
+        raw = json.dumps(public, ensure_ascii=False)
+
+        self.assertEqual(public["file_name"], "frame.jpg")
+        self.assertEqual(public["backend"], "ffmpeg_directshow")
+        self.assertEqual(public["privacy"], "metadata_only_no_private_capture_path")
+        self.assertNotIn("frame_path", raw)
+        self.assertNotIn("capture_dir", raw)
+        self.assertNotIn("/tmp/private", raw)
+
+    def test_windows_directshow_device_listing_is_metadata_only(self):
+        import subprocess
+        from scripts import camera_sender
+
+        ffmpeg_stderr = """
+[dshow @ 000001] DirectShow video devices (some may be both video and audio devices)
+[dshow @ 000001]  "Integrated Camera" (video)
+[dshow @ 000001]     Alternative name "@device_pnp_\\\\?\\usb#vid_1234"
+[dshow @ 000001]  "Microphone Array" (audio)
+"""
+
+        def fake_runner(cmd, capture_output=True, text=True, timeout=10.0, check=False):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=ffmpeg_stderr)
+
+        listing = camera_sender.list_windows_directshow_devices(runner=fake_runner)
+        probe = camera_sender.probe_windows_directshow_camera(device_name="Integrated Camera", runner=fake_runner)
+        raw = json.dumps({"listing": listing, "probe": probe}, ensure_ascii=False)
+
+        self.assertTrue(listing["available"])
+        self.assertEqual(listing["device_count"], 1)
+        self.assertEqual(listing["devices"][0]["name"], "Integrated Camera")
+        self.assertEqual(probe["backend"], "ffmpeg_directshow")
+        self.assertEqual(probe["device_name"], "Integrated Camera")
+        self.assertFalse(probe["frame_saved"])
+        self.assertNotIn("frame_path", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_windows_directshow_capture_writes_only_private_frame_and_manifest(self):
+        import subprocess
+        from scripts import camera_sender
+
+        with tempfile.TemporaryDirectory() as tmp:
+            private_dir = Path(tmp)
+            capture_dir = private_dir / "camera_frames"
+
+            def fake_runner(cmd, capture_output=True, text=True, timeout=20, check=False):
+                Path(cmd[-1]).write_bytes(b"fake-ffmpeg-jpeg")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with patch.object(camera_sender, "ALLOWED_CAPTURE_ROOTS", (private_dir,)):
+                result = camera_sender.capture_windows_directshow_frame(
+                    device_name="Integrated Camera",
+                    camera_id="camera/windows:1",
+                    capture_dir=capture_dir,
+                    timestamp=datetime(2026, 6, 22, 1, 2, 3, tzinfo=timezone.utc),
+                    runner=fake_runner,
+                )
+                manifest_path = capture_dir / "capture_manifest.jsonl"
+
+            raw_manifest = manifest_path.read_text(encoding="utf-8")
+
+        self.assertTrue(result["captured"])
+        self.assertTrue(result["frame_saved"])
+        self.assertEqual(result["backend"], "ffmpeg_directshow")
+        self.assertEqual(result["manifest"]["file_name"], "camera_windows_1_20260622T010203Z.jpg")
+        self.assertIn('"file_name": "camera_windows_1_20260622T010203Z.jpg"', raw_manifest)
+        self.assertNotIn(str(private_dir), json.dumps(result["manifest"], ensure_ascii=False))
+
+    def test_camera_sender_windows_directshow_dry_run_exposes_actions(self):
+        from scripts.camera_sender import build_parser, metadata_payload, selected_actions
+
+        args = build_parser().parse_args([
+            "--windows-dshow",
+            "--windows-device-name",
+            "Integrated Camera",
+            "--probe-camera",
+            "--capture-frame",
+            "--capture-dir",
+            "local_storage/camera_frames",
+            "--detect-metadata",
+            "--dry-run",
+        ])
+        actions = selected_actions(args)
+        metadata = metadata_payload(args, {"available": True, "backend": "ffmpeg_directshow"})
+
+        self.assertTrue(actions["windows_dshow"])
+        self.assertTrue(actions["probe_camera"])
+        self.assertTrue(actions["capture_frame"])
+        self.assertTrue(actions["detect_metadata"])
+        self.assertFalse(actions["probe_report"])
+        self.assertEqual(args.windows_device_name, "Integrated Camera")
+        self.assertTrue(metadata["camera_available"])
+        self.assertEqual(metadata["privacy"], "metadata_only_no_frame_storage")
+
+
+class EventPolicyTests(unittest.TestCase):
+    def test_apply_event_policy_filters_roi_and_dedups_recent_events(self):
+        outside = apply_event_policy(
+            camera_settings={"roi": {"x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 1.0}},
+            metadata={"bbox": {"x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1}},
+            label="road_obstacle",
+            risk="high",
+            recent_events=[],
+        )
+        inside = apply_event_policy(
+            camera_settings={"roi": {"x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 1.0}},
+            metadata={"bbox": {"x": 0.1, "y": 0.7, "w": 0.1, "h": 0.1}},
+            label="road_obstacle",
+            risk="high",
+            recent_events=[{"camera_id": "other", "label": "road_obstacle", "risk": "high", "created_at": "2099-01-01T00:00:00+00:00"}],
+        )
+        duplicate = apply_event_policy(
+            camera_settings={"event_cooldown_seconds": 60},
+            metadata={},
+            label="road_obstacle",
+            risk="high",
+            recent_events=[{"camera_id": "roi-cam", "label": "road_obstacle", "risk": "high", "created_at": "2099-01-01T00:00:00+00:00"}],
+            camera_id="roi-cam",
+        )
+
+        self.assertFalse(outside.should_emit)
+        self.assertEqual(outside.status, "filtered_outside_roi")
+        self.assertTrue(inside.should_emit)
+        self.assertEqual(inside.status, "emit")
+        self.assertFalse(duplicate.should_emit)
+        self.assertEqual(duplicate.status, "deduped_cooldown")
+
+    def test_apply_event_policy_supports_polygon_road_roi(self):
+        road_polygon = {
+            "polygon": [
+                [0.25, 0.55],
+                [0.75, 0.55],
+                [1.0, 1.0],
+                [0.0, 1.0],
+            ]
+        }
+
+        outside = apply_event_policy(
+            camera_settings={"roi": road_polygon},
+            metadata={"bbox": {"x": 0.45, "y": 0.20, "w": 0.10, "h": 0.10}},
+            label="road_obstacle",
+            risk="high",
+            recent_events=[],
+        )
+        inside = apply_event_policy(
+            camera_settings={"roi": road_polygon},
+            metadata={"bbox": {"x": 0.45, "y": 0.75, "w": 0.10, "h": 0.10}},
+            label="road_obstacle",
+            risk="high",
+            recent_events=[],
+        )
+
+        self.assertFalse(outside.should_emit)
+        self.assertEqual(outside.status, "filtered_outside_roi")
+        self.assertEqual(outside.details["roi"]["type"], "polygon")
+        self.assertFalse(outside.details["roi"]["matched"])
+        self.assertTrue(inside.should_emit)
+        self.assertEqual(inside.details["roi"]["type"], "polygon")
+        self.assertTrue(inside.details["roi"]["matched"])
+
+
+class PlaceholderDetectorTests(unittest.TestCase):
+    def test_detector_flags_camera_unavailable_without_frame_storage(self):
+        detection = detect_from_metadata({"camera_available": False})
+
+        self.assertTrue(detection.should_emit)
+        self.assertEqual(detection.label, "camera_unavailable")
+        self.assertEqual(detection.risk, "medium")
+        self.assertEqual(detection.details["privacy"], "metadata_only_no_frame_storage")
+
+    def test_detector_config_uses_env_and_skips_missing_yolo_model(self):
+        from app.detector import DetectorConfig, build_detector_from_env
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_model = str(Path(tmp) / "missing-yolo.pt")
+            env = {
+                "ABC_DETECTOR_MODEL_PATH": missing_model,
+                "ABC_DETECTOR_CONFIDENCE_THRESHOLD": "0.73",
+                "ABC_DETECTOR_FPS": "4",
+            }
+            detector = build_detector_from_env(env)
+
+        self.assertEqual(detector.config.model_path, missing_model)
+        self.assertEqual(detector.config.confidence_threshold, 0.73)
+        self.assertEqual(detector.config.target_fps, 4.0)
+        self.assertEqual(detector.status()["mode"], "mock_metadata_fallback")
+        self.assertEqual(detector.status()["yolo_status"], "skipped_model_file_missing")
+        self.assertEqual(detector.status()["inference_activation"], "disabled_until_real_model_loader_is_added")
+        self.assertTrue(detector.status()["safe_to_publish"])
+        self.assertNotIn("stream_url", json.dumps(detector.status()))
+        self.assertNotIn(missing_model, json.dumps(detector.status()))
+        self.assertTrue(detector.detect_metadata({"obstruction_score": 0.9}).should_emit)
+
+    def test_detector_status_reports_present_model_without_enabling_real_inference(self):
+        from app.detector import build_detector_from_env
+
+        with tempfile.TemporaryDirectory() as tmp:
+            model_path = Path(tmp) / "tiny-placeholder.pt"
+            model_path.write_bytes(b"placeholder")
+            detector = build_detector_from_env({"ABC_DETECTOR_MODEL_PATH": str(model_path)})
+            status = detector.status()
+            raw = json.dumps(status, ensure_ascii=False)
+
+        self.assertEqual(status["model_status"], "present_not_enabled")
+        self.assertEqual(status["configured_model_name"], "tiny-placeholder.pt")
+        self.assertTrue(status["model_path_configured"])
+        self.assertTrue(status["yolo_model_file_exists"])
+        self.assertFalse(status["real_model_inference_active"])
+        self.assertEqual(status["inference_activation"], "disabled_until_real_model_loader_is_added")
+        self.assertEqual(status["config_source"], "env")
+        self.assertTrue(status["safe_to_publish"])
+        self.assertTrue(status["model_path_redacted"])
+        self.assertEqual(status["backend_type"], "metadata_fallback")
+        self.assertNotIn(str(model_path.parent), raw)
+        self.assertNotIn(str(model_path), raw)
+
+    def test_detector_config_sanitizes_invalid_threshold_and_fps(self):
+        from app.detector import DetectorConfig
+
+        config = DetectorConfig.from_env({
+            "ABC_DETECTOR_CONFIDENCE_THRESHOLD": "not-a-number",
+            "ABC_DETECTOR_FPS": "0",
+        })
+
+        self.assertEqual(config.confidence_threshold, 0.55)
+        self.assertEqual(config.target_fps, 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,11 +25,12 @@ DO_NOT_START_WITHOUT_USER_APPROVAL: paid AWS/GPU, real video storage, GitHub pus
 4. `ai_docs/HERMES_HARNESS.md` — actual manager/worker/cron/dashboard harness design.
 5. `ai_docs/SLACK_REPORTING.md` — 3-hour report, user-choice, cost/Codex usage templates.
 6. `ai_docs/DASHBOARD_REQUIREMENTS.md` — information the dashboard must show.
-7. `ai_docs/WORKER_ROLES.md` — role boundaries.
-8. `ai_docs/NEXT_ACTIONS.md` — safe next tasks.
-9. `하네스계획.MD` — full Korean plan, long form.
-10. `하네스_요약.md` — Korean project summary.
-11. `사용자용_하네스_요약본.md` — plain Korean user summary.
+7. `ai_docs/LOCAL_LAPTOP_MODE.md` — current local-only mode: do not use cloud/GPU servers for now.
+8. `ai_docs/WORKER_ROLES.md` — role boundaries.
+9. `ai_docs/NEXT_ACTIONS.md` — safe next tasks.
+10. `하네스계획.MD` — full Korean plan, long form.
+11. `하네스_요약.md` — Korean project summary.
+12. `사용자용_하네스_요약본.md` — plain Korean user summary.
 
 ## Non-negotiable rules
 
@@ -39,6 +40,8 @@ DO_NOT_START_WITHOUT_USER_APPROVAL: paid AWS/GPU, real video storage, GitHub pus
 - Never ask for or print passwords, 2FA codes, `.env` contents, `.pem` contents, Slack tokens, GitHub tokens, or AWS access-key secrets.
 - Actual camera/C920 final verification must use real Windows camera streaming when feasible; virtual tests alone are not the final goal.
 - Keep the first MVP focused on CCTV/webcam road-risk detection; blackbox-data rewards and IoT are expansion-aware design only.
+- Current active mode is local laptop only: do not use AWS/GPU/cloud servers until the user explicitly re-approves that mode.
+- Keep this harness isolated from the older `/home/jjy_laptop/hrd/ABC_PROJECT/project_file` project. Do not reuse its ports, processes, dashboard design, browser servers, Cloudflare tunnels, logs, or runtime state as evidence for this repo.
 - Avoid hardcoding: server URLs, camera IDs, model paths, confidence, FPS, ROI, event policy, reward policy, IoT policy, and secrets must be config/DB/env driven.
 
 ## Report format

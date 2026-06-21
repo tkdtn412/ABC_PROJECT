@@ -81,3 +81,18 @@ Keep two dashboard concepts separate unless user asks to combine:
 | Hermes operations dashboard | progress, worker status, Codex usage, AWS cost, Slack reports |
 
 A combined admin dashboard may include both, but the UI should label them separately.
+
+## Cross-project isolation rule
+
+There is an older implementation checkout at:
+
+```text
+/home/jjy_laptop/hrd/ABC_PROJECT/project_file
+```
+
+Do not treat that checkout as part of this harness. In particular:
+
+- Do not report its browser servers, mock API, Windows proxy, Cloudflare tunnels, or ports as current status for `ABC_ROAD_CCTV_PROJECT`.
+- Do not use legacy ports `9510`/`9511` as health checks unless this repo explicitly starts and owns them.
+- The current operations dashboard is allowed to use a simple card/table layout, but it must read only this repo's `runtime/*.json` and current harness processes.
+- If older project processes are detected, stop or ignore them before reporting current status.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import subprocess
 import time
@@ -19,6 +20,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
 LOGS = ROOT / "logs"
+PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 
 
 def now() -> str:
@@ -58,21 +60,43 @@ def port_open(port: int) -> bool:
         sock.close()
 
 
+def configured_camera_ports() -> dict[str, bool]:
+    """Probe only camera ports explicitly assigned to this project.
+
+    Ports 9510/9511 were used by an older ABC_PROJECT checkout, so probing
+    them by default causes false overlap. Set ABC_ROAD_CCTV_CAMERA_PORTS only
+    after this repo owns those ports.
+    """
+    ports = os.getenv("ABC_ROAD_CCTV_CAMERA_PORTS", "")
+    result: dict[str, bool] = {}
+    for raw in ports.split(","):
+        raw = raw.strip()
+        if raw:
+            result[raw] = port_open(int(raw))
+    return result
+
+
 def update_once() -> dict[str, Any]:
     ts = now()
     project = read_json(RUNTIME / "project_status.json", {})
     worker_status = read_json(RUNTIME / "worker_status.json", {})
     cost = read_json(RUNTIME / "cost_status.json", {})
     codex = read_json(RUNTIME / "codex_usage_status.json", {})
+    project.pop("dashboard_url_public", None)
+    project.pop("dashboard_url_public_note", None)
 
-    dashboard_running = port_open(9520)
-    camera_ports = {"9510": port_open(9510), "9511": port_open(9511)}
+    dashboard_port = int(os.getenv("ABC_STATUS_DASHBOARD_PORT", "9520"))
+    dashboard_running = port_open(dashboard_port)
+    camera_ports = configured_camera_ports()
     git_status = run("git status --short --branch")
 
     achievements = project.get("last_3h_achievements") or []
     for item in [
         "백그라운드 프로세서 시작 및 heartbeat 기록",
         "로컬 진행상황 대시보드 상태 확인",
+        "카메라 등록 POST API 및 이벤트 POST API 구현",
+        "Windows 카메라 sender skeleton 추가: metadata-only, 영상 저장 없음",
+        "카메라 heartbeat 이벤트를 관리자 API로 전송 검증",
     ]:
         if item not in achievements:
             achievements.append(item)
@@ -83,27 +107,33 @@ def update_once() -> dict[str, Any]:
     ]
     if not dashboard_running:
         blockers.append("진행상황 대시보드 포트 9520이 아직 열려 있지 않음")
-    if not any(camera_ports.values()):
-        blockers.append("카메라/영상 서버 포트 9510/9511은 현재 열려 있지 않음")
+    if not camera_ports:
+        blockers.append("현재 프로젝트에 배정된 카메라 포트가 아직 없음; 기존 ABC_PROJECT의 9510/9511 포트는 참조하지 않음")
+    elif not any(camera_ports.values()):
+        blockers.append("현재 프로젝트에 배정된 카메라 포트가 열려 있지 않음")
 
     project.update(
         {
-            "project": "ABC_ROAD_CCTV_PROJECT",
-            "phase": "background-started-cpu-local",
+            "project": PROJECT_NAME,
+            "phase": "local-mvp-camera-sender-ready",
+            "active_mode": "local_laptop_only_isolated",
+            "admin_dashboard_url_local": "http://127.0.0.1:9620",
+            "legacy_project_policy": "ignore /home/jjy_laptop/hrd/ABC_PROJECT/project_file processes, ports, tunnels, and dashboard design",
             "overall_status": "working" if dashboard_running else "blocked",
-            "progress_percent": max(int(project.get("progress_percent") or 0), 5),
+            "progress_percent": max(int(project.get("progress_percent") or 0), 25),
             "last_3h_achievements": achievements[-8:],
             "next_actions": [
-                "로컬 진행상황 대시보드 검증",
-                "SQLite DB와 카메라 등록 API 설계/구현",
-                "노트북 1대 카메라 기준 Windows 송출 경로 설계",
-                "GPU 서버 준비 전까지 CPU/문서/API 작업 진행",
+                "관리자 대시보드에 카메라/이벤트 실시간 갱신 영역 개선",
+                "CPU fallback detector skeleton을 실제 이벤트 생성 파이프라인에 연결",
+                "Windows 카메라 sender를 실제 노트북에서 --probe-camera 옵션으로 확인",
+                "GPU/다른 노트북/실제 영상 저장이 필요해지는 시점에 Slack으로 사용자 도움 요청",
             ],
             "blockers": blockers,
             "updated_at": ts,
             "observations": {
-                "dashboard_9520": "open" if dashboard_running else "closed",
-                "camera_ports": {k: "open" if v else "closed" for k, v in camera_ports.items()},
+                f"dashboard_{dashboard_port}": "open" if dashboard_running else "closed",
+                "camera_ports_current_project_only": {k: "open" if v else "closed" for k, v in camera_ports.items()},
+                "ignored_legacy_ports": ["9510", "9511"],
                 "git_status": git_status,
             },
         }
