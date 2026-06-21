@@ -550,6 +550,21 @@ class LiveCameraStartupGuardTest(unittest.TestCase):
         self.assertIn("CAMERA_MIN_FRAMES", mobile_script)
         self.assertIn("CAMERA_TARGET_FRAMES", mobile_script)
 
+    def test_cloudflared_mobile_helper_tunnels_only_safe_local_dashboard(self) -> None:
+        script = (PROJECT_ROOT / "scripts" / "start_cloudflared_mobile.ps1").read_text(encoding="utf-8")
+
+        self.assertIn('$AllowedLocalUrl = "http://127.0.0.1:9510"', script)
+        self.assertIn('cloudflared', script)
+        self.assertIn('"tunnel", "--url", $AllowedLocalUrl', script)
+        self.assertIn('check_mobile_link.sh', script)
+        self.assertIn('cctv-stream', script)
+        self.assertIn('synthetic/aggregate/status only', script)
+        self.assertNotIn('ENABLE_LIVE_CAMERA=1', script)
+        self.assertNotIn('ALLOW_PUBLIC_LIVE_CAMERA=1', script)
+        self.assertNotIn('ALLOW_PUBLIC_BIND=1', script)
+        self.assertNotIn('python -m http.server', script)
+        self.assertNotIn('CAMERA_BRIDGE_URL=', script)
+
     def test_start_mock_script_refuses_public_live_camera_before_server_launch(self) -> None:
         env = {
             **os.environ,

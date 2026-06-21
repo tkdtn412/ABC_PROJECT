@@ -71,7 +71,8 @@
 13. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행 ✅ 진행 중: `/api/v1/project-status`와 `/hermes`에 모델/라이브 탐지 redacted aggregate summary 추가, `road-hazard-events.v1`에 privacy-safe 도로 ROI preset 필터(`road_roi=all|lower_road|center_lane`) 추가 완료
 14. ROI preset을 실제 live detection adapter 앞단의 로컬-only metadata 필터와 연결한다. ✅ 완료: 내부 `bbox_norm`은 local overlay/필터에만 사용하고 `/api/v1/live-detections?road_roi=...`는 redacted `roi_filter` summary만 추가 노출하도록 구현, 모바일 live polling도 현재 ROI 버튼 상태를 전달
 15. public/mobile live-detections 계약에서 bbox/ROI geometry/fine model class를 구조적으로 차단한다. ✅ 완료: `/api/v1/live-detections` detections를 hazard/action/confidence summary로 redaction하고, public JSON guard와 mobile artifact validator에 forbidden key 검사를 추가
-16. 각 단위마다 검증 → 진행일지 갱신 → Git commit
+16. stale한 모바일 링크를 재발급하기 위한 Cloudflare Quick Tunnel PowerShell helper를 추가한다. ✅ 완료: `scripts/start_cloudflared_mobile.ps1`가 `http://127.0.0.1:9510`만 터널링하고 local/public privacy smoke check를 실행하도록 구현
+17. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의
 

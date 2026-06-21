@@ -108,6 +108,11 @@ http://192.168.0.10:8000/docs
    - 예: `http://<Windows 또는 WSL 호스트 IP>:<port>`
 2. 외부 모바일 데이터에서도 접속해야 하면 임시 터널
    - Cloudflare Tunnel/ngrok/Tailscale Funnel 중 사용 가능한 무료 수단
+   - 기본 재시작 절차:
+     1. WSL에서 `HOST=127.0.0.1 PORT=9510 EVENT_FEED_MODE=synthetic ./scripts/start_mobile_test_server.sh` 실행
+     2. Windows PowerShell에서 `powershell -ExecutionPolicy Bypass -File scripts/start_cloudflared_mobile.ps1` 실행
+     3. 출력된 `https://*.trycloudflare.com/` 링크를 `./scripts/check_mobile_link.sh <public-url>`로 검증
+   - `scripts/start_cloudflared_mobile.ps1`는 `http://127.0.0.1:9510`만 터널링하며 live camera, public bind, repo root 정적 서버를 켜지 않는다.
    - 단, 실제 영상/개인정보가 포함되면 공개 터널 금지
 3. 링크 제공이 불가능하면 스크린샷 또는 녹화 파일을 Slack에 첨부
 
