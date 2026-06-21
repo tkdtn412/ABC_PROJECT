@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from http.server import ThreadingHTTPServer
 
 from scripts.validate_api_contract import validate_payload
@@ -37,6 +38,7 @@ from mock_api.server import (
     MockApiHandler,
     build_partner_alerts_payload,
     build_private_capture_status_payload,
+    build_project_status_payload,
     build_response_payload,
     load_event_feed,
     merge_duplicate_events,
@@ -930,6 +932,20 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertEqual(camera["privacy"]["contains_device_details"], False)
         self.assertEqual(camera["privacy"]["publishes_frame_files"], False)
         self.assertTrue(camera["privacy"]["publishable"])
+        self.assertIn("model_live_readiness", payload)
+        model_live = payload["model_live_readiness"]
+        self.assertEqual(model_live["schema_version"], "redacted-model-live-readiness-summary.v1")
+        self.assertIn(model_live["status"], {"ready", "partial", "not_ready", "unknown"})
+        self.assertTrue(model_live["model_path_redacted"])
+        self.assertFalse(model_live["privacy"]["contains_real_camera_pixels"])
+        self.assertFalse(model_live["privacy"]["contains_private_paths"])
+        self.assertFalse(model_live["privacy"]["contains_private_filenames"])
+        self.assertFalse(model_live["privacy"]["contains_private_media_urls"])
+        self.assertFalse(model_live["privacy"]["contains_device_details"])
+        self.assertFalse(model_live["privacy"]["contains_commands"])
+        self.assertFalse(model_live["privacy"]["publishes_frame_files"])
+        self.assertFalse(model_live["privacy"]["publishes_detection_boxes"])
+        self.assertTrue(model_live["privacy"]["publishable"])
         self.assertGreaterEqual(len(payload["tasks"]), 3)
         if payload["overall_status"] == "paused":
             self.assertFalse(any(task["status"] == "in_progress" for task in payload["tasks"]))
@@ -1094,6 +1110,71 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertEqual(payload["detector_frame_id"], 41)
         self.assertGreaterEqual(payload["detector"]["updated_age_ms"], 1000)
 
+    def test_project_status_includes_privacy_safe_model_and_live_detection_summaries(self) -> None:
+        payload = build_project_status_payload()
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(payload["schema_version"], "project-status.v1")
+        self.assertEqual(payload["model_status"]["schema_version"], "redacted-model-status-summary.v1")
+        self.assertEqual(payload["live_detection"]["schema_version"], "redacted-live-detection-summary.v1")
+        self.assertFalse(payload["model_status"]["privacy"]["contains_real_camera_pixels"])
+        self.assertFalse(payload["model_status"]["privacy"]["contains_private_paths"])
+        self.assertFalse(payload["live_detection"]["privacy"]["contains_real_camera_pixels"])
+        self.assertFalse(payload["live_detection"]["privacy"]["contains_private_paths"])
+        self.assertFalse(payload["live_detection"]["privacy"]["contains_bounding_boxes"])
+        self.assertFalse(payload["live_detection"]["privacy"]["contains_fine_model_classes"])
+        self.assertNotIn("bbox_norm", body)
+        self.assert_no_public_leak(body)
+
+    def test_project_status_redacts_model_path_from_model_summary(self) -> None:
+        server = SimpleNamespace(
+            model_path=Path("/mnt/c/ABC_PROJECT_PRIVATE/models/yolov8n.onnx"),
+            model_confidence_threshold=0.6,
+            model_input_size=640,
+            model_class_names=None,
+            enable_live_camera=False,
+        )
+
+        payload = build_project_status_payload(server)
+        body = json.dumps(payload, ensure_ascii=False)
+
+        self.assertTrue(payload["model_status"]["model_configured"])
+        self.assertNotIn("ABC_PROJECT_PRIVATE", body)
+        self.assertNotIn("yolov8n.onnx", body)
+        self.assert_no_public_leak(body)
+
+    def test_project_status_live_detection_summary_drops_boxes_and_fine_classes(self) -> None:
+        server = SimpleNamespace(
+            enable_live_camera=True,
+            model_path=object(),
+            model_confidence_threshold=0.6,
+            model_input_size=640,
+            model_class_names=None,
+            latest_stream_detections=[
+                {
+                    "hazard_type": "fallen_object",
+                    "confidence": 0.88,
+                    "bbox_norm": [0.1, 0.2, 0.3, 0.4],
+                    "model_class": "backpack",
+                }
+            ],
+            latest_stream_detections_at=time.monotonic(),
+            latest_detector_stats={"detection_fps": 2.0, "inference_ms": 40},
+            latest_stream_stats={"stream_fps": 20.0},
+        )
+
+        payload = build_project_status_payload(server)
+        body = json.dumps(payload, ensure_ascii=False)
+        summary = payload["live_detection"]
+
+        self.assertEqual(summary["status"], "fresh_detections")
+        self.assertEqual(summary["detection_count"], 1)
+        self.assertEqual(summary["detections_by_hazard_type"]["fallen_object"], 1)
+        self.assertEqual(summary["max_confidence_percent"], 88)
+        self.assertNotIn("bbox_norm", body)
+        self.assertNotIn("backpack", body)
+        self.assert_no_public_leak(body)
+
     def test_root_serves_public_browser_launcher(self) -> None:
         status, content_type, body = self.fetch("/")
 
@@ -1120,8 +1201,11 @@ class MockApiHttpTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("text/html", content_type)
-        for token in ["헤르메스 프로젝트 현황", "작업 상태 표시창", "질문만 가능", "민감정보", "hermes-chat-form", "hermes-dashboard.js", "hermes-chatbot.js", "/api/v1/hermes-chatbot", "/api/v1/project-status"]:
+        for token in ["헤르메스 프로젝트 현황", "작업 상태 표시창", "모델 상태", "라이브 탐지 집계", "질문만 가능", "민감정보", "hermes-chat-form", "hermes-dashboard.js", "hermes-chatbot.js", "/api/v1/hermes-chatbot", "/api/v1/project-status"]:
             self.assertIn(token, body)
+        self.assertNotIn("project-live-video", body)
+        self.assertNotIn("detection-overlay", body)
+        self.assertNotIn("/api/v1/cctv-stream", body)
         self.assert_no_public_leak(body)
 
     def test_index_html_serves_mobile_dashboard(self) -> None:
@@ -1194,6 +1278,9 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("renderStatus", body)
         self.assertIn("redacted-camera-readiness-summary.v1", body)
         self.assertIn("2대 카메라 준비", body)
+        self.assertIn("redacted-model-live-readiness-summary.v1", body)
+        self.assertIn("모델/라이브 탐지", body)
+        self.assertIn("publishes_detection_boxes", body)
         self.assertIn("contains_device_details", body)
         self.assertIn("publishes_frame_files", body)
         self.assert_no_public_leak(body)

@@ -67,12 +67,41 @@
     if (cameraPrivacy.publishable !== true || cameraPrivacy.contains_real_camera_pixels !== false || cameraPrivacy.contains_private_paths !== false || cameraPrivacy.contains_device_details !== false || cameraPrivacy.publishes_frame_files !== false) {
       throw new Error("카메라 준비 상태 개인정보 안전 플래그가 올바르지 않습니다.");
     }
+    const modelLive = data.model_live_readiness || {};
+    const modelLivePrivacy = modelLive.privacy || {};
+    if (modelLive.schema_version !== "redacted-model-live-readiness-summary.v1") {
+      throw new Error("모델/라이브 탐지 준비 상태 schema가 올바르지 않습니다.");
+    }
+    if (modelLivePrivacy.publishable !== true || modelLivePrivacy.contains_real_camera_pixels !== false || modelLivePrivacy.contains_private_paths !== false || modelLivePrivacy.contains_private_filenames !== false || modelLivePrivacy.contains_private_media_urls !== false || modelLivePrivacy.contains_device_details !== false || modelLivePrivacy.contains_commands !== false || modelLivePrivacy.publishes_frame_files !== false || modelLivePrivacy.publishes_detection_boxes !== false) {
+      throw new Error("모델/라이브 탐지 준비 상태 개인정보 안전 플래그가 올바르지 않습니다.");
+    }
+    const modelStatus = data.model_status || {};
+    const modelPrivacy = modelStatus.privacy || {};
+    if (modelStatus.schema_version !== "redacted-model-status-summary.v1") {
+      throw new Error("모델 상태 summary schema가 올바르지 않습니다.");
+    }
+    if (modelPrivacy.publishable !== true || modelPrivacy.contains_real_camera_pixels !== false || modelPrivacy.contains_private_paths !== false || modelPrivacy.contains_private_filenames !== false || modelPrivacy.contains_private_media_urls !== false || modelPrivacy.publishes_frame_files !== false) {
+      throw new Error("모델 상태 summary 개인정보 안전 플래그가 올바르지 않습니다.");
+    }
+    const liveDetection = data.live_detection || {};
+    const livePrivacy = liveDetection.privacy || {};
+    if (liveDetection.schema_version !== "redacted-live-detection-summary.v1") {
+      throw new Error("라이브 탐지 summary schema가 올바르지 않습니다.");
+    }
+    if (livePrivacy.publishable !== true || livePrivacy.contains_real_camera_pixels !== false || livePrivacy.contains_private_paths !== false || livePrivacy.contains_private_filenames !== false || livePrivacy.contains_private_media_urls !== false || livePrivacy.contains_bounding_boxes !== false || livePrivacy.contains_fine_model_classes !== false || livePrivacy.publishes_frame_files !== false) {
+      throw new Error("라이브 탐지 summary 개인정보 안전 플래그가 올바르지 않습니다.");
+    }
   }
 
   function renderStatus(data) {
     const git = data.git || {};
     const automation = data.automation || {};
     const cameraReadiness = data.camera_readiness || {};
+    const modelLive = data.model_live_readiness || {};
+    const modelStatus = data.model_status || {};
+    const liveDetection = data.live_detection || {};
+    const liveLabel = modelLive.live_detection_supported ? "라이브 가능" : "라이브 대기";
+    const modelLabel = modelLive.model_loaded ? "모델 준비" : statusLabel(modelLive.model_status || modelStatus.status);
     const overall = data.overall_status || "unknown";
     summaryEl.innerHTML = `
       <article class="mini-card">
@@ -94,6 +123,18 @@
       <article class="mini-card">
         <span class="mini-label">2대 카메라 준비</span>
         <strong>${escapeHtml(statusLabel(cameraReadiness.status))} · ${escapeHtml(cameraReadiness.camera_count_ready ?? 0)}/${escapeHtml(cameraReadiness.camera_count_requested ?? 2)}대 · ${escapeHtml(cameraReadiness.min_frames_observed ?? 0)}프레임+</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">모델 상태</span>
+        <strong>${escapeHtml(modelLabel)} · ${escapeHtml(modelStatus.confidence_threshold_percent ?? modelLive.confidence_threshold_percent ?? 0)}%</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">라이브 탐지 집계</span>
+        <strong>${escapeHtml(statusLabel(liveDetection.status))} · ${escapeHtml(liveDetection.detection_count ?? modelLive.latest_detection_count ?? 0)}건 · ${escapeHtml(liveDetection.detection_fps ?? 0)}fps</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">라이브 준비</span>
+        <strong>${escapeHtml(liveLabel)} · ${escapeHtml(statusLabel(modelLive.status))}</strong>
       </article>
       <article class="mini-card wide">
         <span class="mini-label">현재 포커스</span>

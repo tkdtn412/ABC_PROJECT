@@ -68,7 +68,7 @@
 10. 로컬 venv 기반 OpenCV 설치 절차와 loopback-only live camera startup guard를 추가한다. ✅ 완료: `requirements-local-camera.txt`, `scripts/setup_local_camera_env.sh`, non-loopback live camera 거부, native camera backend stderr suppress, startup guard 테스트 추가
 11. Windows-to-WSL 카메라 passthrough/bridge를 로컬 전용으로 점검한다. ✅ 완료: bridge URL 안전 validator, aggregate-only readiness checker, loopback-only live camera bridge source guard, 공개 문서의 private path/캡처 명령 비노출 정리, `/hermes`의 redacted aggregate-only 2대 카메라 readiness 카드 추가 완료
 12. 도로관리 기관/내비게이션 업체용 partner alert feed를 canonical event API에서 파생한다. ✅ 완료: `/api/v1/partner-road-alerts` read-only endpoint, TTL/priority/navigation_action/authority_action 변환, synthetic/private aggregate privacy 검증, 모바일 링크 smoke check, `/project` 파트너 알림 미리보기 패널 및 hazard/severity/confidence API 쿼리 연동 추가
-13. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행
+13. 카메라/모델/대시보드 작업을 작은 단위로 계속 진행 ✅ 진행 중: `/api/v1/project-status`와 `/hermes`에 모델/라이브 탐지 redacted aggregate summary 추가 완료
 14. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의

@@ -796,7 +796,235 @@ def _assert_camera_readiness_summary(payload: dict[str, Any]) -> None:
         raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid camera readiness status")
 
 
-def build_project_status_payload() -> dict[str, Any]:
+def _public_model_live_readiness_summary(server_context: Any | None = None) -> dict[str, Any]:
+    """Summarize model/live detection readiness without paths, frames, boxes, or device details."""
+    model_path = getattr(server_context, "model_path", None) if server_context is not None else None
+    confidence_threshold = float(getattr(server_context, "model_confidence_threshold", 0.60)) if server_context is not None else 0.60
+    input_size = int(getattr(server_context, "model_input_size", 640)) if server_context is not None else 640
+    model_status = build_model_status_payload(ModelConfig(
+        model_path=model_path,
+        confidence_threshold=confidence_threshold,
+        input_size=input_size,
+        class_names=getattr(server_context, "model_class_names", None) if server_context is not None else None,
+    ))
+    checks = model_status.get("checks", {})
+    live_camera_enabled = bool(getattr(server_context, "enable_live_camera", False)) if server_context is not None else False
+    latest_detector_stats = getattr(server_context, "latest_detector_stats", {}) if server_context is not None else {}
+    latest_stream_detections = getattr(server_context, "latest_stream_detections", []) if server_context is not None else []
+    latest_stream_detections_at = float(getattr(server_context, "latest_stream_detections_at", 0.0) or 0.0) if server_context is not None else 0.0
+    detector_age_ms = 0
+    if isinstance(latest_detector_stats, dict):
+        detector_age_ms = max(0, int(latest_detector_stats.get("updated_age_ms", 0) or 0))
+    fresh = latest_stream_detections_at > 0 and (time.monotonic() - latest_stream_detections_at) <= LIVE_OVERLAY_TTL_SECONDS
+    detection_count = len(latest_stream_detections) if fresh and isinstance(latest_stream_detections, list) else 0
+    model_ready = bool(checks.get("model_loaded"))
+    live_detection_supported = bool(live_camera_enabled and model_ready)
+    if model_ready and live_detection_supported:
+        status = "ready"
+    elif model_ready or live_camera_enabled:
+        status = "partial"
+    else:
+        status = "not_ready"
+    summary = {
+        "schema_version": "redacted-model-live-readiness-summary.v1",
+        "status": status,
+        "model_status": model_status.get("status", "unknown"),
+        "model_configured": bool(checks.get("model_configured")),
+        "model_path_redacted": checks.get("model_path_redacted") is True,
+        "model_loaded": model_ready,
+        "opencv_dnn_available": bool(checks.get("opencv_dnn_available")),
+        "live_camera_enabled": live_camera_enabled,
+        "live_detection_supported": live_detection_supported,
+        "latest_detector_fresh": bool(fresh),
+        "latest_detection_count": detection_count,
+        "detector_age_bucket": "fresh" if fresh else ("stale" if detector_age_ms else "none"),
+        "confidence_threshold_percent": int(round(confidence_threshold * 100)),
+        "input_size": input_size,
+        "privacy": {
+            "mode": "redacted_aggregate_only",
+            "synthetic_or_aggregate_only": True,
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "contains_private_filenames": False,
+            "contains_private_media_urls": False,
+            "contains_device_details": False,
+            "contains_commands": False,
+            "publishes_frame_files": False,
+            "publishes_detection_boxes": False,
+            "publishable": True,
+        },
+    }
+    _assert_model_live_readiness_summary(summary)
+    return summary
+
+
+def _assert_model_live_readiness_summary(payload: dict[str, Any]) -> None:
+    privacy = payload.get("privacy", {})
+    required_false = (
+        "contains_real_camera_pixels",
+        "contains_private_paths",
+        "contains_private_filenames",
+        "contains_private_media_urls",
+        "contains_device_details",
+        "contains_commands",
+        "publishes_frame_files",
+        "publishes_detection_boxes",
+    )
+    if payload.get("schema_version") != "redacted-model-live-readiness-summary.v1":
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid model live readiness schema")
+    if payload.get("status") not in {"ready", "partial", "not_ready", "unknown"}:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid model live readiness status")
+    if privacy.get("publishable") is not True or any(privacy.get(key) is not False for key in required_false):
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid model live readiness privacy flags")
+
+
+def _public_model_status_summary(server: Any | None = None) -> dict[str, Any]:
+    """Return coarse model readiness without model paths, filenames, or exceptions."""
+    model_path = getattr(server, "model_path", None) if server is not None else None
+    confidence_threshold = float(getattr(server, "model_confidence_threshold", 0.60)) if server is not None else 0.60
+    input_size = int(getattr(server, "model_input_size", 640)) if server is not None else 640
+    class_names = getattr(server, "model_class_names", None) if server is not None else None
+    payload = build_model_status_payload(ModelConfig(
+        model_path=model_path,
+        confidence_threshold=confidence_threshold,
+        input_size=input_size,
+        class_names=class_names,
+    ))
+    checks = payload.get("checks", {}) if isinstance(payload.get("checks"), dict) else {}
+    summary = {
+        "schema_version": "redacted-model-status-summary.v1",
+        "source": "local_model_status_summary",
+        "status": payload.get("status", "unknown"),
+        "model_configured": bool(checks.get("model_configured")),
+        "model_file_present": bool(checks.get("model_file_present")),
+        "opencv_available": bool(checks.get("opencv_available")),
+        "opencv_dnn_available": bool(checks.get("opencv_dnn_available")),
+        "confidence_threshold_percent": int(round(confidence_threshold * 100)),
+        "input_size": input_size,
+        "privacy": {
+            "mode": "redacted_model_metadata_only",
+            "synthetic_or_aggregate_only": True,
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "contains_private_filenames": False,
+            "contains_private_media_urls": False,
+            "contains_commands": False,
+            "publishes_frame_files": False,
+            "publishable": True,
+        },
+    }
+    _assert_model_status_summary(summary)
+    return summary
+
+
+def _assert_model_status_summary(payload: dict[str, Any]) -> None:
+    privacy = payload.get("privacy", {})
+    required_false = (
+        "contains_real_camera_pixels",
+        "contains_private_paths",
+        "contains_private_filenames",
+        "contains_private_media_urls",
+        "contains_commands",
+        "publishes_frame_files",
+    )
+    if payload.get("schema_version") != "redacted-model-status-summary.v1":
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid model status summary schema")
+    if privacy.get("synthetic_or_aggregate_only") is not True or privacy.get("publishable") is not True:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "unsafe model status privacy flags")
+    if any(privacy.get(key) is not False for key in required_false):
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "model status summary exposes private data")
+    if payload.get("status") not in {"model_unconfigured", "opencv_unavailable", "model_file_missing", "model_ready_local_only", "model_load_failed", "opencv_dnn_unavailable", "unknown"}:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid model status")
+
+
+def _public_live_detection_summary(server: Any | None = None) -> dict[str, Any]:
+    """Return live detection aggregate only; never expose boxes, frame IDs, or model classes."""
+    enabled = bool(getattr(server, "enable_live_camera", False)) if server is not None else False
+    model_configured = getattr(server, "model_path", None) is not None if server is not None else False
+    latest_at = float(getattr(server, "latest_stream_detections_at", 0.0)) if server is not None else 0.0
+    age_ms = int((time.monotonic() - latest_at) * 1000) if latest_at > 0.0 else None
+    fresh = bool(age_ms is not None and age_ms <= int(LIVE_OVERLAY_TTL_SECONDS * 1000))
+    raw_detections = getattr(server, "latest_stream_detections", []) if server is not None else []
+    detections = raw_detections if isinstance(raw_detections, list) and fresh else []
+    by_hazard_type: dict[str, int] = {}
+    confidences: list[float] = []
+    for detection in detections:
+        if not isinstance(detection, dict):
+            continue
+        hazard_type = str(detection.get("hazard_type") or "unknown")
+        if hazard_type not in ALLOWED_HAZARD_TYPES and hazard_type != "object_candidate":
+            hazard_type = "unknown"
+        by_hazard_type[hazard_type] = by_hazard_type.get(hazard_type, 0) + 1
+        try:
+            confidences.append(float(detection.get("confidence", 0.0)))
+        except (TypeError, ValueError):
+            continue
+    detector_stats = getattr(server, "latest_detector_stats", {}) if server is not None else {}
+    stream_stats = getattr(server, "latest_stream_stats", {}) if server is not None else {}
+    detector_stats = detector_stats if isinstance(detector_stats, dict) else {}
+    stream_stats = stream_stats if isinstance(stream_stats, dict) else {}
+    status = "stream_disabled"
+    if enabled and not model_configured:
+        status = "model_unconfigured"
+    elif enabled and not fresh:
+        status = "no_fresh_detections"
+    elif enabled:
+        status = "fresh_detections" if detections else "fresh_no_detections"
+    summary = {
+        "schema_version": "redacted-live-detection-summary.v1",
+        "source": "local_live_detection_aggregate",
+        "status": status,
+        "fresh": fresh,
+        "detection_count": len(detections),
+        "detections_by_hazard_type": by_hazard_type,
+        "max_confidence_percent": int(round(max(confidences) * 100)) if confidences else 0,
+        "detection_fps": round(float(detector_stats.get("detection_fps", 0.0) or 0.0), 2),
+        "stream_fps": round(float(stream_stats.get("stream_fps", 0.0) or 0.0), 2),
+        "updated_age_ms": age_ms,
+        "overlay_ttl_ms": int(LIVE_OVERLAY_TTL_SECONDS * 1000),
+        "privacy": {
+            "mode": "redacted_live_detection_aggregate_only",
+            "synthetic_or_aggregate_only": True,
+            "contains_real_camera_pixels": False,
+            "contains_private_paths": False,
+            "contains_private_filenames": False,
+            "contains_private_media_urls": False,
+            "contains_device_details": False,
+            "contains_commands": False,
+            "contains_bounding_boxes": False,
+            "contains_fine_model_classes": False,
+            "publishes_frame_files": False,
+            "publishable": True,
+        },
+    }
+    _assert_live_detection_summary(summary)
+    return summary
+
+
+def _assert_live_detection_summary(payload: dict[str, Any]) -> None:
+    privacy = payload.get("privacy", {})
+    required_false = (
+        "contains_real_camera_pixels",
+        "contains_private_paths",
+        "contains_private_filenames",
+        "contains_private_media_urls",
+        "contains_device_details",
+        "contains_commands",
+        "contains_bounding_boxes",
+        "contains_fine_model_classes",
+        "publishes_frame_files",
+    )
+    if payload.get("schema_version") != "redacted-live-detection-summary.v1":
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid live detection summary schema")
+    if privacy.get("synthetic_or_aggregate_only") is not True or privacy.get("publishable") is not True:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "unsafe live detection privacy flags")
+    if any(privacy.get(key) is not False for key in required_false):
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "live detection summary exposes private data")
+    if payload.get("status") not in {"stream_disabled", "model_unconfigured", "no_fresh_detections", "fresh_no_detections", "fresh_detections"}:
+        raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid live detection status")
+
+
+def build_project_status_payload(server: Any | None = None) -> dict[str, Any]:
     """Build a mobile-safe live work status payload without private paths or frames."""
     updated_at = datetime.now(UTC).astimezone(KST).isoformat(timespec="seconds")
     cron = _safe_cron_status()
@@ -829,6 +1057,9 @@ def build_project_status_payload() -> dict[str, Any]:
         },
     ]
     camera_readiness = _public_camera_readiness_summary()
+    model_live_readiness = _public_model_live_readiness_summary(server)
+    model_status = _public_model_status_summary(server)
+    live_detection = _public_live_detection_summary(server)
     return {
         "schema_version": "project-status.v1",
         "project": "ABC_PROJECT",
@@ -839,6 +1070,9 @@ def build_project_status_payload() -> dict[str, Any]:
         "git": _safe_git_status(),
         "automation": cron,
         "camera_readiness": camera_readiness,
+        "model_live_readiness": model_live_readiness,
+        "model_status": model_status,
+        "live_detection": live_detection,
         "services": [
             {"name": "mobile_dashboard", "status": "online", "endpoint": "/"},
             {"name": "road_hazard_mock_api", "status": "online", "endpoint": "/api/v1/road-hazard-events"},
@@ -846,6 +1080,9 @@ def build_project_status_payload() -> dict[str, Any]:
             {"name": "project_status_api", "status": "online", "endpoint": "/api/v1/project-status"},
             {"name": "private_capture_status_api", "status": "online", "endpoint": "/api/v1/private-capture-status"},
             {"name": "camera_readiness_summary", "status": camera_readiness["status"], "endpoint": "/api/v1/project-status"},
+            {"name": "model_live_readiness_summary", "status": model_live_readiness["status"], "endpoint": "/api/v1/project-status"},
+            {"name": "model_status_summary", "status": model_status["status"], "endpoint": "/api/v1/project-status"},
+            {"name": "live_detection_summary", "status": live_detection["status"], "endpoint": "/api/v1/project-status"},
             {"name": "work_pc_cctv_stream", "status": "queued", "endpoint": "/api/v1/cctv-stream"},
         ],
         "tasks": tasks,
@@ -1445,7 +1682,7 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 return
 
             if parsed.path == "/api/v1/project-status":
-                self._send_json(HTTPStatus.OK, build_project_status_payload())
+                self._send_json(HTTPStatus.OK, build_project_status_payload(self.server))
                 return
 
             if parsed.path == "/api/v1/private-capture-status":
