@@ -87,8 +87,10 @@ PASS smoke private aggregate mobile API: local-only 127.0.0.1:<port> returned pr
 | `limit` | `1` 이상 `100` 이하 정수 | 최대 이벤트 수 |
 | `min_confidence` | `0.0` 이상 `1.0` 이하 숫자 | 지정 신뢰도 이상의 이벤트만 반환 |
 | `merge_duplicates` | `true`, `false`, `1`, `0`, `yes`, `no` | 같은 도로 구간/위험 유형에서 1초 이내 발생한 synthetic 중복 감지를 기존 event shape 안에서 병합 |
+| `road_roi` | `all`, `lower_road`, `center_lane` | 서버에 미리 설정된 coarse 도로 ROI preset으로 이벤트를 필터한다. polygon/bbox/마스크 좌표는 응답하지 않음 |
+| `roi_filter` | `true`, `false`, `1`, `0`, `yes`, `no` | legacy 편의값. `true`이면 `road_roi=lower_road`와 동일하게 처리 |
 
-필터 적용 순서: `hazard_type`/`severity` → `min_confidence` → `merge_duplicates` → `limit` 순서다. 병합은 공개 가능한 `road_segment_id`, `hazard_type`, `severity`, `confidence`, `timestamp_ms`, `action`만 사용하며 private frame ID, 파일명, 경로, bbox, 이미지 URL은 추가하지 않는다. 병합된 이벤트는 기존 계약을 유지하기 위해 별도 `merged_count` 같은 신규 필드를 만들지 않고, 가장 이른 `event_id`/`timestamp_ms`, 가장 높은 `severity`/`confidence`, hazard+severity 기반 권장 조치를 사용한다.
+필터 적용 순서: `hazard_type`/`severity` → `min_confidence` → `road_roi`/`roi_filter` → `merge_duplicates` → `limit` 순서다. ROI 필터는 서버 설정 preset만 사용하고 public 응답에는 `roi_filter` 요약 카운트와 privacy flag만 포함한다. 병합은 공개 가능한 `road_segment_id`, `hazard_type`, `severity`, `confidence`, `timestamp_ms`, `action`만 사용하며 private frame ID, 파일명, 경로, bbox, 이미지 URL은 추가하지 않는다. 병합된 이벤트는 기존 계약을 유지하기 위해 별도 `merged_count` 같은 신규 필드를 만들지 않고, 가장 이른 `event_id`/`timestamp_ms`, 가장 높은 `severity`/`confidence`, hazard+severity 기반 권장 조치를 사용한다.
 
 예시:
 
@@ -109,11 +111,12 @@ GET /healthz
 | 필드 | 타입 | 설명 |
 |---|---:|---|
 | `contract_version` | string | 고정값 `road-hazard-events.v1` |
-| `schema_version` | string | 현재 공개 분석 스키마 버전. 지금은 `0.3.0` |
+| `schema_version` | string | 현재 공개 분석 스키마 버전. 지금은 `0.5.0` |
 | `feed_type` | string | 고정값 `road_hazard_events` |
 | `generated_at` | string | UTC ISO-8601 생성 시각 |
 | `privacy` | object | 공개 안전 보증 플래그 |
 | `risk_summary` | object | 응답 이벤트 전체 요약 |
+| `roi_filter` | object | road ROI preset 적용 여부와 카운트. geometry/bbox/path/media reference는 항상 false |
 | `events` | array | 공개 가능한 도로 위험 이벤트 목록 |
 
 ## Privacy guarantees
@@ -157,7 +160,7 @@ GET /healthz
 ```json
 {
   "contract_version": "road-hazard-events.v1",
-  "schema_version": "0.3.0",
+  "schema_version": "0.5.0",
   "feed_type": "road_hazard_events",
   "generated_at": "2026-06-14T00:00:00+00:00",
   "privacy": {
@@ -171,6 +174,21 @@ GET /healthz
     "overall_level": "high",
     "top_hazard": "pothole",
     "incident_count": 1
+  },
+  "roi_filter": {
+    "schema_version": "redacted-road-roi-filter.v1",
+    "applied": true,
+    "preset": "lower_road",
+    "profile_id": "lower_road_v1",
+    "scope": "road_surface",
+    "source": "server_configured",
+    "candidate_count": 2,
+    "included_count": 1,
+    "excluded_count": 1,
+    "contains_roi_geometry": false,
+    "contains_bounding_boxes": false,
+    "contains_private_paths": false,
+    "contains_media_references": false
   },
   "events": [
     {
@@ -224,7 +242,7 @@ python3 scripts/validate_api_contract.py \
 
 도로관리 기관/내비게이션 업체 연동을 위한 read-only 파트너 알림 피드다. 새 private 데이터를 만들지 않고, 이미 검증된 `road-hazard-events.v1` 이벤트를 `partner-road-alerts.v1` 형태로 변환한다. 응답에는 TTL, 우선순위, 내비게이션 조치, 도로관리기관 조치가 포함되지만 실제 GPS, 카메라 ID, 프레임, 파일명, 로컬 경로, 인증 정보는 포함하지 않는다.
 
-모바일 `/project` 대시보드는 이 endpoint를 직접 호출하는 “파트너 도로 알림 피드” 패널을 포함한다. 위험 유형/위험도/신뢰도 버튼은 이벤트 API 쿼리(`hazard_type`, `severity`, `min_confidence`, `merge_duplicates`)와 파트너 알림 API 쿼리(`hazard_type`, `min_severity`, `min_confidence`, `merge_duplicates`, `limit=5`)에 함께 반영된다.
+모바일 `/project` 대시보드는 이 endpoint를 직접 호출하는 “파트너 도로 알림 피드” 패널을 포함한다. 위험 유형/위험도/신뢰도/도로 ROI 버튼은 이벤트 API 쿼리(`hazard_type`, `severity`, `min_confidence`, `road_roi`, `merge_duplicates`)와 파트너 알림 API 쿼리(`hazard_type`, `min_severity`, `min_confidence`, `road_roi`, `merge_duplicates`, `limit=5`)에 함께 반영된다.
 
 지원 쿼리:
 
@@ -235,7 +253,8 @@ python3 scripts/validate_api_contract.py \
 | `hazard_type` | `pothole`, `fallen_object`, `stopped_vehicle`, `trash`, `wild_animal`, `road_damage` | optional | 기존 이벤트 위험 유형 필터 |
 | `min_confidence` | `0.0` 이상 `1.0` 이하 숫자 | optional | 기존 이벤트 신뢰도 필터 |
 | `merge_duplicates` | `true`, `false`, `1`, `0`, `yes`, `no` | `true` | 파트너 피드는 기본 중복 병합 |
-| `limit` | `1` 이상 `100` 이하 정수 | optional | 최대 alert 수 |
+| `road_roi` | `all`, `lower_road`, `center_lane` | optional | 이벤트 API와 같은 서버 설정 ROI preset을 pass-through |
+| `limit` | `1` 이상 `100` 이하 정수 | optional | 최대 알림 수 |
 
 예시:
 

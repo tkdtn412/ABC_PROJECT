@@ -1,6 +1,6 @@
 {
-  "schema_version": "0.4.0",
-  "generated_at": "2026-06-14T16:35:09+00:00",
+  "schema_version": "0.5.0",
+  "generated_at": "2026-06-21T03:02:17+00:00",
   "privacy_mode": "synthetic_public_demo",
   "public_artifacts_contain_real_camera_frames": false,
   "previous_camera_test_summary": {

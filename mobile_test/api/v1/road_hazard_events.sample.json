@@ -1,6 +1,6 @@
 {
   "contract_version": "road-hazard-events.v1",
-  "schema_version": "0.4.0",
+  "schema_version": "0.5.0",
   "feed_type": "road_hazard_events",
   "generated_at": "2026-06-14T00:00:00+00:00",
   "privacy": {
@@ -14,6 +14,21 @@
     "overall_level": "high",
     "top_hazard": "pothole",
     "incident_count": 9
+  },
+  "roi_filter": {
+    "schema_version": "redacted-road-roi-filter.v1",
+    "applied": false,
+    "preset": "all",
+    "profile_id": "full_scene_v1",
+    "scope": "all",
+    "source": "server_configured",
+    "candidate_count": 9,
+    "included_count": 9,
+    "excluded_count": 0,
+    "contains_roi_geometry": false,
+    "contains_bounding_boxes": false,
+    "contains_private_paths": false,
+    "contains_media_references": false
   },
   "events": [
     {

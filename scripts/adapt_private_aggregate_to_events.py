@@ -219,7 +219,7 @@ def build_contract_payload(
 
     payload = {
         "contract_version": "road-hazard-events.v1",
-        "schema_version": "0.4.0",
+        "schema_version": "0.5.0",
         "feed_type": "road_hazard_events",
         "generated_at": generated_at or datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "privacy": {
@@ -233,6 +233,21 @@ def build_contract_payload(
             "overall_level": overall_level,
             "top_hazard": top_hazard,
             "incident_count": len(public_events),
+        },
+        "roi_filter": {
+            "schema_version": "redacted-road-roi-filter.v1",
+            "applied": False,
+            "preset": "all",
+            "profile_id": "full_scene_v1",
+            "scope": "all",
+            "source": "server_configured",
+            "candidate_count": len(public_events),
+            "included_count": len(public_events),
+            "excluded_count": 0,
+            "contains_roi_geometry": False,
+            "contains_bounding_boxes": False,
+            "contains_private_paths": False,
+            "contains_media_references": False,
         },
         "events": public_events,
     }

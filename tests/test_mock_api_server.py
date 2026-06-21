@@ -617,6 +617,54 @@ class MockApiPayloadTest(unittest.TestCase):
         self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
         self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
 
+    def test_road_roi_filter_is_privacy_safe_and_updates_summary(self) -> None:
+        payload = build_response_payload({"road_roi": ["center_lane"], "min_confidence": ["0.70"], "merge_duplicates": ["true"]})
+        body = json.dumps(payload, ensure_ascii=False)
+
+        validate_payload(payload)
+        self.assertEqual(payload["roi_filter"]["schema_version"], "redacted-road-roi-filter.v1")
+        self.assertTrue(payload["roi_filter"]["applied"])
+        self.assertEqual(payload["roi_filter"]["preset"], "center_lane")
+        self.assertGreater(payload["roi_filter"]["excluded_count"], 0)
+        self.assertEqual(payload["roi_filter"]["included_count"], 3)
+        self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assertTrue({event["event_id"] for event in payload["events"]}.issubset({"syn-0000", "syn-0002", "syn-0006"}))
+        self.assertNotIn("bbox", body)
+        self.assertNotIn("polygon", body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_legacy_roi_filter_bool_maps_to_lower_road(self) -> None:
+        payload = build_response_payload({"roi_filter": ["true"]})
+
+        validate_payload(payload)
+        self.assertEqual(payload["roi_filter"]["preset"], "lower_road")
+        self.assertEqual(payload["roi_filter"]["candidate_count"], 9)
+        self.assertEqual(payload["roi_filter"]["included_count"], 6)
+        self.assertEqual(payload["risk_summary"]["incident_count"], 6)
+
+    def test_invalid_road_roi_filter_is_rejected_safely(self) -> None:
+        for query in [{"road_roi": ["/mnt/c/ABC_PROJECT_PRIVATE/roi.json"]}, {"road_roi": ["lower_road", "center_lane"]}, {"roi_filter": ["maybe"]}]:
+            with self.subTest(query=query):
+                with self.assertRaises(ValueError) as ctx:
+                    build_response_payload(query)
+                self.assertNotRegex(str(ctx.exception), FORBIDDEN_PUBLIC_PATTERN)
+
+    def test_private_aggregate_roi_filter_does_not_require_public_geometry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "events.json"
+            path.write_text(json.dumps(_private_aggregate_contract_payload(), ensure_ascii=False), encoding="utf-8")
+            payload = build_response_payload({"road_roi": ["lower_road"]}, EventFeedConfig(mode="private_aggregate", aggregate_events_path=path))
+            body = json.dumps(payload, ensure_ascii=False)
+
+        validate_payload(payload)
+        self.assertEqual(payload["privacy"]["mode"], "private_aggregate_only")
+        self.assertTrue(payload["roi_filter"]["applied"])
+        self.assertEqual(payload["roi_filter"]["candidate_count"], len(payload["events"]))
+        self.assertEqual(payload["roi_filter"]["excluded_count"], 0)
+        self.assertNotIn(tmp_dir, body)
+        self.assertNotIn("bbox", body)
+        self.assertNotRegex(body, FORBIDDEN_PUBLIC_PATTERN)
+
     def test_invalid_merge_duplicates_query_is_rejected(self) -> None:
         for query in [{"merge_duplicates": ["maybe"]}, {"merge_duplicates": ["true", "false"]}]:
             with self.subTest(query=query):
@@ -852,6 +900,31 @@ class MockApiHttpTest(unittest.TestCase):
         validate_payload(payload)
         self.assertTrue(all(event["confidence"] >= 0.75 for event in payload["events"]))
         self.assertEqual(payload["risk_summary"]["incident_count"], len(payload["events"]))
+        self.assert_no_public_leak(body)
+
+    def test_endpoint_supports_road_roi_filter_without_geometry_leak(self) -> None:
+        status, content_type, body = self.fetch("/api/v1/road-hazard-events?road_roi=lower_road&min_confidence=0.70&merge_duplicates=true")
+
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", content_type)
+        payload = json.loads(body)
+        validate_payload(payload)
+        self.assertTrue(payload["roi_filter"]["applied"])
+        self.assertEqual(payload["roi_filter"]["preset"], "lower_road")
+        self.assertGreater(payload["roi_filter"]["excluded_count"], 0)
+        self.assertNotIn("bbox", body)
+        self.assertNotIn("polygon", body)
+        self.assert_no_public_leak(body)
+
+    def test_endpoint_rejects_unsafe_road_roi_without_echoing_value(self) -> None:
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.fetch("/api/v1/road-hazard-events?road_roi=/mnt/c/ABC_PROJECT_PRIVATE/frame.jpg")
+
+        self.assertEqual(ctx.exception.code, 400)
+        body = ctx.exception.read().decode("utf-8")
+        self.assertIn("road_roi", body)
+        self.assertNotIn("ABC_PROJECT_PRIVATE", body)
+        self.assertNotIn("frame.jpg", body)
         self.assert_no_public_leak(body)
 
     def test_partner_road_alerts_endpoint_returns_publishable_feed(self) -> None:

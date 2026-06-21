@@ -153,7 +153,10 @@ def build_incidents(detections: list[dict[str, object]]) -> list[dict[str, objec
 
 def build_api_contract_response(report: dict[str, object], generated_at: str | None = None) -> dict[str, object]:
     """Build the stable public API contract fixture from the internal demo report."""
-    incidents = report["incidents"]
+    incidents_obj = report["incidents"]
+    if not isinstance(incidents_obj, list):
+        raise TypeError("report incidents must be a list")
+    incidents = incidents_obj
     return {
         "contract_version": "road-hazard-events.v1",
         "schema_version": report["schema_version"],
@@ -170,6 +173,21 @@ def build_api_contract_response(report: dict[str, object], generated_at: str | N
             "overall_level": report["risk_summary"]["overall_level"],
             "top_hazard": report["risk_summary"]["top_hazard"],
             "incident_count": len(incidents),
+        },
+        "roi_filter": {
+            "schema_version": "redacted-road-roi-filter.v1",
+            "applied": False,
+            "preset": "all",
+            "profile_id": "full_scene_v1",
+            "scope": "all",
+            "source": "server_configured",
+            "candidate_count": len(incidents),
+            "included_count": len(incidents),
+            "excluded_count": 0,
+            "contains_roi_geometry": False,
+            "contains_bounding_boxes": False,
+            "contains_private_paths": False,
+            "contains_media_references": False,
         },
         "events": [
             {
@@ -198,7 +216,7 @@ def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
     highest_severity = "high" if any(i["severity"] == "high" for i in incidents) else "medium" if incidents else "low"
 
     report: dict[str, object] = {
-        "schema_version": "0.4.0",
+        "schema_version": "0.5.0",
         "generated_at": iso_now(),
         "privacy_mode": "synthetic_public_demo",
         "public_artifacts_contain_real_camera_frames": False,

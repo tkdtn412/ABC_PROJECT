@@ -4,6 +4,7 @@
   const hazardFiltersEl = document.querySelector("#hazard-filters");
   const severityFiltersEl = document.querySelector("#severity-filters");
   const confidenceFiltersEl = document.querySelector("#confidence-filters");
+  const roiFiltersEl = document.querySelector("#roi-filters");
   const mergeFiltersEl = document.querySelector("#merge-filters");
   const eventsEl = document.querySelector("#event-list");
   const detailEl = document.querySelector("#event-detail");
@@ -71,6 +72,7 @@
     hazard: "all",
     severity: "all",
     minConfidence: "0",
+    roadRoi: "all",
     mergeDuplicates: "false",
     selectedEventId: null,
   };
@@ -133,6 +135,10 @@
     if (!data.risk_summary || typeof data.risk_summary.incident_count !== "number") {
       throw new Error("risk_summary가 올바르지 않습니다.");
     }
+    const roiFilter = data.roi_filter || {};
+    if (roiFilter.schema_version !== "redacted-road-roi-filter.v1" || roiFilter.contains_roi_geometry !== false || roiFilter.contains_bounding_boxes !== false || roiFilter.contains_private_paths !== false || roiFilter.contains_media_references !== false) {
+      throw new Error("도로 ROI 필터 공개 안전 플래그가 올바르지 않습니다.");
+    }
     if (!Array.isArray(data.events) || !data.events.length) {
       throw new Error("공개 가능한 합성/집계 이벤트가 없습니다.");
     }
@@ -194,6 +200,7 @@
   function renderSummary(data) {
     const events = data.events || [];
     const risk = data.risk_summary || {};
+    const roiFilter = data.roi_filter || {};
     const labels = countByHazard(events);
     const labelRows = Object.entries(labels)
       .map(([label, count]) => `<span class="chip" aria-label="${escapeHtml(labelKo[label] || label)} 감지 ${escapeHtml(count)}건">${escapeHtml(labelKo[label] || label)}: ${escapeHtml(count)}</span>`)
@@ -215,6 +222,10 @@
       <article class="mini-card">
         <span class="mini-label">평균 신뢰도</span>
         <strong>${Math.round(meanConfidence(events) * 100)}%</strong>
+      </article>
+      <article class="mini-card">
+        <span class="mini-label">도로 ROI 필터</span>
+        <strong>${escapeHtml(roiFilter.applied ? roiFilter.scope : "전체")}</strong>
       </article>
       <article class="mini-card wide">
         <span class="mini-label">위험 유형</span>
@@ -239,6 +250,11 @@
       ["0.70", "70% 이상"],
       ["0.80", "80% 이상"],
     ];
+    const roiPresets = [
+      ["all", "전체 화면"],
+      ["lower_road", "하단 도로"],
+      ["center_lane", "중앙 차로"],
+    ];
 
     hazardFiltersEl.innerHTML = [filterButton("hazard", "all", "전체", state.hazard)]
       .concat(hazards.map((hazard) => filterButton("hazard", hazard, labelKo[hazard] || hazard, state.hazard)))
@@ -248,6 +264,9 @@
       .join("");
     confidenceFiltersEl.innerHTML = thresholds
       .map(([value, label]) => filterButton("minConfidence", value, label, state.minConfidence))
+      .join("");
+    roiFiltersEl.innerHTML = roiPresets
+      .map(([value, label]) => filterButton("roadRoi", value, label, state.roadRoi))
       .join("");
     mergeFiltersEl.innerHTML = [
       filterButton("mergeDuplicates", "false", "원본 이벤트", state.mergeDuplicates),
@@ -338,6 +357,7 @@
     if (state.hazard !== "all") params.set("hazard_type", state.hazard);
     if (state.severity !== "all") params.set("severity", state.severity);
     if (state.minConfidence !== "0") params.set("min_confidence", state.minConfidence);
+    if (state.roadRoi !== "all") params.set("road_roi", state.roadRoi);
     if (state.mergeDuplicates === "true") params.set("merge_duplicates", "true");
     const query = params.toString();
     return query ? `${API_ENDPOINT}?${query}` : API_ENDPOINT;
@@ -351,6 +371,7 @@
     params.set("limit", "5");
     if (state.hazard !== "all") params.set("hazard_type", state.hazard);
     if (state.minConfidence !== "0") params.set("min_confidence", state.minConfidence);
+    if (state.roadRoi !== "all") params.set("road_roi", state.roadRoi);
     return `${PARTNER_ALERTS_ENDPOINT}?${params.toString()}`;
   }
 
@@ -410,7 +431,8 @@
     rerenderDashboard();
     const thresholdLabel = state.minConfidence === "0" ? "전체 신뢰도" : `${Math.round(Number(state.minConfidence) * 100)}% 이상`;
     const mergeLabel = state.mergeDuplicates === "true" ? "중복 병합 켜짐" : "원본 이벤트";
-    setStatus("ok", `개인정보 안전 API 확인 완료 · ${eventFeedModeLabel(data)} · ${thresholdLabel} · ${mergeLabel} · 실제 카메라 프레임 0개 공개`);
+    const roiLabel = state.roadRoi === "all" ? "ROI 전체" : `ROI ${state.roadRoi}`;
+    setStatus("ok", `개인정보 안전 API 확인 완료 · ${eventFeedModeLabel(data)} · ${thresholdLabel} · ${roiLabel} · ${mergeLabel} · 실제 카메라 프레임 0개 공개`);
   }
 
   function setCaptureStatus(kind, text) {

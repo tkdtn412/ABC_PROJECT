@@ -55,12 +55,12 @@ def validate_dashboard(data: dict) -> None:
     hermes_js = (MOBILE_DIR / "hermes-dashboard.js").read_text(encoding="utf-8")
     svg = (MOBILE_DIR / "synthetic_road_preview.svg").read_text(encoding="utf-8")
 
-    for token in ["hazard-filters", "severity-filters", "confidence-filters", "merge-filters", "event-detail", "nav-payload-preview", "partner-alert-panel", "partner-alert-status", "partner-alert-summary", "partner-alert-list", "partner-alert-payload-preview", "private-capture-panel", "capture-status", "capture-summary"]:
+    for token in ["hazard-filters", "severity-filters", "confidence-filters", "roi-filters", "merge-filters", "event-detail", "nav-payload-preview", "partner-alert-panel", "partner-alert-status", "partner-alert-summary", "partner-alert-list", "partner-alert-payload-preview", "private-capture-panel", "capture-status", "capture-summary"]:
         require(token in html, f"index.html missing dashboard token: {token}")
     require("project-status-panel" not in html, "project CCTV dashboard must not contain Hermes work status panel")
     for token in ["project-status-panel", "project-automation-list", "hermes-dashboard.js", "/api/v1/project-status", "자동 작업이 paused면"]:
         require(token in hermes_html, f"hermes.html missing status token: {token}")
-    for token in ["filteredIncidents", "renderFilters", "renderDetail", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "buildApiEndpoint", "buildPartnerAlertsEndpoint", "refreshPartnerAlerts", "assertPartnerAlertsPrivacySafe", "partner-road-alerts.v1", "min_confidence", "merge_duplicates", "hazard_type", "severity", "min_severity", "data-filter-group", "data-event-id"]:
+    for token in ["filteredIncidents", "renderFilters", "renderDetail", "assertCaptureStatusPrivacySafe", "renderCaptureStatus", "buildApiEndpoint", "buildPartnerAlertsEndpoint", "refreshPartnerAlerts", "assertPartnerAlertsPrivacySafe", "partner-road-alerts.v1", "min_confidence", "merge_duplicates", "road_roi", "roi_filter", "redacted-road-roi-filter.v1", "hazard_type", "severity", "min_severity", "data-filter-group", "data-event-id"]:
         require(token in js, f"app.js missing interaction token: {token}")
     for token in ["renderStatus", "project-automation-list", "statusLabel", "자동작업 중지", "/api/v1/project-status"]:
         require(token in hermes_js, f"hermes-dashboard.js missing status token: {token}")

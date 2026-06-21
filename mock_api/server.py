@@ -44,6 +44,16 @@ FIXTURE_PATH = MOBILE_DIR / "api" / "v1" / "road_hazard_events.sample.json"
 ALLOWED_HAZARD_TYPES = {"pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_PARTNER_AUDIENCES = {"all", "navigation", "road_authority"}
+ALLOWED_ROAD_ROI_PRESETS = {"all", "lower_road", "center_lane"}
+ROAD_ROI_PROFILE_BY_PRESET = {
+    "all": {"profile_id": "full_scene_v1", "scope": "all"},
+    "lower_road": {"profile_id": "lower_road_v1", "scope": "road_surface"},
+    "center_lane": {"profile_id": "center_lane_v1", "scope": "lane_area"},
+}
+SYNTHETIC_ROI_EVENT_IDS = {
+    "lower_road": {"syn-0000", "syn-0001", "syn-0002", "syn-0005", "syn-0006", "syn-0008"},
+    "center_lane": {"syn-0000", "syn-0002", "syn-0006", "syn-0008"},
+}
 MAX_LIMIT = 100
 DUPLICATE_MERGE_WINDOW_MS = 1000
 LIVE_OVERLAY_TTL_SECONDS = 1.0
@@ -373,6 +383,51 @@ def _parse_min_severity(query: dict[str, list[str]]) -> str:
     return raw_severity
 
 
+def _parse_road_roi(query: dict[str, list[str]]) -> str:
+    """Parse an allowlisted ROI preset without accepting geometry, paths, or URLs."""
+    raw_preset = _single_query_value(query, "road_roi")
+    roi_filter = _parse_bool_query(query, "roi_filter")
+    if raw_preset is None:
+        return "lower_road" if roi_filter else "all"
+    preset = raw_preset.strip().lower()
+    if preset not in ALLOWED_ROAD_ROI_PRESETS:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "query parameter 'road_roi' is not supported")
+    if roi_filter and preset == "all":
+        raise ApiError(HTTPStatus.BAD_REQUEST, "query parameter 'roi_filter' conflicts with road_roi=all")
+    return preset
+
+
+def _event_matches_road_roi(event: dict[str, Any], road_roi: str) -> bool:
+    """Apply coarse server-side ROI presets without exposing geometry or boxes."""
+    if road_roi == "all":
+        return True
+    event_id = str(event.get("event_id", ""))
+    if event_id.startswith("syn-"):
+        return event_id in SYNTHETIC_ROI_EVENT_IDS[road_roi]
+    # Private aggregate events are already redacted contract events. Treat them as
+    # upstream ROI-screened rather than requiring bbox/geometry in this public API.
+    return event.get("source") == "private_aggregate_adapter"
+
+
+def _build_roi_filter_summary(road_roi: str, candidate_count: int, included_count: int) -> dict[str, Any]:
+    profile = ROAD_ROI_PROFILE_BY_PRESET[road_roi]
+    return {
+        "schema_version": "redacted-road-roi-filter.v1",
+        "applied": road_roi != "all",
+        "preset": road_roi,
+        "profile_id": profile["profile_id"],
+        "scope": profile["scope"],
+        "source": "server_configured",
+        "candidate_count": candidate_count,
+        "included_count": included_count,
+        "excluded_count": candidate_count - included_count,
+        "contains_roi_geometry": False,
+        "contains_bounding_boxes": False,
+        "contains_private_paths": False,
+        "contains_media_references": False,
+    }
+
+
 def _highest_severity(events: list[dict[str, Any]]) -> str:
     return max((event["severity"] for event in events), key=lambda severity: SEVERITY_RANK[severity])
 
@@ -433,6 +488,7 @@ def build_response_payload(query: dict[str, list[str]], feed_config: EventFeedCo
     limit = _parse_limit(query)
     min_confidence = _parse_min_confidence(query)
     merge_duplicates = _parse_bool_query(query, "merge_duplicates")
+    road_roi = _parse_road_roi(query)
 
     events = payload["events"]
     if hazard_type is not None:
@@ -441,6 +497,10 @@ def build_response_payload(query: dict[str, list[str]], feed_config: EventFeedCo
         events = [event for event in events if event["severity"] == severity]
     if min_confidence is not None:
         events = [event for event in events if event["confidence"] >= min_confidence]
+    roi_candidate_count = len(events)
+    if road_roi != "all":
+        events = [event for event in events if _event_matches_road_roi(event, road_roi)]
+    roi_included_count = len(events)
     if merge_duplicates:
         events = merge_duplicate_events(events)
     if limit is not None:
@@ -450,6 +510,7 @@ def build_response_payload(query: dict[str, list[str]], feed_config: EventFeedCo
         raise ApiError(HTTPStatus.NOT_FOUND, "no publishable road hazard events matched the requested filters")
 
     payload["events"] = events
+    payload["roi_filter"] = _build_roi_filter_summary(road_roi, roi_candidate_count, roi_included_count)
     _refresh_risk_summary(payload, events)
 
     validate_payload(payload)
@@ -464,7 +525,7 @@ def _partner_query_to_event_query(query: dict[str, list[str]]) -> tuple[str, str
     min_severity = _parse_min_severity(query)
     limit = _parse_limit(query)
     event_query: dict[str, list[str]] = {}
-    for key in ("hazard_type", "min_confidence"):
+    for key in ("hazard_type", "min_confidence", "road_roi", "roi_filter"):
         value = _single_query_value(query, key)
         if value is not None:
             event_query[key] = [value]

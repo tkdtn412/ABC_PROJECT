@@ -11,11 +11,12 @@
     "generated_at",
     "privacy",
     "risk_summary",
+    "roi_filter",
     "events"
   ],
   "properties": {
     "contract_version": { "const": "road-hazard-events.v1" },
-    "schema_version": { "type": "string", "pattern": "^0\\.4\\.0$" },
+    "schema_version": { "type": "string", "pattern": "^0\\.5\\.0$" },
     "feed_type": { "const": "road_hazard_events" },
     "generated_at": { "type": "string", "format": "date-time" },
     "privacy": {
@@ -44,6 +45,40 @@
         "overall_level": { "enum": ["low", "medium", "high"] },
         "top_hazard": { "enum": ["pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage", "none"] },
         "incident_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "roi_filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "applied",
+        "preset",
+        "profile_id",
+        "scope",
+        "source",
+        "candidate_count",
+        "included_count",
+        "excluded_count",
+        "contains_roi_geometry",
+        "contains_bounding_boxes",
+        "contains_private_paths",
+        "contains_media_references"
+      ],
+      "properties": {
+        "schema_version": { "const": "redacted-road-roi-filter.v1" },
+        "applied": { "type": "boolean" },
+        "preset": { "enum": ["all", "lower_road", "center_lane"] },
+        "profile_id": { "type": "string", "pattern": "^[a-z0-9_\\-]{1,64}$" },
+        "scope": { "enum": ["all", "road_surface", "lane_area"] },
+        "source": { "const": "server_configured" },
+        "candidate_count": { "type": "integer", "minimum": 0 },
+        "included_count": { "type": "integer", "minimum": 0 },
+        "excluded_count": { "type": "integer", "minimum": 0 },
+        "contains_roi_geometry": { "const": false },
+        "contains_bounding_boxes": { "const": false },
+        "contains_private_paths": { "const": false },
+        "contains_media_references": { "const": false }
       }
     },
     "events": {

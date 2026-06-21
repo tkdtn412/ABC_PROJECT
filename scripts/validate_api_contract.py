@@ -21,6 +21,7 @@ ALLOWED_TOP_LEVEL_KEYS = {
     "generated_at",
     "privacy",
     "risk_summary",
+    "roi_filter",
     "events",
 }
 ALLOWED_PRIVACY_KEYS = {
@@ -31,6 +32,23 @@ ALLOWED_PRIVACY_KEYS = {
     "publishable",
 }
 ALLOWED_RISK_KEYS = {"overall_level", "top_hazard", "incident_count"}
+ALLOWED_ROI_FILTER_KEYS = {
+    "schema_version",
+    "applied",
+    "preset",
+    "profile_id",
+    "scope",
+    "source",
+    "candidate_count",
+    "included_count",
+    "excluded_count",
+    "contains_roi_geometry",
+    "contains_bounding_boxes",
+    "contains_private_paths",
+    "contains_media_references",
+}
+ALLOWED_ROI_PRESETS = {"all", "lower_road", "center_lane"}
+ALLOWED_ROI_SCOPES = {"all", "road_surface", "lane_area"}
 ALLOWED_EVENT_KEYS = {
     "event_id",
     "road_segment_id",
@@ -86,7 +104,7 @@ def validate_schema_file() -> None:
 def validate_payload(data: dict[str, Any]) -> None:
     require(set(data) == ALLOWED_TOP_LEVEL_KEYS, f"unexpected top-level keys: {sorted(set(data) - ALLOWED_TOP_LEVEL_KEYS)}")
     require(data["contract_version"] == "road-hazard-events.v1", "contract version mismatch")
-    require(data["schema_version"] == "0.4.0", "schema version mismatch")
+    require(data["schema_version"] == "0.5.0", "schema version mismatch")
     require(data["feed_type"] == "road_hazard_events", "feed_type mismatch")
     require(isinstance(data["generated_at"], str) and data["generated_at"].endswith("+00:00"), "generated_at must be UTC ISO string")
 
@@ -102,6 +120,23 @@ def validate_payload(data: dict[str, Any]) -> None:
     require(set(risk) == ALLOWED_RISK_KEYS, "risk_summary keys mismatch")
     require(risk["overall_level"] in ALLOWED_SEVERITIES, "invalid overall_level")
     require(risk["top_hazard"] in ALLOWED_TOP_HAZARDS, "invalid top_hazard")
+
+    roi_filter = data["roi_filter"]
+    require(set(roi_filter) == ALLOWED_ROI_FILTER_KEYS, "roi_filter keys mismatch")
+    require(roi_filter["schema_version"] == "redacted-road-roi-filter.v1", "roi_filter schema mismatch")
+    require(isinstance(roi_filter["applied"], bool), "roi_filter applied must be boolean")
+    require(roi_filter["preset"] in ALLOWED_ROI_PRESETS, "roi_filter preset is not supported")
+    require(re.fullmatch(r"[a-z0-9_\-]{1,64}", roi_filter["profile_id"]) is not None, "roi_filter profile_id is not public-safe")
+    require(roi_filter["scope"] in ALLOWED_ROI_SCOPES, "roi_filter scope is not supported")
+    require(roi_filter["source"] == "server_configured", "roi_filter source must be server_configured")
+    for key in ("candidate_count", "included_count", "excluded_count"):
+        require(isinstance(roi_filter[key], int) and roi_filter[key] >= 0, f"roi_filter {key} must be a non-negative integer")
+    require(roi_filter["candidate_count"] >= roi_filter["included_count"], "roi_filter counts are inconsistent")
+    require(roi_filter["excluded_count"] == roi_filter["candidate_count"] - roi_filter["included_count"], "roi_filter excluded_count is inconsistent")
+    require(roi_filter["contains_roi_geometry"] is False, "payload must not contain ROI geometry")
+    require(roi_filter["contains_bounding_boxes"] is False, "payload must not contain bounding boxes")
+    require(roi_filter["contains_private_paths"] is False, "payload must not contain ROI private paths")
+    require(roi_filter["contains_media_references"] is False, "payload must not contain ROI media references")
 
     events = data["events"]
     require(isinstance(events, list) and events, "events must be a non-empty list")
