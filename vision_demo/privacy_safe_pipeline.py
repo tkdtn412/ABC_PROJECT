@@ -235,7 +235,7 @@ def build_report(frame_count: int, input_dir: Path | None) -> dict[str, object]:
             "detections": len(detections),
             "detections_by_label": per_label,
             "mean_confidence": round(mean(d["confidence"] for d in detections), 3) if detections else 0,
-            "sample_events": detections[:6],
+            "sample_events": incidents[:6],
         },
         "recommended_next_step": {
             "safe_to_publish": "mobile_test/index.html, mobile_test/app.js, mobile_test/privacy_safe_analysis.json, mobile_test/synthetic_road_preview.svg",

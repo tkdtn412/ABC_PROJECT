@@ -37,6 +37,7 @@ from vision_demo.model_inference import (
 from mock_api.server import (
     EventFeedConfig,
     MockApiHandler,
+    _assert_public_json_structure_safe,
     build_partner_alerts_payload,
     build_private_capture_status_payload,
     build_project_status_payload,
@@ -1155,6 +1156,16 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("detections", payload)
         self.assert_no_public_leak(body)
 
+    def test_public_json_structure_guard_rejects_geometry_and_fine_classes(self) -> None:
+        for forbidden_payload in [
+            {"detections": [{"bbox_norm": [0.1, 0.2, 0.3, 0.4]}]},
+            {"detections": [{"model_class": "car"}]},
+            {"roi": {"polygon": [[0, 0], [1, 1]]}},
+        ]:
+            with self.subTest(payload=forbidden_payload):
+                with self.assertRaises(ValueError):
+                    _assert_public_json_structure_safe(forbidden_payload, "unit-test")
+
     def test_latest_overlay_detections_expire_after_ttl(self) -> None:
         detection = {"hazard_type": "fallen_object", "confidence": 0.8, "bbox_norm": [0.1, 0.1, 0.2, 0.2]}
 
@@ -1221,8 +1232,8 @@ class MockApiHttpTest(unittest.TestCase):
 
     def test_live_detections_endpoint_filters_road_roi_without_geometry_config_leak(self) -> None:
         detections = [
-            {"hazard_type": "fallen_object", "confidence": 0.8, "bbox_norm": [0.1, 0.1, 0.2, 0.2]},
-            {"hazard_type": "pothole", "confidence": 0.9, "bbox_norm": [0.45, 0.70, 0.1, 0.1]},
+            {"hazard_type": "fallen_object", "confidence": 0.8, "model_class": "backpack", "bbox_norm": [0.1, 0.1, 0.2, 0.2]},
+            {"hazard_type": "pothole", "confidence": 0.9, "model_class": "pothole_class", "bbox_norm": [0.45, 0.70, 0.1, 0.1]},
         ]
 
         class FakeRelay:
@@ -1267,6 +1278,17 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertEqual(payload["schema_version"], "live-detections.v1")
         self.assertTrue(payload["fresh"])
         self.assertEqual([item["hazard_type"] for item in payload["detections"]], ["pothole"])
+        self.assertEqual(payload["detections"][0]["confidence"], 0.9)
+        self.assertTrue(payload["detections"][0]["redaction"]["geometry_removed"])
+        self.assertTrue(payload["detections"][0]["redaction"]["fine_model_class_removed"])
+        self.assertFalse(payload["privacy"]["contains_bounding_boxes"])
+        self.assertFalse(payload["privacy"]["contains_roi_geometry"])
+        self.assertFalse(payload["privacy"]["contains_fine_model_classes"])
+        self.assertNotIn("bbox", body)
+        self.assertNotIn("bbox_norm", body)
+        self.assertNotIn("pothole_class", body)
+        self.assertNotIn("backpack", body)
+        self.assertNotIn("polygon", body)
         self.assertEqual(payload["roi_filter"]["schema_version"], "redacted-road-roi-filter.v1")
         self.assertEqual(payload["roi_filter"]["preset"], "center_lane")
         self.assertEqual(payload["roi_filter"]["candidate_count"], 2)
@@ -1415,7 +1437,10 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn('/api/v1/live-detections', body)
         self.assertIn('latestFrameMeta.fresh && Array.isArray(payload.detections) ? payload.detections : []', body)
         self.assertIn('payloadAgeMs <= STALE_OVERLAY_MS && detectorAgeMs <= STALE_OVERLAY_MS', body)
+        self.assertIn('위치 박스 없이 집계만 표시', body)
         self.assertIn('fresh 탐지 없음, 오버레이 비움', body)
+        self.assertNotIn('bbox_norm', body)
+        self.assertNotIn('model_class', body)
         self.assertIn('refreshModelStatus', body)
         self.assertNotIn('currentDemoDetections', body)
         self.assertNotIn('getUserMedia', body)

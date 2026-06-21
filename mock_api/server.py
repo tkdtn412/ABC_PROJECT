@@ -227,6 +227,18 @@ FORBIDDEN_RESPONSE_PATTERNS = (
     b".mkv",
     b".webm",
 )
+FORBIDDEN_PUBLIC_JSON_KEYS = {
+    "bbox",
+    "bbox_norm",
+    "bounding_box",
+    "model_class",
+    "model_classes",
+    "polygon",
+    "mask",
+    "roi_geometry",
+    "roi_points",
+    "roi_polygon",
+}
 SUPPORTED_FRAME_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 CAPTURE_STATUS_VALUES = {"unconfigured", "missing", "empty", "ready", "error"}
 STATIC_ROUTES.update({
@@ -1297,6 +1309,42 @@ def _assert_public_response_safe(body: bytes, route: str) -> None:
             raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, f"public response safety check failed for {route}")
 
 
+def _assert_public_json_structure_safe(value: Any, route: str) -> None:
+    """Reject public JSON keys that would expose geometry or fine model details."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key in FORBIDDEN_PUBLIC_JSON_KEYS:
+                raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, f"public JSON structure safety check failed for {route}")
+            _assert_public_json_structure_safe(child, route)
+        return
+    if isinstance(value, list):
+        for child in value:
+            _assert_public_json_structure_safe(child, route)
+
+
+def _public_live_detection_item(detection: dict[str, Any]) -> dict[str, Any]:
+    """Return a redacted live detection summary with no boxes or fine classes."""
+    hazard_type = str(detection.get("hazard_type") or "object_candidate")
+    confidence = detection.get("confidence", 0.0)
+    try:
+        confidence_value = round(float(confidence), 3)
+    except (TypeError, ValueError):
+        confidence_value = 0.0
+    public_item: dict[str, Any] = {
+        "hazard_type": hazard_type,
+        "confidence": max(0.0, min(1.0, confidence_value)),
+        "recommended_action": str(detection.get("recommended_action") or ACTION_BY_HAZARD_SEVERITY.get((hazard_type, "medium"), "caution")),
+        "redaction": {
+            "geometry_removed": True,
+            "fine_model_class_removed": True,
+        },
+    }
+    risk_label = detection.get("risk_label") or detection.get("label")
+    if isinstance(risk_label, str) and risk_label:
+        public_item["risk_label"] = risk_label
+    return public_item
+
+
 class MockApiHandler(BaseHTTPRequestHandler):
     """HTTP handler exposing health, road hazard API, and dashboard assets."""
 
@@ -1317,6 +1365,7 @@ class MockApiHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
+        _assert_public_json_structure_safe(payload, "json")
         body = _json_bytes(payload)
         _assert_public_response_safe(body, "json")
         self._send_bytes(status, body, "application/json; charset=utf-8")
@@ -1660,6 +1709,9 @@ class MockApiHandler(BaseHTTPRequestHandler):
                 "contains_private_filenames": False,
                 "contains_private_media_urls": False,
                 "contains_commands": False,
+                "contains_bounding_boxes": False,
+                "contains_roi_geometry": False,
+                "contains_fine_model_classes": False,
                 "publishes_frame_files": False,
                 "publishable": True,
             },
@@ -1712,7 +1764,7 @@ class MockApiHandler(BaseHTTPRequestHandler):
         fresh = bool(latest_stream_detections_at > 0.0 and detector_stats.get("updated_age_ms", 999999) <= payload["overlay_ttl_ms"])
         roi_candidate_count = len(latest_stream_detections)
         roi_filtered_detections = filter_detections_by_road_roi(latest_stream_detections, road_roi)
-        payload["detections"] = roi_filtered_detections
+        payload["detections"] = [_public_live_detection_item(detection) for detection in roi_filtered_detections]
         payload["roi_filter"] = _build_roi_filter_summary(road_roi, roi_candidate_count, len(roi_filtered_detections))
         payload["status"] = "ok_async_overlay" if fresh else "ok_no_fresh_detections"
         payload["fresh"] = fresh

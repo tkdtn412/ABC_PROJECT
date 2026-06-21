@@ -623,8 +623,7 @@
   function formatPercent(value) { return `${Math.round(Number(value || 0) * 100)}%`; }
   function displayLabel(item) {
     const hazard = item.hazard_type || "object_candidate";
-    const base = item.risk_label || labelByHazard[hazard] || hazard;
-    return item.model_class ? `${base} (${item.model_class})` : base;
+    return item.risk_label || labelByHazard[hazard] || hazard;
   }
   function displayAction(item) {
     const action = item.recommended_action || "caution";
@@ -701,35 +700,8 @@
     const detectorAgeMs = Number(latestStats.detector?.updated_age_ms || 0);
     const payloadAgeMs = latestDetectionsReceivedAt ? Date.now() - latestDetectionsReceivedAt : Number.POSITIVE_INFINITY;
     const visibleDetections = (latestFrameMeta.fresh && payloadAgeMs <= STALE_OVERLAY_MS && detectorAgeMs <= STALE_OVERLAY_MS) ? latestDetections : [];
-    const imageRect = renderedImageRect();
-    ctx.font = "700 16px system-ui, -apple-system, Segoe UI, sans-serif";
-    ctx.lineWidth = 3;
-    visibleDetections.forEach((item) => {
-      const bbox = Array.isArray(item.bbox_norm) ? item.bbox_norm : null;
-      if (!bbox || bbox.length !== 4) return;
-      const rawX = imageRect.x + Number(bbox[0]) * imageRect.width;
-      const rawY = imageRect.y + Number(bbox[1]) * imageRect.height;
-      const rawW = Number(bbox[2]) * imageRect.width;
-      const rawH = Number(bbox[3]) * imageRect.height;
-      if (rawW < 2 || rawH < 2 || rawX + rawW <= 0 || rawY + rawH <= 0 || rawX >= width || rawY >= height) return;
-      const x = Math.max(0, rawX);
-      const y = Math.max(0, rawY);
-      const w = Math.min(width - x, rawW - Math.max(0, -rawX));
-      const h = Math.min(height - y, rawH - Math.max(0, -rawY));
-      if (w < 2 || h < 2) return;
-      const color = colorByHazard[item.hazard_type] || colorByHazard.object_candidate;
-      const text = `${displayLabel(item)} ${formatPercent(item.confidence)}`;
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.strokeRect(x, y, w, h);
-      const textWidth = Math.min(width - x, Math.max(120, ctx.measureText(text).width + 18));
-      const labelY = Math.max(0, y - 28);
-      ctx.fillRect(x, labelY, textWidth, 28);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(text, x + 8, labelY + 20);
-    });
     const statusText = visibleDetections.length
-      ? "작업 PC Logitech CCTV 표시 중 · 현재 프레임 기준 fresh 탐지 오버레이"
+      ? `작업 PC Logitech CCTV 표시 중 · fresh 탐지 ${visibleDetections.length}건, 공개 화면은 위치 박스 없이 집계만 표시`
       : "작업 PC Logitech CCTV 표시 중 · fresh 탐지 없음, 오버레이 비움";
     setCameraStatus("ok", statusText);
     animationFrameId = requestAnimationFrame(drawLoop);

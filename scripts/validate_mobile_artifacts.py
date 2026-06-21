@@ -11,6 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MOBILE_DIR = PROJECT_ROOT / "mobile_test"
 FORBIDDEN_MEDIA_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4", ".avi", ".mov", ".mkv", ".webm"}
 FORBIDDEN_PUBLIC_JSON_PATTERNS = ("/home/", "/mnt/", "C:\\\\", "ABC_PROJECT_PRIVATE", "frame_%", "ffmpeg -f dshow")
+FORBIDDEN_PUBLIC_JSON_KEYS = {"bbox", "bbox_norm", "bounding_box", "model_class", "model_classes", "polygon", "mask", "roi_geometry", "roi_points", "roi_polygon"}
 ALLOWED_HAZARDS = {"pothole", "fallen_object", "stopped_vehicle", "trash", "wild_animal", "road_damage"}
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_ACTIONS = {"slow_down", "monitor", "caution", "avoid_object", "lane_change_alert"}
@@ -21,12 +22,24 @@ def require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def assert_no_public_geometry_keys(value: object, label: str) -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            require(key not in FORBIDDEN_PUBLIC_JSON_KEYS, f"{label} exposes forbidden public geometry/model key: {key}")
+            assert_no_public_geometry_keys(child, label)
+        return
+    if isinstance(value, list):
+        for child in value:
+            assert_no_public_geometry_keys(child, label)
+
+
 def validate_json() -> dict:
     path = MOBILE_DIR / "privacy_safe_analysis.json"
     raw_text = path.read_text(encoding="utf-8")
     for pattern in FORBIDDEN_PUBLIC_JSON_PATTERNS:
         require(pattern not in raw_text, f"public JSON leaks local/private operational detail: {pattern}")
     data = json.loads(raw_text)
+    assert_no_public_geometry_keys(data, "privacy_safe_analysis.json")
     require(data["privacy_mode"] == "synthetic_public_demo", "privacy_mode must remain synthetic_public_demo")
     require(data["public_artifacts_contain_real_camera_frames"] is False, "public artifacts must not contain camera frames")
     require(data["risk_summary"]["events_publishable"] is True, "risk summary must be publishable")
@@ -100,6 +113,7 @@ def validate_api_contract_fixture(data: dict) -> None:
 
     api_path = MOBILE_DIR / "api" / "v1" / "road_hazard_events.sample.json"
     api_data = json.loads(api_path.read_text(encoding="utf-8"))
+    assert_no_public_geometry_keys(api_data, "road_hazard_events.sample.json")
     validate_payload(api_data)
     require(api_data["schema_version"] == data["schema_version"], "API sample schema_version must match mobile analysis JSON")
     require(api_data["risk_summary"]["incident_count"] == len(data["incidents"]), "API sample event count must match mobile analysis incidents")
