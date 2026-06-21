@@ -63,5 +63,6 @@ Thumbs.db
 
 # Hermes/runtime
 .hermes/
+runtime/
 kanban.db
 *.log

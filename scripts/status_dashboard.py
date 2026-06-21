@@ -71,6 +71,7 @@ def status_snapshot() -> dict[str, Any]:
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "root": str(ROOT),
+        "legacy_harness_excluded": "/home/jjy_laptop/hrd/ABC_ROAD_CCTV_PROJECT",
         "project": project,
         "workers": workers,
         "cost": cost,
@@ -134,7 +135,7 @@ pre{{background:#111;color:#eee;padding:12px;border-radius:10px;overflow:auto}}
 .small{{color:#666;font-size:13px}}
 </style></head><body>
 <h1>ABC_PROJECT 작업 현황 대시보드</h1>
-<p class="small">자동 새로고침: 15초 / 생성시각 UTC: {html.escape(str(data.get('generated_at')))}</p>
+<p class="small">자동 새로고침: 15초 / 생성시각 UTC: {html.escape(str(data.get('generated_at')))} / root: {html.escape(str(data.get('root')))} / legacy excluded: {html.escape(str(data.get('legacy_harness_excluded')))}</p>
 <div class="grid">
   <div class="card"><h2>전체 상태</h2><p>{badge(project.get('overall_status','unknown'))}</p><p>진행률: <b>{html.escape(str(project.get('progress_percent','unknown')))}%</b></p><p>단계: {html.escape(str(project.get('phase','unknown')))}</p></div>
   <div class="card"><h2>Codex 사용량</h2><p>5시간 기준: <b>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</b></p><p>주간 기준: <b>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</b></p><p class="small">모르면 unknown으로 표시합니다. 추정값을 지어내지 않습니다.</p></div>

@@ -6,8 +6,17 @@ Keep it short. For details, read `ai_docs/00_README_FOR_HERMES.md` first.
 ## Project root
 
 ```text
-/home/jjy_laptop/hrd/ABC_ROAD_CCTV_PROJECT
+/home/jjy_laptop/hrd/ABC_PROJECT/project_file
 ```
+
+## Isolation rule
+
+```text
+CANONICAL_CURRENT_PROJECT: /home/jjy_laptop/hrd/ABC_PROJECT/project_file
+LEGACY_HARNESS_DO_NOT_USE: /home/jjy_laptop/hrd/ABC_ROAD_CCTV_PROJECT
+```
+
+The legacy `ABC_ROAD_CCTV_PROJECT` tree is not the active app/harness root. Do not start background processors, tunnels, cron jobs, dashboards, edits, or commits from that legacy path unless the user explicitly asks for legacy inspection. Current project work, harness runtime, logs, and status files must stay under `/home/jjy_laptop/hrd/ABC_PROJECT/project_file`.
 
 ## Current phase
 

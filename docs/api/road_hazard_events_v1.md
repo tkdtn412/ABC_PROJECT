@@ -22,6 +22,65 @@ curl -fsS "http://127.0.0.1:9510/api/v1/road-hazard-events" | python3 -m json.to
 curl -fsS "http://127.0.0.1:8010/api/v1/road-hazard-events" | python3 -m json.tool
 ```
 
+## 모바일 테스트 운영자 체크리스트
+
+공개 모바일 링크를 공유하기 전 운영자는 아래 항목을 순서대로 확인한다. 공개 링크는 synthetic/aggregate/status/redacted summary만 제공해야 하며, 실제 카메라 픽셀이나 private 경로는 절대 포함하지 않는다.
+
+- [ ] WSL repo root에서 로컬 모바일 서버를 loopback 전용으로 실행한다.
+
+  ```bash
+  cd /home/jjy_laptop/hrd/ABC_PROJECT/project_file
+  HOST=127.0.0.1 PORT=9510 EVENT_FEED_MODE=synthetic ./scripts/start_mobile_test_server.sh
+  ```
+
+- [ ] 다른 WSL shell에서 로컬 링크 smoke check를 통과시킨다.
+
+  ```bash
+  cd /home/jjy_laptop/hrd/ABC_PROJECT/project_file
+  ./scripts/check_mobile_link.sh http://127.0.0.1:9510/
+  ```
+
+- [ ] 로컬 브라우저에서 아래 화면이 열리는지 확인한다.
+  - `http://127.0.0.1:9510/`
+  - `http://127.0.0.1:9510/project`
+  - `http://127.0.0.1:9510/hermes`
+
+- [ ] canonical API가 public-safe privacy flag를 반환하는지 확인한다.
+
+  ```bash
+  curl -fsS "http://127.0.0.1:9510/api/v1/road-hazard-events" | python3 -m json.tool
+  ```
+
+  필수 확인값:
+  - `privacy.synthetic_or_aggregate_only == true`
+  - `privacy.contains_real_camera_pixels == false`
+  - `privacy.contains_private_paths == false`
+  - `privacy.publishable == true`
+
+- [ ] 라이브 카메라 스트림 endpoint는 기본적으로 차단되어야 한다.
+
+  ```bash
+  curl -i "http://127.0.0.1:9510/api/v1/cctv-stream"
+  ```
+
+  기대값: HTTP `403`, MJPEG/image 응답 없음.
+
+- [ ] 공개 모바일 링크가 필요할 때만 Windows PowerShell에서 Quick Tunnel helper를 실행한다.
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/start_cloudflared_mobile.ps1
+  ```
+
+- [ ] helper가 출력한 `https://*.trycloudflare.com/` 링크에 대해 자동 public smoke check가 통과했는지 확인한다. 실패하면 링크를 공유하지 않는다.
+
+- [ ] 공유 가능한 것은 synthetic/aggregate/status 화면과 API뿐이다. 아래 항목은 공개 링크, API 응답, HTML/JS, 로그, 커밋 메시지에 포함하지 않는다.
+  - 실제 카메라 프레임/영상/썸네일
+  - 얼굴/번호판 등 개인 식별 가능 픽셀
+  - 로컬 사용자 경로, private capture path, 파일명
+  - 캡처 명령, bridge URL, camera command
+  - 인증 토큰, API key, cookie, session 값
+  - `.jpg`, `.png`, `.mp4` 등 실제 media reference
+
 정적 fixture 파일은 다음 경로에 고정되어 있으며, mock API는 이 fixture를 검증한 뒤 같은 계약 형태로 응답한다. fixture 파일 자체는 모바일 서버의 정적 route로 직접 공개하지 않고 canonical endpoint를 통해서만 제공한다.
 
 ```text

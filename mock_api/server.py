@@ -1098,12 +1098,22 @@ def _assert_live_detection_summary(payload: dict[str, Any]) -> None:
         raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "invalid live detection status")
 
 
+def _next_pipeline_task_status(automation_status: str) -> str:
+    """Keep project-status tasks consistent with the redacted automation state."""
+    if automation_status == "working":
+        return "in_progress"
+    if automation_status == "paused":
+        return "paused"
+    return "queued"
+
+
 def build_project_status_payload(server: Any | None = None) -> dict[str, Any]:
     """Build a mobile-safe live work status payload without private paths or frames."""
     updated_at = datetime.now(UTC).astimezone(KST).isoformat(timespec="seconds")
     cron = _safe_cron_status()
     automation_status = cron["overall"]
     active_automation = automation_status == "working"
+    next_pipeline_status = _next_pipeline_task_status(automation_status)
     tasks = [
         {
             "id": "status-dashboard",
@@ -1126,7 +1136,7 @@ def build_project_status_payload(server: Any | None = None) -> dict[str, Any]:
         {
             "id": "next-pipeline",
             "label": "작업 PC Logitech CCTV 스트림 연동",
-            "status": "in_progress",
+            "status": next_pipeline_status,
             "detail": "실제 프레임 공개 없이 2대 카메라 준비 상태를 집계값으로만 확인합니다.",
         },
     ]

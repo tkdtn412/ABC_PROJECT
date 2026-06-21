@@ -72,7 +72,9 @@
 14. ROI preset을 실제 live detection adapter 앞단의 로컬-only metadata 필터와 연결한다. ✅ 완료: 내부 `bbox_norm`은 local overlay/필터에만 사용하고 `/api/v1/live-detections?road_roi=...`는 redacted `roi_filter` summary만 추가 노출하도록 구현, 모바일 live polling도 현재 ROI 버튼 상태를 전달
 15. public/mobile live-detections 계약에서 bbox/ROI geometry/fine model class를 구조적으로 차단한다. ✅ 완료: `/api/v1/live-detections` detections를 hazard/action/confidence summary로 redaction하고, public JSON guard와 mobile artifact validator에 forbidden key 검사를 추가
 16. stale한 모바일 링크를 재발급하기 위한 Cloudflare Quick Tunnel PowerShell helper를 추가한다. ✅ 완료: `scripts/start_cloudflared_mobile.ps1`가 `http://127.0.0.1:9510`만 터널링하고 local/public privacy smoke check를 실행하도록 구현
-17. 각 단위마다 검증 → 진행일지 갱신 → Git commit
+17. 모바일 테스트 사용자/운영자 체크리스트를 API 문서에 추가한다. ✅ 완료: `docs/api/road_hazard_events_v1.md`에 loopback 서버 실행, local/public smoke check, privacy flag, `/api/v1/cctv-stream` 기본 403, 공개 금지 항목을 한 번에 확인하는 체크리스트 추가
+18. `/api/v1/project-status`의 task 상태를 automation overall 상태와 계속 일관되게 유지한다. ✅ 완료: cron이 paused이면 `next-pipeline`도 `paused`, working이면 `in_progress`, idle/unknown이면 `queued`로 표시하고 회귀 테스트 추가
+19. 각 단위마다 검증 → 진행일지 갱신 → Git commit
 
 ## 5. 자동 진행 주의
 

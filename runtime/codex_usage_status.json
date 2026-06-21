@@ -1,6 +1,0 @@
-{
-  "codex_5h_remaining": "unknown",
-  "codex_weekly_remaining": "unknown",
-  "last_checked": "2026-06-20T17:56:57.999522+00:00",
-  "note": "No reliable CLI quota endpoint found here; keep unknown instead of inventing values."
-}

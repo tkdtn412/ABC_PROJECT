@@ -38,6 +38,7 @@ from mock_api.server import (
     EventFeedConfig,
     MockApiHandler,
     _assert_public_json_structure_safe,
+    _next_pipeline_task_status,
     build_partner_alerts_payload,
     build_private_capture_status_payload,
     build_project_status_payload,
@@ -1078,6 +1079,41 @@ class MockApiHttpTest(unittest.TestCase):
         self.assertIn("branch", payload["git"])
         self.assertIn("last_commit", payload["git"])
         self.assertNotIn("--enable-live-camera", body)
+        self.assert_no_public_leak(body)
+
+    def test_next_pipeline_status_tracks_automation_state(self) -> None:
+        cases = {
+            "working": "in_progress",
+            "paused": "paused",
+            "idle": "queued",
+            "unknown": "queued",
+        }
+        for automation_status, expected_task_status in cases.items():
+            with self.subTest(automation_status=automation_status):
+                self.assertEqual(_next_pipeline_task_status(automation_status), expected_task_status)
+
+    def test_project_status_task_state_is_consistent_when_cron_paused(self) -> None:
+        previous = os.environ.get("HERMES_MANAGER_CRON_JOBS_JSON")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cron_path = Path(tmp_dir) / "jobs.json"
+            cron_path.write_text(
+                json.dumps({"jobs": [{"id": "auto-manager", "name": "ABC manager", "enabled": False, "state": "paused", "last_status": "success"}]}),
+                encoding="utf-8",
+            )
+            os.environ["HERMES_MANAGER_CRON_JOBS_JSON"] = str(cron_path)
+            try:
+                payload = build_project_status_payload()
+            finally:
+                if previous is None:
+                    os.environ.pop("HERMES_MANAGER_CRON_JOBS_JSON", None)
+                else:
+                    os.environ["HERMES_MANAGER_CRON_JOBS_JSON"] = previous
+
+        body = json.dumps(payload, ensure_ascii=False)
+        next_pipeline = next(task for task in payload["tasks"] if task["id"] == "next-pipeline")
+        self.assertEqual(payload["overall_status"], "paused")
+        self.assertEqual(next_pipeline["status"], "paused")
+        self.assertFalse(any(task["status"] == "in_progress" for task in payload["tasks"]))
         self.assert_no_public_leak(body)
 
     def test_project_status_redacts_configured_multi_camera_readiness(self) -> None:

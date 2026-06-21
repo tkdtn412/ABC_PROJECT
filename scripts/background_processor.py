@@ -71,8 +71,9 @@ def update_once() -> dict[str, Any]:
 
     achievements = project.get("last_3h_achievements") or []
     for item in [
-        "백그라운드 프로세서 시작 및 heartbeat 기록",
-        "로컬 진행상황 대시보드 상태 확인",
+        "기존 ABC_ROAD_CCTV_PROJECT 하네스와 현재 프로젝트 하네스 분리",
+        "현재 프로젝트 전용 백그라운드 프로세서 heartbeat 기록",
+        "현재 프로젝트 전용 진행상황 대시보드 상태 확인",
     ]:
         if item not in achievements:
             achievements.append(item)
@@ -88,8 +89,10 @@ def update_once() -> dict[str, Any]:
 
     project.update(
         {
-            "project": "ABC_ROAD_CCTV_PROJECT",
-            "phase": "background-started-cpu-local",
+            "project": "ABC_PROJECT",
+            "canonical_root": str(ROOT),
+            "legacy_harness_excluded": "/home/jjy_laptop/hrd/ABC_ROAD_CCTV_PROJECT",
+            "phase": "isolated-current-project-harness",
             "overall_status": "working" if dashboard_running else "blocked",
             "progress_percent": max(int(project.get("progress_percent") or 0), 5),
             "last_3h_achievements": achievements[-8:],
@@ -113,7 +116,7 @@ def update_once() -> dict[str, Any]:
     manager.update(
         {
             "state": "working",
-            "task": "background processor / progress dashboard monitoring",
+            "task": "current-project isolated harness / progress dashboard monitoring",
             "last_heartbeat": ts,
         }
     )
