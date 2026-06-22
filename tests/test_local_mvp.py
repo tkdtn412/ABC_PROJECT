@@ -1538,6 +1538,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<div class=\"metric\">있음</div>", db_guide)
         self.assertIn("테이블 수", db_guide)
         self.assertIn("SQLite schema에서 확인한 일반 테이블 수", db_guide)
+        self.assertIn("매니저 확인 상태", db_guide)
+        self.assertIn("DB 파일과 테이블 메타데이터 확인 가능 / 아래 읽기 전용 명령으로 운영 컬럼만 조회", db_guide)
         self.assertIn("행 값 표시", db_guide)
         self.assertIn("<div class=\"metric\">안 함</div>", db_guide)
         self.assertIn("테이블명, 행 수, 공개 컬럼 메타데이터만 표시", db_guide)
