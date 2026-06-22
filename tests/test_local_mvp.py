@@ -1496,7 +1496,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(audit["summary"]["operator_route_count"], 6)
         self.assertEqual(audit["summary"]["developer_route_count"], 2)
         self.assertEqual(audit["summary"]["db_guide_route_count"], 3)
-        self.assertEqual(audit["summary"]["db_read_only_command_count"], 3)
+        self.assertEqual(audit["summary"]["db_read_only_command_count"], 4)
         self.assertEqual(audit["summary"]["db_write_block_command_count"], 2)
         self.assertIn('href="/api/admin-route-audit"', developer)
         for route in ["/dashboard", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"]:
@@ -2045,8 +2045,14 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(manifest["db_guide"]["query_only"])
         self.assertFalse(manifest["db_guide"]["normal_ui_exposes_secret_columns"])
         self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', manifest["db_guide"]["safe_command_examples"])
+        self.assertIn(
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
+            manifest["db_guide"]["safe_command_examples"],
+        )
         self.assertTrue(any("select camera_id,name,status,last_seen_at from cameras" in command for command in manifest["db_guide"]["safe_command_examples"]))
         self.assertTrue(any("select id,camera_id,label,risk,status,created_at from events" in command for command in manifest["db_guide"]["safe_command_examples"]))
+        self.assertTrue(all("password_hash" not in command for command in manifest["db_guide"]["safe_command_examples"]))
+        self.assertTrue(all("token_hash" not in command for command in manifest["db_guide"]["safe_command_examples"]))
         self.assertEqual(len(manifest["db_guide"]["write_block_command_examples"]), 2)
         self.assertTrue(all("file:local_storage/abc_road_cctv.db?mode=ro" in command for command in manifest["db_guide"]["write_block_command_examples"]))
         self.assertTrue(all("PRAGMA query_only=ON" in command for command in manifest["db_guide"]["write_block_command_examples"]))
@@ -2283,6 +2289,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("id", tables["sessions"]["public_columns"])
         self.assertGreaterEqual(tables["sessions"]["hidden_sensitive_column_count"], 1)
         self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', inspected["safe_read_only_commands"])
+        self.assertIn(
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
+            inspected["safe_read_only_commands"],
+        )
         self.assertIn(
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
             inspected["safe_read_only_commands"],

@@ -783,6 +783,7 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
         "table_count": len(tables),
         "safe_read_only_commands": [
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
@@ -1425,6 +1426,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "normal_ui_exposes_secret_columns": False,
             "safe_command_examples": [
                 'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
+                'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
                 'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
                 'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
             ],
