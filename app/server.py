@@ -4459,6 +4459,13 @@ refreshCurrentSession();
 <tr><td>이벤트 workflow</td><td>new → acknowledged → resolved 전방향 처리</td><td>이벤트/처리 페이지</td></tr>
 <tr><td>인증 세션</td><td>로컬 mock users/sessions 기반, 검증값 비공개</td><td>인증/세션 및 현재 세션 페이지</td></tr>
 </tbody></table></section>
+<section class="card"><h2>운영 정책 기준값</h2><p class="small">운영자가 설정을 바꾸기 전에 확인할 수 있는 안전 기준입니다. 실제 값 변경은 각 전용 페이지나 검증된 API 흐름을 통해서만 처리합니다.</p><table><thead><tr><th>정책</th><th>기준</th><th>운영자가 볼 화면</th></tr></thead><tbody>
+<tr><td>카메라 stale 판정</td><td>last_seen_at이 heartbeat interval의 2배를 넘으면 stale</td><td>카메라 관리</td></tr>
+<tr><td>허용 카메라 설정 키</td><td>fps, confidence_threshold, event_cooldown_seconds, roi</td><td>운영 설정 / 카메라 관리</td></tr>
+<tr><td>이벤트 SLA 주의</td><td>{html.escape(str(EVENT_SLA_ATTENTION_SECONDS // 60))}분 이상 미해결이면 SLA 초과 미해결로 표시</td><td>이벤트/처리 workflow</td></tr>
+<tr><td>모델 활성화</td><td>모델 경로 설정, 파일 존재, 로더 활성 조건이 모두 맞아야 실제 추론 활성</td><td>모델/YOLO 상태</td></tr>
+<tr><td>DB 직접 확인</td><td>읽기 전용 DB 확인 방식만 안내하고 실제 명령은 매니저 DB 전용 화면에만 표시</td><td>매니저 DB 전용 화면</td></tr>
+</tbody></table></section>
 <section class="card warning"><h2>고급 변경</h2><p class="small">raw JSON, curl, DB 직접 조회 절차는 일반 운영 화면이 아니라 고급/API와 매니저용 DB 페이지에서만 다룹니다.</p></section>"""
         return _admin_layout("운영 설정", "/settings", content)
 
