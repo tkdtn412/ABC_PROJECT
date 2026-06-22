@@ -1479,6 +1479,7 @@ def _db_guide_content(db_path: Path) -> str:
     return f"""<section class="hero"><h1>DB 확인 안내</h1><p class="lead">매니저가 SQLite DB 테이블과 최근 행을 직접 확인할 때 쓰는 읽기 전용 안내입니다. DB 파일은 local_storage 아래 ignored/local 전용입니다.</p></section>
 <section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p><p class="small">안내 별칭: <code>/db</code>, <code>/database</code>도 이 페이지로 연결됩니다.</p></section>
 {table_summary}
+<section class="card ok"><h2>DB 빠른 확인 절차</h2><ol><li>9620 서버가 떠 있는지 먼저 <code>/api/health</code>로 확인합니다.</li><li>터미널에서 프로젝트 루트로 이동한 뒤 아래 <code>sqlite3 -readonly</code> 명령만 실행합니다.</li><li>결과를 공유할 때는 카메라 ID, 이벤트 상태, 시간 같은 운영 컬럼만 공유하고 인증 검증값이나 로컬 파일 경로는 제외합니다.</li></ol></section>
 <section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
