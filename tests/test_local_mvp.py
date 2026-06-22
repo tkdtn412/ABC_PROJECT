@@ -1101,6 +1101,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>매니저 DB 확인</td><td><a class=\"button\" href=\"/db-guide\">DB 확인 안내</a></td><td>SQLite 위치와 읽기 전용 조회 명령</td>", dashboard_html)
         self.assertIn("현재 주의 항목", dashboard_html)
         self.assertIn("관리자 개요에서 바로 확인해야 할 운영 항목", dashboard_html)
+        self.assertIn("운영 우선 조치", dashboard_html)
+        self.assertIn("현재 DB/API 상태를 운영자용으로 해석한 다음 행동입니다.", dashboard_html)
+        self.assertIn("<th>우선순위</th><th>영역</th><th>운영 조치</th><th>이동</th>", dashboard_html)
+        self.assertIn("관리자 페이지 열기", dashboard_html)
         self.assertIn("<th>영역</th><th>상태</th><th>요약</th><th>다음 화면</th>", dashboard_html)
         self.assertIn("<td>카메라</td>", dashboard_html)
         self.assertIn("카메라 관리 열기", dashboard_html)
@@ -2758,6 +2762,46 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", rendered)
         self.assertNotIn("password_hash", rendered)
         self.assertNotIn("stream_url", rendered)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_operator_next_actions_are_visible_without_raw_links(self):
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "operator-next-cam",
+                "label": "road_obstacle",
+                "confidence": 0.89,
+                "risk": "high",
+                "status": "new",
+                "details": {"private_path": "/home/jjy_laptop/private/next.jpg"},
+            },
+        )
+        actions = self.get_json("/api/admin-operator-next-actions")
+        dashboard = self.html("/dashboard")
+        events = self.html("/events")
+        developer = self.html("/developer")
+        raw = json.dumps(actions, ensure_ascii=False)
+
+        self.assertEqual(actions["scope"], "admin_operator_next_actions")
+        self.assertEqual(actions["raw_json_link_visible_only_on"], "/developer")
+        self.assertIn("/dashboard", actions["visible_pages"])
+        self.assertIn("/events", actions["visible_pages"])
+        self.assertTrue(actions["policy"]["normal_operator_payload"])
+        self.assertFalse(actions["policy"]["raw_json_links_rendered"])
+        self.assertFalse(actions["policy"]["db_commands_rendered"])
+        self.assertEqual(actions["workflow_hint"]["route"], "/events?unresolved_only=1")
+        self.assertTrue(any(action["route"] == "/events?unresolved_only=1" for action in actions["actions"]))
+        self.assertIn("운영 우선 조치", dashboard)
+        self.assertIn("이 표는 raw JSON이나 DB 조회 명령 대신 관리자 페이지 링크만 제공합니다.", dashboard)
+        self.assertIn("이벤트 다음 조치", events)
+        self.assertIn("SLA 초과와 미해결 상태를 기준으로 운영자가 먼저 열 페이지를 보여줍니다.", events)
+        self.assertIn('href="/events?unresolved_only=1"', events)
+        self.assertIn('href="/api/admin-operator-next-actions"', developer)
+        self.assertNotIn('href="/api/admin-operator-next-actions"', dashboard)
+        self.assertNotIn('href="/api/admin-operator-next-actions"', events)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)

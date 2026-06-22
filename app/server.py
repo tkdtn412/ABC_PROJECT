@@ -1033,6 +1033,54 @@ def admin_operator_checklist(db_path: Path) -> dict[str, Any]:
     }
 
 
+def admin_operator_next_actions(db_path: Path) -> dict[str, Any]:
+    """Return the top operator actions as route links, not raw API instructions."""
+    checklist = admin_operator_checklist(db_path)
+    workflow = event_workflow_summary(db_path)
+    tasks = checklist["priority_tasks"][:4]
+    primary = tasks[0] if tasks else {
+        "priority": 1,
+        "area": "모니터링",
+        "task": "관리자 개요에서 상태 유지 확인",
+        "route": "/dashboard",
+    }
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_operator_next_actions",
+        "visible_pages": ["/dashboard", "/events", "/operator-checklist"],
+        "raw_json_link_visible_only_on": "/developer",
+        "primary_action": primary,
+        "actions": tasks,
+        "workflow_hint": {
+            "operator_next_action": workflow.get("operator_next_action"),
+            "unresolved": workflow.get("unresolved", 0),
+            "overdue_unresolved_count": workflow.get("overdue_unresolved_count", 0),
+            "oldest_unresolved_age_minutes": workflow.get("oldest_unresolved_age_minutes"),
+            "route": (
+                "/events?overdue=1"
+                if int(workflow.get("overdue_unresolved_count", 0) or 0)
+                else "/events?unresolved_only=1"
+                if int(workflow.get("unresolved", 0) or 0)
+                else "/events"
+            ),
+        },
+        "policy": {
+            "normal_operator_payload": True,
+            "raw_json_links_rendered": False,
+            "db_commands_rendered": False,
+            "routes_are_admin_pages": True,
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def admin_db_safety_check(db_path: Path) -> dict[str, Any]:
     """Return a developer-only DB safety boundary check without row values or secret column names."""
     inspection = public_db_inspection(db_path)
@@ -2263,6 +2311,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-completion-status",
         "/api/admin-operator-readiness",
         "/api/admin-operator-checklist",
+        "/api/admin-operator-next-actions",
         "/api/admin-db-safety-check",
         "/api/db/inspection",
     ]
@@ -2345,6 +2394,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-completion-status",
             "curl -fsS http://127.0.0.1:9620/api/admin-operator-readiness",
             "curl -fsS http://127.0.0.1:9620/api/admin-operator-checklist",
+            "curl -fsS http://127.0.0.1:9620/api/admin-operator-next-actions",
             "curl -fsS http://127.0.0.1:9620/api/admin-db-safety-check",
         ],
         "privacy": {
@@ -2392,6 +2442,7 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
         "/api/admin-page-policy",
         "/api/db/inspection",
         "/api/admin-operator-checklist",
+        "/api/admin-operator-next-actions",
         "/api/admin-db-safety-check",
     ]
     return {
@@ -3739,6 +3790,37 @@ def _overview_attention_table(
     )
 
 
+def _operator_next_actions_table(db_path: Path, *, only_event: bool = False) -> str:
+    next_actions = admin_operator_next_actions(db_path)
+    actions = next_actions["actions"]
+    if only_event:
+        workflow = next_actions["workflow_hint"]
+        actions = [
+            {
+                "priority": 1,
+                "area": "이벤트",
+                "task": (
+                    f"SLA 초과 {workflow.get('overdue_unresolved_count', 0)}건 / "
+                    f"미해결 {workflow.get('unresolved', 0)}건 확인"
+                ),
+                "route": workflow.get("route", "/events"),
+            }
+        ]
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(action.get('priority', '')))}</td>"
+        f"<td>{html.escape(str(action.get('area', '')))}</td>"
+        f"<td>{html.escape(str(action.get('task', '')))}</td>"
+        f"<td><a class=\"button\" href=\"{html.escape(str(action.get('route', '/dashboard')))}\">관리자 페이지 열기</a></td>"
+        "</tr>"
+        for action in actions
+    ) or "<tr><td colspan=4>추가 조치 없음</td></tr>"
+    return (
+        "<table><thead><tr><th>우선순위</th><th>영역</th><th>운영 조치</th><th>이동</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
 def _db_guide_content(db_path: Path) -> str:
     inspection = public_db_inspection(db_path)
     db_path_text = html.escape(str(inspection.get("db_path") or DEFAULT_DB_PATH.relative_to(ROOT)))
@@ -3972,6 +4054,9 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
         content += f"""<section class="card"><h2>현재 주의 항목</h2>
 <p class="small">관리자 개요에서 바로 확인해야 할 운영 항목을 모아 보여줍니다. 각 버튼은 raw JSON이 아니라 별도 관리자 페이지로 이동합니다.</p>
 {_overview_attention_table(db_path, cameras, workflow, auth_summary, detector)}</section>"""
+        content += f"""<section class="card ok"><h2>운영 우선 조치</h2>
+<p class="small">현재 DB/API 상태를 운영자용으로 해석한 다음 행동입니다. 이 표는 raw JSON이나 DB 조회 명령 대신 관리자 페이지 링크만 제공합니다.</p>
+{_operator_next_actions_table(db_path)}</section>"""
         content += """<section class="card ok"><h2>다중 페이지 전환 확인</h2>
 <table><thead><tr><th>완료 조건</th><th>현재 화면 증거</th></tr></thead><tbody>
 <tr><td>첫 화면 로그인/회원가입</td><td><code>/</code>, <code>/login</code>, <code>/signup</code>에서 로그인/회원가입 선택 후 <code>/dashboard</code>로 이동</td></tr>
@@ -4100,6 +4185,7 @@ setInterval(refreshOverviewCards, 30000);
 <div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section><section class="card"><div class="label">SLA 초과 미해결</div><div class="metric">{workflow.get('overdue_unresolved_count', 0)}</div><p class="small">기준 {int(EVENT_SLA_ATTENTION_SECONDS / 60)}분 이상 미처리</p></section><section class="card"><div class="label">미해결 경과</div><div class="metric">{html.escape(str(workflow.get('oldest_unresolved_age_minutes') if workflow.get('oldest_unresolved_age_minutes') is not None else '없음'))}</div><p class="small">가장 오래된 미해결 이벤트 기준, 상태 {html.escape(str(workflow.get('unresolved_sla_status') or 'none'))}</p></section></div>
 <section class="card"><h2>이벤트 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. API 원문이 아니라 운영 화면 안에서 상태별 이벤트만 빠르게 봅니다.</p><p><a class="button" href="/events">전체</a> <a class="button" href="/events?status=new">신규</a> <a class="button" href="/events?status=acknowledged">확인됨</a> <a class="button" href="/events?status=resolved">해결됨</a> <a class="button" href="/events?unresolved_only=1">미해결</a> <a class="button" href="/events?overdue=1">SLA 초과</a></p></section>
 <section class="card ok"><h2>처리 단계 안내</h2><p class="small">운영자는 이벤트를 삭제하거나 건너뛰지 않고 아래 순서로만 처리합니다. 이 안내는 raw API가 아니라 화면 버튼 기준입니다.</p><table><thead><tr><th>현재 상태</th><th>운영자 버튼</th><th>다음 상태</th><th>확인 위치</th></tr></thead><tbody><tr><td><code>new</code></td><td>확인</td><td><code>acknowledged</code></td><td>확인됨 필터</td></tr><tr><td><code>acknowledged</code></td><td>해결</td><td><code>resolved</code></td><td>해결됨 필터</td></tr><tr><td><code>resolved</code></td><td>처리 완료</td><td><code>resolved</code> 유지</td><td>처리 이력/DB 안내</td></tr></tbody></table><p class="small">세션이 있으면 Bearer 인증으로 처리자 ID만 기록하고, 세션 원문과 인증 검증값은 화면에 표시하지 않습니다.</p></section>
+<section class="card ok"><h2>이벤트 다음 조치</h2><p class="small">SLA 초과와 미해결 상태를 기준으로 운영자가 먼저 열 페이지를 보여줍니다. API 원문 링크는 고급/API에만 있습니다.</p>{_operator_next_actions_table(db_path, only_event=True)}</section>
 <section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(filtered_events)}</section>
 <script>
 function eventActionToken() {{
@@ -4473,7 +4559,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -4618,6 +4704,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_operator_readiness(self.db_path))
         elif path == "/api/admin-operator-checklist":
             self.send_json(admin_operator_checklist(self.db_path))
+        elif path == "/api/admin-operator-next-actions":
+            self.send_json(admin_operator_next_actions(self.db_path))
         elif path == "/api/admin-db-safety-check":
             self.send_json(admin_db_safety_check(self.db_path))
         elif path == "/api/health":
