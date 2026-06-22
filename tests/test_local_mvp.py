@@ -712,102 +712,91 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertGreaterEqual(generated["event"]["confidence"], 0.5)
         self.assertEqual(len(events["events"]), 1)
 
-    def test_admin_dashboard_renders_project_only_title(self):
-        with request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as resp:
-            html = resp.read().decode("utf-8")
-        self.assertIn("ABC_ROAD_CCTV_PROJECT 관리자 대시보드", html)
-        self.assertIn("화면 역할 안내", html)
-        self.assertIn("현재 화면", html)
-        self.assertIn("CCTV 관리자 앱 9620", html)
-        self.assertIn("9620 = CCTV 관리자 앱 대시보드", html)
-        self.assertIn("9520 = 작업 현황/매니저/프로세스 대시보드", html)
-        self.assertIn("대시보드 역할 빠른 판별", html)
-        self.assertIn("도로 위험 운영, 카메라 연결, 이벤트 확인/해결은 이 9620 화면", html)
-        self.assertIn("비용/Codex 사용량이 궁금하면 9520 작업 현황", html)
-        self.assertIn("로컬 CCTV 관리자 9620", html)
-        self.assertIn("Wi-Fi CCTV 관리자 9620", html)
-        self.assertIn("로컬 작업 현황 9520", html)
-        self.assertIn("Wi-Fi 작업 현황 9520", html)
-        self.assertIn("관리자 빠른 이동", html)
-        self.assertIn("지금 상태 먼저 보기", html)
-        self.assertIn("운영 처리는 9620에서", html)
-        self.assertIn("작업자 상태는 9520에서", html)
-        self.assertIn("manager/backendworker/dashboardworker/qaworker 진행 상황", html)
-        self.assertIn('href="#overview"', html)
-        self.assertIn('href="#cameras"', html)
-        self.assertIn('href="#events-workflow"', html)
-        self.assertIn('href="#auth-sessions"', html)
-        self.assertIn('href="#model-yolo"', html)
-        self.assertIn('href="#api-tests"', html)
-        self.assertIn('href="#work-status"', html)
-        for area_number in range(1, 8):
-            self.assertIn(f"관리 영역 {area_number}", html)
-        self.assertIn("관리자 대시보드 섹션", html)
-        self.assertIn("최근 작업/운영 안내", html)
-        self.assertIn("백엔드/API 기능이 먼저 추가된 뒤 화면 반영이 이어질 수", html)
-        self.assertIn("카메라 수/온라인", html)
-        self.assertIn("이벤트 수/신규/미해결", html)
-        self.assertIn("인증/세션 상태", html)
-        self.assertIn("탐지기/모델 준비", html)
-        self.assertIn("마지막 새로고침", html)
-        self.assertIn("workflow-unresolved-count-secondary", html)
-        self.assertIn("작업 현황 링크", html)
-        self.assertIn("http://127.0.0.1:9520/", html)
-        self.assertIn("http://32.192.196.129:9520/", html)
-        self.assertIn("http://32.192.196.129:9620/", html)
-        self.assertIn("노트북 카메라", html)
-        self.assertIn("probe/capture", html)
-        self.assertIn("cameraProbeSummary", html)
-        self.assertIn("/api/dashboard-state", html)
-        self.assertIn("/api/status", html)
-        self.assertIn("metadata-only", html)
-        self.assertIn("detect-metadata-test-button", html)
-        self.assertIn("detect-metadata-result", html)
-        self.assertIn("마지막 검증", html)
-        self.assertIn("camera-settings-form", html)
-        self.assertIn("settings-update-result", html)
-        self.assertIn("/api/cameras/settings", html)
-        self.assertIn("/api/detector/status", html)
-        self.assertIn("/api/model/status", html)
-        self.assertIn("/api/auth/status", html)
-        self.assertIn("/api/cameras/health", html)
-        self.assertIn("/api/cameras/heartbeats", html)
-        self.assertIn("/api/readiness", html)
-        self.assertIn("/api/privacy/self-check", html)
-        self.assertIn("모델 상태", html)
-        self.assertIn("준비 상태", html)
-        self.assertIn("카메라 이력", html)
-        self.assertIn("camera-heartbeat-count", html)
-        self.assertIn("latest-camera-heartbeat", html)
-        self.assertIn("readiness-status", html)
-        self.assertIn("model-status", html)
-        self.assertIn("model-status-secondary", html)
-        self.assertIn("/api/public-status", html)
-        self.assertIn("event-status-update-result", html)
-        self.assertIn("/api/events/status", html)
-        self.assertIn("/api/events/status-history", html)
-        self.assertIn("/api/events/workflow", html)
-        self.assertIn("workflow-unresolved-count", html)
-        self.assertIn("workflow-next-action", html)
-        self.assertIn("auth-form", html)
-        self.assertIn("auth-login-button", html)
-        self.assertIn("auth-sessions-button", html)
-        self.assertIn("auth-logout-all-button", html)
-        self.assertIn("auth-session-rows", html)
-        self.assertIn("revokeAuthSession", html)
-        self.assertIn("/api/auth/sessions/revoke", html)
-        self.assertIn("/api/auth/login", html)
-        self.assertIn("/api/auth/logout-all", html)
-        self.assertIn("/api/events?unresolved_only=1", html)
-        self.assertIn("abcRoadCctvSessionToken", html)
-        self.assertIn("auth-curl-examples", html)
-        self.assertIn("curl -s http://127.0.0.1:9620/api/auth/signup", html)
-        self.assertIn("Authorization: Bearer $ABC_SESSION_TOKEN", html)
-        self.assertIn("-X DELETE http://127.0.0.1:9620/api/auth/logout", html)
-        self.assertIn("paste-session-token-here", html)
+    def html(self, path):
+        with request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            return resp.read().decode("utf-8")
+
+    def test_admin_ui_starts_with_login_signup_landing(self):
+        html = self.html("/")
+        login_html = self.html("/login")
+
+        self.assertIn("로그인 / 회원가입", html)
+        self.assertIn("로컬 mock 로그인", html)
+        self.assertIn("로컬 mock 회원가입", html)
+        self.assertIn('href="/dashboard"', html)
+        self.assertNotIn("카메라 수/온라인", html)
+        self.assertNotIn("/api/dashboard-state", html)
+        self.assertIn("로그인 / 회원가입", login_html)
         self.assertNotIn("token_hash", html)
         self.assertNotIn("password_hash", html)
-        self.assertNotIn("ABC_PROJECT/project_file", html)
+
+    def test_admin_ui_uses_separate_pages_not_anchor_sections(self):
+        required_pages = {
+            "/dashboard": "관리자 개요",
+            "/cameras": "카메라 관리",
+            "/events": "이벤트/처리 workflow",
+            "/auth": "인증/세션 관리",
+            "/model": "모델/YOLO 상태",
+            "/settings": "운영 설정",
+            "/developer": "고급/API/테스트",
+            "/api-tools": "고급/API/테스트",
+            "/work-status": "작업 현황",
+        }
+        dashboard_html = self.html("/dashboard")
+
+        for route, title in required_pages.items():
+            rendered = self.html(route)
+            self.assertIn(title, rendered)
+            self.assertIn('href="/dashboard"', rendered)
+            self.assertIn('href="/cameras"', rendered)
+            self.assertIn('href="/events"', rendered)
+            self.assertIn('href="/auth"', rendered)
+            self.assertIn('href="/model"', rendered)
+            self.assertIn('href="/developer"', rendered)
+            self.assertIn('href="/work-status"', rendered)
+            self.assertNotIn('href="#overview"', rendered)
+            self.assertNotIn('href="#cameras"', rendered)
+            self.assertNotIn('href="#api-tests"', rendered)
+
+        self.assertIn("카메라 수/온라인", dashboard_html)
+        self.assertIn("이벤트 수/신규/미해결", dashboard_html)
+        self.assertIn("인증/세션 상태", dashboard_html)
+        self.assertIn("탐지기/모델 준비", dashboard_html)
+        self.assertIn("마지막 새로고침", dashboard_html)
+        self.assertIn("일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고", dashboard_html)
+
+    def test_raw_api_links_and_db_guide_are_developer_page_only(self):
+        normal_pages = ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"]
+        for route in normal_pages:
+            rendered = self.html(route)
+            self.assertNotIn('href="/api/health"', rendered)
+            self.assertNotIn('href="/api/dashboard-state"', rendered)
+            self.assertNotIn("DB 확인 안내", rendered)
+
+        developer = self.html("/developer")
+        self.assertIn("API raw JSON 링크", developer)
+        self.assertIn('href="/api/health"', developer)
+        self.assertIn('href="/api/dashboard-state"', developer)
+        self.assertIn("DB 확인 안내", developer)
+        self.assertIn("SQLite DB 파일", developer)
+        self.assertIn('sqlite3 local_storage/abc_road_cctv.db ".tables"', developer)
+        self.assertIn("select camera_id,name,status,last_seen_at from cameras", developer)
+        self.assertIn("select id,camera_id,label,risk,status,created_at from events", developer)
+        self.assertIn("select id,user_id,created_at,expires_at,revoked_at from sessions", developer)
+        self.assertIn("주의: users.password_hash, users.password_salt, sessions.token_hash", developer)
+        self.assertIn("Authorization: Bearer $ABC_SESSION_TOKEN", developer)
+        self.assertIn("paste-session-token-here", developer)
+        self.assertNotIn("ABC_PROJECT/project_file", developer)
+
+    def test_work_status_page_explains_integrated_dashboard_and_qa_roles(self):
+        html = self.html("/work-status")
+
+        self.assertIn("9520은 매니저/프로세스/비용/Codex 사용량 전용", html)
+        self.assertIn("http://127.0.0.1:9520/", html)
+        self.assertIn("http://32.192.196.129:9520/", html)
+        self.assertIn("dashboardworker와 qaworker는", html)
+        self.assertIn("통합 작업에 포함/자동 검증 단계에 포함", html)
 
     def test_api_status_alias_returns_public_status(self):
         status = self.get_json("/api/status")
@@ -2546,12 +2535,13 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/api/events/status",
             {"event_id": created["event"]["id"], "status": "resolved"},
         )
-        with request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as resp:
+        with request.urlopen(f"http://127.0.0.1:{self.port}/events", timeout=5) as resp:
             html = resp.read().decode("utf-8")
 
         self.assertEqual(acknowledged["policy"]["transition"], "new->acknowledged")
         self.assertEqual(resolved["policy"]["transition"], "acknowledged->resolved")
         self.assertEqual(self.get_json("/api/summary")["event_status_counts"]["resolved"], 1)
+        self.assertIn("이벤트/처리 workflow", html)
         self.assertIn("처리 완료", html)
 
     def test_event_status_update_with_bearer_records_safe_actor_audit(self):

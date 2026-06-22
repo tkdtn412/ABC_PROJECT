@@ -1290,6 +1290,144 @@ setInterval(refreshDashboardState, 5000);
     return body.encode("utf-8")
 
 
+ADMIN_PAGES = [
+    ("/dashboard", "관리자 개요"),
+    ("/cameras", "카메라 관리"),
+    ("/events", "이벤트/처리"),
+    ("/auth", "인증/세션"),
+    ("/model", "모델/YOLO"),
+    ("/settings", "운영 설정"),
+    ("/developer", "고급/API"),
+    ("/work-status", "작업 현황"),
+]
+
+
+def _admin_css() -> str:
+    return """
+body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0f1217;color:#f5f7fb;margin:0}
+a{color:#dbeafe;text-decoration:none}.top{border-bottom:1px solid #293241;background:#151a22;position:sticky;top:0;z-index:5}
+.top-inner{width:min(1180px,100%);margin:0 auto;padding:14px 18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:800;color:#fff;margin-right:auto}.nav{display:flex;gap:8px;flex-wrap:wrap}.nav a{border:1px solid #334155;border-radius:8px;padding:7px 10px;background:#1d2633}
+.nav a.active{background:#2563eb;border-color:#60a5fa}.page{width:min(1180px,100%);margin:0 auto;padding:26px 18px 46px;box-sizing:border-box}
+.hero{padding:40px 0 20px}.hero h1{font-size:34px;margin:0 0 10px}.lead{color:#c5cfdd;max-width:860px;line-height:1.6}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.card{background:#171d27;border:1px solid #2b3544;border-radius:8px;padding:16px;margin:14px 0}
+.metric{font-size:30px;font-weight:800;margin:8px 0}.label{color:#9fd3ff;font-size:13px}.small{color:#aeb8c8;font-size:13px;line-height:1.5}
+table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #2b3544;padding:9px;text-align:left;vertical-align:top}th{color:#9fd3ff}
+button,input{border-radius:8px;border:1px solid #334155;background:#101827;color:#fff;padding:8px 10px}button,.button{background:#2563eb;border-color:#3b82f6;color:#fff;display:inline-block;padding:9px 12px;border-radius:8px}
+pre{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;overflow:auto;color:#dbeafe}.warning{border-left:4px solid #f59e0b;background:#241b0f}.ok{border-left:4px solid #22c55e;background:#102017}
+"""
+
+
+def _admin_layout(title: str, active_path: str, content: str) -> bytes:
+    nav = "".join(
+        f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
+        for href, label in ADMIN_PAGES
+    )
+    body = f"""<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
+<body><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a><nav class="nav" aria-label="관리자 페이지">{nav}</nav></div></header>
+<main class="page">{content}</main></body></html>"""
+    return body.encode("utf-8")
+
+
+def render_login_page() -> bytes:
+    content = """<section class="hero"><h1>로그인 / 회원가입</h1>
+<p class="lead">ABC 도로 CCTV 관리자 화면입니다. 처음 화면은 전체 대시보드가 아니라 로그인/회원가입 선택에서 시작합니다. 현재는 로컬 mock 인증 단계이며, 성공 후 관리자 개요로 이동합니다.</p></section>
+<div class="grid">
+ <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form action="/dashboard" method="get"><p><input type="email" name="email" placeholder="admin@example.local" aria-label="이메일"></p><p><input type="password" name="password" placeholder="비밀번호" aria-label="비밀번호"></p><button type="submit">로컬 mock 로그인</button></form></section>
+ <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요에서 API 인증 기능을 확인합니다.</p><form action="/dashboard" method="get"><p><input type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일"></p><p><input type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호"></p><button type="submit">로컬 mock 회원가입</button></form></section>
+</div>
+<section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 비밀번호 해시, salt, token hash는 일반 UI에 표시하지 않습니다.</p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>"""
+    return _admin_layout("로그인", "/login", content)
+
+
+def _camera_table(cameras: list[dict[str, Any]]) -> str:
+    rows = "".join(
+        f"<tr><td>{html.escape(c['camera_id'])}</td><td>{html.escape(c['name'])}</td><td>{html.escape(c['location'])}</td><td>{html.escape(c['status'])}</td><td>{html.escape(camera_public_health(c)['health_status'])}</td><td>{html.escape(camera_connection_status(c)['status'])}</td><td>{html.escape(str(c.get('last_seen_at') or '없음'))}</td></tr>"
+        for c in cameras
+    ) or "<tr><td colspan=7>등록된 카메라 없음</td></tr>"
+    return f"<table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>last_seen</th></tr></thead><tbody>{rows}</tbody></table>"
+
+
+def _event_table(events: list[dict[str, Any]]) -> str:
+    rows = "".join(_event_row_html(event) for event in events) or "<tr><td colspan=8>이벤트 없음</td></tr>"
+    return f"<table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
+
+
+def render_admin_page(db_path: Path, page: str) -> bytes:
+    summary = public_summary(db_path)
+    auth_summary = get_auth_summary(db_path)
+    detector = public_detector_summary()
+    workflow = event_workflow_summary(db_path)
+    cameras = list_cameras(db_path)
+    events = list_events(db_path, limit=20)
+    last_refresh = utc_now()
+
+    if page in {"/dashboard", "/overview"}:
+        content = f"""<section class="hero"><h1>관리자 개요</h1><p class="lead">카메라, 이벤트, 인증, 모델 상태를 한눈에 보고 필요한 세부 페이지로 이동합니다.</p></section>
+<div class="grid">
+ <section class="card"><div class="label">카메라 수/온라인</div><div class="metric">{summary['online_camera_count']} / {summary['camera_count']}</div><p class="small">세부 관리는 카메라 관리 페이지에서 확인</p></section>
+ <section class="card"><div class="label">이벤트 수/신규/미해결</div><div class="metric">{summary['event_count']} / {summary['new_event_count']} / {workflow.get('unresolved', 0)}</div><p class="small">new → acknowledged → resolved workflow</p></section>
+ <section class="card"><div class="label">인증/세션 상태</div><div class="metric">{auth_summary['user_count']} / {auth_summary['active_session_count']}</div><p class="small">로컬 사용자 / 활성 세션, 해시 비공개</p></section>
+ <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric">{html.escape(str(detector.get('model_status')))}</div><p class="small">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
+ <section class="card"><div class="label">마지막 새로고침</div><div class="metric">{html.escape(last_refresh)}</div><p class="small">페이지 로드 시점 기준</p></section>
+</div>
+<section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
+        return _admin_layout("관리자 개요", "/dashboard", content)
+
+    if page == "/cameras":
+        content = f"""<section class="hero"><h1>카메라 관리</h1><p class="lead">등록 카메라, heartbeat 기반 health, probe/capture 연결 상태를 확인합니다. stream URL과 로컬 경로는 표시하지 않습니다.</p></section>
+<section class="card"><h2>카메라 목록</h2>{_camera_table(cameras)}</section>
+<section class="card"><h2>카메라 연결/capture 상태</h2><p class="small">현재 capture는 개발용 로컬 저장만 허용되며, 화면에는 파일명/상태 metadata만 표시합니다. 실제 프레임/영상은 일반 UI에서 노출하지 않습니다.</p></section>"""
+        return _admin_layout("카메라 관리", "/cameras", content)
+
+    if page == "/events":
+        content = f"""<section class="hero"><h1>이벤트/처리 workflow</h1><p class="lead">도로 위험 이벤트를 new → acknowledged → resolved 순서로 처리합니다.</p></section>
+<div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section></div>
+<section class="card"><h2>최근 이벤트</h2>{_event_table(events)}</section>"""
+        return _admin_layout("이벤트/처리", "/events", content)
+
+    if page == "/auth":
+        content = f"""<section class="hero"><h1>인증/세션 관리</h1><p class="lead">로컬 mock 인증 상태와 세션 수를 확인합니다. 토큰 원문, token hash, password hash는 노출하지 않습니다.</p></section>
+<div class="grid"><section class="card"><div class="label">로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">폐기 세션</div><div class="metric">{auth_summary['revoked_session_count']}</div></section><section class="card"><div class="label">만료 세션</div><div class="metric">{auth_summary['expired_session_count']}</div></section></div>
+<section class="card"><h2>운영 안내</h2><p class="small">세션 폐기, Bearer 인증 확인, curl 예시는 고급/API 페이지에서 수행합니다. 정상 운영 화면은 민감한 인증 필드 이름과 값을 표시하지 않습니다.</p></section>"""
+        return _admin_layout("인증/세션 관리", "/auth", content)
+
+    if page == "/model":
+        content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
+<div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('model_status')))}</div></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('next_step') or 'monitor'))}</p></section></div>
+<section class="card"><h2>계약</h2><p class="small">입력: {html.escape(str(detector.get('contract', {}).get('accepted_input')))} / 버전: {html.escape(str(detector.get('contract', {}).get('version')))}</p></section>"""
+        return _admin_layout("모델/YOLO 상태", "/model", content)
+
+    if page == "/settings":
+        content = """<section class="hero"><h1>운영 설정</h1><p class="lead">서버 URL, 카메라 ID, confidence, FPS, ROI, 이벤트 정책은 코드 하드코딩 대신 DB/env/config 기반으로 관리합니다.</p></section>
+<section class="card"><h2>설정 원칙</h2><p class="small">현재 화면은 설정 정책 확인용입니다. 값 변경 API는 고급/API 페이지 또는 별도 운영 폼으로 분리해서 다룹니다.</p></section>"""
+        return _admin_layout("운영 설정", "/settings", content)
+
+    if page == "/developer":
+        db_path_text = html.escape(str(DEFAULT_DB_PATH.relative_to(ROOT)))
+        content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card"><h2>DB 확인 안내</h2><p class="small">SQLite DB 파일: <code>{db_path_text}</code>. 이 파일은 local_storage 아래 ignored/local 전용입니다.</p><pre>sqlite3 local_storage/abc_road_cctv.db ".tables"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre><p class="small">주의: users.password_hash, users.password_salt, sessions.token_hash, 실제 session token은 조회/공유하지 않습니다.</p></section>
+<section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
+curl -s http://127.0.0.1:9620/api/auth/login -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password"}}'
+ABC_SESSION_TOKEN='paste-session-token-here'
+curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION_TOKEN"</pre></section>"""
+        return _admin_layout("고급/API/테스트", "/developer", content)
+
+    if page == "/work-status":
+        content = """<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>
+<div class="grid"><section class="card"><h2>로컬 작업 현황</h2><p><a class="button" href="http://127.0.0.1:9520/">http://127.0.0.1:9520/</a></p></section><section class="card"><h2>Wi-Fi 작업 현황</h2><p><a class="button" href="http://32.192.196.129:9520/">http://32.192.196.129:9520/</a></p></section></div>
+<section class="card ok"><h2>작업자 설명</h2><p class="small">dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다. backendworker가 UI 반영과 테스트를 함께 수행한 경우에도 이를 단순 미작업으로 해석하지 않습니다.</p></section>"""
+        return _admin_layout("작업 현황", "/work-status", content)
+
+    return _admin_layout("페이지 없음", "/dashboard", '<section class="hero"><h1>페이지를 찾을 수 없습니다</h1><p><a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>')
+
+
 class LocalMvpHandler(BaseHTTPRequestHandler):
     db_path: Path
 
@@ -1335,8 +1473,10 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         params = parse_qs(parsed.query)
-        if path in ("/", "/dashboard", "/project"):
-            self.send_html(render_dashboard(self.db_path))
+        if path in ("/", "/login"):
+            self.send_html(render_login_page())
+        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/work-status", "/project"}:
+            self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})
         elif path == "/api/summary":
