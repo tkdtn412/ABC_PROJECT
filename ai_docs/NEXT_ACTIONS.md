@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: `/` 로그인/회원가입 랜딩의 `return_to` 바로가기와 허용 이동 안내를 보강해 `/model`, `/settings`, `/work-status`도 로그인 성공 후 바로 열 수 있음을 비기술 사용자에게 명확히 표시했다. 렌더링 테스트가 모델/설정/작업현황 바로가기와 허용 route 안내를 검증하며, `py_compile` 및 전체 unittest 130개가 통과했다. raw JSON/API 링크는 계속 `/developer` 고급/API 전용이다.
 - 2026-06-22 current tick: 고급/API 전용 `/api/admin-page-cards`를 추가해 각 관리자 페이지의 title/audience/task/next route/raw JSON 허용 여부/DB 명령 허용 여부를 안전한 route metadata로 점검할 수 있게 했다. 링크는 `/developer`에만 노출하고 `/dashboard`에는 노출하지 않도록 테스트를 추가했다. `py_compile`, 전체 unittest 130개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: 고급/API 전용 `/api/admin-user-journey`를 추가해 일반 운영자/카메라 담당/이벤트 담당/계정 담당/매니저가 로그인 후 어느 별도 관리자 페이지를 먼저 열어야 하는지 JSON으로 확인할 수 있게 했다. raw 링크는 `/developer`에만 노출하고 `/dashboard`와 로그인 랜딩에는 노출하지 않도록 테스트를 추가했다. `py_compile`, 전체 unittest 129개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: Priority 0 9620 다중 페이지 관리자 UI를 전체 재검증했다. `/`와 `/login`은 로그인/회원가입 첫 화면을 유지하고, `/dashboard`, `/cameras`, `/events`, `/auth`, `/session`, `/model`, `/settings`, `/developer`/`/api-tools`, `/db-guide`, `/work-status`는 별도 한국어 페이지로 렌더링된다. `py_compile` 및 전체 unittest 128개가 통과했으며, 라이브 9620 재시작 후 로컬 route/API smoke를 다시 수행한다.
