@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: Priority 0 다중 페이지 9620 관리자 UI 완료 상태를 재검증했다. `py_compile`과 핵심 렌더링/DB/work-status 회귀 테스트가 통과했으며, 다음 반복은 이 회귀 검증을 유지한 상태로 인증 세션 UX, 카메라 연결 상태, 이벤트 처리 workflow, 모델 상태 개선 중 가장 안전한 항목부터 진행한다.
 - 2026-06-22: `9620` 관리자 UI는 로그인/회원가입 첫 화면과 다중 페이지 관리자 route로 전환된 상태다. 일반 운영 화면은 `/dashboard`, `/cameras`, `/events`, `/auth`, `/session`, `/model`, `/settings`, `/work-status`로 분리하고, raw JSON/API 링크는 `/developer`/`/api-tools` 고급 화면에만 둔다.
 - DB 직접 확인 안내는 `/db-guide`에서만 제공한다. SQLite 위치는 `local_storage/abc_road_cctv.db`이며, 화면과 API 예시는 `sqlite3 -readonly` 또는 `file:...mode=ro` + `PRAGMA query_only=ON` 방식만 안내한다.
 - 다음 기능 개발은 Priority 0 회귀 검증을 유지하면서 인증 세션 UX, 카메라 연결 상태, 이벤트 처리 workflow, 모델 상태 순서로 계속 진행한다.

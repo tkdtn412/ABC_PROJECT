@@ -1934,6 +1934,32 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("dashboardworker와 qaworker는", work_status_html)
         self.assertIn("통합 작업에 포함/자동 검증 단계에 포함", work_status_html)
 
+    def test_operator_overview_shows_priority_zero_readiness_without_api_buttons(self):
+        completion = self.get_json("/api/admin-completion-status")
+        readiness = self.get_json("/api/admin-operator-readiness")
+        overview_html = self.html("/dashboard")
+
+        self.assertTrue(completion["ok"])
+        self.assertTrue(readiness["ok"])
+        self.assertIn("Priority 0 완료 상태", overview_html)
+        self.assertIn("관리자 UI live readiness", overview_html)
+        self.assertIn("첫 화면 로그인/회원가입", overview_html)
+        self.assertIn("관리자 기능 별도 페이지", overview_html)
+        self.assertIn("고급/API 격리", overview_html)
+        self.assertIn("DB 확인 안내", overview_html)
+        self.assertIn("작업 현황 분리", overview_html)
+        self.assertIn("다중 페이지 관리자 UI 사용 가능", overview_html)
+        self.assertIn("raw JSON 링크 없이 로그인-first, 별도 페이지, DB 안내, 작업 현황 분리 상태만 보여줍니다.", overview_html)
+        self.assertIn('href="/cameras"', overview_html)
+        self.assertIn('href="/events"', overview_html)
+        self.assertIn('href="/db-guide"', overview_html)
+        self.assertIn('href="/work-status"', overview_html)
+        self.assertNotIn('href="/api/admin-completion-status"', overview_html)
+        self.assertNotIn('href="/api/admin-operator-readiness"', overview_html)
+        self.assertNotIn("session_token", overview_html)
+        self.assertNotIn("token_hash", overview_html)
+        self.assertNotIn("password_hash", overview_html)
+
     def test_cameras_page_has_operator_filters_and_sanitized_rows(self):
         old_seen = (datetime.now(timezone.utc) - timedelta(seconds=95)).isoformat()
         self.post_json(
