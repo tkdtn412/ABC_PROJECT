@@ -2662,6 +2662,35 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_admin_page_titles_contract_is_developer_only_and_privacy_safe(self):
+        titles = self.get_json("/api/admin-page-titles")
+        raw = json.dumps(titles, ensure_ascii=False)
+        checks = {check["path"]: check for check in titles["title_checks"]}
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        landing = self.html("/")
+
+        self.assertTrue(titles["ok"])
+        self.assertEqual(titles["scope"], "admin_page_titles_contract")
+        self.assertEqual(titles["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(checks["/login"]["expected_title"], "로그인/회원가입")
+        self.assertEqual(checks["/dashboard"]["expected_title"], "관리자 개요")
+        self.assertEqual(checks["/developer"]["expected_title"], "고급/API")
+        self.assertTrue(checks["/developer"]["raw_json_links_allowed"])
+        self.assertFalse(checks["/dashboard"]["raw_json_links_allowed"])
+        self.assertTrue(titles["policy"]["developer_page_owns_title_contract_endpoint"])
+        self.assertIn("필수 페이지 제목 매트릭스", developer)
+        self.assertIn('href="/api/admin-page-titles"', developer)
+        self.assertNotIn('href="/api/admin-page-titles"', dashboard)
+        self.assertNotIn('href="/api/admin-page-titles"', cameras)
+        self.assertNotIn('href="/api/admin-page-titles"', landing)
+        self.assertFalse(titles["privacy"]["contains_auth_hashes"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_operator_checklist_page_is_normal_ui_without_raw_api_links(self):
         self.post_json(
             "/api/events",
