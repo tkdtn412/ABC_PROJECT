@@ -892,6 +892,8 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn(f'data-page-route="{expected_active}"', rendered)
             self.assertIn(f"현재 페이지: <code>{expected_active}</code>", rendered)
             self.assertIn("관리자 페이지 이동 흐름", rendered)
+            self.assertIn("이 페이지에서 할 일", rendered)
+            self.assertIn('aria-label="현재 페이지 작업 안내"', rendered)
             self.assertIn("이전:", rendered)
             self.assertIn("다음:", rendered)
             self.assertIn('href="/dashboard"', rendered)
@@ -1029,6 +1031,36 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/auth">로그인/회원가입 관리</a>', dashboard_html)
         self.assertIn('href="/logout">브라우저 로그아웃</a>', dashboard_html)
         self.assertNotIn('href="/api/health"', dashboard_html)
+
+    def test_admin_page_task_guidance_is_visible_without_raw_links(self):
+        guide = self.get_json("/api/admin-page-guide")
+        pages = {page["path"]: page for page in guide["pages"]}
+
+        self.assertEqual(guide["scope"], "admin_page_task_guidance")
+        self.assertTrue(guide["visible_on_all_admin_pages"])
+        self.assertEqual(guide["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(guide["aliases"]["/overview"], "/dashboard")
+        self.assertEqual(pages["/dashboard"]["audience"], "일반 운영자")
+        self.assertEqual(pages["/dashboard"]["next_path"], "/cameras")
+        self.assertEqual(pages["/cameras"]["next_path"], "/events")
+        self.assertEqual(pages["/developer"]["audience"], "개발자/매니저")
+        raw = json.dumps(guide, ensure_ascii=False)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        developer = self.html("/developer")
+        self.assertIn("대상: 일반 운영자 / 현재 route: <code>/dashboard</code>", dashboard)
+        self.assertIn("카메라, 이벤트, 인증, 모델 상태를 한눈에 보고 주의 항목을 먼저 엽니다.", dashboard)
+        self.assertIn('href="/cameras">다음 추천: 카메라 관리</a>', dashboard)
+        self.assertIn("대상: 카메라 담당 / 현재 route: <code>/cameras</code>", cameras)
+        self.assertIn("카메라 online/stale/offline, heartbeat, probe/capture 상태를 확인합니다.", cameras)
+        self.assertIn('href="/events">다음 추천: 이벤트/처리</a>', cameras)
+        self.assertIn('href="/api/admin-page-guide"', developer)
+        self.assertNotIn('href="/api/admin-page-guide"', dashboard)
+        self.assertNotIn('href="/api/admin-page-guide"', cameras)
 
     def test_admin_source_no_long_anchor_dashboard_regression(self):
         source = (Path(__file__).resolve().parents[1] / "app" / "server.py").read_text(encoding="utf-8")

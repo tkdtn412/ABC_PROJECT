@@ -1103,6 +1103,147 @@ ADMIN_PAGES = [
 ]
 
 
+ADMIN_PAGE_GUIDES = {
+    "/login": {
+        "audience": "전체 사용자",
+        "task": "로그인 또는 회원가입을 먼저 선택합니다.",
+        "next_path": "/dashboard",
+        "next_label": "관리자 개요",
+    },
+    "/signup": {
+        "audience": "전체 사용자",
+        "task": "로컬 mock 관리자 계정을 만든 뒤 별도 관리자 페이지로 이동합니다.",
+        "next_path": "/dashboard",
+        "next_label": "관리자 개요",
+    },
+    "/dashboard": {
+        "audience": "일반 운영자",
+        "task": "카메라, 이벤트, 인증, 모델 상태를 한눈에 보고 주의 항목을 먼저 엽니다.",
+        "next_path": "/cameras",
+        "next_label": "카메라 관리",
+    },
+    "/cameras": {
+        "audience": "카메라 담당",
+        "task": "카메라 online/stale/offline, heartbeat, probe/capture 상태를 확인합니다.",
+        "next_path": "/events",
+        "next_label": "이벤트/처리",
+    },
+    "/events": {
+        "audience": "이벤트 처리 담당",
+        "task": "new 이벤트를 확인하고 acknowledged, resolved 순서로 처리합니다.",
+        "next_path": "/operator-checklist",
+        "next_label": "운영 체크리스트",
+    },
+    "/operator-checklist": {
+        "audience": "일반 운영자",
+        "task": "카메라, 이벤트, 세션, 모델, DB 확인 중 먼저 볼 항목을 고릅니다.",
+        "next_path": "/session",
+        "next_label": "현재 세션",
+    },
+    "/auth": {
+        "audience": "관리자",
+        "task": "로컬 mock 로그인/회원가입을 수행하고 브라우저 세션을 저장합니다.",
+        "next_path": "/session",
+        "next_label": "현재 세션",
+    },
+    "/session": {
+        "audience": "관리자",
+        "task": "현재 브라우저 세션 유효성, 세션 수, 개별 폐기를 확인합니다.",
+        "next_path": "/model",
+        "next_label": "모델/YOLO",
+    },
+    "/model": {
+        "audience": "비전/운영 담당",
+        "task": "YOLO 설정 여부, fallback detector, 실제 추론 활성 상태를 확인합니다.",
+        "next_path": "/settings",
+        "next_label": "운영 설정",
+    },
+    "/settings": {
+        "audience": "운영 관리자",
+        "task": "하드코딩 없이 DB/env/config로 관리해야 하는 운영 정책을 확인합니다.",
+        "next_path": "/db-guide",
+        "next_label": "매니저 DB 확인",
+    },
+    "/db-guide": {
+        "audience": "매니저",
+        "task": "SQLite 위치와 읽기 전용 조회 명령만 사용해 DB를 확인합니다.",
+        "next_path": "/work-status",
+        "next_label": "작업 현황",
+    },
+    "/work-status": {
+        "audience": "매니저",
+        "task": "9520 작업 현황, 비용, Codex 사용량, 작업자 요약을 확인합니다.",
+        "next_path": "/developer",
+        "next_label": "고급/API",
+    },
+    "/developer": {
+        "audience": "개발자/매니저",
+        "task": "raw JSON, curl, smoke, route 진단을 고급 전용 화면에서 확인합니다.",
+        "next_path": "/dashboard",
+        "next_label": "관리자 개요",
+    },
+    "/logout": {
+        "audience": "전체 사용자",
+        "task": "브라우저에 저장된 로컬 mock 세션을 제거합니다.",
+        "next_path": "/login",
+        "next_label": "로그인",
+    },
+}
+
+
+def canonical_admin_page(path: str) -> str:
+    if path in {"/", "/login"}:
+        return "/login"
+    if path == "/signup":
+        return "/signup"
+    if path in {"/overview", "/project"}:
+        return "/dashboard"
+    if path == "/api-tools":
+        return "/developer"
+    if path in {"/db", "/database"}:
+        return "/db-guide"
+    return path if path in ADMIN_PAGE_GUIDES else "/dashboard"
+
+
+def admin_page_guide_map() -> dict[str, Any]:
+    """Return route-level operator guidance without exposing raw operational data."""
+    pages = []
+    for path, guide in ADMIN_PAGE_GUIDES.items():
+        pages.append(
+            {
+                "path": path,
+                "audience": guide["audience"],
+                "task": guide["task"],
+                "next_path": guide["next_path"],
+                "next_label": guide["next_label"],
+            }
+        )
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_page_task_guidance",
+        "default_route": "/",
+        "post_login_route": "/dashboard",
+        "visible_on_all_admin_pages": True,
+        "raw_json_link_visible_only_on": "/developer",
+        "pages": pages,
+        "aliases": {
+            "/": "/login",
+            "/overview": "/dashboard",
+            "/api-tools": "/developer",
+            "/db": "/db-guide",
+            "/database": "/db-guide",
+        },
+        "privacy": {
+            "contains_session_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def admin_pages_manifest() -> dict[str, Any]:
     """Return the visible admin route split without exposing raw operator data."""
     categories = {
@@ -1310,6 +1451,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-smoke-plan",
         "/api/admin-route-audit",
         "/api/admin-navigation",
+        "/api/admin-page-guide",
         "/api/admin-site-map",
         "/api/admin-render-check",
         "/api/admin-live-check",
@@ -1386,6 +1528,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-smoke-plan",
             "curl -fsS http://127.0.0.1:9620/api/admin-route-audit",
             "curl -fsS http://127.0.0.1:9620/api/admin-navigation",
+            "curl -fsS http://127.0.0.1:9620/api/admin-page-guide",
             "curl -fsS http://127.0.0.1:9620/api/admin-site-map",
             "curl -fsS http://127.0.0.1:9620/api/admin-render-check",
             "curl -fsS http://127.0.0.1:9620/api/admin-completion-status",
@@ -2146,6 +2289,8 @@ a{color:#dbeafe;text-decoration:none}.top{border-bottom:1px solid #293241;backgr
 .route-chip{display:inline-flex;gap:6px;align-items:center;border:1px solid #334155;border-radius:8px;background:#111827;padding:6px 9px}
 .route-flow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #334155;background:#111827;border-radius:8px;padding:10px;margin:12px 0}
 .route-flow span{color:#9fd3ff;font-weight:700}.route-flow a{border:1px solid #334155;border-radius:8px;padding:7px 10px;background:#1d2633}
+.page-guide{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid #2b4d70;background:#102033;border-radius:8px;padding:12px;margin:12px 0}
+.page-guide span{display:block;color:#9fd3ff;font-size:13px;font-weight:700}.page-guide strong{display:block;margin-top:4px}.page-guide a{border:1px solid #3b82f6;border-radius:8px;background:#1d4ed8;padding:8px 11px;color:#fff}
 .hero{padding:40px 0 20px}.hero h1{font-size:34px;margin:0 0 10px}.lead{color:#c5cfdd;max-width:860px;line-height:1.6}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.card{background:#171d27;border:1px solid #2b3544;border-radius:8px;padding:16px;margin:14px 0}
 .metric{font-size:30px;font-weight:800;margin:8px 0}.label{color:#9fd3ff;font-size:13px}.small{color:#aeb8c8;font-size:13px;line-height:1.5}
@@ -2241,6 +2386,19 @@ def _route_flow_controls(active_path: str) -> str:
     )
 
 
+def _page_task_guide_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    guide = ADMIN_PAGE_GUIDES.get(canonical_path, ADMIN_PAGE_GUIDES["/dashboard"])
+    return (
+        '<section class="page-guide" aria-label="현재 페이지 작업 안내">'
+        '<div><span>이 페이지에서 할 일</span>'
+        f"<strong>{html.escape(guide['task'])}</strong>"
+        f"<p class=\"small\">대상: {html.escape(guide['audience'])} / 현재 route: <code>{html.escape(canonical_path)}</code></p></div>"
+        f"<a href=\"{html.escape(guide['next_path'])}\">다음 추천: {html.escape(guide['next_label'])}</a>"
+        "</section>"
+    )
+
+
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     nav = "".join(
         f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
@@ -2259,7 +2417,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a><nav class="nav" aria-label="관리자 페이지">{nav}</nav></div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_route_flow_controls(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
@@ -3132,7 +3290,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -3236,6 +3394,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_route_audit())
         elif path == "/api/admin-navigation":
             self.send_json(admin_navigation_map())
+        elif path == "/api/admin-page-guide":
+            self.send_json(admin_page_guide_map())
         elif path == "/api/admin-site-map":
             self.send_json(admin_site_map())
         elif path == "/api/admin-render-check":
