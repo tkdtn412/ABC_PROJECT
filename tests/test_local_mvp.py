@@ -3867,6 +3867,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(state["admin_ui"]["page_contract"]["manager_pages"], ["/db-guide", "/work-status"])
         self.assertNotIn("관리자 페이지 계약", dashboard)
 
+    def test_developer_only_operator_page_boundary_check(self):
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        boundary = self.get_json("/api/admin-operator-page-boundary")
+        completion = self.get_json("/api/admin-completion-status")
+        raw = json.dumps(boundary, ensure_ascii=False)
+
+        self.assertTrue(boundary["ok"])
+        self.assertEqual(boundary["scope"], "operator_page_boundary_check")
+        self.assertEqual(boundary["allowed_surfaces"]["raw_json_links"], "/developer")
+        self.assertEqual(boundary["allowed_surfaces"]["db_read_only_commands"], "/db-guide")
+        self.assertGreaterEqual(boundary["operator_page_count"], 7)
+        self.assertEqual(boundary["failed_pages"], [])
+        self.assertTrue(completion["summary"]["operator_page_boundary_ok"])
+        self.assertEqual(completion["summary"]["operator_page_boundary_failed_pages"], [])
+        for row in boundary["rows"]:
+            self.assertTrue(row["ok"], row["path"])
+            self.assertFalse(row["policy"]["raw_json_links_allowed"])
+            self.assertFalse(row["policy"]["db_read_only_commands_allowed"])
+            self.assertTrue(row["checks"]["raw_api_links_hidden"])
+            self.assertTrue(row["checks"]["db_commands_hidden"])
+            self.assertTrue(row["checks"]["secret_markers_hidden"])
+
+        self.assertIn("일반 운영 페이지 경계 점검", developer)
+        self.assertIn('href="/api/admin-operator-page-boundary"', developer)
+        self.assertIn("<th>raw API</th><th>DB 명령</th><th>인증 검증값</th>", developer)
+        self.assertNotIn("일반 운영 페이지 경계 점검", dashboard)
+        self.assertNotIn('href="/api/admin-operator-page-boundary"', dashboard)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("session_token", raw)
+
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
         self.post_json(
             "/api/cameras",
