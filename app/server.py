@@ -1279,6 +1279,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-smoke-plan",
         "/api/admin-route-audit",
         "/api/admin-navigation",
+        "/api/admin-site-map",
         "/api/admin-render-check",
         "/api/db/inspection",
     ]
@@ -1350,6 +1351,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-smoke-plan",
             "curl -fsS http://127.0.0.1:9620/api/admin-route-audit",
             "curl -fsS http://127.0.0.1:9620/api/admin-navigation",
+            "curl -fsS http://127.0.0.1:9620/api/admin-site-map",
             "curl -fsS http://127.0.0.1:9620/api/admin-render-check",
         ],
         "privacy": {
@@ -1497,6 +1499,152 @@ def admin_navigation_map() -> dict[str, Any]:
             "contains_auth_token_values": False,
             "contains_auth_hashes": False,
             "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
+def admin_site_map() -> dict[str, Any]:
+    """Return a user-facing site map for the route-based admin UI."""
+    pages = [
+        {
+            "path": "/",
+            "title": "로그인/회원가입",
+            "group": "auth_first",
+            "operator_visible": True,
+            "requires_browser_session": False,
+            "raw_json_links_allowed": False,
+            "purpose": "9620 첫 화면에서 로그인과 회원가입을 먼저 선택",
+        },
+        {
+            "path": "/dashboard",
+            "title": "관리자 개요",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "카메라, 이벤트, 인증, 모델 준비 상태를 한눈에 확인",
+        },
+        {
+            "path": "/cameras",
+            "title": "카메라 관리",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "카메라 online/stale/offline 및 capture/probe 상태 확인",
+        },
+        {
+            "path": "/events",
+            "title": "이벤트/처리 workflow",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "도로 위험 이벤트를 new, acknowledged, resolved 순서로 처리",
+        },
+        {
+            "path": "/operator-checklist",
+            "title": "운영 체크리스트",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "비전문 운영자가 우선 확인할 작업 순서를 확인",
+        },
+        {
+            "path": "/auth",
+            "title": "인증/세션 관리",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "로컬 mock 로그인과 회원가입을 관리자 화면 안에서 수행",
+        },
+        {
+            "path": "/session",
+            "title": "현재 세션",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "현재 브라우저 세션 상태와 안전한 세션 목록을 확인",
+        },
+        {
+            "path": "/model",
+            "title": "모델/YOLO 상태",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "YOLO 설정 여부와 fallback detector 상태 확인",
+        },
+        {
+            "path": "/settings",
+            "title": "운영 설정",
+            "group": "operator",
+            "operator_visible": True,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "운영 정책과 설정 변경 원칙 확인",
+        },
+        {
+            "path": "/db-guide",
+            "title": "DB 확인 안내",
+            "group": "manager_db_guide",
+            "operator_visible": False,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "매니저가 SQLite DB를 읽기 전용 명령으로 직접 확인",
+        },
+        {
+            "path": "/work-status",
+            "title": "작업 현황",
+            "group": "operations_link",
+            "operator_visible": False,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": False,
+            "purpose": "9520 작업 현황 링크와 통합 작업/자동 검증 상태 확인",
+        },
+        {
+            "path": "/developer",
+            "title": "고급/API/테스트",
+            "group": "developer_advanced",
+            "operator_visible": False,
+            "requires_browser_session": True,
+            "raw_json_links_allowed": True,
+            "purpose": "raw JSON, curl, smoke, route 진단을 개발자/매니저가 확인",
+        },
+    ]
+    groups: dict[str, dict[str, Any]] = {}
+    for page in pages:
+        group = str(page["group"])
+        groups.setdefault(group, {"key": group, "page_count": 0, "paths": []})
+        groups[group]["page_count"] += 1
+        groups[group]["paths"].append(page["path"])
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "advanced_site_map_verification",
+        "first_screen": {
+            "path": "/",
+            "title": "로그인/회원가입",
+            "full_dashboard_first": False,
+        },
+        "post_login_default": "/dashboard",
+        "pages": pages,
+        "groups": list(groups.values()),
+        "operator_policy": {
+            "normal_operator_pages_hide_raw_json_links": True,
+            "raw_json_links_page": "/developer",
+            "db_guide_page": "/db-guide",
+            "work_status_page": "/work-status",
+        },
+        "privacy": {
+            "contains_auth_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
             "metadata_only": True,
         },
     }
@@ -2534,6 +2682,7 @@ refreshCurrentSession();
         smoke = smoke_plan["live_smoke_urls"]
         render_check = admin_render_check(db_path, include_developer_page=False)
         render_summary = render_check["summary"]
+        site_map = admin_site_map()
         done_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(check.get('item', '')))}</td>"
@@ -2542,6 +2691,16 @@ refreshCurrentSession();
             f"<td>{html.escape(str(check.get('evidence', '')))}</td>"
             "</tr>"
             for check in smoke_plan["definition_of_done_checks"]
+        )
+        site_map_rows = "".join(
+            "<tr>"
+            f"<td><code>{html.escape(str(page.get('path', '')))}</code></td>"
+            f"<td>{html.escape(str(page.get('title', '')))}</td>"
+            f"<td>{html.escape(str(page.get('group', '')))}</td>"
+            f"<td>{html.escape('허용' if page.get('raw_json_links_allowed') else '숨김')}</td>"
+            f"<td>{html.escape(str(page.get('purpose', '')))}</td>"
+            "</tr>"
+            for page in site_map["pages"]
         )
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
@@ -2558,6 +2717,7 @@ refreshCurrentSession();
 <tr><td>dashboard-state</td><td><a href="{html.escape(smoke['local']['dashboard_state'])}">{html.escape(smoke['local']['dashboard_state'])}</a></td><td><a href="{html.escape(smoke['wifi']['dashboard_state'])}">{html.escape(smoke['wifi']['dashboard_state'])}</a></td></tr>
 <tr><td>status</td><td><a href="{html.escape(smoke['local']['status'])}">{html.escape(smoke['local']['status'])}</a></td><td><a href="{html.escape(smoke['wifi']['status'])}">{html.escape(smoke['wifi']['status'])}</a></td></tr>
 </tbody></table><p class="small">이 표는 고급/API 전용이며, 일반 운영 페이지에는 raw JSON/API smoke 링크를 표시하지 않습니다.</p></section>
+<section class="card"><h2>관리자 사이트맵</h2><p class="small">로그인/회원가입 첫 화면부터 운영, 매니저 확인, 고급/API까지 route별 역할을 한 표로 봅니다. 이 사이트맵 진단은 고급/API 페이지에만 표시합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th><th>용도</th></tr></thead><tbody>{site_map_rows}</tbody></table><p><a class="button" href="/api/admin-site-map">/api/admin-site-map 열기</a></p></section>
 <section class="card"><h2>멀티페이지 구성 진단</h2><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>
 <tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>
@@ -2568,7 +2728,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -2672,6 +2832,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_route_audit())
         elif path == "/api/admin-navigation":
             self.send_json(admin_navigation_map())
+        elif path == "/api/admin-site-map":
+            self.send_json(admin_site_map())
         elif path == "/api/admin-render-check":
             self.send_json(admin_render_check(self.db_path))
         elif path == "/api/health":
