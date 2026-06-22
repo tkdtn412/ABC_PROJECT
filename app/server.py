@@ -1805,6 +1805,35 @@ def _db_guide_content(db_path: Path) -> str:
     db_path_text = html.escape(str(inspection.get("db_path") or DEFAULT_DB_PATH.relative_to(ROOT)))
     db_exists_text = "있음" if inspection.get("db_exists") else "없음"
     table_count_text = html.escape(str(inspection.get("table_count", 0)))
+    quick_commands = [
+        (
+            "카메라 상태",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at,heartbeat_interval_seconds from cameras order by camera_id limit 20;"',
+        ),
+        (
+            "최근 이벤트",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
+        ),
+        (
+            "이벤트 처리 집계",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select status,count(*) as count from events group by status order by status;"',
+        ),
+        (
+            "세션 안전 요약",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
+        ),
+        (
+            "카메라 heartbeat",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,status,available,source,created_at from camera_heartbeats order by id desc limit 20;"',
+        ),
+    ]
+    quick_command_rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(label)}</td>"
+        f"<td><code>{html.escape(command)}</code></td>"
+        "</tr>"
+        for label, command in quick_commands
+    )
     if inspection.get("db_exists"):
         table_rows = "".join(
             "<tr>"
@@ -1834,6 +1863,7 @@ sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "s
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre></section>
+<section class="card"><h2>테이블별 빠른 읽기 명령</h2><p class="small">아래 명령은 매니저가 자주 확인하는 운영 컬럼만 선택합니다. 비밀번호/토큰 검증값, 원본 stream 참조, 로컬 프레임 경로 컬럼은 조회하지 않습니다.</p><table><thead><tr><th>확인 목적</th><th>읽기 전용 명령</th></tr></thead><tbody>{quick_command_rows}</tbody></table></section>
 <section class="card"><h2>쓰기 차단 확인</h2><p class="small">실수로 DB를 수정하지 않도록 URI read-only 모드와 <code>PRAGMA query_only=ON</code>을 함께 사용할 수 있습니다.</p><pre>sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as camera_count from cameras;"
 sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select status,count(*) as count from events group by status;"</pre></section>
 <section class="card"><h2>조회 제외 정책</h2><p class="small">인증 검증값, 실제 세션 토큰, 원본 stream 참조, 프레임/영상 파일 경로는 일반 확인과 공유 대상에서 제외합니다. 위 예시처럼 필요한 일반 운영 컬럼만 선택해서 조회합니다.</p></section>"""
