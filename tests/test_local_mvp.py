@@ -1354,6 +1354,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("페이지 구분: 일반 운영 화면", rendered)
         self.assertIn("로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션", rendered)
         self.assertIn("내 활성 세션: <span id=\"session-active-count\">0</span> / 전체: <span id=\"session-total-count\">0</span>", rendered)
+        self.assertIn("진단: <span id=\"session-diagnostic-state\">대기</span>", rendered)
         self.assertIn("id=\"session-refresh-button\"", rendered)
         self.assertIn("id=\"session-server-logout-button\"", rendered)
         self.assertIn("현재 서버 세션 폐기", rendered)
@@ -1364,6 +1365,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("폐기 가능", rendered)
         self.assertIn("폐기 완료/만료", rendered)
         self.assertIn("localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken')", rendered)
+        self.assertIn("async function refreshSessionDiagnostic(token)", rendered)
+        self.assertIn("fetch('/api/auth/session-check'", rendered)
+        self.assertIn("data.authenticated ? '세션 유효' : '로그인 필요'", rendered)
         self.assertIn("fetch('/api/auth/sessions'", rendered)
         self.assertIn("fetch('/api/auth/logout'", rendered)
         self.assertIn("fetch('/api/auth/sessions/revoke'", rendered)
@@ -1622,6 +1626,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_salt", db_guide)
         self.assertNotIn("token_hash", db_guide)
         self.assertIn("Authorization: Bearer $ABC_SESSION_TOKEN", developer)
+        self.assertIn('href="/api/auth/session-check"', developer)
+        self.assertIn("curl -s http://127.0.0.1:9620/api/auth/session-check -H \"Authorization: Bearer $ABC_SESSION_TOKEN\"", developer)
         self.assertIn("paste-session-token-here", developer)
         self.assertNotIn("ABC_PROJECT/project_file", developer)
         self.assertNotIn("ABC_PROJECT/project_file", db_guide)
@@ -4484,6 +4490,42 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(logout["revoked"])
         self.assertEqual(invalid_me["error"], "invalid_session")
         self.assertNotIn("token_hash", raw)
+        self.assertNotIn(token, raw)
+
+    def test_auth_session_check_is_safe_for_missing_valid_and_revoked_sessions(self):
+        missing = self.get_json("/api/auth/session-check")
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        token = login["session"]["session_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        valid = self.get_json("/api/auth/session-check", headers=headers)
+        valid_post = self.post_json("/api/auth/session-check", {}, headers=headers)
+        self.delete_json("/api/auth/logout", headers=headers)
+        revoked = self.get_json("/api/auth/session-check", headers=headers)
+        raw = json.dumps({"missing": missing, "valid": valid, "valid_post": valid_post, "revoked": revoked}, ensure_ascii=False)
+
+        self.assertFalse(missing["authenticated"])
+        self.assertFalse(missing["token_present"])
+        self.assertEqual(missing["next_route"], "/login")
+        self.assertEqual(missing["operator_message"], "로그인 필요")
+        self.assertTrue(valid["authenticated"])
+        self.assertTrue(valid["token_present"])
+        self.assertEqual(valid["user"]["email"], "admin@example.local")
+        self.assertEqual(valid["summary"]["active"], 1)
+        self.assertEqual(valid_post["authenticated"], True)
+        self.assertFalse(revoked["authenticated"])
+        self.assertTrue(revoked["token_present"])
+        self.assertFalse(valid["policy"]["session_values_public"])
+        self.assertFalse(valid["privacy"]["contains_session_values"])
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
         self.assertNotIn(token, raw)
 
     def test_auth_logout_all_invalidates_every_active_session(self):

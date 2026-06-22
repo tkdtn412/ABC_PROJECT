@@ -885,6 +885,34 @@ def public_db_guide() -> dict[str, Any]:
     }
 
 
+def public_auth_session_check(db_path: Path, session_token: str) -> dict[str, Any]:
+    """Return a 200-safe browser session diagnostic without exposing verifier values."""
+    token_present = bool(str(session_token or "").strip())
+    user = get_user_by_session(db_path, session_token) if token_present else None
+    authenticated = user is not None
+    return {
+        "authenticated": authenticated,
+        "token_present": token_present,
+        "user": user if authenticated else None,
+        "summary": get_session_summary(db_path, user_id=int(user["id"])) if authenticated else None,
+        "next_route": "/dashboard" if authenticated else "/login",
+        "operator_message": "세션 유효" if authenticated else "로그인 필요",
+        "policy": {
+            "local_mock_only": True,
+            "returns_200_for_missing_or_invalid_browser_session": True,
+            "session_values_public": False,
+            "auth_verifier_values_public": False,
+            "password_values_public": False,
+        },
+        "privacy": {
+            "contains_auth_hashes": False,
+            "contains_session_values": False,
+            "contains_password_values": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def admin_db_safety_check(db_path: Path) -> dict[str, Any]:
     """Return a developer-only DB safety boundary check without row values or secret column names."""
     inspection = public_db_inspection(db_path)
@@ -3960,7 +3988,7 @@ refreshAuthSummary();
     if page == "/session":
         content = f"""<section class="hero"><h1>현재 세션</h1><p class="lead">로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션을 확인합니다. 정상 세션이면 사용자와 세션 요약만 표시하고, 토큰 원문과 해시는 표시하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">전체 로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">전체 활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">브라우저 세션</div><div class="metric" id="browser-session-state">확인 중</div></section></div>
-<section class="card ok"><h2>세션 확인 결과</h2><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <button id="session-server-logout-button" type="button">현재 서버 세션 폐기</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
+<section class="card ok"><h2>세션 확인 결과</h2><p class="small">진단: <span id="session-diagnostic-state">대기</span></p><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <button id="session-server-logout-button" type="button">현재 서버 세션 폐기</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
 <section class="card"><h2>내 세션 목록</h2><p class="small">현재 사용자에게 속한 세션만 안전한 ID/상태/시간으로 표시합니다. 활성 행은 개별 폐기할 수 있고, 폐기 완료/만료 행은 읽기 전용입니다.</p><table><thead><tr><th>ID</th><th>상태</th><th>생성</th><th>만료</th><th>처리</th></tr></thead><tbody id="session-list-body"><tr><td colspan="5">확인 중</td></tr></tbody></table></section>
 <section class="card warning"><h2>표시 제한</h2><p class="small">이 페이지는 브라우저 저장 여부와 안전한 사용자/세션 개수만 보여줍니다. 인증 검증값, 토큰 원문, 해시, 비밀번호 관련 값은 표시하지 않습니다.</p></section>
 <script>
@@ -3990,6 +4018,14 @@ function renderSessionRows(items) {{
     return `<tr><td>${{safeId}}</td><td>${{label}}</td><td>${{item.created_at || ''}}</td><td>${{item.expires_at || ''}}</td><td>${{action}}</td></tr>`;
   }}).join('');
 }}
+async function refreshSessionDiagnostic(token) {{
+  const diagnostic = document.getElementById('session-diagnostic-state');
+  const headers = token ? {{Authorization: `Bearer ${{token}}`}} : {{}};
+  const response = await fetch('/api/auth/session-check', {{headers, cache: 'no-store'}});
+  const data = await response.json();
+  diagnostic.textContent = data.authenticated ? '세션 유효' : '로그인 필요';
+  return data;
+}}
 async function refreshCurrentSession() {{
   const state = document.getElementById('browser-session-state');
   const userEl = document.getElementById('session-user');
@@ -3998,6 +4034,7 @@ async function refreshCurrentSession() {{
   const checkedEl = document.getElementById('session-checked-at');
   const token = currentSessionToken();
   if (!token) {{
+    await refreshSessionDiagnostic('');
     state.textContent = '없음';
     userEl.textContent = '로그인 필요';
     activeEl.textContent = '0';
@@ -4007,6 +4044,7 @@ async function refreshCurrentSession() {{
     return;
   }}
   try {{
+    await refreshSessionDiagnostic(token);
     const response = await fetch('/api/auth/sessions', {{headers: {{Authorization: `Bearer ${{token}}`}}, cache: 'no-store'}});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${{response.status}}`);
@@ -4170,12 +4208,13 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
 curl -s http://127.0.0.1:9620/api/auth/login -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password"}}'
 ABC_SESSION_TOKEN='paste-session-token-here'
+curl -s http://127.0.0.1:9620/api/auth/session-check -H "Authorization: Bearer $ABC_SESSION_TOKEN"
 curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION_TOKEN"</pre></section>"""
         return _admin_layout("고급/API/테스트", "/developer", content)
 
@@ -4336,6 +4375,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(public_camera_heartbeat_history(self.db_path, camera_id=camera_filter or None, limit=limit))
         elif path in ("/api/detector/status", "/api/model/status"):
             self.send_json({"detector": build_detector_from_env().status()})
+        elif path == "/api/auth/session-check":
+            self.send_json(public_auth_session_check(self.db_path, self.bearer_token()))
         elif path == "/api/auth/status":
             self.send_json(
                 {
@@ -4815,6 +4856,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 return
             session = create_session(self.db_path, user_id=int(user["id"]))
             self.send_json({"user": user, "session": session, "policy": {"local_mock_only": True}})
+        elif path == "/api/auth/session-check":
+            self.send_json(public_auth_session_check(self.db_path, self.session_token_from_request(payload)))
         elif path == "/api/auth/me":
             session_token = self.session_token_from_request(payload)
             user = get_user_by_session(self.db_path, session_token)

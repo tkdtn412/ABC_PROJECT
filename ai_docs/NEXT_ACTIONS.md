@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: `/api/auth/session-check`를 추가해 브라우저 로컬 mock 세션이 없거나 폐기된 경우도 200 응답으로 "로그인 필요"를 안전하게 판단할 수 있게 했다. `/session` 현재 세션 페이지는 이 진단을 먼저 표시하고, `/developer` 고급/API에만 raw 확인 링크/curl 예시를 노출한다. `py_compile`, 전체 unittest 137개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/developer` 고급/API 페이지와 `/api/admin-completion-status`에 `필수 페이지 제목 매트릭스`를 추가해 로그인-first 필수 페이지의 경로/제목/그룹/raw JSON 노출 여부를 한 표로 검증하게 했다. 일반 운영 페이지에는 이 raw 진단 표를 노출하지 않는다. `py_compile`, 전체 unittest 136개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/db-guide` 매니저 DB 확인 안내에 스키마/인덱스 읽기 전용 조회 명령을 추가했다. `/api/db/inspection`과 `/api/db/guide`도 schema/index 확인 명령을 포함하고, 일반 운영 페이지에는 raw API/DB 직접 조회 명령을 계속 숨기도록 회귀 테스트를 보강했다. `py_compile`, 전체 unittest 136개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/auth` 인증/세션 관리 페이지에 `인증 화면 이동` 블록을 추가해 처음 온 운영자는 로그인/회원가입 랜딩으로 돌아가고, 로그인한 운영자는 `/session`에서 서버 세션 폐기/개별 세션 상태를 확인하도록 안내했다. 매니저 DB 절차와 raw API 점검은 각각 `/db-guide`, `/developer`로 분리해 일반 운영 화면에 raw API 링크나 DB 직접 조회 명령을 섞지 않는다. `py_compile`, 전체 unittest 136개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
