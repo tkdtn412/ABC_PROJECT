@@ -1192,11 +1192,16 @@ def admin_pages_manifest() -> dict[str, Any]:
             "route": "/db-guide",
             "db_path": "local_storage/abc_road_cctv.db",
             "read_only": True,
+            "query_only": True,
             "normal_ui_exposes_secret_columns": False,
             "safe_command_examples": [
                 'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
                 'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
                 'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
+            ],
+            "write_block_command_examples": [
+                'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as camera_count from cameras;"',
+                'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select status,count(*) as count from events group by status;"',
             ],
         },
         "required_route_paths": required_route_paths,
@@ -1366,14 +1371,19 @@ def admin_route_audit() -> dict[str, Any]:
     developer_routes = set(manifest["page_groups"]["developer_advanced"])
     db_routes = set(manifest["page_groups"]["manager_db_guide"])
     db_commands = manifest["db_guide"]["safe_command_examples"]
+    db_write_block_commands = manifest["db_guide"]["write_block_command_examples"]
     route_checks = {
+        "auth_first_routes_registered": set(manifest["page_groups"]["auth_first"]) == {"/", "/login", "/signup", "/logout"},
         "landing_is_auth_first": manifest["default_route"] == "/" and manifest["first_screen"]["renders_route"] == "/login",
+        "first_screen_not_full_dashboard": manifest["first_screen"]["full_dashboard_first"] is False,
         "dashboard_is_separate_route": "/dashboard" in required and "/overview" in required,
         "operator_routes_registered": operator_routes.issubset(required),
         "developer_routes_registered": developer_routes.issubset(required),
         "db_guide_routes_registered": db_routes.issubset(required),
         "db_read_only_commands_documented": bool(db_commands)
         and all(str(command).startswith("sqlite3 -readonly local_storage/abc_road_cctv.db") for command in db_commands),
+        "db_write_block_commands_documented": bool(db_write_block_commands)
+        and all("file:local_storage/abc_road_cctv.db?mode=ro" in str(command) and "PRAGMA query_only=ON" in str(command) for command in db_write_block_commands),
         "db_guide_aliases_are_manager_only": db_routes == {"/db-guide", "/db", "/database"},
         "work_status_registered": "/work-status" in required,
         "route_flow_navigation_visible": manifest["operator_completion_check"]["route_flow_navigation"] is True,
@@ -1395,6 +1405,7 @@ def admin_route_audit() -> dict[str, Any]:
             "developer_route_count": len(developer_routes),
             "db_guide_route_count": len(db_routes),
             "db_read_only_command_count": len(db_commands),
+            "db_write_block_command_count": len(db_write_block_commands),
             "post_login_route": manifest["post_login_route"],
             "raw_json_links_page": manifest["raw_json_links_page"],
         },
