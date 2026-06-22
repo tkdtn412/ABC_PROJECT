@@ -1209,6 +1209,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("select camera_id,name,status,last_seen_at,heartbeat_interval_seconds from cameras", db_guide)
         self.assertIn("<td>최근 이벤트</td>", db_guide)
         self.assertIn("<td>이벤트 처리 집계</td>", db_guide)
+        self.assertIn("<td>이벤트 처리 이력</td>", db_guide)
+        self.assertIn("select event_id,from_status,to_status,actor_user_id,created_at from event_status_history", db_guide)
         self.assertIn("<td>세션 안전 요약</td>", db_guide)
         self.assertIn("<td>카메라 heartbeat</td>", db_guide)
         self.assertIn("select id,camera_id,status,available,source,created_at from camera_heartbeats", db_guide)
@@ -1972,6 +1974,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', inspected["safe_read_only_commands"])
         self.assertIn(
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
+            inspected["safe_read_only_commands"],
+        )
+        self.assertIn(
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
             inspected["safe_read_only_commands"],
         )
         self.assertNotIn("admin@example.local", raw)
