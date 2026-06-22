@@ -194,7 +194,9 @@ def ko_text(value: Any) -> str:
     text = str(value or "")
     exact = {
         "background processor / progress dashboard monitoring": "백그라운드 처리기 / 진행 현황 대시보드 감시",
-        "continuous feature coding: auth DB API camera YOLO status": "기능 개발 계속 진행: 로그인·DB·API·카메라·YOLO 상태",
+        "continuous feature coding: auth DB API camera YOLO status": "통합 기능 개발 진행: backendworker가 API·DB·카메라·YOLO 상태와 함께 dashboardworker UI 반영 및 qaworker 자동 테스트까지 한 반복에서 수행",
+        "dashboard UI integrated into backend feature iteration": "dashboardworker 범위가 별도 프로세스가 아니라 현재 기능 개발 반복에 통합되어 UI가 갱신됨",
+        "QA tests integrated into backend feature iteration": "qaworker 범위가 별도 프로세스가 아니라 현재 기능 개발 반복에 통합되어 py_compile·unittest·smoke 테스트로 검증됨",
         "single laptop camera path next": "다음 작업: 노트북 단일 카메라 연결 경로 확인",
         "local dashboard improvement next": "다음 작업: 로컬 대시보드 개선",
         "server-first migration blocked: SSH timeout to known AWS IP; need current EC2 IP/state/security group": "서버 우선 전환 막힘: AWS SSH 시간초과, 현재 EC2 IP/상태/보안그룹 확인 필요",
@@ -400,13 +402,21 @@ def worker_cards(workers: dict[str, Any], *, now: datetime | None = None) -> lis
         start_dt = parse_dt(info.get("started_at") or info.get("last_started_at") or info.get("last_heartbeat"))
         elapsed = seconds_since(start_dt, now=now)
         progress = state_percent(state, info.get("progress_percent"))
+        task_text = ko_text(info.get("task") or "작업 내용 없음")
+        if name in {"dashboardworker", "qaworker"} and state in {"offline", "idle", "unknown"}:
+            integrated_role = (
+                "현재 별도 상시 프로세스가 아니라 backendworker 기능 개발 반복에 통합되어 처리됩니다."
+                if name == "dashboardworker"
+                else "현재 별도 상시 프로세스가 아니라 backendworker 반복의 자동 검증 단계에 통합되어 처리됩니다."
+            )
+            task_text = f"{task_text} · {integrated_role}"
         cards.append(
             {
                 "name": name,
                 "state": state,
                 "state_label": status_label(state),
                 "tone": tone(state),
-                "task": ko_text(info.get("task") or "작업 내용 없음"),
+                "task": task_text,
                 "started_at_display": display_time(start_dt) if start_dt else "시작 기록 없음",
                 "elapsed_seconds": elapsed,
                 "elapsed_display": human_duration(elapsed),
@@ -452,6 +462,66 @@ def progress_bar(percent: Any, label: str = "") -> str:
         f'<div class="progress" aria-label="{html.escape(label or "progress")}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{value}">'
         f'<span style="width:{value}%"></span></div>'
     )
+
+
+def checklist_html(items: list[dict[str, Any]], *, compact: bool = False) -> str:
+    """Render disabled checklist rows instead of fuzzy progress percentages."""
+    if not items:
+        return '<div class="empty">체크할 작업 항목이 없습니다.</div>'
+    klass = "checklist checklist-compact" if compact else "checklist"
+    rows: list[str] = []
+    for item in items:
+        checked = bool(item.get("checked"))
+        status = str(item.get("status") or ("완료" if checked else "미완료"))
+        label = ko_text(item.get("label") or item.get("task") or "작업")
+        detail = ko_text(item.get("detail") or item.get("note") or "")
+        tone_name = str(item.get("tone") or ("done" if checked else "neutral"))
+        rows.append(
+            f'<li class="check-item check-{html.escape(tone_name)}">'
+            f'<input type="checkbox" disabled {"checked" if checked else ""} aria-label="{html.escape(label)}">'
+            f'<span><b>{html.escape(label)}</b>'
+            f'<em>{html.escape(status)}</em>'
+            f'{f"<small>{html.escape(detail)}</small>" if detail else ""}'
+            f'</span></li>'
+        )
+    return f'<ul class="{klass}">' + "".join(rows) + '</ul>'
+
+
+def project_checklist_items(project: dict[str, Any], feature_worker: dict[str, Any]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for achievement in project.get("last_3h_achievements") or []:
+        label = achievement.get("message") if isinstance(achievement, dict) else achievement
+        items.append({"label": label, "checked": True, "status": "완료", "tone": "done"})
+    current = feature_worker.get("message") or (project.get("latest_iteration") or {}).get("feature") or project.get("phase")
+    if current:
+        items.append({"label": current, "checked": False, "status": "진행 중", "tone": "good", "detail": "현재 주 작업"})
+    for action in project.get("next_actions") or []:
+        items.append({"label": action, "checked": False, "status": "대기", "tone": "neutral"})
+    for blocker in project.get("blockers") or []:
+        items.append({"label": blocker, "checked": False, "status": "막힘/확인 필요", "tone": "warn"})
+    return items[:18]
+
+
+def worker_checklist(card: dict[str, Any]) -> list[dict[str, Any]]:
+    state = str(card.get("state") or "unknown").lower()
+    heartbeat_ok = card.get("last_heartbeat_display") not in {None, "시간 정보 없음"}
+    active = state in {"working", "running", "ready", "completed", "success"}
+    return [
+        {"label": "상태 확인", "checked": state not in {"unknown", "offline"}, "status": status_label(state), "tone": tone(state)},
+        {"label": card.get("task") or "담당 작업 기록", "checked": active, "status": "진행 중" if active else "대기/미완료", "tone": tone(state)},
+        {"label": "최근 heartbeat 수신", "checked": heartbeat_ok, "status": "확인됨" if heartbeat_ok else "기록 없음", "tone": "done" if heartbeat_ok else "neutral"},
+    ]
+
+
+def process_checklist(proc: dict[str, Any]) -> list[dict[str, Any]]:
+    running = proc.get("state") == "running"
+    has_start = bool(proc.get("started_at_display")) and proc.get("started_at_display") != "시간 정보 없음"
+    has_elapsed = proc.get("elapsed_seconds") is not None
+    return [
+        {"label": f"{proc.get('name')} 프로세스 감지", "checked": running, "status": "실행 중" if running else "미확인", "tone": tone(proc.get("state"))},
+        {"label": "시작 시각 확인", "checked": has_start, "status": proc.get("started_at_display") or "시간 정보 없음", "tone": "done" if has_start else "neutral"},
+        {"label": "경과 시간 자동 갱신", "checked": has_elapsed, "status": proc.get("elapsed_display") or "알 수 없음", "tone": "done" if has_elapsed else "neutral"},
+    ]
 
 
 def timeline_html(items: list[dict[str, Any]]) -> str:

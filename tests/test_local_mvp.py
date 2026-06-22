@@ -716,6 +716,17 @@ class LocalMvpHttpTests(unittest.TestCase):
         with request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as resp:
             html = resp.read().decode("utf-8")
         self.assertIn("ABC_ROAD_CCTV_PROJECT 관리자 대시보드", html)
+        self.assertIn("9620 = CCTV 관리자 앱 대시보드", html)
+        self.assertIn("9520 = 작업 현황/매니저/프로세스 대시보드", html)
+        self.assertIn('href="#overview"', html)
+        self.assertIn('href="#cameras"', html)
+        self.assertIn('href="#events-workflow"', html)
+        self.assertIn('href="#auth-sessions"', html)
+        self.assertIn('href="#model-yolo"', html)
+        self.assertIn('href="#api-tests"', html)
+        self.assertIn('href="#work-status"', html)
+        self.assertIn("최근 작업: 로그인/세션, 카메라 heartbeat, 이벤트 처리 workflow", html)
+        self.assertIn("작업 현황 링크", html)
         self.assertIn("노트북 카메라", html)
         self.assertIn("probe/capture", html)
         self.assertIn("cameraProbeSummary", html)
@@ -767,6 +778,23 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", html)
         self.assertNotIn("password_hash", html)
         self.assertNotIn("ABC_PROJECT/project_file", html)
+
+    def test_status_dashboard_explains_integrated_dashboard_and_qa_roles(self):
+        from scripts.status_dashboard import ko_text, worker_cards
+
+        translated = ko_text("continuous feature coding: auth DB API camera YOLO status")
+        cards = worker_cards(
+            {
+                "dashboardworker": {"state": "offline", "task": None, "last_heartbeat": None},
+                "qaworker": {"state": "idle", "task": None, "last_heartbeat": None},
+            }
+        )
+        by_name = {card["name"]: card for card in cards}
+
+        self.assertIn("dashboardworker UI 반영", translated)
+        self.assertIn("qaworker 자동 테스트", translated)
+        self.assertIn("backendworker 기능 개발 반복에 통합", by_name["dashboardworker"]["task"])
+        self.assertIn("backendworker 반복의 자동 검증 단계에 통합", by_name["qaworker"]["task"])
 
     def test_detector_status_endpoint_reports_mock_fallback_without_private_paths(self):
         status = self.get_json("/api/detector/status")
