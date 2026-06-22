@@ -1291,6 +1291,7 @@ setInterval(refreshDashboardState, 5000);
 
 
 ADMIN_PAGES = [
+    ("/login", "로그인/회원가입"),
     ("/dashboard", "관리자 개요"),
     ("/cameras", "카메라 관리"),
     ("/events", "이벤트/처리"),
@@ -1484,7 +1485,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         params = parse_qs(parsed.query)
-        if path in ("/", "/login"):
+        if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page())
         elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/project"}:
             self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))

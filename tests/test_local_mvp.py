@@ -720,14 +720,18 @@ class LocalMvpHttpTests(unittest.TestCase):
     def test_admin_ui_starts_with_login_signup_landing(self):
         html = self.html("/")
         login_html = self.html("/login")
+        signup_html = self.html("/signup")
 
         self.assertIn("로그인 / 회원가입", html)
         self.assertIn("로컬 mock 로그인", html)
         self.assertIn("로컬 mock 회원가입", html)
+        self.assertIn('href="/login"', html)
         self.assertIn('href="/dashboard"', html)
         self.assertNotIn("카메라 수/온라인", html)
         self.assertNotIn("/api/dashboard-state", html)
         self.assertIn("로그인 / 회원가입", login_html)
+        self.assertIn("로그인 / 회원가입", signup_html)
+        self.assertIn("로컬 mock 회원가입", signup_html)
         self.assertNotIn("token_hash", html)
         self.assertNotIn("password_hash", html)
 
