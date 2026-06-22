@@ -1282,6 +1282,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-site-map",
         "/api/admin-render-check",
         "/api/admin-live-check",
+        "/api/admin-page-policy",
         "/api/admin-completion-status",
         "/api/db/inspection",
     ]
@@ -1378,6 +1379,7 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
         "/api/dashboard-state",
         "/api/status",
         "/api/admin-render-check",
+        "/api/admin-page-policy",
         "/api/db/inspection",
     ]
     return {
@@ -1405,6 +1407,65 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
             "contains_auth_hashes": False,
             "contains_stream_references": False,
             "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
+def admin_page_policy(db_path: Path) -> dict[str, Any]:
+    """Return the enforced operator/developer page boundary for admin UI checks."""
+    manifest = admin_pages_manifest()
+    site_map = admin_site_map()
+    render_check = admin_render_check(db_path)
+    operator_paths = [
+        page["path"]
+        for page in site_map["pages"]
+        if page["group"] == "operator"
+    ]
+    advanced_paths = [
+        page["path"]
+        for page in site_map["pages"]
+        if page["group"] == "developer_advanced"
+    ]
+    manager_paths = [
+        page["path"]
+        for page in site_map["pages"]
+        if page["group"] in {"manager_db_guide", "operations_link"}
+    ]
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_page_boundary_policy",
+        "ok": bool(render_check["ok"])
+        and manifest["first_screen"]["renders_route"] == "/login"
+        and manifest["normal_operator_pages_expose_raw_json_links"] is False,
+        "first_screen": {
+            "path": "/",
+            "renders_as": manifest["first_screen"]["renders_route"],
+            "login_signup_first": manifest["login_signup_first"],
+            "post_login_route": manifest["post_login_route"],
+        },
+        "page_boundaries": {
+            "operator_paths": operator_paths,
+            "advanced_paths": advanced_paths,
+            "manager_paths": manager_paths,
+            "raw_json_links_allowed_only_on": manifest["raw_json_links_page"],
+            "db_commands_visible_on": manifest["operator_completion_check"]["db_route"],
+            "work_status_visible_on": manifest["operator_completion_check"]["work_status_route"],
+        },
+        "render_summary": render_check["summary"],
+        "operator_policy": {
+            "normal_pages_hide_raw_json_links": True,
+            "normal_pages_hide_secret_fields": True,
+            "protected_pages_use_login_gate": True,
+            "auth_first_pages_skip_login_gate": True,
+            "db_guide_uses_read_only_commands": True,
+        },
+        "privacy": {
+            "contains_session_tokens": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
             "metadata_only": True,
         },
     }
@@ -1449,7 +1510,7 @@ def admin_completion_status(db_path: Path) -> dict[str, Any]:
         {
             "name": "렌더링/라이브 smoke 대상",
             "route": "/api/admin-render-check /api/admin-live-check",
-            "ok": render_check["ok"] is True and live_check["ok"] is True,
+            "ok": render_check["ok"] is True and live_check["ok"] is True and admin_page_policy(db_path)["ok"] is True,
         },
     ]
     return {
@@ -1466,6 +1527,7 @@ def admin_completion_status(db_path: Path) -> dict[str, Any]:
             "failed_render_routes": render_check["summary"]["failed_route_count"],
             "required_html_paths": len(live_check["html_paths"]),
             "required_api_paths": len(live_check["api_paths"]),
+            "page_policy_ok": admin_page_policy(db_path)["ok"],
         },
         "visible_outcomes": visible_outcomes,
         "definition_of_done_checks": done_items,
@@ -2857,7 +2919,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -2967,6 +3029,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_render_check(self.db_path))
         elif path == "/api/admin-live-check":
             self.send_json(admin_live_check(self.db_path))
+        elif path == "/api/admin-page-policy":
+            self.send_json(admin_page_policy(self.db_path))
         elif path == "/api/admin-completion-status":
             self.send_json(admin_completion_status(self.db_path))
         elif path == "/api/health":
