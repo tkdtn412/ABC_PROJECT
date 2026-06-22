@@ -1473,6 +1473,46 @@ def admin_pages_manifest() -> dict[str, Any]:
     }
 
 
+def admin_first_screen_contract() -> dict[str, Any]:
+    """Return the non-technical first-screen contract for the 9620 admin UI."""
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_first_screen_contract",
+        "ok": True,
+        "first_screen": {
+            "path": "/",
+            "renders_as": "/login",
+            "required_visible_choices": ["로그인", "회원가입"],
+            "must_not_render_full_dashboard_first": True,
+        },
+        "success_flow": {
+            "default_route": "/dashboard",
+            "default_title": "관리자 개요",
+            "local_mock_auth_allowed": True,
+            "return_to_supported": True,
+        },
+        "route_boundary": {
+            "normal_operator_routes": ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+            "manager_routes": ["/db-guide", "/work-status"],
+            "developer_advanced_routes": ["/developer", "/api-tools"],
+            "raw_json_links_allowed_only_on": "/developer",
+        },
+        "operator_text": {
+            "first_instruction": "9620 첫 화면에서 로그인 또는 회원가입을 먼저 선택합니다.",
+            "after_success": "성공 후 관리자 개요로 이동해 카메라, 이벤트, 인증, 모델 상태를 확인합니다.",
+            "advanced_boundary": "raw JSON, curl, smoke 링크는 고급/API 화면에서만 확인합니다.",
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def admin_smoke_plan() -> dict[str, Any]:
     """Return an advanced-only manual smoke checklist for the multi-page admin UI."""
     html_routes = [
@@ -1497,6 +1537,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/summary",
         "/api/dashboard-state",
         "/api/status",
+        "/api/admin-first-screen",
         "/api/admin-pages",
         "/api/admin-smoke-plan",
         "/api/admin-route-audit",
@@ -1574,6 +1615,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "manual_commands": [
             "curl -fsS http://127.0.0.1:9620/api/health",
             "curl -fsS http://127.0.0.1:9620/api/dashboard-state",
+            "curl -fsS http://127.0.0.1:9620/api/admin-first-screen",
             "curl -fsS http://127.0.0.1:9620/api/admin-pages",
             "curl -fsS http://127.0.0.1:9620/api/admin-smoke-plan",
             "curl -fsS http://127.0.0.1:9620/api/admin-route-audit",
@@ -1599,6 +1641,7 @@ def admin_operator_smoke_commands() -> list[dict[str, str]]:
     return [
         {"label": "첫 화면 로그인/회원가입", "command": "curl -fsS http://127.0.0.1:9620/ | head"},
         {"label": "local health", "command": "curl -fsS http://127.0.0.1:9620/api/health"},
+        {"label": "첫 화면 계약", "command": "curl -fsS http://127.0.0.1:9620/api/admin-first-screen"},
         {"label": "local dashboard-state", "command": "curl -fsS http://127.0.0.1:9620/api/dashboard-state"},
         {"label": "local status", "command": "curl -fsS http://127.0.0.1:9620/api/status"},
         {
@@ -2618,6 +2661,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <tr><td>DB 확인</td><td><code>/db-guide</code></td><td>매니저용 SQLite 읽기 전용 조회 안내</td></tr>
 </tbody></table><p class="small">일반 운영자는 관리자 개요, 카메라 관리, 이벤트/처리 화면을 먼저 사용합니다. raw JSON 링크는 고급/API 페이지에만 둡니다.</p></section>
 <section class="card ok"><h2>첫 화면 운영 원칙</h2><p class="small">비기술 운영자는 이 화면에서 로그인 또는 회원가입을 먼저 선택합니다. 로그인 후에는 <code>/dashboard</code>, <code>/cameras</code>, <code>/events</code> 같은 별도 관리자 페이지로 이동하며, API 원문 링크와 curl 예시는 <code>/developer</code> 고급/API 화면에서만 확인합니다.</p><table><thead><tr><th>사용자</th><th>첫 동작</th><th>다음 화면</th></tr></thead><tbody><tr><td>일반 운영자</td><td>로그인/회원가입</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>카메라 담당</td><td>로그인 후 카메라 확인</td><td><code>/cameras</code> 카메라 관리</td></tr><tr><td>매니저</td><td>필요 시 DB 절차 확인</td><td><code>/db-guide</code> 읽기 전용 안내</td></tr><tr><td>개발자</td><td>필요 시 고급 점검</td><td><code>/developer</code> raw JSON/API 전용</td></tr></tbody></table></section>
+<section class="card ok"><h2>첫 화면 계약</h2><p class="small">관리자 앱의 첫 화면 계약은 단순합니다. <code>/</code>와 <code>/login</code>은 로그인/회원가입 선택을 먼저 보여주고, 성공 후 기본 목적지는 <code>/dashboard</code>입니다. 운영자는 raw JSON 없이 별도 관리자 페이지를 사용하며, 고급/API 진단은 별도 화면으로 분리됩니다.</p><table><thead><tr><th>계약 항목</th><th>사용자에게 보이는 결과</th></tr></thead><tbody><tr><td>처음 열기</td><td>로그인/회원가입 선택 먼저 표시</td></tr><tr><td>성공 후 이동</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>일반 운영</td><td>카메라, 이벤트, 인증, 모델을 각각 별도 페이지에서 확인</td></tr><tr><td>고급 분리</td><td>API 원문과 curl은 고급/API 화면에만 표시</td></tr></tbody></table></section>
 <section class="card ok"><h2>로그인 후 바로가기</h2><p class="small">로그인 또는 회원가입 성공 뒤 열 화면을 먼저 고릅니다. 아래 링크는 로그인 화면에 머물면서 안전한 <code>return_to</code> 목적지만 지정합니다.</p><p><a class="button" href="/login?return_to=/dashboard">관리자 개요로 로그인</a> <a class="button" href="/login?return_to=/cameras">카메라 관리로 로그인</a> <a class="button" href="/login?return_to=/events%3Funresolved_only%3D1">미해결 이벤트로 로그인</a> <a class="button" href="/login?return_to=/session">현재 세션으로 로그인</a> <a class="button" href="/login?return_to=/db-guide">DB 확인 안내로 로그인</a></p></section>
 <script>
 const landingAuthResult = document.getElementById('landing-auth-result');
@@ -3501,7 +3545,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -3597,6 +3641,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 else path
             )
             self.send_html(render_admin_page(self.db_path, page, params))
+        elif path == "/api/admin-first-screen":
+            self.send_json(admin_first_screen_contract())
         elif path == "/api/admin-pages":
             self.send_json(admin_pages_manifest())
         elif path == "/api/admin-smoke-plan":
