@@ -725,6 +725,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("로그인 / 회원가입", html)
         self.assertIn("로컬 mock 로그인", html)
         self.assertIn("로컬 mock 회원가입", html)
+        self.assertIn("페이지 구분: 일반 운영 화면", html)
         self.assertIn('id="landing-login-form"', html)
         self.assertIn('id="landing-signup-form"', html)
         self.assertIn("runLandingAuth('/api/auth/login'", html)
@@ -740,8 +741,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("로그인 / 회원가입", login_html)
         self.assertIn("로그인 / 회원가입", signup_html)
         self.assertIn("로컬 mock 회원가입", signup_html)
+        self.assertIn("인증 검증값과 실제 세션 값", html)
         self.assertNotIn("token_hash", html)
         self.assertNotIn("password_hash", html)
+        self.assertNotIn("token hash", html)
+        self.assertNotIn("password hash", html)
 
     def test_admin_ui_uses_separate_pages_not_anchor_sections(self):
         required_pages = {
@@ -784,6 +788,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("탐지기/모델 준비", dashboard_html)
         self.assertIn("마지막 새로고침", dashboard_html)
         self.assertIn("일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고", dashboard_html)
+        self.assertIn("페이지 구분: 일반 운영 화면", dashboard_html)
         self.assertIn("페이지 바로가기", dashboard_html)
         self.assertIn("운영자는 필요한 작업 화면으로 직접 이동합니다", dashboard_html)
         self.assertIn('href="/cameras"', dashboard_html)
@@ -796,6 +801,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         rendered = self.html("/session")
 
         self.assertIn("현재 세션", rendered)
+        self.assertIn("페이지 구분: 일반 운영 화면", rendered)
         self.assertIn("로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션", rendered)
         self.assertIn("id=\"browser-session-state\"", rendered)
         self.assertIn("id=\"session-refresh-button\"", rendered)
@@ -809,6 +815,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("session_token", rendered)
         self.assertNotIn("token_hash", rendered)
         self.assertNotIn("password_hash", rendered)
+        self.assertNotIn("token hash", rendered)
+        self.assertNotIn("password hash", rendered)
 
     def test_logout_page_clears_local_mock_token_without_exposing_secrets(self):
         rendered = self.html("/logout")
@@ -819,10 +827,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/login"', rendered)
         self.assertIn('href="/dashboard"', rendered)
         self.assertIn("Bearer logout API", rendered)
+        self.assertIn("인증 검증값", rendered)
         self.assertNotIn("/api/dashboard-state", rendered)
         self.assertNotIn("session_token", rendered)
         self.assertNotIn("token_hash", rendered)
         self.assertNotIn("password_hash", rendered)
+        self.assertNotIn("token hash", rendered)
+        self.assertNotIn("password hash", rendered)
 
     def test_admin_auth_js_accepts_landing_session_storage_key(self):
         rendered = self.html("/auth")
@@ -837,13 +848,20 @@ class LocalMvpHttpTests(unittest.TestCase):
         normal_pages = ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"]
         for route in normal_pages:
             rendered = self.html(route)
+            self.assertIn("페이지 구분: 일반 운영 화면", rendered)
             self.assertNotIn('href="/api/health"', rendered)
             self.assertNotIn('href="/api/dashboard-state"', rendered)
             self.assertNotIn('href="/api/admin-pages"', rendered)
             self.assertNotIn("DB 확인 안내", rendered)
+            self.assertNotIn("token hash", rendered)
+            self.assertNotIn("password hash", rendered)
+            self.assertNotIn("token_hash", rendered)
+            self.assertNotIn("password_hash", rendered)
 
         developer = self.html("/developer")
         db_guide = self.html("/db-guide")
+        self.assertIn("페이지 구분: 고급 전용", developer)
+        self.assertIn("페이지 구분: 매니저 확인", db_guide)
         self.assertIn("API raw JSON 링크", developer)
         self.assertIn('href="/api/health"', developer)
         self.assertIn('href="/api/dashboard-state"', developer)

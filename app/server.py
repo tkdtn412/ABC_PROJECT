@@ -1453,11 +1453,12 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
         f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
         for href, label in ADMIN_PAGES
     )
+    page_badge = "고급 전용" if active_path == "/developer" else "매니저 확인" if active_path == "/db-guide" else "일반 운영 화면"
     body = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a><nav class="nav" aria-label="관리자 페이지">{nav}</nav></div></header>
-<main class="page">{content}</main></body></html>"""
+<main class="page"><p class="small">페이지 구분: {html.escape(page_badge)}</p>{content}</main></body></html>"""
     return body.encode("utf-8")
 
 
@@ -1468,7 +1469,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
  <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form id="landing-login-form"><p><input id="landing-login-email" type="email" name="email" placeholder="admin@example.local" aria-label="이메일" required></p><p><input id="landing-login-password" type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로컬 mock 로그인</button></form></section>
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
 </div>
-<section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 비밀번호 해시, salt, token hash는 일반 UI에 표시하지 않습니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>
+<section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 인증 검증값과 실제 세션 값은 일반 UI에 표시하지 않습니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>
 <script>
 const landingAuthResult = document.getElementById('landing-auth-result');
 async function runLandingAuth(path, payload) {
@@ -1512,8 +1513,8 @@ document.getElementById('landing-signup-form').addEventListener('submit', (event
 
 def render_logout_page() -> bytes:
     content = """<section class="hero"><h1>로그아웃</h1>
-<p class="lead">이 브라우저에 저장된 로컬 mock 세션 토큰을 제거했습니다. 서버 세션 폐기는 고급/API 페이지의 Bearer logout API로 확인할 수 있습니다.</p></section>
-<section class="card ok"><h2>로컬 화면 상태</h2><p class="small">브라우저 localStorage의 abcRoadSessionToken/abcRoadCctvSessionToken 값을 삭제합니다. 비밀번호, 토큰 원문, token hash, password hash는 화면에 표시하지 않습니다.</p><p><a class="button" href="/login">로그인 화면으로 이동</a> <a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>
+<p class="lead">이 브라우저에 저장된 로컬 mock 세션을 제거했습니다. 서버 세션 폐기는 고급/API 페이지의 Bearer logout API로 확인할 수 있습니다.</p></section>
+<section class="card ok"><h2>로컬 화면 상태</h2><p class="small">브라우저 localStorage의 abcRoadSessionToken/abcRoadCctvSessionToken 값을 삭제합니다. 비밀번호, 세션 원문, 인증 검증값은 화면에 표시하지 않습니다.</p><p><a class="button" href="/login">로그인 화면으로 이동</a> <a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>
 <script>localStorage.removeItem('abcRoadSessionToken');localStorage.removeItem('abcRoadCctvSessionToken');</script>"""
     return _admin_layout("로그아웃", "/logout", content)
 
@@ -1600,7 +1601,7 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
         return _admin_layout("이벤트/처리", "/events", content)
 
     if page == "/auth":
-        content = f"""<section class="hero"><h1>인증/세션 관리</h1><p class="lead">로컬 mock 인증 상태와 세션 수를 확인합니다. 토큰 원문, token hash, password hash는 노출하지 않습니다.</p></section>
+        content = f"""<section class="hero"><h1>인증/세션 관리</h1><p class="lead">로컬 mock 인증 상태와 세션 수를 확인합니다. 세션 원문과 인증 검증값은 노출하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">폐기 세션</div><div class="metric">{auth_summary['revoked_session_count']}</div></section><section class="card"><div class="label">만료 세션</div><div class="metric">{auth_summary['expired_session_count']}</div></section></div>
 <section class="card"><h2>브라우저 로컬 세션 상태</h2><p class="small">로그인/회원가입 랜딩과 관리자 인증 화면은 동일한 로컬 mock 세션을 인식합니다. 토큰 원문은 표시하지 않고 저장 여부만 보여줍니다.</p><p class="small">상태: <span id="auth-browser-session-status">확인 중</span></p></section>
 <section class="card"><h2>운영 안내</h2><p class="small">세션 폐기, Bearer 인증 확인, curl 예시는 고급/API 페이지에서 수행합니다. 정상 운영 화면은 민감한 인증 필드 이름과 값을 표시하지 않습니다.</p></section>
