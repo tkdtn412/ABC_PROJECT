@@ -1157,6 +1157,39 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="/api/health"', dashboard)
         self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", dashboard)
 
+    def test_admin_top_nav_splits_operator_manager_and_advanced_pages(self):
+        normal_pages = {
+            "/dashboard": "관리자 개요",
+            "/cameras": "카메라 관리",
+            "/events": "이벤트/처리",
+        }
+        manager_html = self.html("/db-guide")
+        developer_html = self.html("/developer")
+
+        for route, label in normal_pages.items():
+            rendered = self.html(route)
+            self.assertIn('aria-label="운영자 핵심 메뉴"', rendered)
+            self.assertIn('aria-label="매니저·고급 메뉴"', rendered)
+            self.assertIn("운영자 핵심", rendered)
+            self.assertIn("매니저·고급", rendered)
+            self.assertIn(f'href="{route}" aria-current="page">{label}</a>', rendered)
+            self.assertIn('href="/db-guide">DB 확인</a>', rendered)
+            self.assertIn('href="/work-status">작업 현황</a>', rendered)
+            self.assertIn('href="/developer">고급/API</a>', rendered)
+            self.assertNotIn('href="/api/health"', rendered)
+            self.assertNotIn('href="/api/dashboard-state"', rendered)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered)
+
+        self.assertIn('href="/db-guide" aria-current="page">DB 확인</a>', manager_html)
+        self.assertIn("매니저 DB 확인 화면입니다.", manager_html)
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", manager_html)
+        self.assertNotIn('href="/api/dashboard-state"', manager_html)
+
+        self.assertIn('href="/developer" aria-current="page">고급/API</a>', developer_html)
+        self.assertIn("API raw JSON 링크", developer_html)
+        self.assertIn('href="/api/health"', developer_html)
+        self.assertIn('href="/api/dashboard-state"', developer_html)
+
     def test_admin_first_screen_contract_api_matches_visible_landing_policy(self):
         contract = self.get_json("/api/admin-first-screen")
         landing = self.html("/")
