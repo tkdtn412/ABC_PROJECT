@@ -1633,7 +1633,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if user is None:
                 self.send_json({"error": "invalid_session"}, status=401)
                 return
-            self.send_json({"user": user, "policy": {"local_mock_only": True}})
+            self.send_json(
+                {
+                    "user": user,
+                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
+                }
+            )
         elif path == "/api/auth/sessions":
             session_token = self.bearer_token()
             user = get_user_by_session(self.db_path, session_token)
@@ -2079,7 +2085,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if user is None:
                 self.send_json({"error": "invalid_session"}, status=401)
                 return
-            self.send_json({"user": user, "policy": {"local_mock_only": True}})
+            self.send_json(
+                {
+                    "user": user,
+                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
+                }
+            )
         elif path == "/api/auth/logout":
             session_token = self.session_token_from_request(payload)
             if not revoke_session(self.db_path, session_token):
@@ -2122,6 +2134,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 {
                     "revoked": True,
                     "session_id": session_id,
+                    "revoked_session_id": session_id,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
                     "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
                     "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
@@ -2206,6 +2219,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 {
                     "revoked": True,
                     "session_id": session_id,
+                    "revoked_session_id": session_id,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
                     "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
                     "policy": {
