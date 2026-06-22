@@ -985,6 +985,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('data-page-route="/developer"', rendered_by_route["/api-tools"])
         self.assertIn('href="/api/dashboard-state"', rendered_by_route["/developer"])
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered_by_route["/db-guide"])
+        self.assertIn('aria-label="매니저·고급 메뉴"', rendered_by_route["/dashboard"])
+        self.assertIn('data-nav-group="secondary"', rendered_by_route["/dashboard"])
+        self.assertIn('href="/db-guide">DB 확인</a>', rendered_by_route["/dashboard"])
         self.assertIn("dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다.", rendered_by_route["/work-status"])
 
     def test_db_guide_explains_manager_only_boundary_without_secret_columns(self):

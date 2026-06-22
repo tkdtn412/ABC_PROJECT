@@ -3768,7 +3768,7 @@ def _admin_nav_html(active_path: str) -> str:
     for key, title, aria_label, links in groups:
         link_html = "".join(render_link(href, label) for href, label in links)
         rendered_groups.append(
-            f'<div class="nav-group"><span class="nav-title">{html.escape(title)}</span>'
+            f'<div class="nav-group" data-nav-group="{html.escape(key)}"><span class="nav-title">{html.escape(title)}</span>'
             f'<nav class="nav {html.escape(key)}" aria-label="{html.escape(aria_label)}">{link_html}</nav></div>'
         )
     return '<div class="nav-wrap" aria-label="관리자 페이지">' + "".join(rendered_groups) + "</div>"
