@@ -1435,9 +1435,9 @@ def _event_table(events: list[dict[str, Any]]) -> str:
     return f"<table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
-def _db_guide_content() -> str:
-    db_path_text = html.escape(str(DEFAULT_DB_PATH.relative_to(ROOT)))
-    inspection = public_db_inspection(DEFAULT_DB_PATH)
+def _db_guide_content(db_path: Path) -> str:
+    inspection = public_db_inspection(db_path)
+    db_path_text = html.escape(str(inspection.get("db_path") or DEFAULT_DB_PATH.relative_to(ROOT)))
     if inspection.get("db_exists"):
         table_rows = "".join(
             "<tr>"
@@ -1528,7 +1528,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
         return _admin_layout("고급/API/테스트", "/developer", content)
 
     if page == "/db-guide":
-        return _admin_layout("DB 확인 안내", "/db-guide", _db_guide_content())
+        return _admin_layout("DB 확인 안내", "/db-guide", _db_guide_content(db_path))
 
     if page == "/work-status":
         content = """<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>

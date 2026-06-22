@@ -815,6 +815,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("테이블", db_guide)
         self.assertIn("행 수", db_guide)
         self.assertIn("일반 확인용 컬럼", db_guide)
+        self.assertIn("<td>cameras</td><td>1</td>", db_guide)
         self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', db_guide)
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
         self.assertIn("select camera_id,name,status,last_seen_at from cameras", db_guide)
