@@ -2086,6 +2086,10 @@ def render_login_page(active_path: str = "/login") -> bytes:
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
 </div>
 <section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 인증 검증값과 실제 세션 값은 일반 UI에 표시하지 않습니다.</p><p class="small">로그인/회원가입 성공 후 관리자 개요로 이동합니다. 세션 없이 직접 관리자 페이지를 열면 로그인 화면으로 돌아오도록 안내합니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/login?return_to=/dashboard">로그인/회원가입 성공 후 관리자 개요 열기</a></p></section>
+<section class="card"><h2>접속 주소</h2><p class="small">9620은 제품 관리자 화면이고 9520은 작업 현황 화면입니다. 일반 로그인 화면에는 raw JSON API 링크를 두지 않습니다.</p><table><thead><tr><th>화면</th><th>로컬</th><th>Wi-Fi</th></tr></thead><tbody>
+<tr><td>관리자 9620</td><td><a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a></td><td><a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></td></tr>
+<tr><td>작업 현황 9520</td><td><a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a></td><td><a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></td></tr>
+</tbody></table></section>
 <section class="card"><h2>페이지 찾기</h2><p class="small">로그인 후 열 관리자 화면을 미리 고를 수 있습니다. 운영 화면과 고급/API 화면은 각각 별도 경로로 이동합니다.</p>""" + _page_jump_control("landing-page-jump") + """</section>
 <section class="card"><h2>로그인 후 이동할 화면</h2><table><thead><tr><th>화면</th><th>경로</th><th>용도</th></tr></thead><tbody>
 <tr><td>관리자 개요</td><td><code>/dashboard</code></td><td>카메라/이벤트/인증/모델 상태를 한눈에 확인</td></tr>
