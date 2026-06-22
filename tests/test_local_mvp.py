@@ -2459,6 +2459,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status"):
             self.assertIn(path, targets["required_local_api_smoke"])
             self.assertIn(path, api_by_path)
+        for path in ("/", "/login", "/signup", "/dashboard", "/cameras", "/events", "/developer", "/api-tools", "/db-guide", "/work-status"):
+            self.assertIn(path, targets["required_local_html_smoke"])
+            self.assertIn(path, html_by_path)
+        self.assertEqual(html_by_path["/signup"]["expected_title"], "로그인 / 회원가입")
+        self.assertEqual(html_by_path["/signup"]["purpose"], "signup_landing")
+        self.assertEqual(html_by_path["/signup"]["local_command"], "curl -fsS http://127.0.0.1:9620/signup")
+        self.assertEqual(html_by_path["/signup"]["wifi_command"], "curl -fsS --max-time 5 http://32.192.196.129:9620/signup")
         self.assertTrue(targets["policy"]["does_not_probe_network"])
         self.assertTrue(targets["policy"]["developer_page_only"])
         self.assertFalse(targets["policy"]["normal_operator_pages_show_raw_json_links"])
