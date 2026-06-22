@@ -2301,6 +2301,40 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_admin_live_smoke_targets_expose_local_and_wifi_urls_only_in_developer_page(self):
+        targets = self.get_json("/api/admin-live-smoke-targets")
+        raw = json.dumps(targets, ensure_ascii=False)
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        html_by_path = {target["path"]: target for target in targets["html_targets"]}
+        api_by_path = {target["path"]: target for target in targets["api_targets"]}
+
+        self.assertEqual(targets["scope"], "advanced_live_smoke_targets")
+        self.assertEqual(targets["local_base_url"], "http://127.0.0.1:9620/")
+        self.assertEqual(targets["wifi_base_url"], "http://32.192.196.129:9620/")
+        self.assertEqual(targets["wifi_health_url"], "http://32.192.196.129:9620/api/health")
+        self.assertEqual(html_by_path["/"]["expected_title"], "로그인 / 회원가입")
+        self.assertEqual(html_by_path["/dashboard"]["local_url"], "http://127.0.0.1:9620/dashboard")
+        self.assertEqual(html_by_path["/dashboard"]["wifi_url"], "http://32.192.196.129:9620/dashboard")
+        self.assertEqual(api_by_path["/api/health"]["local_command"], "curl -fsS http://127.0.0.1:9620/api/health")
+        self.assertEqual(
+            api_by_path["/api/dashboard-state"]["wifi_command"],
+            "curl -fsS --max-time 5 http://32.192.196.129:9620/api/dashboard-state",
+        )
+        for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status"):
+            self.assertIn(path, targets["required_local_api_smoke"])
+            self.assertIn(path, api_by_path)
+        self.assertTrue(targets["policy"]["does_not_probe_network"])
+        self.assertTrue(targets["policy"]["developer_page_only"])
+        self.assertFalse(targets["policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertIn('href="/api/admin-live-smoke-targets"', developer_html)
+        self.assertNotIn('href="/api/admin-live-smoke-targets"', dashboard_html)
+        self.assertFalse(targets["privacy"]["contains_auth_hashes"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_network_health_links_are_developer_only_and_privacy_safe(self):
         links = self.get_json("/api/network/health-links")
         raw = json.dumps(links, ensure_ascii=False)
