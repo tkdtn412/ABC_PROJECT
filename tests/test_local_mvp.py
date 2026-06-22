@@ -1455,7 +1455,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>", developer)
         self.assertIn("<tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>", developer)
         self.assertIn("<tr><td>필수 route 수</td><td>20</td></tr>", developer)
-        self.assertIn("<tr><td>smoke 대상 수</td><td>24</td></tr>", developer)
+        self.assertIn("<tr><td>smoke 대상 수</td><td>25</td></tr>", developer)
         self.assertIn("<tr><td>일반 운영 페이지 수</td><td>9</td></tr>", developer)
         self.assertIn("<tr><td>고급/API 전용 페이지</td><td>/developer, /api-tools</td></tr>", developer)
         self.assertIn("<tr><td>DB 안내 별칭 수</td><td>4</td></tr>", developer)
@@ -2390,6 +2390,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/health", manifest["required_smoke_paths"])
         self.assertIn("/api/dashboard-state", manifest["required_smoke_paths"])
         self.assertIn("/api/admin-user-journey", manifest["required_smoke_paths"])
+        self.assertIn("/api/admin-db-safety-check", manifest["required_smoke_paths"])
         self.assertIn("/overview", manifest["required_smoke_paths"])
         self.assertIn("/settings", manifest["required_smoke_paths"])
         self.assertIn("/api-tools", manifest["required_smoke_paths"])
@@ -2399,7 +2400,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/database-guide", manifest["required_smoke_paths"])
         self.assertIn("/work-status", manifest["required_smoke_paths"])
         self.assertEqual(manifest["route_diagnostics"]["required_route_count"], 20)
-        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 24)
+        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 25)
         self.assertEqual(manifest["route_diagnostics"]["operator_page_count"], 9)
         self.assertEqual(manifest["route_diagnostics"]["advanced_page_count"], 2)
         self.assertEqual(manifest["route_diagnostics"]["manager_db_alias_count"], 4)
@@ -2670,6 +2671,56 @@ class LocalMvpHttpTests(unittest.TestCase):
         )
         self.assertTrue(all("PRAGMA query_only=ON" in command for command in inspected["python_read_only_fallback_commands"]))
         self.assertIn("use_python_stdlib_fallback_if_sqlite3_cli_is_missing", inspected["manager_check_steps"])
+        self.assertNotIn("admin@example.local", raw)
+        self.assertNotIn("local-test-password", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("password_salt", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("settings_json", raw)
+        self.assertNotIn("details_json", raw)
+        self.assertNotIn("metadata_json", raw)
+        self.assertNotIn("must-not-leak", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+
+    def test_admin_db_safety_check_is_developer_only_and_privacy_safe(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "db-safety-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {"private_path": "/home/jjy_laptop/private/frame.jpg", "token_hash": "must-not-leak"},
+            },
+        )
+
+        safety = self.get_json("/api/admin-db-safety-check")
+        raw = json.dumps(safety, ensure_ascii=False)
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        db_guide = self.html("/db-guide")
+
+        self.assertEqual(safety["scope"], "admin_db_safety_check")
+        self.assertTrue(safety["ok"])
+        self.assertTrue(safety["policy"]["developer_api_only"])
+        self.assertTrue(safety["checks"]["safe_commands_are_read_only"])
+        self.assertTrue(safety["checks"]["python_fallback_is_query_only"])
+        self.assertTrue(safety["checks"]["row_values_not_returned"])
+        self.assertTrue(safety["checks"]["secret_column_names_not_returned"])
+        self.assertEqual(safety["visible_pages"]["db_commands"], "/db-guide")
+        self.assertEqual(safety["visible_pages"]["raw_json"], "/developer")
+        self.assertFalse(safety["visible_pages"]["normal_operator_pages_show_db_commands"])
+        self.assertGreaterEqual(safety["command_summary"]["sqlite_read_only_command_count"], 1)
+        self.assertIn("events", {table["name"] for table in safety["tables"]})
+        self.assertIn('href="/api/admin-db-safety-check"', developer)
+        self.assertNotIn('href="/api/admin-db-safety-check"', dashboard)
+        self.assertNotIn('href="/api/admin-db-safety-check"', db_guide)
         self.assertNotIn("admin@example.local", raw)
         self.assertNotIn("local-test-password", raw)
         self.assertNotIn("password_hash", raw)

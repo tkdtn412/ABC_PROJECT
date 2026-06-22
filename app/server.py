@@ -883,6 +883,72 @@ def public_db_guide() -> dict[str, Any]:
     }
 
 
+def admin_db_safety_check(db_path: Path) -> dict[str, Any]:
+    """Return a developer-only DB safety boundary check without row values or secret column names."""
+    inspection = public_db_inspection(db_path)
+    manifest = admin_pages_manifest()
+    boundary = admin_page_boundary_matrix()
+    commands = [str(command) for command in inspection.get("safe_read_only_commands", [])]
+    python_commands = [str(command) for command in inspection.get("python_read_only_fallback_commands", [])]
+    table_summaries = [
+        {
+            "name": table.get("name", ""),
+            "row_count": table.get("row_count", 0),
+            "public_column_count": len(table.get("public_columns", [])),
+            "hidden_sensitive_column_count": table.get("hidden_sensitive_column_count", 0),
+        }
+        for table in inspection.get("tables", [])
+    ]
+    checks = {
+        "db_path_is_local_storage": inspection.get("db_path") == "local_storage/abc_road_cctv.db",
+        "safe_commands_are_read_only": bool(commands)
+        and all(command.startswith("sqlite3 -readonly local_storage/abc_road_cctv.db") for command in commands),
+        "python_fallback_is_query_only": bool(python_commands)
+        and all("mode=ro" in command and "PRAGMA query_only=ON" in command for command in python_commands),
+        "row_values_not_returned": inspection.get("policy", {}).get("row_values_returned") is False,
+        "secret_column_names_not_returned": inspection.get("policy", {}).get("secret_column_names_returned") is False,
+        "normal_operator_pages_hide_db_commands": boundary.get("policy", {}).get("normal_operator_pages_hide_db_commands") is True,
+        "db_commands_visible_only_on_db_guide": boundary.get("policy", {}).get("db_commands_allowed_only_on") == "/db-guide",
+        "raw_json_links_visible_only_on_developer": manifest.get("raw_json_links_page") == "/developer",
+    }
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_db_safety_check",
+        "ok": all(checks.values()),
+        "db_exists": inspection.get("db_exists", False),
+        "db_path": inspection.get("db_path"),
+        "table_count": inspection.get("table_count", 0),
+        "tables": table_summaries,
+        "checks": checks,
+        "visible_pages": {
+            "db_commands": "/db-guide",
+            "raw_json": "/developer",
+            "normal_operator_pages_show_db_commands": False,
+        },
+        "command_summary": {
+            "sqlite_read_only_command_count": len(commands),
+            "python_query_only_command_count": len(python_commands),
+            "uses_sqlite_readonly": checks["safe_commands_are_read_only"],
+            "uses_python_query_only": checks["python_fallback_is_query_only"],
+        },
+        "policy": {
+            "developer_api_only": True,
+            "read_only": True,
+            "row_values_returned": False,
+            "secret_column_names_returned": False,
+            "normal_operator_pages_show_link": False,
+        },
+        "privacy": {
+            "contains_auth_hashes": False,
+            "contains_session_values": False,
+            "contains_stream_references": False,
+            "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def public_status(db_path: Path) -> dict[str, Any]:
     """Return safe status for product/admin clients without secrets or private paths."""
     now = datetime.now(timezone.utc)
@@ -1577,6 +1643,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/api/admin-required-routes",
         "/api/admin-user-journey",
         "/api/cameras/event-summary",
+        "/api/admin-db-safety-check",
     ]
     page_groups = {
         "auth_first": ["/", "/login", "/signup", "/logout"],
@@ -1876,6 +1943,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-page-policy",
         "/api/admin-completion-status",
         "/api/admin-operator-readiness",
+        "/api/admin-db-safety-check",
         "/api/db/inspection",
     ]
     return {
@@ -1954,6 +2022,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-render-check",
             "curl -fsS http://127.0.0.1:9620/api/admin-completion-status",
             "curl -fsS http://127.0.0.1:9620/api/admin-operator-readiness",
+            "curl -fsS http://127.0.0.1:9620/api/admin-db-safety-check",
         ],
         "privacy": {
             "contains_auth_token_values": False,
@@ -1997,6 +2066,7 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
         "/api/admin-render-check",
         "/api/admin-page-policy",
         "/api/db/inspection",
+        "/api/admin-db-safety-check",
     ]
     return {
         "project": PROJECT_NAME,
@@ -3966,7 +4036,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -4094,6 +4164,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_completion_status(self.db_path))
         elif path == "/api/admin-operator-readiness":
             self.send_json(admin_operator_readiness(self.db_path))
+        elif path == "/api/admin-db-safety-check":
+            self.send_json(admin_db_safety_check(self.db_path))
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})
         elif path == "/api/summary":
