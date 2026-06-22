@@ -2853,6 +2853,47 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_admin_landing_session_policy_is_developer_only_and_privacy_safe(self):
+        policy = self.get_json("/api/admin-landing-session-policy")
+        raw = json.dumps(policy, ensure_ascii=False)
+        developer = self.html("/developer")
+        landing = self.html("/")
+        dashboard = self.html("/dashboard")
+        auth = self.html("/auth")
+        db_guide = self.html("/db-guide")
+
+        self.assertTrue(policy["ok"])
+        self.assertEqual(policy["scope"], "admin_landing_session_policy")
+        self.assertEqual(policy["visible_raw_link_page"], "/developer")
+        self.assertEqual(policy["landing_routes"], ["/", "/login", "/signup"])
+        self.assertEqual(policy["post_success_default"], "/dashboard")
+        self.assertIn("/dashboard", policy["allowed_return_to_routes"])
+        self.assertIn("/events", policy["allowed_return_to_routes"])
+        self.assertIn("/db-guide", policy["allowed_return_to_routes"])
+        self.assertIn("/api/*", policy["blocked_return_to_patterns"])
+        self.assertIn("http://*", policy["blocked_return_to_patterns"])
+        self.assertEqual(policy["browser_storage"]["type"], "localStorage")
+        self.assertEqual(
+            policy["browser_storage"]["session_key_names"],
+            ["abcRoadSessionToken", "abcRoadCctvSessionToken"],
+        )
+        self.assertFalse(policy["browser_storage"]["token_values_returned"])
+        self.assertFalse(policy["browser_storage"]["auth_verifier_values_returned"])
+        self.assertEqual(policy["browser_storage"]["clear_route"], "/logout")
+        self.assertTrue(policy["policy"]["normal_operator_pages_hide_session_values"])
+        self.assertIn("로그인/회원가입 랜딩은 세션 값을 화면에 표시하지 않고", policy["operator_text"]["summary"])
+        self.assertIn('href="/api/admin-landing-session-policy"', developer)
+        self.assertNotIn('href="/api/admin-landing-session-policy"', landing)
+        self.assertNotIn('href="/api/admin-landing-session-policy"', dashboard)
+        self.assertNotIn('href="/api/admin-landing-session-policy"', auth)
+        self.assertNotIn('href="/api/admin-landing-session-policy"', db_guide)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("password_salt", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_operator_checklist_page_is_normal_ui_without_raw_api_links(self):
         self.post_json(
             "/api/events",
