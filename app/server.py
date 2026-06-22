@@ -4170,7 +4170,7 @@ refreshAuthSummary();
         content = f"""<section class="hero"><h1>현재 세션</h1><p class="lead">로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션을 확인합니다. 정상 세션이면 사용자와 세션 요약만 표시하고, 토큰 원문과 해시는 표시하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">전체 로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">전체 활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">브라우저 세션</div><div class="metric" id="browser-session-state">확인 중</div></section></div>
 <section class="card ok"><h2>세션 확인 결과</h2><p class="small">진단: <span id="session-diagnostic-state">대기</span></p><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <button id="session-server-logout-button" type="button">현재 서버 세션 폐기</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
-<section class="card"><h2>내 세션 목록</h2><p class="small">현재 사용자에게 속한 세션만 안전한 ID/상태/시간으로 표시합니다. 활성 행은 개별 폐기할 수 있고, 폐기 완료/만료 행은 읽기 전용입니다.</p><table><thead><tr><th>ID</th><th>상태</th><th>생성</th><th>만료</th><th>처리</th></tr></thead><tbody id="session-list-body"><tr><td colspan="5">확인 중</td></tr></tbody></table></section>
+<section class="card"><h2>내 세션 목록</h2><p class="small">현재 사용자에게 속한 세션만 안전한 ID/상태/시간으로 표시합니다. 현재 브라우저 세션은 별도 표시하고, 활성 행은 개별 폐기할 수 있으며, 폐기 완료/만료 행은 읽기 전용입니다.</p><table><thead><tr><th>ID</th><th>상태</th><th>현재 브라우저</th><th>생성</th><th>만료</th><th>처리</th></tr></thead><tbody id="session-list-body"><tr><td colspan="6">확인 중</td></tr></tbody></table></section>
 <section class="card warning"><h2>표시 제한</h2><p class="small">이 페이지는 브라우저 저장 여부와 안전한 사용자/세션 개수만 보여줍니다. 인증 검증값, 토큰 원문, 해시, 비밀번호 관련 값은 표시하지 않습니다.</p></section>
 <script>
 function currentSessionToken() {{
@@ -4186,17 +4186,18 @@ function renderSessionRows(items) {{
   const body = document.getElementById('session-list-body');
   const rows = Array.isArray(items) ? items : [];
   if (!rows.length) {{
-    body.innerHTML = '<tr><td colspan="5">표시할 세션 없음</td></tr>';
+    body.innerHTML = '<tr><td colspan="6">표시할 세션 없음</td></tr>';
     return;
   }}
   body.innerHTML = rows.map((item) => {{
     const safeId = Number(item.id || 0);
     const status = String(item.status || 'unknown');
     const label = sessionStatusLabel(status);
+    const currentLabel = item.is_current_session ? '현재 세션' : '다른 세션';
     const action = status === 'active'
       ? `<button type="button" data-session-id="${{safeId}}" onclick="revokeListedSession(${{safeId}})">개별 폐기</button>`
       : '<span class="small">읽기 전용</span>';
-    return `<tr><td>${{safeId}}</td><td>${{label}}</td><td>${{item.created_at || ''}}</td><td>${{item.expires_at || ''}}</td><td>${{action}}</td></tr>`;
+    return `<tr><td>${{safeId}}</td><td>${{label}}</td><td>${{currentLabel}}</td><td>${{item.created_at || ''}}</td><td>${{item.expires_at || ''}}</td><td>${{action}}</td></tr>`;
   }}).join('');
 }}
 async function refreshSessionDiagnostic(token) {{
@@ -4611,7 +4612,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 {
                     "user": user,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
-                    "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
+                    "sessions": list_user_sessions(
+                        self.db_path,
+                        user_id=int(user["id"]),
+                        current_session_token=session_token,
+                    ),
                     "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
                 }
             )
@@ -5113,7 +5118,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "session_id": session_id,
                     "revoked_session_id": session_id,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
-                    "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
+                    "sessions": list_user_sessions(
+                        self.db_path,
+                        user_id=int(user["id"]),
+                        current_session_token=session_token,
+                    ),
                     "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
                 }
             )
@@ -5127,7 +5136,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 {
                     "user": user,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
-                    "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
+                    "sessions": list_user_sessions(
+                        self.db_path,
+                        user_id=int(user["id"]),
+                        current_session_token=session_token,
+                    ),
                     "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
                 }
             )
@@ -5198,7 +5211,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "session_id": session_id,
                     "revoked_session_id": session_id,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
-                    "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
+                    "sessions": list_user_sessions(
+                        self.db_path,
+                        user_id=int(user["id"]),
+                        current_session_token=session_token,
+                    ),
                     "policy": {
                         "local_mock_only": True,
                         "auth_source": "authorization_bearer",

@@ -143,6 +143,8 @@ def _public_session(row: sqlite3.Row | dict[str, Any], session_token: str | None
     }
     if session_token is not None:
         public["session_token"] = session_token
+    if "is_current_session" in data:
+        public["is_current_session"] = bool(data.get("is_current_session"))
     return public
 
 
@@ -795,16 +797,28 @@ def revoke_user_session_by_id(db_path: str | Path, *, user_id: int, session_id: 
     return cur.rowcount > 0
 
 
-def list_user_sessions(db_path: str | Path, *, user_id: int) -> list[dict[str, Any]]:
+def list_user_sessions(
+    db_path: str | Path,
+    *,
+    user_id: int,
+    current_session_token: str | None = None,
+) -> list[dict[str, Any]]:
+    current_token_hash = _hash_secret(current_session_token.strip()) if current_session_token else ""
     with connect(db_path) as conn:
         rows = conn.execute(
             """
-            select id, user_id, created_at, expires_at, revoked_at
+            select
+              id,
+              user_id,
+              created_at,
+              expires_at,
+              revoked_at,
+              case when token_hash=? then 1 else 0 end as is_current_session
             from sessions
             where user_id=?
             order by id desc
             """,
-            (int(user_id),),
+            (current_token_hash, int(user_id)),
         ).fetchall()
     return [_public_session(row) for row in rows]
 

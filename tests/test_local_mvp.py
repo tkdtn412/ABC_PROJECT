@@ -1406,9 +1406,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("id=\"session-server-logout-button\"", rendered)
         self.assertIn("현재 서버 세션 폐기", rendered)
         self.assertIn("내 세션 목록", rendered)
+        self.assertIn("<th>현재 브라우저</th>", rendered)
+        self.assertIn("현재 브라우저 세션은 별도 표시", rendered)
         self.assertIn('id="session-list-body"', rendered)
         self.assertIn("data-session-id", rendered)
         self.assertIn("revokeListedSession", rendered)
+        self.assertIn("const currentLabel = item.is_current_session ? '현재 세션' : '다른 세션';", rendered)
         self.assertIn("폐기 가능", rendered)
         self.assertIn("폐기 완료/만료", rendered)
         self.assertIn("localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken')", rendered)
@@ -4573,6 +4576,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(sessions["summary"]["active"], 1)
         self.assertEqual(sessions["summary"]["total"], 1)
         self.assertEqual(len(sessions["sessions"]), 1)
+        self.assertTrue(sessions["sessions"][0]["is_current_session"])
         self.assertFalse(sessions["policy"]["exposes_session_tokens"])
         self.assertTrue(logout["revoked"])
         self.assertEqual(invalid_me["error"], "invalid_session")
@@ -4883,6 +4887,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         )
         raw = json.dumps({"me": me, "sessions": sessions, "missing": missing}, ensure_ascii=False)
         session_statuses = {session["id"]: session["status"] for session in sessions["sessions"]}
+        current_markers = {session["id"]: session["is_current_session"] for session in sessions["sessions"]}
 
         self.assertEqual(me["user"]["email"], "admin@example.local")
         self.assertEqual(me["summary"], {"total": 2, "active": 1, "revoked": 0, "expired": 1})
@@ -4890,6 +4895,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(sessions["sessions"][0]["user_id"], me["user"]["id"])
         self.assertEqual(session_statuses[login["session"]["id"]], "active")
         self.assertEqual(session_statuses[expired_login["session"]["id"]], "expired")
+        self.assertTrue(current_markers[login["session"]["id"]])
+        self.assertFalse(current_markers[expired_login["session"]["id"]])
         self.assertFalse(sessions["policy"]["exposes_session_tokens"])
         self.assertEqual(missing["error"], "invalid_session")
         self.assertEqual(expired_rejected["error"], "invalid_session")

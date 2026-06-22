@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: `/api/auth/sessions`와 `/session` 현재 세션 페이지가 Bearer로 인증된 현재 브라우저 세션을 `is_current_session`/`현재 세션`으로 별도 표시한다. 세션 ID/상태/시간만 보여주고 토큰 원문, token hash, password hash는 계속 숨긴다. `py_compile`, 전체 unittest 139개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: 고급/API 전용 `/api/admin-route-flow`를 추가해 로그인/회원가입 → 관리자 개요 → 카메라 → 이벤트 → 체크리스트 → 인증/세션 → 모델 → 설정 → DB 안내 → 작업 현황 → 고급/API의 이전/다음 다중 페이지 흐름을 JSON으로 검증할 수 있게 했다. `/developer`에만 route flow 표와 raw 링크를 노출하고 일반 운영 화면에는 raw API 링크를 계속 숨기도록 회귀 테스트를 추가했다. `py_compile`, 전체 unittest 139개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/operator-checklist` 운영 체크리스트 계산을 `admin_operator_checklist` 공용 함수로 분리하고 고급/API 전용 `/api/admin-operator-checklist`를 추가했다. 일반 운영 화면은 raw JSON 링크 없이 같은 우선순위 큐를 렌더링하고, `/developer`에만 raw 링크를 노출하도록 회귀 테스트를 보강했다. `py_compile`, 전체 unittest 138개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: 일반 운영 페이지(`/dashboard`, `/cameras`, `/events`, `/auth`, `/model`, `/settings`)가 `/api/summary`, `/api/status` raw JSON 링크를 직접 노출하지 않고, 해당 링크가 `/developer` 고급/API 화면에만 남는다는 회귀 테스트를 추가했다. Priority 0 다중 페이지 UI의 raw API 분리 경계를 유지한다.
