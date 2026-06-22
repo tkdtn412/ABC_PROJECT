@@ -1370,6 +1370,7 @@ ADMIN_PAGES = [
     ("/cameras", "카메라 관리"),
     ("/events", "이벤트/처리"),
     ("/auth", "인증/세션"),
+    ("/session", "현재 세션"),
     ("/model", "모델/YOLO"),
     ("/settings", "운영 설정"),
     ("/developer", "고급/API"),
@@ -1388,6 +1389,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/cameras": "operator",
         "/events": "operator",
         "/auth": "operator",
+        "/session": "operator",
         "/model": "operator",
         "/settings": "operator",
         "/developer": "developer_advanced",
@@ -1582,7 +1584,7 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
         content += """<section class="card"><h2>페이지 바로가기</h2>
 <p class="small">운영자는 필요한 작업 화면으로 직접 이동합니다. API 원문 확인은 고급/API에서만 다룹니다.</p>
-<p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
+<p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/session">현재 세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
         return _admin_layout("관리자 개요", "/dashboard", content)
 
     if page == "/cameras":
@@ -1619,6 +1621,52 @@ function setAuthToken(token) {{
 setAuthToken(authToken());
 </script>"""
         return _admin_layout("인증/세션 관리", "/auth", content)
+
+    if page == "/session":
+        content = f"""<section class="hero"><h1>현재 세션</h1><p class="lead">로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션을 확인합니다. 정상 세션이면 사용자와 세션 요약만 표시하고, 토큰 원문과 해시는 표시하지 않습니다.</p></section>
+<div class="grid"><section class="card"><div class="label">전체 로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">전체 활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">브라우저 세션</div><div class="metric" id="browser-session-state">확인 중</div></section></div>
+<section class="card ok"><h2>세션 확인 결과</h2><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
+<section class="card warning"><h2>표시 제한</h2><p class="small">이 페이지는 브라우저 저장 여부와 안전한 사용자/세션 개수만 보여줍니다. 인증 검증값, 토큰 원문, 해시, 비밀번호 관련 값은 표시하지 않습니다.</p></section>
+<script>
+function currentSessionToken() {{
+  return localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
+}}
+async function refreshCurrentSession() {{
+  const state = document.getElementById('browser-session-state');
+  const userEl = document.getElementById('session-user');
+  const activeEl = document.getElementById('session-active-count');
+  const totalEl = document.getElementById('session-total-count');
+  const checkedEl = document.getElementById('session-checked-at');
+  const token = currentSessionToken();
+  if (!token) {{
+    state.textContent = '없음';
+    userEl.textContent = '로그인 필요';
+    activeEl.textContent = '0';
+    totalEl.textContent = '0';
+    checkedEl.textContent = new Date().toLocaleTimeString();
+    return;
+  }}
+  try {{
+    const response = await fetch('/api/auth/sessions', {{headers: {{Authorization: `Bearer ${{token}}`}}, cache: 'no-store'}});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${{response.status}}`);
+    state.textContent = '유효';
+    userEl.textContent = data.user?.email || data.user?.display_name || '확인됨';
+    activeEl.textContent = data.summary?.active ?? 0;
+    totalEl.textContent = data.summary?.total ?? 0;
+    checkedEl.textContent = new Date().toLocaleTimeString();
+  }} catch (err) {{
+    state.textContent = '무효';
+    userEl.textContent = '다시 로그인 필요';
+    activeEl.textContent = '0';
+    totalEl.textContent = '0';
+    checkedEl.textContent = new Date().toLocaleTimeString();
+  }}
+}}
+document.getElementById('session-refresh-button').addEventListener('click', refreshCurrentSession);
+refreshCurrentSession();
+</script>"""
+        return _admin_layout("현재 세션", "/session", content)
 
     if page == "/model":
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
@@ -1703,7 +1751,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
-        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
+        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
             self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
         elif path == "/api/admin-pages":
             self.send_json(admin_pages_manifest())

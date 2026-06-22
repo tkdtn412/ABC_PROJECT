@@ -749,6 +749,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/cameras": "카메라 관리",
             "/events": "이벤트/처리 workflow",
             "/auth": "인증/세션 관리",
+            "/session": "현재 세션",
             "/model": "모델/YOLO 상태",
             "/settings": "운영 설정",
             "/developer": "고급/API/테스트",
@@ -767,6 +768,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn('href="/cameras"', rendered)
             self.assertIn('href="/events"', rendered)
             self.assertIn('href="/auth"', rendered)
+            self.assertIn('href="/session"', rendered)
             self.assertIn('href="/model"', rendered)
             self.assertIn('href="/developer"', rendered)
             self.assertIn('href="/db-guide"', rendered)
@@ -786,8 +788,27 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("운영자는 필요한 작업 화면으로 직접 이동합니다", dashboard_html)
         self.assertIn('href="/cameras"', dashboard_html)
         self.assertIn('href="/events"', dashboard_html)
+        self.assertIn('href="/session"', dashboard_html)
         self.assertIn('href="/work-status"', dashboard_html)
         self.assertNotIn('href="/api/health"', dashboard_html)
+
+    def test_current_session_page_checks_browser_local_mock_session_safely(self):
+        rendered = self.html("/session")
+
+        self.assertIn("현재 세션", rendered)
+        self.assertIn("로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션", rendered)
+        self.assertIn("id=\"browser-session-state\"", rendered)
+        self.assertIn("id=\"session-refresh-button\"", rendered)
+        self.assertIn("localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken')", rendered)
+        self.assertIn("fetch('/api/auth/sessions'", rendered)
+        self.assertIn("Authorization: `Bearer ${token}`", rendered)
+        self.assertIn("브라우저 로그아웃", rendered)
+        self.assertIn('href="/logout"', rendered)
+        self.assertIn("표시 제한", rendered)
+        self.assertNotIn('href="/api/health"', rendered)
+        self.assertNotIn("session_token", rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
 
     def test_logout_page_clears_local_mock_token_without_exposing_secrets(self):
         rendered = self.html("/logout")
@@ -813,7 +834,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("localStorage.removeItem('abcRoadSessionToken')", rendered)
 
     def test_raw_api_links_and_db_guide_are_developer_page_only(self):
-        normal_pages = ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"]
+        normal_pages = ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"]
         for route in normal_pages:
             rendered = self.html(route)
             self.assertNotIn('href="/api/health"', rendered)
@@ -867,7 +888,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(manifest["post_login_route"], "/dashboard")
         self.assertEqual(manifest["raw_json_links_page"], "/developer")
         self.assertFalse(manifest["normal_operator_pages_expose_raw_json_links"])
-        for route in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"):
+        for route in ("/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"):
             self.assertIn(route, pages)
             self.assertTrue(pages[route]["normal_operator_page"])
             self.assertFalse(pages[route]["raw_json_links_allowed"])
