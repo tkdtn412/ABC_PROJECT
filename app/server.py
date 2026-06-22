@@ -1161,6 +1161,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "visible_done_checklist": {
             "login_signup_landing_first": True,
             "separate_operator_routes": True,
+            "route_flow_navigation_visible": True,
             "operator_priority_queue_visible": True,
             "raw_json_links_developer_only": True,
             "db_read_only_guide_visible": True,
@@ -1180,6 +1181,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "advanced_route": "/developer",
             "db_route": "/db-guide",
             "work_status_route": "/work-status",
+            "route_flow_navigation": True,
             "operator_priority_queue_route": "/operator-checklist",
             "normal_pages_hide_raw_api_links": True,
             "normal_pages_hide_secret_fields": True,
@@ -1204,6 +1206,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "operator_page_count": len(page_groups["operator"]),
             "advanced_page_count": len(page_groups["developer_advanced"]),
             "manager_db_alias_count": len(page_groups["manager_db_guide"]),
+            "route_flow_navigation_visible": True,
             "normal_operator_pages_have_raw_api_links": False,
             "landing_is_dashboard": False,
             "diagnostic_owner_page": "/developer",
@@ -1333,6 +1336,7 @@ def admin_route_audit() -> dict[str, Any]:
         "developer_routes_registered": developer_routes.issubset(required),
         "db_guide_routes_registered": db_routes.issubset(required),
         "work_status_registered": "/work-status" in required,
+        "route_flow_navigation_visible": manifest["operator_completion_check"]["route_flow_navigation"] is True,
         "raw_json_links_developer_only": manifest["raw_json_links_page"] == "/developer"
         and not manifest["normal_operator_pages_expose_raw_json_links"],
         "normal_operator_pages_hide_raw_json": all(
@@ -1388,6 +1392,7 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
     forbidden_anchor_markers = tuple(f'href="{anchor}"' for anchor in ("#overview", "#cameras", "#api-tests"))
     auth_gate_marker = "className = 'auth-gate'"
     login_redirect_marker = "window.location.href = `/login?return_to=${returnTo}`"
+    route_flow_marker = "관리자 페이지 이동 흐름"
     results = []
     for expected in route_expectations:
         render_path = str(expected["render_path"])
@@ -1406,6 +1411,7 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
             "db_readonly_guide_visible": group != "manager_db_guide" or "sqlite3 -readonly" in body,
             "client_auth_gate_policy": (auth_gate_marker in body) == (group != "auth_first"),
             "login_redirect_policy": (login_redirect_marker in body) == (group != "auth_first"),
+            "route_flow_navigation_visible": route_flow_marker in body,
         }
         results.append(
             {
@@ -1429,6 +1435,7 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
             "db_guide_uses_read_only_commands": True,
             "protected_pages_require_login_gate": True,
             "auth_first_pages_skip_login_gate": True,
+            "route_flow_navigation_visible": True,
             "contains_rendered_html": False,
         },
         "privacy": {
@@ -1448,6 +1455,8 @@ a{color:#dbeafe;text-decoration:none}.top{border-bottom:1px solid #293241;backgr
 .brand{font-weight:800;color:#fff;margin-right:auto}.nav{display:flex;gap:8px;flex-wrap:wrap}.nav a{border:1px solid #334155;border-radius:8px;padding:7px 10px;background:#1d2633}
 .nav a.active{background:#2563eb;border-color:#60a5fa}.page{width:min(1180px,100%);margin:0 auto;padding:26px 18px 46px;box-sizing:border-box}
 .route-chip{display:inline-flex;gap:6px;align-items:center;border:1px solid #334155;border-radius:8px;background:#111827;padding:6px 9px}
+.route-flow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #334155;background:#111827;border-radius:8px;padding:10px;margin:12px 0}
+.route-flow span{color:#9fd3ff;font-weight:700}.route-flow a{border:1px solid #334155;border-radius:8px;padding:7px 10px;background:#1d2633}
 .hero{padding:40px 0 20px}.hero h1{font-size:34px;margin:0 0 10px}.lead{color:#c5cfdd;max-width:860px;line-height:1.6}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.card{background:#171d27;border:1px solid #2b3544;border-radius:8px;padding:16px;margin:14px 0}
 .metric{font-size:30px;font-weight:800;margin:8px 0}.label{color:#9fd3ff;font-size:13px}.small{color:#aeb8c8;font-size:13px;line-height:1.5}
@@ -1512,6 +1521,37 @@ document.getElementById('{safe_id}').addEventListener('submit', (event) => {{
 </script>"""
 
 
+def _route_flow_controls(active_path: str) -> str:
+    flow = [
+        ("/login", "로그인/회원가입"),
+        ("/dashboard", "관리자 개요"),
+        ("/cameras", "카메라 관리"),
+        ("/events", "이벤트/처리"),
+        ("/operator-checklist", "운영 체크리스트"),
+        ("/auth", "인증/세션 관리"),
+        ("/session", "현재 세션"),
+        ("/model", "모델/YOLO 상태"),
+        ("/settings", "운영 설정"),
+        ("/db-guide", "DB 확인"),
+        ("/work-status", "작업 현황"),
+        ("/developer", "고급/API"),
+    ]
+    current_path = "/login" if active_path in {"/signup", "/logout"} else active_path
+    paths = [path for path, _label in flow]
+    current_index = paths.index(current_path) if current_path in paths else 1
+    previous_path, previous_label = flow[(current_index - 1) % len(flow)]
+    next_path, next_label = flow[(current_index + 1) % len(flow)]
+    current_label = dict(flow).get(current_path, "관리자 개요")
+    return (
+        '<section class="route-flow" aria-label="관리자 페이지 이동 흐름">'
+        f'<span>관리자 페이지 이동 흐름</span>'
+        f'<a href="{html.escape(previous_path)}">이전: {html.escape(previous_label)}</a>'
+        f'<span>현재: {html.escape(current_label)}</span>'
+        f'<a href="{html.escape(next_path)}">다음: {html.escape(next_label)}</a>'
+        "</section>"
+    )
+
+
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     nav = "".join(
         f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
@@ -1530,7 +1570,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a><nav class="nav" aria-label="관리자 페이지">{nav}</nav></div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_route_flow_controls(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
