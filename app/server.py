@@ -1940,6 +1940,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-site-map",
         "/api/admin-render-check",
         "/api/admin-live-check",
+        "/api/admin-live-reflection",
         "/api/admin-page-policy",
         "/api/admin-completion-status",
         "/api/admin-operator-readiness",
@@ -2020,6 +2021,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-user-journey",
             "curl -fsS http://127.0.0.1:9620/api/admin-site-map",
             "curl -fsS http://127.0.0.1:9620/api/admin-render-check",
+            "curl -fsS http://127.0.0.1:9620/api/admin-live-reflection",
             "curl -fsS http://127.0.0.1:9620/api/admin-completion-status",
             "curl -fsS http://127.0.0.1:9620/api/admin-operator-readiness",
             "curl -fsS http://127.0.0.1:9620/api/admin-db-safety-check",
@@ -2064,6 +2066,7 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
         "/api/network/health-links",
         "/api/admin-user-journey",
         "/api/admin-render-check",
+        "/api/admin-live-reflection",
         "/api/admin-page-policy",
         "/api/db/inspection",
         "/api/admin-db-safety-check",
@@ -2095,6 +2098,55 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
             "contains_auth_hashes": False,
             "contains_stream_references": False,
             "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
+def admin_live_reflection(db_path: Path) -> dict[str, Any]:
+    """Return the manager-facing live reflection summary for Priority 0 admin UI."""
+    completion = admin_completion_status(db_path)
+    live_check = admin_live_check(db_path)
+    readiness = admin_operator_readiness(db_path)
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "priority_0_live_reflection",
+        "ok": bool(completion["ok"] and live_check["ok"] and readiness["ok"]),
+        "first_screen": {
+            "route": "/",
+            "expected": "로그인/회원가입",
+            "full_dashboard_first": False,
+        },
+        "operator_pages": ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+        "advanced_pages": ["/developer", "/api-tools"],
+        "manager_pages": ["/db-guide", "/work-status"],
+        "live_urls": {
+            "local_admin": LOCAL_ADMIN_URL,
+            "wifi_admin": WIFI_ADMIN_URL,
+            "local_health": f"{LOCAL_ADMIN_URL}api/health",
+            "wifi_health": f"{WIFI_ADMIN_URL}api/health",
+        },
+        "status": {
+            "completion_ok": completion["ok"],
+            "live_check_ok": live_check["ok"],
+            "operator_readiness_ok": readiness["ok"],
+            "failed_render_routes": completion["summary"]["failed_render_routes"],
+            "raw_json_links_page": completion["summary"]["raw_json_links_page"],
+            "db_guide_route": completion["summary"]["db_guide_route"],
+            "work_status_route": completion["summary"]["work_status_route"],
+        },
+        "operator_text": {
+            "summary": "9620 첫 화면은 로그인/회원가입이고, 관리자 기능은 별도 페이지로 분리되어 있습니다.",
+            "advanced_boundary": "raw JSON과 curl 링크는 고급/API 페이지에서만 확인합니다.",
+            "db_boundary": "SQLite 직접 확인은 DB 확인 안내의 읽기 전용 명령만 사용합니다.",
+            "wifi_note": "Wi-Fi health URL은 네트워크 경로가 열려 있을 때만 외부에서 확인됩니다.",
+        },
+        "privacy": {
+            "contains_auth_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
             "metadata_only": True,
         },
     }
@@ -4057,7 +4109,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -4179,6 +4231,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_render_check(self.db_path))
         elif path == "/api/admin-live-check":
             self.send_json(admin_live_check(self.db_path))
+        elif path == "/api/admin-live-reflection":
+            self.send_json(admin_live_reflection(self.db_path))
         elif path == "/api/admin-page-policy":
             self.send_json(admin_page_policy(self.db_path))
         elif path == "/api/admin-completion-status":
