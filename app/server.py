@@ -1090,6 +1090,56 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/work-status": "operations_link",
         "/logout": "auth_landing",
     }
+    required_route_paths = [
+        "/",
+        "/login",
+        "/signup",
+        "/dashboard",
+        "/overview",
+        "/cameras",
+        "/events",
+        "/operator-checklist",
+        "/auth",
+        "/session",
+        "/model",
+        "/settings",
+        "/developer",
+        "/api-tools",
+        "/db-guide",
+        "/db",
+        "/database",
+        "/work-status",
+        "/logout",
+    ]
+    required_smoke_paths = [
+        "/",
+        "/login",
+        "/dashboard",
+        "/cameras",
+        "/events",
+        "/auth",
+        "/operator-checklist",
+        "/model",
+        "/settings",
+        "/developer",
+        "/api-tools",
+        "/db-guide",
+        "/db",
+        "/database",
+        "/work-status",
+        "/api/health",
+        "/api/summary",
+        "/api/dashboard-state",
+        "/api/status",
+        "/api/cameras/event-summary",
+    ]
+    page_groups = {
+        "auth_first": ["/", "/login", "/signup", "/logout"],
+        "operator": ["/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"],
+        "developer_advanced": ["/developer", "/api-tools"],
+        "manager_db_guide": ["/db-guide", "/db", "/database"],
+        "work_status": ["/work-status"],
+    }
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
@@ -1113,13 +1163,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "db_read_only_guide_visible": True,
             "work_status_9520_link_visible": True,
         },
-        "page_groups": {
-            "auth_first": ["/", "/login", "/signup", "/logout"],
-            "operator": ["/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"],
-            "developer_advanced": ["/developer", "/api-tools"],
-            "manager_db_guide": ["/db-guide", "/db", "/database"],
-            "work_status": ["/work-status"],
-        },
+        "page_groups": page_groups,
         "db_guide": {
             "route": "/db-guide",
             "db_path": "local_storage/abc_road_cctv.db",
@@ -1131,49 +1175,18 @@ def admin_pages_manifest() -> dict[str, Any]:
                 'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
             ],
         },
-        "required_route_paths": [
-            "/",
-            "/login",
-            "/signup",
-            "/dashboard",
-            "/overview",
-            "/cameras",
-            "/events",
-            "/operator-checklist",
-            "/auth",
-            "/session",
-            "/model",
-            "/settings",
-            "/developer",
-            "/api-tools",
-            "/db-guide",
-            "/db",
-            "/database",
-            "/work-status",
-            "/logout",
-        ],
-        "required_smoke_paths": [
-            "/",
-            "/login",
-            "/dashboard",
-            "/cameras",
-            "/events",
-            "/auth",
-            "/operator-checklist",
-            "/model",
-            "/settings",
-            "/developer",
-            "/api-tools",
-            "/db-guide",
-            "/db",
-            "/database",
-            "/work-status",
-            "/api/health",
-            "/api/summary",
-            "/api/dashboard-state",
-            "/api/status",
-            "/api/cameras/event-summary",
-        ],
+        "required_route_paths": required_route_paths,
+        "required_smoke_paths": required_smoke_paths,
+        "route_diagnostics": {
+            "required_route_count": len(required_route_paths),
+            "required_smoke_count": len(required_smoke_paths),
+            "operator_page_count": len(page_groups["operator"]),
+            "advanced_page_count": len(page_groups["developer_advanced"]),
+            "manager_db_alias_count": len(page_groups["manager_db_guide"]),
+            "normal_operator_pages_have_raw_api_links": False,
+            "landing_is_dashboard": False,
+            "diagnostic_owner_page": "/developer",
+        },
         "live_urls": {
             "local_admin": LOCAL_ADMIN_URL,
             "wifi_admin": WIFI_ADMIN_URL,
@@ -1901,8 +1914,19 @@ refreshCurrentSession();
         return _admin_layout("운영 설정", "/settings", content)
 
     if page == "/developer":
+        manifest = admin_pages_manifest()
+        diagnostics = manifest["route_diagnostics"]
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
+<section class="card"><h2>멀티페이지 구성 진단</h2><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
+<tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>
+<tr><td>필수 route 수</td><td>{html.escape(str(diagnostics['required_route_count']))}</td></tr>
+<tr><td>smoke 대상 수</td><td>{html.escape(str(diagnostics['required_smoke_count']))}</td></tr>
+<tr><td>일반 운영 페이지 수</td><td>{html.escape(str(diagnostics['operator_page_count']))}</td></tr>
+<tr><td>고급/API 전용 페이지</td><td>{html.escape(', '.join(manifest['page_groups']['developer_advanced']))}</td></tr>
+<tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
+<tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
+</tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
 <section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
