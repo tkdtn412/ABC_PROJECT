@@ -1865,6 +1865,32 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_nontechnical_admin_flow_is_login_first_and_page_split(self):
+        completion = self.get_json("/api/admin-completion-status")
+        landing_html = self.html("/")
+        overview_html = self.html("/dashboard")
+        developer_html = self.html("/developer")
+        db_guide_html = self.html("/db-guide")
+        work_status_html = self.html("/work-status")
+
+        self.assertTrue(completion["ok"])
+        self.assertIn("로그인 / 회원가입", landing_html)
+        self.assertIn("이 랜딩 화면은 관리자 전체 대시보드가 아니라 인증 시작점입니다.", landing_html)
+        self.assertNotIn("카메라 수/온라인", landing_html)
+        self.assertIn("관리자 개요", overview_html)
+        self.assertIn("카메라 수/온라인", overview_html)
+        self.assertIn("이벤트 수/신규/미해결", overview_html)
+        self.assertIn("raw JSON과 curl 예시는 고급/API 페이지에만 있습니다", overview_html)
+        self.assertIn("API raw JSON 링크", developer_html)
+        self.assertIn('href="/api/dashboard-state"', developer_html)
+        self.assertNotIn('href="/api/dashboard-state"', overview_html)
+        self.assertIn("DB 확인 안내", db_guide_html)
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide_html)
+        self.assertIn("PRAGMA query_only=ON", db_guide_html)
+        self.assertIn("작업 현황", work_status_html)
+        self.assertIn("dashboardworker와 qaworker는", work_status_html)
+        self.assertIn("통합 작업에 포함/자동 검증 단계에 포함", work_status_html)
+
     def test_cameras_page_has_operator_filters_and_sanitized_rows(self):
         old_seen = (datetime.now(timezone.utc) - timedelta(seconds=95)).isoformat()
         self.post_json(
