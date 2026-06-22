@@ -725,12 +725,23 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="#model-yolo"', html)
         self.assertIn('href="#api-tests"', html)
         self.assertIn('href="#work-status"', html)
-        self.assertIn("최근 작업: 로그인/세션, 카메라 heartbeat, 이벤트 처리 workflow", html)
+        self.assertIn("최근 작업/운영 안내", html)
+        self.assertIn("백엔드/API 기능이 먼저 추가된 뒤 화면 반영이 이어질 수", html)
+        self.assertIn("카메라 수/온라인", html)
+        self.assertIn("이벤트 수/신규/미해결", html)
+        self.assertIn("인증/세션 상태", html)
+        self.assertIn("탐지기/모델 준비", html)
+        self.assertIn("마지막 새로고침", html)
+        self.assertIn("workflow-unresolved-count-secondary", html)
         self.assertIn("작업 현황 링크", html)
+        self.assertIn("http://127.0.0.1:9520/", html)
+        self.assertIn("http://32.192.196.129:9520/", html)
+        self.assertIn("http://32.192.196.129:9620/", html)
         self.assertIn("노트북 카메라", html)
         self.assertIn("probe/capture", html)
         self.assertIn("cameraProbeSummary", html)
         self.assertIn("/api/dashboard-state", html)
+        self.assertIn("/api/status", html)
         self.assertIn("metadata-only", html)
         self.assertIn("detect-metadata-test-button", html)
         self.assertIn("detect-metadata-result", html)
@@ -752,6 +763,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("latest-camera-heartbeat", html)
         self.assertIn("readiness-status", html)
         self.assertIn("model-status", html)
+        self.assertIn("model-status-secondary", html)
         self.assertIn("/api/public-status", html)
         self.assertIn("event-status-update-result", html)
         self.assertIn("/api/events/status", html)
@@ -779,6 +791,19 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", html)
         self.assertNotIn("ABC_PROJECT/project_file", html)
 
+    def test_api_status_alias_returns_public_status(self):
+        status = self.get_json("/api/status")
+        raw = json.dumps(status, ensure_ascii=False)
+
+        self.assertEqual(status["project"], "ABC_ROAD_CCTV_PROJECT")
+        self.assertEqual(status["mode"], "server-first-always-on")
+        self.assertIn("summary", status)
+        self.assertIn("camera_health_counts", status)
+        self.assertFalse(status["privacy"]["contains_stream_urls"])
+        self.assertFalse(status["privacy"]["contains_private_paths"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+
     def test_status_dashboard_explains_integrated_dashboard_and_qa_roles(self):
         from scripts.status_dashboard import ko_text, worker_cards
 
@@ -795,6 +820,65 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("qaworker 자동 테스트", translated)
         self.assertIn("backendworker 기능 개발 반복에 통합", by_name["dashboardworker"]["task"])
         self.assertIn("backendworker 반복의 자동 검증 단계에 통합", by_name["qaworker"]["task"])
+
+    def test_status_dashboard_uses_checklist_instead_of_progress_percent_ui(self):
+        from scripts.status_dashboard import render_html
+
+        html = render_html(
+            {
+                "generated_at_display": "2026/06/22 12:00:00",
+                "root": "/tmp/project",
+                "project": {
+                    "overall_status": "working",
+                    "phase": "local-mvp-camera-sender-ready",
+                    "active_mode": "local_laptop_only_isolated",
+                    "progress_percent": 85,
+                    "last_3h_achievements": ["로그인 UI 완성"],
+                    "next_actions": ["카메라 연결 확인"],
+                    "blockers": ["GPU 승인 대기"],
+                },
+                "feature_worker": {"state": "running", "message": "iteration 18 coding"},
+                "codex": {},
+                "cost": {},
+                "ports": {},
+                "process_details": [
+                    {
+                        "name": "상태 대시보드",
+                        "pid": 123,
+                        "state": "running",
+                        "stat": "S",
+                        "started_at_display": "2026/06/22 11:50:00",
+                        "elapsed_seconds": 600,
+                        "elapsed_display": "10분",
+                        "command": "python3 scripts/status_dashboard.py",
+                    }
+                ],
+                "worker_cards": [
+                    {
+                        "name": "backendworker",
+                        "state": "working",
+                        "tone": "good",
+                        "task": "API 구현",
+                        "started_at_display": "2026/06/22 11:45:00",
+                        "elapsed_seconds": 900,
+                        "elapsed_display": "15분",
+                        "last_heartbeat_display": "2026/06/22 12:00:00",
+                        "progress_percent": 65,
+                    }
+                ],
+                "timeline": [],
+            }
+        ).decode("utf-8")
+
+        self.assertIn("작업 체크리스트", html)
+        self.assertIn("진행도 % 대신 작업 체크리스트", html)
+        self.assertIn('type="checkbox" disabled checked', html)
+        self.assertIn("로그인 UI 완성", html)
+        self.assertIn("카메라 연결 확인", html)
+        self.assertIn("GPU 승인 대기", html)
+        self.assertIn("확인 방식</dt><dd>체크리스트", html)
+        self.assertNotIn('role="progressbar"', html)
+        self.assertNotIn(">85%</div>", html)
 
     def test_detector_status_endpoint_reports_mock_fallback_without_private_paths(self):
         status = self.get_json("/api/detector/status")

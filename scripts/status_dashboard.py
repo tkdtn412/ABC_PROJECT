@@ -549,15 +549,14 @@ def process_cards_html(processes: list[dict[str, Any]]) -> str:
         return '<div class="empty">현재 이 프로젝트에서 감지된 대시보드/앱/백그라운드 프로세스가 없습니다.</div>'
     cards = []
     for proc in processes:
-        pct = proc.get("progress_percent", 0)
         cards.append(
             f'<article class="process-card">'
             f'<div class="row between"><h3>{html.escape(str(proc["name"]))}</h3>{badge(proc.get("state"))}</div>'
             f'<p class="muted">PID {html.escape(str(proc["pid"]))} · Linux 상태 {html.escape(str(proc["stat"]))}</p>'
             f'<dl class="meta-grid"><div><dt>시작</dt><dd>{html.escape(str(proc["started_at_display"]))}</dd></div>'
             f'<div><dt>경과</dt>{elapsed_dd(proc.get("elapsed_seconds"), proc.get("elapsed_display"))}</div>'
-            f'<div><dt>진행</dt><dd>{html.escape(str(pct))}%</dd></div></dl>'
-            f'{progress_bar(pct, str(proc["name"]))}'
+            f'<div><dt>확인 방식</dt><dd>체크리스트</dd></div></dl>'
+            f'{checklist_html(process_checklist(proc), compact=True)}'
             f'<details><summary>실행 명령 보기</summary><code>{html.escape(str(proc["command"]))}</code></details>'
             f'</article>'
         )
@@ -576,8 +575,7 @@ def worker_cards_html(cards: list[dict[str, Any]]) -> str:
             f'<dl class="meta-grid"><div><dt>시작/기준</dt><dd>{html.escape(card["started_at_display"])}</dd></div>'
             f'<div><dt>경과</dt>{elapsed_dd(card.get("elapsed_seconds"), card.get("elapsed_display"))}</div>'
             f'<div><dt>마지막 확인</dt><dd>{html.escape(card["last_heartbeat_display"])}</dd></div></dl>'
-            f'{progress_bar(card["progress_percent"], card["name"])}'
-            f'<p class="percent">{html.escape(str(card["progress_percent"]))}%</p>'
+            f'{checklist_html(worker_checklist(card), compact=True)}'
             f'</article>'
         )
     return "".join(rendered)
@@ -616,10 +614,10 @@ def render_html(data: dict[str, Any]) -> bytes:
     port_rows = "".join(f"<tr><td>{p}</td><td>{badge(s)}</td></tr>" for p, s in data.get("ports", {}).items())
     log = "\n".join(data.get("latest_processor_log_tail", [])) or "로그 없음"
     overall = project.get("overall_status", "unknown")
-    progress = clamp_percent(project.get("progress_percent"), default=0)
     active_mode = ko_text(project.get("active_mode") or project.get("default_runtime") or "unknown")
     latest_iteration = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
     feature_worker = data.get("feature_worker") if isinstance(data.get("feature_worker"), dict) else {}
+    project_checks = project_checklist_items(project, feature_worker)
 
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -636,6 +634,7 @@ h1{{font-size:clamp(30px,5vw,56px);line-height:1;letter-spacing:-1.05px;margin:0
 .badge{{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:590;border:1px solid var(--border)}} .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}} .badge-good{{color:var(--good);background:rgba(39,166,68,.12)}} .badge-done{{color:var(--done);background:rgba(16,185,129,.12)}} .badge-warn{{color:var(--warn);background:rgba(217,154,39,.12)}} .badge-bad{{color:var(--bad);background:rgba(239,68,68,.12)}} .badge-neutral{{color:#a8b3c5;background:rgba(255,255,255,.04)}}
 .kpi{{display:flex;flex-direction:column;gap:8px;min-height:145px}} .kpi-value{{font-size:34px;font-weight:590;letter-spacing:-.7px}} .task{{min-height:48px;color:#d0d6e0}} .percent{{text-align:right;margin:.45rem 0 0;color:#d0d6e0;font-size:13px}}
 .progress{{height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.06)}} .progress span{{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),#8bd3ff)}}
+.checklist{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px;max-height:520px;overflow:auto}} .checklist-compact{{max-height:none}} .check-item{{display:grid;grid-template-columns:22px 1fr;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:10px;background:rgba(255,255,255,.025)}} .check-item input{{width:18px;height:18px;margin-top:1px;accent-color:var(--done)}} .check-item span{{display:grid;gap:4px}} .check-item b{{font-size:14px;font-weight:560;color:#eef2f8}} .check-item em{{font-style:normal;font-size:12px;color:#a8b3c5}} .check-item small{{font-size:12px;color:var(--muted)}} .check-done{{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.06)}} .check-good{{border-color:rgba(39,166,68,.35)}} .check-warn{{border-color:rgba(217,154,39,.45);background:rgba(217,154,39,.06)}} .check-bad{{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.06)}}
 .meta-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}} dt{{color:var(--muted2);font-size:11px;margin-bottom:4px}} dd{{margin:0;font-size:13px;color:#d0d6e0;word-break:break-word}}
 .timeline{{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-height:680px;overflow:auto}} .timeline-item{{position:relative;padding:12px 12px 12px 42px;border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025)}} .timeline-item::before{{content:"";position:absolute;left:16px;top:18px;width:10px;height:10px;border-radius:50%;background:#8a8f98;box-shadow:0 0 0 5px rgba(255,255,255,.04)}} .timeline-good::before{{background:var(--good)}} .timeline-done::before{{background:var(--done)}} .timeline-warn::before{{background:var(--warn)}} .timeline-bad::before{{background:var(--bad)}} .timeline time{{display:block;color:#d0d6e0;font-family:ui-monospace,monospace;font-size:12px;margin-bottom:4px}} .timeline p{{margin:4px 0 0;color:#a8b3c5;font-size:14px}}
 table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-bottom:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}} th{{color:#d0d6e0;font-weight:510;font-size:12px}} .table-wrap{{overflow:auto}} pre{{background:#050607;color:#d0d6e0;padding:14px;border-radius:12px;border:1px solid var(--border);overflow:auto;font-size:12px}} details{{margin-top:10px}} summary{{cursor:pointer;color:#d0d6e0;font-size:13px}} details code{{display:block;margin-top:8px;color:#a8b3c5;word-break:break-all}}
@@ -644,18 +643,18 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
 @media (max-width:560px){{.page{{padding:12px}}h1{{font-size:30px}}.grid,.worker-grid,.process-grid{{grid-template-columns:1fr}}.hero-actions{{width:100%}}.pill{{width:100%;justify-content:center}}}}
 </style></head><body><main class="page">
 <section class="hero">
-  <div><h1>작업 현황 대시보드</h1><p class="muted">비전공자도 바로 볼 수 있게 “무슨 작업 중인지 · 언제 시작했는지 · 얼마나 지났는지 · 몇 %인지”를 프로세스/작업자별로 표시합니다.</p></div>
+  <div><h1>작업 현황 대시보드</h1><p class="muted">진행도 % 대신 작업 체크리스트로 “완료/진행 중/대기/막힘”을 체크·미체크 상태로 확인합니다. 시작 시각과 경과 시간은 그대로 표시합니다.</p></div>
   <div class="hero-actions"><span class="pill">자동 새로고침 15초</span><span class="pill">표시 시각 KST {html.escape(str(data.get('generated_at_display')))}</span><span class="pill">ROOT {html.escape(str(data.get('root')))}</span></div>
 </section>
 <section class="grid">
-  <article class="card kpi"><h2>전체 상태</h2><div>{badge(overall)}</div><div class="kpi-value">{progress}%</div>{progress_bar(progress, '전체 진행률')}<p class="muted">단계: {html.escape(ko_text(project.get('phase','unknown')))} · 모드: {html.escape(str(active_mode))}</p></article>
+  <article class="card kpi"><h2>전체 상태</h2><div>{badge(overall)}</div><p class="muted">단계: {html.escape(ko_text(project.get('phase','unknown')))} · 모드: {html.escape(str(active_mode))}</p><p><strong>진행도 %는 숨기고 아래 작업 체크리스트 기준으로 표시합니다.</strong></p></article>
   <article class="card kpi"><h2>현재 주 작업</h2><div>{badge(feature_worker.get('state') or overall)}</div><p>{html.escape(ko_text(feature_worker.get('message') or latest_iteration.get('feature') or project.get('phase') or '작업 정보 확인 중'))}</p><p class="muted">최근 반복: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
   <article class="card kpi"><h2>Codex 사용량</h2><p>5시간 기준 <strong>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</strong></p><p>주간 기준 <strong>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</strong></p><p class="muted">모르면 unknown으로 표시합니다. 추정값을 지어내지 않습니다.</p></article>
 </section>
 <section class="card {'warning' if isolation else ''}"><h2>프로젝트 격리 상태</h2><p>이 화면은 <b>{PROJECT_NAME}</b>의 runtime JSON, 로그, 현재 하네스 프로세스만 표시합니다.</p><ul>{list_items(isolation) if isolation else '<li>기존 ABC_PROJECT 프로세스 영향 없음</li>'}</ul></section>
 <section class="wide-grid">
+  <article class="card"><h2>작업 체크리스트</h2><p class="muted">완료된 항목은 체크, 진행 중·대기·막힘 항목은 미체크로 표시합니다.</p>{checklist_html(project_checks)}</article>
   <article class="card"><h2>시간별 작업 기록</h2><p class="muted">예: 2026/06/22 12:13:23 로그인 UI 완성 형식으로, 완료/로그/시작/작업자 heartbeat를 최신순 표시합니다.</p><ol class="timeline">{timeline_html(data.get('timeline') or [])}</ol></article>
-  <article class="card"><h2>최근 완료/성과</h2><ul>{list_items(project.get('last_3h_achievements'))}</ul><h2>다음 작업</h2><ul>{list_items(project.get('next_actions'))}</ul><h2>막힌 점 / 사용자 필요</h2><ul>{list_items(project.get('blockers'))}</ul></article>
 </section>
 <section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>
 <section class="card"><h2>프로세스별 실시간 상태</h2><p class="muted">실제 OS 프로세스를 읽어 시작 시각과 경과 시간을 표시합니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>

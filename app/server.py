@@ -938,7 +938,8 @@ def _event_row_html(event: dict[str, Any]) -> str:
 
 
 def render_dashboard(db_path: Path) -> bytes:
-    summary = get_summary(db_path)
+    summary = public_summary(db_path)
+    auth_summary = get_auth_summary(db_path)
     cameras = list_cameras(db_path)
     events = list_events(db_path, limit=20)
     risk_counts = {"high": 0, "medium": 0, "low": 0, "none": 0, "unknown": 0}
@@ -954,6 +955,7 @@ def render_dashboard(db_path: Path) -> bytes:
     ) or "<tr><td colspan=9>등록된 카메라 없음</td></tr>"
     event_rows = "".join(_event_row_html(e) for e in events) or "<tr><td colspan=8>이벤트 없음</td></tr>"
     detector_status = build_detector_from_env().status()
+    event_workflow = summary.get("event_workflow", {})
     body = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{PROJECT_NAME} 관리자 대시보드</title>
@@ -967,6 +969,7 @@ body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101318
 .section-nav a,.hero-actions a{{background:#1f2937;border:1px solid #334155}}
 .guidance{{background:#142019;border-left:4px solid #22c55e;border-radius:10px;padding:12px 14px;margin:14px 0;color:#d7f8df}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}}
+.overview-card{{min-height:128px}}.overview-label{{color:#9ed0ff;font-size:13px;margin:0 0 8px}}.overview-value{{font-size:28px;font-weight:700;margin:4px 0}}.overview-meta{{color:#a8b3c5;font-size:13px;margin:4px 0}}
 table{{width:100%;border-collapse:collapse}}th,td{{border-bottom:1px solid #2b3544;padding:8px;text-align:left}}th{{color:#9ed0ff}}
 pre{{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;overflow:auto;color:#dbeafe}}
 a,button,select,input{{background:#2563eb;color:white;padding:8px 12px;border-radius:10px;text-decoration:none;border:0}}
@@ -979,16 +982,20 @@ select,input{{background:#111827;border:1px solid #334155}}
 <p class="small">서버 우선 CCTV/webcam 도로 위험 MVP / 기존 ABC_PROJECT와 격리 / 자동 새로고침 10초</p>
 <div class="notice"><b>대시보드 구분</b><p>9620 = CCTV 관리자 앱 대시보드입니다. 카메라, 이벤트 처리, 인증, 모델/API 상태를 봅니다.</p><p>9520 = 작업 현황/매니저/프로세스 대시보드입니다. 자동 작업자, 비용, Codex 사용량, 프로세스 상태를 봅니다.</p><div class="hero-actions"><a href="http://127.0.0.1:9620/">CCTV 관리자 앱</a><a href="http://127.0.0.1:9520/">작업 현황 대시보드</a><a href="http://32.192.196.129:9520/">Wi-Fi 작업 현황</a></div></div>
 <nav class="section-nav" aria-label="관리자 대시보드 섹션"><a href="#overview">개요</a><a href="#cameras">카메라</a><a href="#events-workflow">이벤트/처리 workflow</a><a href="#auth-sessions">인증/세션</a><a href="#model-yolo">모델/YOLO</a><a href="#api-tests">API/테스트</a><a href="#work-status">작업 현황 링크</a></nav>
-<section id="overview" class="section"><h2>개요</h2><p class="section-lead">비전공자도 바로 볼 수 있도록 지금 운영 상태와 다음 조치를 먼저 보여줍니다.</p><div class="guidance">최근 작업: 로그인/세션, 카메라 heartbeat, 이벤트 처리 workflow, 모델 상태, 개인정보 self-check가 한 화면에서 확인되도록 연결됐습니다. 다음 조치: 카메라 연결 상태와 unresolved 이벤트부터 확인하세요.</div>
+<section id="overview" class="section"><h2>개요</h2><p class="section-lead">비전공자도 바로 볼 수 있도록 지금 운영 상태와 다음 조치를 먼저 보여줍니다.</p>
+<div class="card"><h2>최근 작업/운영 안내</h2><p>관리자 화면을 개요, 카메라, 이벤트/처리 workflow, 인증/세션, 모델/YOLO, API/테스트, 작업 현황 링크로 분리했습니다. 백엔드/API 기능이 먼저 추가된 뒤 화면 반영이 이어질 수 있어 UI가 최근 작업 내용과 조금 다르게 보일 수 있습니다.</p><p class="small">운영 순서: 카메라 온라인/스테일 상태 확인 → unresolved 이벤트 처리 → 인증 세션 확인 → 모델 준비 상태 확인. 민감한 토큰, 경로, 영상/프레임 내용은 이 화면에 표시하지 않습니다.</p></div>
 <div class="grid">
- <div class="card"><h2>카메라</h2><p><span class="badge">online <span id="online-camera-count">{summary['online_camera_count']}</span></span></p><p>총 <span id="camera-count">{summary['camera_count']}</span>대</p></div>
- <div class="card"><h2>이벤트</h2><p><span class="badge">new <span id="new-event-count">{summary['new_event_count']}</span></span></p><p>총 <span id="event-count">{summary['event_count']}</span>건</p><p class="small">마지막 갱신: <span id="dashboard-state-generated">초기 HTML</span></p></div>
- <div class="card"><h2>처리 워크플로</h2><p><span class="badge">unresolved <span id="workflow-unresolved-count">0</span></span></p><p class="small">ack <span id="workflow-ack-count">0</span> / resolved <span id="workflow-resolved-count">0</span></p><p class="small">다음: <span id="workflow-next-action">monitor</span></p></div>
+ <div class="card overview-card"><p class="overview-label">카메라 수/온라인</p><p class="overview-value"><span id="online-camera-count">{summary['online_camera_count']}</span> / <span id="camera-count">{summary['camera_count']}</span></p><p class="overview-meta">heartbeat 기준 online/stale/offline 상태는 카메라 섹션에서 확인</p></div>
+ <div class="card overview-card"><p class="overview-label">이벤트 수/신규/미해결</p><p class="overview-value"><span id="event-count">{summary['event_count']}</span> / <span id="new-event-count">{summary['new_event_count']}</span> / <span id="workflow-unresolved-count">{html.escape(str(event_workflow.get('unresolved', 0)))}</span></p><p class="overview-meta">new → acknowledged → resolved 처리 workflow</p></div>
+ <div class="card overview-card"><p class="overview-label">인증/세션 상태</p><p class="overview-value"><span id="auth-user-count">{auth_summary['user_count']}</span> / <span id="auth-active-session-count">{auth_summary['active_session_count']}</span></p><p class="overview-meta">로컬 사용자 / 활성 세션, 토큰 해시는 비공개</p></div>
+ <div class="card overview-card"><p class="overview-label">탐지기/모델 준비</p><p class="overview-value"><span id="model-status">{html.escape(str(detector_status['model_status']))}</span></p><p class="overview-meta">backend <span id="detector-backend">{html.escape(str(detector_status['backend_type']))}</span> / real <span id="real-model-active">{str(detector_status['real_model_inference_active']).lower()}</span></p></div>
+ <div class="card overview-card"><p class="overview-label">마지막 새로고침</p><p class="overview-value" id="dashboard-state-generated">초기 HTML</p><p class="overview-meta">브라우저에서 5초마다 dashboard-state polling</p></div>
+ <div class="card"><h2>처리 워크플로</h2><p><span class="badge">unresolved <span id="workflow-unresolved-count-secondary">{html.escape(str(event_workflow.get('unresolved', 0)))}</span></span></p><p class="small">ack <span id="workflow-ack-count">{html.escape(str(event_workflow.get('acknowledged', 0)))}</span> / resolved <span id="workflow-resolved-count">{html.escape(str(event_workflow.get('resolved', 0)))}</span></p><p class="small">다음: <span id="workflow-next-action">{html.escape(str(event_workflow.get('operator_next_action', 'monitor')))}</span></p></div>
  <div class="card"><h2>위험도 요약</h2><p><span class="badge risk-high">high <span id="risk-high-count">{risk_counts['high']}</span></span> <span class="badge risk-medium">medium <span id="risk-medium-count">{risk_counts['medium']}</span></span></p><p><span class="badge risk-low">low <span id="risk-low-count">{risk_counts['low']}</span></span> <span class="badge risk-none">none <span id="risk-none-count">{risk_counts['none']}</span></span></p></div>
  <div class="card"><h2>준비 상태</h2><p><span class="badge" id="readiness-status">확인 중</span> <span id="readiness-progress">0</span>%</p><p class="small">blockers <span id="readiness-blockers">0</span> / warnings <span id="readiness-warnings">0</span></p><p class="small" id="readiness-next-action">대기</p></div>
  <div class="card"><h2>카메라 이력</h2><p><span class="badge">heartbeat <span id="camera-heartbeat-count">0</span></span></p><p class="small">최근: <span id="latest-camera-heartbeat">아직 없음</span></p></div>
  <div class="card"><h2>로컬 캡처</h2><p><span class="badge">private local</span></p><p class="small">최근 manifest <span id="capture-record-count">0</span>건 / 파일명만 표시</p><p class="small" id="latest-capture">아직 확인 안 함</p></div>
- <div class="card"><h2>로컬 로그인 mock</h2><p><span class="badge">local-only</span></p><p class="small">users/sessions DB + stdlib hashlib salt 해시. 외부 공개 전용 아님.</p><p class="small">상태: <span id="auth-status">로그인 안 됨</span></p><p class="small">사용자 <span id="auth-user-count">0</span> / 활성 세션 <span id="auth-active-session-count">0</span></p></div>
+ <div class="card"><h2>로컬 로그인 mock</h2><p><span class="badge">local-only</span></p><p class="small">users/sessions DB + stdlib hashlib salt 해시. 외부 공개 전용 아님.</p><p class="small">상태: <span id="auth-status">로그인 안 됨</span></p></div>
 </div></section>
 <div class="card"><h2>개인정보/저장 정책</h2><p><span class="badge">metadata-only</span> 프레임/영상 저장 없음, polling API는 stream_url과 로컬 경로를 제외합니다.</p></div>
 <section id="cameras" class="section"><h2>카메라</h2><p class="section-lead">카메라 heartbeat, stale/online 판정, probe/capture 상태를 stream URL이나 로컬 경로 없이 표시합니다.</p>
@@ -1016,8 +1023,8 @@ curl -s -X DELETE http://127.0.0.1:9620/api/auth/logout \\
 
 curl -s -X DELETE http://127.0.0.1:9620/api/auth/logout-all \\
   -H "Authorization: Bearer $ABC_SESSION_TOKEN"</pre></div></section>
-<section id="model-yolo" class="section"><h2>모델/YOLO</h2><p class="section-lead">유료 GPU나 대형 모델 다운로드 없이 현재 모델 경로/파일/로더 상태를 안전하게 표시합니다.</p><div class="card"><h2>모델 상태</h2><p><span class="badge" id="model-status">{html.escape(str(detector_status['model_status']))}</span></p><p class="small">backend <span id="detector-backend">{html.escape(str(detector_status['backend_type']))}</span> / fallback <span id="fallback-detector-active">{str(detector_status['fallback_detector_active']).lower()}</span> / real inference <span id="real-model-active">{str(detector_status['real_model_inference_active']).lower()}</span></p><p class="small">contract <span id="detector-contract-version">{html.escape(str(detector_status['contract']['version']))}</span> / input <span id="detector-contract-input">{html.escape(str(detector_status['contract']['accepted_input']))}</span></p></div></section>
-<section id="api-tests" class="section"><h2>API/테스트</h2><p class="section-lead">운영 API와 synthetic detector 검증을 한 곳에 모았습니다.</p><div class="grid"><div class="card"><h2>테스트 이벤트</h2><p class="small">실카메라/YOLO 연결 전 UI 확인용</p><p><a href="/api/simulate-detection?camera_id=laptop-cam-1">생성하기</a></p></div><div class="card"><h2>detect-metadata 테스트</h2><p class="small">영상/프레임 없이 synthetic metadata만 POST하여 detector 계약과 이벤트 생성을 검증합니다.</p><p><button id="detect-metadata-test-button" type="button">metadata 검증 실행</button></p><p class="small">마지막 검증: <span id="detect-metadata-result">아직 실행 안 함</span></p></div></div><div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/privacy/self-check">privacy-self-check</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/cameras/heartbeats">camera-heartbeats</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/events?unresolved_only=1">unresolved-events</a> <a href="/api/events/workflow">event-workflow</a> <a href="/api/events/status-history">event-status-history</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">GET /api/events?unresolved_only=1: new/acknowledged 운영 대기 이벤트만 조회합니다.</p><p class="small">GET /api/events/workflow: 운영 대기/확인/해결 카운트와 다음 처리 액션을 민감 정보 없이 제공합니다.</p><p class="small">GET /api/events/status-history: 이벤트 상태 변경 감사 이력을 이메일/토큰/해시 없이 조회합니다.</p><p class="small">GET /api/privacy/self-check: 공개 API bundle에 경로/stream/auth secret category가 섞였는지 값 노출 없이 점검합니다.</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. GET me/sessions와 POST/DELETE logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div></section>
+<section id="model-yolo" class="section"><h2>모델/YOLO</h2><p class="section-lead">유료 GPU나 대형 모델 다운로드 없이 현재 모델 경로/파일/로더 상태를 안전하게 표시합니다.</p><div class="card"><h2>모델 상태</h2><p><span class="badge" id="model-status-secondary">{html.escape(str(detector_status['model_status']))}</span></p><p class="small">backend <span id="detector-backend-secondary">{html.escape(str(detector_status['backend_type']))}</span> / fallback <span id="fallback-detector-active">{str(detector_status['fallback_detector_active']).lower()}</span> / real inference <span id="real-model-active-secondary">{str(detector_status['real_model_inference_active']).lower()}</span></p><p class="small">contract <span id="detector-contract-version">{html.escape(str(detector_status['contract']['version']))}</span> / input <span id="detector-contract-input">{html.escape(str(detector_status['contract']['accepted_input']))}</span></p></div></section>
+<section id="api-tests" class="section"><h2>API/테스트</h2><p class="section-lead">운영 API와 synthetic detector 검증을 한 곳에 모았습니다.</p><div class="grid"><div class="card"><h2>테스트 이벤트</h2><p class="small">실카메라/YOLO 연결 전 UI 확인용</p><p><a href="/api/simulate-detection?camera_id=laptop-cam-1">생성하기</a></p></div><div class="card"><h2>detect-metadata 테스트</h2><p class="small">영상/프레임 없이 synthetic metadata만 POST하여 detector 계약과 이벤트 생성을 검증합니다.</p><p><button id="detect-metadata-test-button" type="button">metadata 검증 실행</button></p><p class="small">마지막 검증: <span id="detect-metadata-result">아직 실행 안 함</span></p></div></div><div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/status">status</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/privacy/self-check">privacy-self-check</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/cameras/heartbeats">camera-heartbeats</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/events?unresolved_only=1">unresolved-events</a> <a href="/api/events/workflow">event-workflow</a> <a href="/api/events/status-history">event-status-history</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">GET /api/status: 9620 smoke와 외부 상태 확인용 privacy-safe public status 별칭입니다.</p><p class="small">GET /api/events?unresolved_only=1: new/acknowledged 운영 대기 이벤트만 조회합니다.</p><p class="small">GET /api/events/workflow: 운영 대기/확인/해결 카운트와 다음 처리 액션을 민감 정보 없이 제공합니다.</p><p class="small">GET /api/events/status-history: 이벤트 상태 변경 감사 이력을 이메일/토큰/해시 없이 조회합니다.</p><p class="small">GET /api/privacy/self-check: 공개 API bundle에 경로/stream/auth secret category가 섞였는지 값 노출 없이 점검합니다.</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. GET me/sessions와 POST/DELETE logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div></section>
 <section id="work-status" class="section"><h2>작업 현황 링크</h2><p class="section-lead">관리자 앱과 작업 현황은 분리해서 봅니다. 9520은 매니저/프로세스/비용/Codex 사용량 전용입니다.</p><div class="card"><p><a href="http://127.0.0.1:9520/">로컬 작업 현황 9520</a> <a href="http://32.192.196.129:9520/">Wi-Fi 작업 현황 9520</a> <a href="http://32.192.196.129:9620/">Wi-Fi CCTV 관리자 9620</a></p></div></section>
 <script>
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]));
@@ -1040,6 +1047,7 @@ async function refreshDashboardState() {{
   document.getElementById('new-event-count').textContent = data.summary.new_event_count;
   document.getElementById('dashboard-state-generated').textContent = data.generated_at;
   document.getElementById('workflow-unresolved-count').textContent = data.event_workflow?.unresolved || 0;
+  document.getElementById('workflow-unresolved-count-secondary').textContent = data.event_workflow?.unresolved || 0;
   document.getElementById('workflow-ack-count').textContent = data.event_workflow?.acknowledged || 0;
   document.getElementById('workflow-resolved-count').textContent = data.event_workflow?.resolved || 0;
   document.getElementById('workflow-next-action').textContent = data.event_workflow?.operator_next_action || 'monitor';
@@ -1050,9 +1058,12 @@ async function refreshDashboardState() {{
   document.getElementById('auth-user-count').textContent = data.auth?.user_count || 0;
   document.getElementById('auth-active-session-count').textContent = data.auth?.active_session_count || 0;
   document.getElementById('model-status').textContent = data.detector?.model_status || 'unknown';
+  document.getElementById('model-status-secondary').textContent = data.detector?.model_status || 'unknown';
   document.getElementById('detector-backend').textContent = data.detector?.backend_type || 'unknown';
+  document.getElementById('detector-backend-secondary').textContent = data.detector?.backend_type || 'unknown';
   document.getElementById('fallback-detector-active').textContent = String(data.detector?.fallback_detector_active || false);
   document.getElementById('real-model-active').textContent = String(data.detector?.real_model_inference_active || false);
+  document.getElementById('real-model-active-secondary').textContent = String(data.detector?.real_model_inference_active || false);
   document.getElementById('detector-contract-version').textContent = data.detector?.contract?.version || 'unknown';
   document.getElementById('detector-contract-input').textContent = data.detector?.contract?.accepted_input || 'unknown';
   document.getElementById('readiness-status').textContent = data.readiness?.overall_status || 'unknown';
@@ -1318,7 +1329,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(dashboard_state(self.db_path))
         elif path == "/api/captures/recent":
             self.send_json(list_local_capture_records(limit=int(params.get("limit", ["10"])[0] or 10)))
-        elif path == "/api/public-status":
+        elif path in ("/api/public-status", "/api/status"):
             self.send_json(public_status(self.db_path))
         elif path == "/api/readiness":
             self.send_json(readiness_status(self.db_path))
