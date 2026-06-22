@@ -1154,6 +1154,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "login_signup_first": True,
         "separate_pages": True,
         "client_side_auth_gate": True,
+        "auth_return_to_supported": True,
         "raw_json_links_page": "/developer",
         "normal_operator_pages_expose_raw_json_links": False,
         "visible_done_checklist": {
@@ -1329,7 +1330,8 @@ def _admin_auth_gate_script(active_path: str) -> str:
   gate.textContent = '로그인/회원가입 먼저 진행합니다. 로컬 mock 세션이 없어 로그인 화면으로 이동합니다.';
   const page = document.querySelector('.page');
   if (page) page.prepend(gate);
-  setTimeout(() => { window.location.href = '/login'; }, 900);
+  const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
+  setTimeout(() => { window.location.href = `/login?return_to=${returnTo}`; }, 900);
 })();
 </script>"""
 
@@ -1374,6 +1376,14 @@ def render_login_page(active_path: str = "/login") -> bytes:
 </tbody></table><p class="small">일반 운영자는 관리자 개요, 카메라 관리, 이벤트/처리 화면을 먼저 사용합니다. raw JSON 링크는 고급/API 페이지에만 둡니다.</p></section>
 <script>
 const landingAuthResult = document.getElementById('landing-auth-result');
+function safeLandingReturnTo() {
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get('return_to') || '/dashboard';
+  const allowed = new Set(['/dashboard', '/overview', '/cameras', '/events', '/operator-checklist', '/auth', '/session', '/model', '/settings', '/developer', '/api-tools', '/db-guide', '/db', '/database', '/work-status']);
+  if (!requested.startsWith('/') || requested.startsWith('//') || requested.startsWith('/api')) return '/dashboard';
+  const route = requested.split('?')[0];
+  return allowed.has(route) ? requested : '/dashboard';
+}
 async function runLandingAuth(path, payload) {
   landingAuthResult.textContent = '처리 중';
   const response = await fetch(path, {
@@ -1392,7 +1402,7 @@ async function runLandingAuth(path, payload) {
     localStorage.setItem('abcRoadCctvSessionToken', token);
   }
   landingAuthResult.textContent = '성공 - 관리자 개요로 이동';
-  window.location.href = '/dashboard';
+  window.location.href = safeLandingReturnTo();
 }
 document.getElementById('landing-login-form').addEventListener('submit', (event) => {
   event.preventDefault();
