@@ -3432,7 +3432,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("http://127.0.0.1:9621/private-video", raw)
 
     def test_status_dashboard_explains_integrated_dashboard_and_qa_roles(self):
-        from scripts.status_dashboard import ko_text, worker_cards
+        from scripts.status_dashboard import ko_text, timeline_items, worker_cards, worker_task_text
 
         translated = ko_text("continuous feature coding: auth DB API camera YOLO status")
         cards = worker_cards(
@@ -3442,11 +3442,26 @@ class LocalMvpHttpTests(unittest.TestCase):
             }
         )
         by_name = {card["name"]: card for card in cards}
+        timeline = timeline_items(
+            {},
+            {
+                "dashboardworker": {"state": "offline", "task": None, "last_heartbeat": "2030-06-22T00:00:00+00:00"},
+                "qaworker": {"state": "idle", "task": None, "last_heartbeat": "2030-06-22T00:00:01+00:00"},
+            },
+            [],
+        )
+        timeline_text = json.dumps(timeline, ensure_ascii=False)
 
         self.assertIn("dashboardworker UI 반영", translated)
         self.assertIn("qaworker 자동 테스트", translated)
-        self.assertIn("backendworker 기능 개발 반복에 통합", by_name["dashboardworker"]["task"])
-        self.assertIn("backendworker 반복의 자동 검증 단계에 통합", by_name["qaworker"]["task"])
+        self.assertIn("dashboardworker는 통합 작업에 포함", by_name["dashboardworker"]["task"])
+        self.assertIn("qaworker는 자동 검증 단계에 포함", by_name["qaworker"]["task"])
+        self.assertIn(
+            "dashboardworker는 통합 작업에 포함",
+            worker_task_text("dashboardworker", {"state": "running", "task": "dashboard UI integrated into backend feature iteration"}),
+        )
+        self.assertIn("dashboardworker는 통합 작업에 포함", timeline_text)
+        self.assertIn("qaworker는 자동 검증 단계에 포함", timeline_text)
 
     def test_status_dashboard_uses_checklist_instead_of_progress_percent_ui(self):
         from scripts.status_dashboard import render_html

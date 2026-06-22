@@ -220,6 +220,18 @@ def ko_text(value: Any) -> str:
     return text
 
 
+def worker_task_text(name: str, info: dict[str, Any]) -> str:
+    """Return Korean task text with explicit integrated-role wording for virtual workers."""
+    task_text = ko_text(info.get("task") or "작업 내용 없음")
+    if name == "dashboardworker":
+        integrated_role = "dashboardworker는 통합 작업에 포함되어 backendworker 기능 반복 안에서 관리자 UI 반영을 수행합니다."
+        return task_text if integrated_role in task_text else f"{task_text} · {integrated_role}"
+    if name == "qaworker":
+        integrated_role = "qaworker는 자동 검증 단계에 포함되어 py_compile·unittest·smoke 테스트로 확인합니다."
+        return task_text if integrated_role in task_text else f"{task_text} · {integrated_role}"
+    return task_text
+
+
 def tone(value: Any) -> str:
     return TONE_BY_STATUS.get(str(value or "unknown").strip().lower(), "neutral")
 
@@ -346,7 +358,7 @@ def timeline_items(project: dict[str, Any], workers: dict[str, Any], processes: 
                     "at": at,
                     "at_display": display_time(at),
                     "kind": "작업자",
-                    "message": f"{name}: {status_label(state)} - {ko_text(info.get('task') or '작업 내용 없음')}",
+                    "message": f"{name}: {status_label(state)} - {worker_task_text(name, info)}",
                     "tone": tone(state),
                 }
             )
@@ -408,14 +420,7 @@ def worker_cards(workers: dict[str, Any], *, now: datetime | None = None) -> lis
         start_dt = parse_dt(info.get("started_at") or info.get("last_started_at") or info.get("last_heartbeat"))
         elapsed = seconds_since(start_dt, now=now)
         progress = state_percent(state, info.get("progress_percent"))
-        task_text = ko_text(info.get("task") or "작업 내용 없음")
-        if name in {"dashboardworker", "qaworker"} and state in {"offline", "idle", "unknown"}:
-            integrated_role = (
-                "현재 별도 상시 프로세스가 아니라 backendworker 기능 개발 반복에 통합되어 처리됩니다."
-                if name == "dashboardworker"
-                else "현재 별도 상시 프로세스가 아니라 backendworker 반복의 자동 검증 단계에 통합되어 처리됩니다."
-            )
-            task_text = f"{task_text} · {integrated_role}"
+        task_text = worker_task_text(name, info)
         cards.append(
             {
                 "name": name,
