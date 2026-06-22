@@ -741,6 +741,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/settings": "운영 설정",
             "/developer": "고급/API/테스트",
             "/api-tools": "고급/API/테스트",
+            "/db-guide": "DB 확인 안내",
             "/work-status": "작업 현황",
         }
         dashboard_html = self.html("/dashboard")
@@ -754,6 +755,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn('href="/auth"', rendered)
             self.assertIn('href="/model"', rendered)
             self.assertIn('href="/developer"', rendered)
+            self.assertIn('href="/db-guide"', rendered)
             self.assertIn('href="/work-status"', rendered)
             self.assertNotIn('href="#overview"', rendered)
             self.assertNotIn('href="#cameras"', rendered)
@@ -775,19 +777,28 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn("DB 확인 안내", rendered)
 
         developer = self.html("/developer")
+        db_guide = self.html("/db-guide")
         self.assertIn("API raw JSON 링크", developer)
         self.assertIn('href="/api/health"', developer)
         self.assertIn('href="/api/dashboard-state"', developer)
+        self.assertIn('href="/api/readiness"', developer)
+        self.assertIn('href="/api/cameras/health"', developer)
+        self.assertIn('href="/api/captures/recent"', developer)
         self.assertIn("DB 확인 안내", developer)
-        self.assertIn("SQLite DB 파일", developer)
-        self.assertIn('sqlite3 local_storage/abc_road_cctv.db ".tables"', developer)
-        self.assertIn("select camera_id,name,status,last_seen_at from cameras", developer)
-        self.assertIn("select id,camera_id,label,risk,status,created_at from events", developer)
-        self.assertIn("select id,user_id,created_at,expires_at,revoked_at from sessions", developer)
-        self.assertIn("주의: users.password_hash, users.password_salt, sessions.token_hash", developer)
+        self.assertIn('href="/db-guide"', developer)
+        self.assertNotIn('sqlite3 local_storage/abc_road_cctv.db ".tables"', developer)
+        self.assertIn("DB 확인 안내", db_guide)
+        self.assertIn("SQLite DB 파일", db_guide)
+        self.assertIn('sqlite3 local_storage/abc_road_cctv.db ".tables"', db_guide)
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
+        self.assertIn("select camera_id,name,status,last_seen_at from cameras", db_guide)
+        self.assertIn("select id,camera_id,label,risk,status,created_at from events", db_guide)
+        self.assertIn("select id,user_id,created_at,expires_at,revoked_at from sessions", db_guide)
+        self.assertIn("users.password_hash, users.password_salt, sessions.token_hash", db_guide)
         self.assertIn("Authorization: Bearer $ABC_SESSION_TOKEN", developer)
         self.assertIn("paste-session-token-here", developer)
         self.assertNotIn("ABC_PROJECT/project_file", developer)
+        self.assertNotIn("ABC_PROJECT/project_file", db_guide)
 
     def test_work_status_page_explains_integrated_dashboard_and_qa_roles(self):
         html = self.html("/work-status")

@@ -1298,6 +1298,7 @@ ADMIN_PAGES = [
     ("/model", "모델/YOLO"),
     ("/settings", "운영 설정"),
     ("/developer", "고급/API"),
+    ("/db-guide", "DB 확인"),
     ("/work-status", "작업 현황"),
 ]
 
@@ -1355,6 +1356,17 @@ def _event_table(events: list[dict[str, Any]]) -> str:
     return f"<table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
+def _db_guide_content() -> str:
+    db_path_text = html.escape(str(DEFAULT_DB_PATH.relative_to(ROOT)))
+    return f"""<section class="hero"><h1>DB 확인 안내</h1><p class="lead">매니저가 SQLite DB 테이블과 최근 행을 직접 확인할 때 쓰는 읽기 전용 안내입니다. DB 파일은 local_storage 아래 ignored/local 전용입니다.</p></section>
+<section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p></section>
+<section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 local_storage/abc_road_cctv.db ".tables"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre></section>
+<section class="card"><h2>조회 금지 필드</h2><p class="small">users.password_hash, users.password_salt, sessions.token_hash, 실제 session token, stream_url, 프레임/영상 파일 경로는 일반 확인과 공유 대상에서 제외합니다.</p></section>"""
+
+
 def render_admin_page(db_path: Path, page: str) -> bytes:
     summary = public_summary(db_path)
     auth_summary = get_auth_summary(db_path)
@@ -1406,18 +1418,17 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
         return _admin_layout("운영 설정", "/settings", content)
 
     if page == "/developer":
-        db_path_text = html.escape(str(DEFAULT_DB_PATH.relative_to(ROOT)))
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
-<section class="card"><h2>DB 확인 안내</h2><p class="small">SQLite DB 파일: <code>{db_path_text}</code>. 이 파일은 local_storage 아래 ignored/local 전용입니다.</p><pre>sqlite3 local_storage/abc_road_cctv.db ".tables"
-sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
-sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
-sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre><p class="small">주의: users.password_hash, users.password_salt, sessions.token_hash, 실제 session token은 조회/공유하지 않습니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
 curl -s http://127.0.0.1:9620/api/auth/login -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password"}}'
 ABC_SESSION_TOKEN='paste-session-token-here'
 curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION_TOKEN"</pre></section>"""
         return _admin_layout("고급/API/테스트", "/developer", content)
+
+    if page == "/db-guide":
+        return _admin_layout("DB 확인 안내", "/db-guide", _db_guide_content())
 
     if page == "/work-status":
         content = """<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>
@@ -1475,7 +1486,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login"):
             self.send_html(render_login_page())
-        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/work-status", "/project"}:
+        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/project"}:
             self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})
