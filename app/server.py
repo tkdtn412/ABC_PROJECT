@@ -4063,7 +4063,17 @@ setInterval(refreshOverviewCards, 30000);
 <section class="card"><h2>카메라 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. 일반 운영 화면에서 상태별 카메라만 빠르게 확인합니다.</p><p><a class="button" href="/cameras">전체</a> <a class="button" href="/cameras?health=online">온라인</a> <a class="button" href="/cameras?health=stale">지연</a> <a class="button" href="/cameras?health=offline">오프라인</a> <a class="button" href="/cameras?connection=capture_ready">캡처 준비</a> <a class="button" href="/cameras?connection=unavailable">연결 불가</a></p></section>
 <section class="card"><h2>카메라 목록</h2>{_camera_table(filtered_cameras)}</section>
 <section class="card"><h2>카메라별 이벤트 요약</h2><p class="small">카메라별 신규/확인/해결 workload를 민감 detail 없이 집계합니다.</p>{_camera_event_summary_table(camera_events)}</section>
-<section class="card"><h2>카메라 연결/capture 상태</h2><p class="small">현재 capture는 개발용 로컬 저장만 허용되며, 화면에는 파일명/상태 metadata만 표시합니다. 실제 프레임/영상은 일반 UI에서 노출하지 않습니다.</p></section>"""
+<section class="card"><h2>카메라 연결/capture 상태</h2><p class="small">현재 capture는 개발용 로컬 저장만 허용되며, 화면에는 파일명/상태 metadata만 표시합니다. 실제 프레임/영상은 일반 UI에서 노출하지 않습니다.</p></section>
+<section class="card ok"><h2>한 대 카메라 개발 점검</h2>
+<p class="small">현재 운영 기준은 연결된 카메라 1대입니다. 카메라 담당자는 서버가 떠 있는 상태에서 아래 원샷 점검을 실행해 등록, probe, 개발용 1프레임 캡처, heartbeat, probe-report를 한 번에 확인합니다.</p>
+<pre>python3 scripts/camera_sender.py --server-url http://127.0.0.1:9620 --camera-id laptop-cam-1 --dev-camera-check</pre>
+<table><thead><tr><th>단계</th><th>화면에서 확인할 결과</th><th>비공개 유지 항목</th></tr></thead><tbody>
+<tr><td>등록</td><td>카메라 목록에 <code>laptop-cam-1</code> 표시</td><td>stream URL</td></tr>
+<tr><td>probe/capture</td><td>connection 상태가 probe_ready 또는 capture_ready로 갱신</td><td>로컬 전체 경로, 실제 프레임</td></tr>
+<tr><td>heartbeat</td><td>online/stale/offline health와 last_seen_at 갱신</td><td>토큰, 인증 검증값</td></tr>
+<tr><td>probe-report</td><td>파일명/크기 같은 metadata만 표시</td><td>프레임/영상 원본</td></tr>
+</tbody></table>
+<p class="small">Windows 카메라가 WSL에 직접 보이지 않으면 같은 스크립트에 <code>--windows-dshow</code>와 장치명을 붙여 점검합니다. 이 안내는 운영 화면용이며 raw JSON 확인은 고급/API 페이지에서만 합니다.</p></section>"""
         return _admin_layout("카메라 관리", "/cameras", content)
 
     if page == "/events":
