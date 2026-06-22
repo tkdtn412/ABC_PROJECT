@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: `/`와 `/login` 로그인/회원가입 첫 화면에 `운영/매니저/고급 경계` 표를 추가해 일반 운영 메뉴(`/dashboard`, `/cameras`, `/events`), 매니저 확인 메뉴(`/db-guide`, `/work-status`), 고급/API 전용 메뉴(`/developer`)를 로그인 전부터 구분해 보여준다. 랜딩에는 raw `/api` 링크를 두지 않도록 회귀 테스트를 보강했고 `py_compile`, 전체 unittest 140개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: 9620 HTML/API 응답에 `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` 공통 헤더를 추가했다. 로그인/회원가입 랜딩, 관리자 페이지, raw API, 401 인증 실패 응답까지 브라우저/프록시 캐시를 막도록 테스트를 추가했고 `py_compile`, 전체 unittest 140개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/api/auth/sessions`와 `/session` 현재 세션 페이지가 Bearer로 인증된 현재 브라우저 세션을 `is_current_session`/`현재 세션`으로 별도 표시한다. 세션 ID/상태/시간만 보여주고 토큰 원문, token hash, password hash는 계속 숨긴다. `py_compile`, 전체 unittest 139개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: 고급/API 전용 `/api/admin-route-flow`를 추가해 로그인/회원가입 → 관리자 개요 → 카메라 → 이벤트 → 체크리스트 → 인증/세션 → 모델 → 설정 → DB 안내 → 작업 현황 → 고급/API의 이전/다음 다중 페이지 흐름을 JSON으로 검증할 수 있게 했다. `/developer`에만 route flow 표와 raw 링크를 노출하고 일반 운영 화면에는 raw API 링크를 계속 숨기도록 회귀 테스트를 추가했다. `py_compile`, 전체 unittest 139개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
