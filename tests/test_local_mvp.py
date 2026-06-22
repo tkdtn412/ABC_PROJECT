@@ -1367,6 +1367,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/api/dashboard-state"', developer)
         self.assertIn('href="/api/admin-pages"', developer)
         self.assertIn('href="/api/admin-required-routes"', developer)
+        self.assertIn('href="/api/admin-page-cards"', developer)
         self.assertIn('href="/api/admin-smoke-plan"', developer)
         self.assertIn('href="/api/admin-route-audit"', developer)
         self.assertIn('href="/api/admin-page-boundary-matrix"', developer)
@@ -1464,6 +1465,29 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("paste-session-token-here", developer)
         self.assertNotIn("ABC_PROJECT/project_file", developer)
         self.assertNotIn("ABC_PROJECT/project_file", db_guide)
+
+    def test_admin_page_cards_api_exposes_safe_route_metadata_only_in_advanced_page(self):
+        cards = self.get_json("/api/admin-page-cards")
+        raw = json.dumps(cards, ensure_ascii=False)
+        by_path = {card["path"]: card for card in cards["cards"]}
+
+        self.assertEqual(cards["scope"], "admin_page_cards")
+        self.assertEqual(cards["visible_raw_link_page"], "/developer")
+        self.assertEqual(cards["post_login_route"], "/dashboard")
+        self.assertEqual(by_path["/dashboard"]["title"], "관리자 개요")
+        self.assertEqual(by_path["/dashboard"]["audience"], "일반 운영자")
+        self.assertEqual(by_path["/dashboard"]["next_path"], "/cameras")
+        self.assertFalse(by_path["/dashboard"]["raw_json_links_allowed"])
+        self.assertTrue(by_path["/developer"]["raw_json_links_allowed"])
+        self.assertTrue(by_path["/db-guide"]["db_read_only_commands_allowed"])
+        self.assertTrue(cards["policy"]["cards_contain_only_route_metadata"])
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertIn('href="/api/admin-page-cards"', self.html("/developer"))
+        self.assertNotIn('href="/api/admin-page-cards"', self.html("/dashboard"))
 
     def test_db_inspection_api_documents_manager_safe_check_flow(self):
         inspection = self.get_json("/api/db/inspection")
