@@ -697,29 +697,60 @@ def cost_rows_html(cost: dict[str, Any]) -> str:
     return "".join(rows) or "<tr><td colspan=4>비용 상태 없음</td></tr>"
 
 
-def codex_usage_html(codex: dict[str, Any]) -> str:
-    rows = []
-    for item in codex.get("hourly_usage") or []:
+def _safe_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def codex_hourly_usage_graph_html(codex: dict[str, Any]) -> str:
+    """Render hourly Codex usage as percentages, not raw token counts.
+
+    The denominator is the sum of observed hourly usage in the visible window.
+    This keeps the display user-friendly while still being derived from the
+    actual CLI JSONL usage observations collected by the background processor.
+    """
+    hourly = [item for item in (codex.get("hourly_usage") or []) if isinstance(item, dict)]
+    total_observed = sum(_safe_int(item.get("total_tokens")) for item in hourly)
+    if not hourly or total_observed <= 0:
+        return '<div class="empty">최근 시간별 Codex 사용 기록이 없습니다.</div>'
+
+    rows: list[str] = []
+    for item in hourly:
+        observed = _safe_int(item.get("total_tokens"))
+        percent = round((observed / total_observed) * 100) if total_observed else 0
+        width = max(2, min(100, percent)) if percent else 0
         rows.append(
-            "<tr>"
-            f"<td>{html.escape(str(item.get('hour') or '시간 없음'))}</td>"
-            f"<td>{html.escape(str(item.get('turn_count') or 0))}회</td>"
-            f"<td>{html.escape(format(int(item.get('total_tokens') or 0), ',d'))}</td>"
-            f"<td>{html.escape(format(int(item.get('cached_input_tokens') or 0), ',d'))}</td>"
-            "</tr>"
+            '<div class="usage-row">'
+            f'<span class="usage-hour">{html.escape(str(item.get("hour") or "시간 없음"))}</span>'
+            '<span class="usage-bar-wrap" aria-hidden="true">'
+            f'<span class="usage-bar" style="width:{width}%"></span>'
+            '</span>'
+            f'<strong class="usage-percent">{percent}%</strong>'
+            f'<span class="usage-turns">{html.escape(str(item.get("turn_count") or 0))}회</span>'
+            '</div>'
         )
-    hourly_table = "".join(rows) or "<tr><td colspan=4>최근 시간별 Codex 사용 기록이 없습니다.</td></tr>"
+    return "".join(rows)
+
+
+def codex_usage_html(codex: dict[str, Any]) -> str:
     primary = codex.get("primary_5h") if isinstance(codex.get("primary_5h"), dict) else {}
     secondary = codex.get("secondary_weekly") if isinstance(codex.get("secondary_weekly"), dict) else {}
+    observed_source = codex.get("source") or "/home/ubuntu/.codex/sessions"
+    observed_note = (
+        "실제 관측 데이터 기반: Codex CLI JSONL 사용 이벤트와 rate-limit 이벤트에서 읽었습니다. "
+        "OpenAI 청구서가 아니라 CLI 제한창 기준입니다."
+    )
     return f"""
 <article class="card kpi codex-card"><h2>Codex 사용량</h2>
   <div class="codex-meters">
     <div><span class="muted">5시간 기준 남은 사용량</span><strong>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</strong><small>초기화: {html.escape(str(primary.get('resets_at_iso','unknown')))}</small></div>
     <div><span class="muted">주간 기준 남은 사용량</span><strong>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</strong><small>초기화: {html.escape(str(secondary.get('resets_at_iso','unknown')))}</small></div>
   </div>
-  <p class="muted">{html.escape(str(codex.get('source_note') or codex.get('note') or 'Codex CLI 관측값 기준'))}</p>
-  <p class="small">최근 관측: {html.escape(str(codex.get('latest_observed_at','unknown')))} · 플랜: {html.escape(str(codex.get('plan_type') or 'unknown'))}</p>
-  <details open><summary>시간별 사용량 보기</summary><div class="table-wrap"><table><tr><th>시간</th><th>요청/턴</th><th>총 토큰</th><th>캐시 입력 토큰</th></tr>{hourly_table}</table></div></details>
+  <p class="muted">{html.escape(observed_note)}</p>
+  <p class="small">최근 관측: {html.escape(str(codex.get('latest_observed_at','unknown')))} · 플랜: {html.escape(str(codex.get('plan_type') or 'unknown'))} · 원본: {html.escape(str(observed_source))}</p>
+  <details open><summary>시간별 사용량 그래프</summary><p class="small">각 막대는 관측 기간 합계 대비 비율(%)입니다. 원시 토큰 수는 화면에 표시하지 않습니다.</p><div class="usage-graph" role="img" aria-label="시간별 Codex 사용량을 관측 기간 합계 대비 퍼센트로 표시한 그래프">{codex_hourly_usage_graph_html(codex)}</div></details>
 </article>"""
 
 
@@ -757,7 +788,7 @@ h1{{font-size:clamp(30px,5vw,56px);line-height:1;letter-spacing:-1.05px;margin:0
 .progress{{height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.06)}} .progress span{{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),#8bd3ff)}}
 .checklist{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px;max-height:520px;overflow:auto}} .checklist-compact{{max-height:none}} .check-item{{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:10px;background:rgba(255,255,255,.025)}} .check-box{{width:19px;height:19px;margin-top:1px;accent-color:var(--done)}} .state-mark{{display:inline-grid!important;place-items:center;width:21px;height:21px;margin-top:0;border-radius:7px;font-size:12px;font-weight:800;border:1px solid var(--border)}} .state-working{{color:var(--good);background:rgba(39,166,68,.13)}} .state-waiting{{color:#a8b3c5;background:rgba(255,255,255,.05)}} .state-blocked{{color:var(--bad);background:rgba(239,68,68,.13)}} .state-open{{color:#a8b3c5;background:rgba(255,255,255,.04)}} .check-item span:not(.state-mark){{display:grid;gap:4px}} .check-item b{{font-size:14px;font-weight:560;color:#eef2f8}} .check-item em{{font-style:normal;font-size:12px;color:#a8b3c5}} .check-item small{{font-size:12px;color:var(--muted)}} .check-done{{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.06)}} .check-good{{border-color:rgba(39,166,68,.35)}} .check-warn{{border-color:rgba(217,154,39,.45);background:rgba(217,154,39,.06)}} .check-bad{{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.06)}} .summary-card{{grid-column:span 2}} .work-title{{font-size:18px;font-weight:650;margin:6px 0 10px;color:#fff}} .summary-text{{color:#d0d6e0;margin:0}} .watch-good{{color:var(--good)}} .watch-warn{{color:var(--warn)}} .watch-bad{{color:var(--bad)}} .watch-neutral{{color:#a8b3c5}}
 .meta-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}} dt{{color:var(--muted2);font-size:11px;margin-bottom:4px}} dd{{margin:0;font-size:13px;color:#d0d6e0;word-break:break-word}}
-.codex-card{{grid-column:span 2}} .codex-meters{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}} .codex-meters div{{display:grid;gap:5px;border:1px solid var(--border);border-radius:14px;padding:12px;background:rgba(255,255,255,.025)}} .codex-meters strong{{font-size:20px}} .codex-meters small{{color:var(--muted);font-size:12px}}
+.codex-card{{grid-column:span 2}} .codex-meters{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}} .codex-meters div{{display:grid;gap:5px;border:1px solid var(--border);border-radius:14px;padding:12px;background:rgba(255,255,255,.025)}} .codex-meters strong{{font-size:20px}} .codex-meters small{{color:var(--muted);font-size:12px}} .usage-graph{{display:grid;gap:9px;margin-top:10px}} .usage-row{{display:grid;grid-template-columns:minmax(155px,.8fr) minmax(140px,1fr) 54px 48px;gap:10px;align-items:center}} .usage-hour{{font-size:12px;color:#d0d6e0;font-family:ui-monospace,monospace}} .usage-bar-wrap{{height:14px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);overflow:hidden}} .usage-bar{{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),#8bd3ff)}} .usage-percent{{font-size:14px;text-align:right}} .usage-turns{{font-size:12px;color:var(--muted)}}
 .timeline{{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-height:680px;overflow:auto}} .timeline-item{{position:relative;padding:12px 12px 12px 42px;border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025)}} .timeline-item::before{{content:"";position:absolute;left:16px;top:18px;width:10px;height:10px;border-radius:50%;background:#8a8f98;box-shadow:0 0 0 5px rgba(255,255,255,.04)}} .timeline-good::before{{background:var(--good)}} .timeline-done::before{{background:var(--done)}} .timeline-warn::before{{background:var(--warn)}} .timeline-bad::before{{background:var(--bad)}} .timeline time{{display:block;color:#d0d6e0;font-family:ui-monospace,monospace;font-size:12px;margin-bottom:4px}} .timeline p{{margin:4px 0 0;color:#a8b3c5;font-size:14px}}
 table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-bottom:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}} th{{color:#d0d6e0;font-weight:510;font-size:12px}} .table-wrap{{overflow:auto}} pre{{background:#050607;color:#d0d6e0;padding:14px;border-radius:12px;border:1px solid var(--border);overflow:auto;font-size:12px}} details{{margin-top:10px}} summary{{cursor:pointer;color:#d0d6e0;font-size:13px}} details code{{display:block;margin-top:8px;color:#a8b3c5;word-break:break-all}}
 .empty{{border:1px dashed var(--border);border-radius:14px;padding:18px;color:var(--muted);background:rgba(255,255,255,.02)}} .warning{{border-color:rgba(217,154,39,.5);background:rgba(217,154,39,.08)}}
