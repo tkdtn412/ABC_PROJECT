@@ -988,6 +988,9 @@ curl -s http://127.0.0.1:9620/api/auth/login \\
 
 ABC_SESSION_TOKEN='paste-session-token-here'
 curl -s http://127.0.0.1:9620/api/auth/me \\
+  -H "Authorization: Bearer $ABC_SESSION_TOKEN"
+
+curl -s -X DELETE http://127.0.0.1:9620/api/auth/logout \\
   -H "Authorization: Bearer $ABC_SESSION_TOKEN"</pre></div>
 <div class="card"><h2>카메라 목록</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>probe/capture</th><th>last_seen</th><th>heartbeat(초)</th></tr></thead><tbody id="camera-rows">{camera_rows}</tbody></table></div>
 <div class="card"><h2>카메라 설정</h2><p class="small">stream_url은 화면에 표시하지 않고 DB에 보존합니다. ROI/threshold/FPS/cooldown만 metadata 정책으로 갱신합니다.</p><form id="camera-settings-form"><p><label>카메라 ID <input id="settings-camera-id" value="laptop-cam-1"></label> <label>FPS <input id="settings-fps" type="number" min="1" max="30" value="2"></label> <label>threshold <input id="settings-threshold" type="number" min="0" max="1" step="0.01" value="0.55"></label> <label>cooldown(초) <input id="settings-cooldown" type="number" min="0" value="30"></label> <label>heartbeat(초) <input id="settings-heartbeat" type="number" min="1" value="30"></label></p><p><button type="submit">설정 저장</button> <span class="small" id="settings-update-result">아직 저장 안 함</span></p></form></div>
@@ -1835,6 +1838,61 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
                     "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
                     "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
+                }
+            )
+        else:
+            self.send_json({"error": "not_found"}, status=404)
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path
+        params = parse_qs(parsed.query)
+
+        if path == "/api/auth/logout":
+            session_token = self.bearer_token()
+            if not revoke_session(self.db_path, session_token):
+                self.send_json({"error": "invalid_session"}, status=401)
+                return
+            self.send_json(
+                {
+                    "revoked": True,
+                    "policy": {
+                        "local_mock_only": True,
+                        "auth_source": "authorization_bearer",
+                        "session_digest_public": False,
+                        "exposes_session_tokens": False,
+                    },
+                }
+            )
+        elif path == "/api/auth/sessions/revoke":
+            session_token = self.bearer_token()
+            user = get_user_by_session(self.db_path, session_token)
+            if user is None:
+                self.send_json({"error": "invalid_session"}, status=401)
+                return
+            try:
+                session_id = int(params.get("session_id", ["0"])[0] or 0)
+            except (TypeError, ValueError):
+                self.send_json({"error": "valid_session_id_required"}, status=400)
+                return
+            if session_id <= 0:
+                self.send_json({"error": "valid_session_id_required"}, status=400)
+                return
+            if not revoke_user_session_by_id(self.db_path, user_id=int(user["id"]), session_id=session_id):
+                self.send_json({"error": "session_not_found_or_inactive"}, status=404)
+                return
+            self.send_json(
+                {
+                    "revoked": True,
+                    "session_id": session_id,
+                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
+                    "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
+                    "policy": {
+                        "local_mock_only": True,
+                        "auth_source": "authorization_bearer",
+                        "session_digest_public": False,
+                        "exposes_session_tokens": False,
+                    },
                 }
             )
         else:

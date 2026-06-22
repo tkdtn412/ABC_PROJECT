@@ -677,6 +677,27 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, expected_status)
         return json.loads(raised.exception.read().decode("utf-8"))
 
+    def delete_json(self, path, headers=None):
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            method="DELETE",
+            headers=headers or {},
+        )
+        with request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            return json.loads(resp.read().decode("utf-8"))
+
+    def delete_json_error(self, path, expected_status=400, headers=None):
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            method="DELETE",
+            headers=headers or {},
+        )
+        with self.assertRaises(HTTPError) as raised:
+            request.urlopen(req, timeout=5)
+        self.assertEqual(raised.exception.code, expected_status)
+        return json.loads(raised.exception.read().decode("utf-8"))
+
     def test_health_summary_and_synthetic_detection_api(self):
         health = self.get_json("/api/health")
         summary = self.get_json("/api/summary")
@@ -740,6 +761,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("auth-curl-examples", html)
         self.assertIn("curl -s http://127.0.0.1:9620/api/auth/signup", html)
         self.assertIn("Authorization: Bearer $ABC_SESSION_TOKEN", html)
+        self.assertIn("-X DELETE http://127.0.0.1:9620/api/auth/logout", html)
         self.assertIn("paste-session-token-here", html)
         self.assertNotIn("token_hash", html)
         self.assertNotIn("password_hash", html)
@@ -2068,6 +2090,75 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(revoked_current["revoked"])
         self.assertEqual(revoked_current["summary"]["active"], 0)
         self.assertEqual(first_invalid["error"], "invalid_session")
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(first_token, raw)
+        self.assertNotIn(second_token, raw)
+        self.assertNotIn(other_token, raw)
+
+    def test_auth_delete_logout_and_session_revoke_use_bearer_without_token_leak(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "other@example.local", "password": "local-test-password", "display_name": "다른 사용자"},
+        )
+        first_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        second_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        other_login = self.post_json(
+            "/api/auth/login",
+            {"email": "other@example.local", "password": "local-test-password"},
+        )
+        first_token = first_login["session"]["session_token"]
+        second_token = second_login["session"]["session_token"]
+        other_token = other_login["session"]["session_token"]
+        first_headers = {"Authorization": f"Bearer {first_token}"}
+
+        missing_bearer = self.delete_json_error("/api/auth/logout", expected_status=401)
+        revoked_second = self.delete_json(
+            f"/api/auth/sessions/revoke?session_id={second_login['session']['id']}",
+            headers=first_headers,
+        )
+        other_rejected = self.delete_json_error(
+            f"/api/auth/sessions/revoke?session_id={other_login['session']['id']}",
+            expected_status=404,
+            headers=first_headers,
+        )
+        second_invalid = self.get_json_error("/api/auth/me", expected_status=401, headers={"Authorization": f"Bearer {second_token}"})
+        current_revoked = self.delete_json("/api/auth/logout", headers=first_headers)
+        first_invalid = self.get_json_error("/api/auth/me", expected_status=401, headers=first_headers)
+        other_still_valid = self.get_json("/api/auth/me", headers={"Authorization": f"Bearer {other_token}"})
+        raw = json.dumps(
+            {
+                "missing_bearer": missing_bearer,
+                "revoked_second": revoked_second,
+                "other_rejected": other_rejected,
+                "second_invalid": second_invalid,
+                "current_revoked": current_revoked,
+                "first_invalid": first_invalid,
+                "other_still_valid": other_still_valid,
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertEqual(missing_bearer["error"], "invalid_session")
+        self.assertTrue(revoked_second["revoked"])
+        self.assertEqual(revoked_second["summary"]["active"], 1)
+        self.assertEqual(revoked_second["summary"]["revoked"], 1)
+        self.assertEqual(revoked_second["policy"]["auth_source"], "authorization_bearer")
+        self.assertEqual(other_rejected["error"], "session_not_found_or_inactive")
+        self.assertEqual(second_invalid["error"], "invalid_session")
+        self.assertTrue(current_revoked["revoked"])
+        self.assertEqual(current_revoked["policy"]["auth_source"], "authorization_bearer")
+        self.assertEqual(first_invalid["error"], "invalid_session")
+        self.assertEqual(other_still_valid["user"]["email"], "other@example.local")
         self.assertNotIn("token_hash", raw)
         self.assertNotIn(first_token, raw)
         self.assertNotIn(second_token, raw)
