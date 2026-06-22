@@ -1170,6 +1170,16 @@ def admin_pages_manifest() -> dict[str, Any]:
             "advanced_boundary": "raw JSON과 curl 예시는 고급/API 페이지에서만 본다",
             "db_check": "DB 확인 안내에서 SQLite 위치와 읽기 전용 조회 명령을 본다",
         },
+        "operator_completion_check": {
+            "landing_route": "/",
+            "overview_route": "/dashboard",
+            "operator_routes": ["/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+            "advanced_route": "/developer",
+            "db_route": "/db-guide",
+            "work_status_route": "/work-status",
+            "normal_pages_hide_raw_api_links": True,
+            "normal_pages_hide_secret_fields": True,
+        },
         "page_groups": page_groups,
         "db_guide": {
             "route": "/db-guide",
@@ -1592,6 +1602,14 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 <tr><td>raw JSON 격리</td><td>API 원문 링크는 <code>/developer</code>, <code>/api-tools</code>에서만 표시</td></tr>
 <tr><td>DB 확인 안내</td><td><code>/db-guide</code>에서 SQLite 위치와 읽기 전용 조회 명령 제공</td></tr>
 <tr><td>작업 현황 분리</td><td><code>/work-status</code>에서 9520 작업 현황 링크와 통합 작업/자동 검증 설명 제공</td></tr>
+</tbody></table></section>"""
+        content += """<section class="card ok"><h2>필수 페이지 점검</h2>
+<p class="small">관리자 첫 화면은 <code>/</code> 로그인/회원가입이고, 운영 화면은 <code>/dashboard</code> 이후 별도 경로로 나뉩니다. 일반 운영 화면은 raw JSON 버튼과 인증 비밀 필드를 표시하지 않습니다.</p>
+<table><thead><tr><th>구분</th><th>경로</th><th>확인 내용</th></tr></thead><tbody>
+<tr><td>시작</td><td><code>/</code>, <code>/login</code>, <code>/signup</code></td><td>로그인/회원가입 선택 먼저 표시</td></tr>
+<tr><td>운영</td><td><code>/dashboard</code>, <code>/cameras</code>, <code>/events</code>, <code>/auth</code>, <code>/session</code>, <code>/model</code>, <code>/settings</code></td><td>업무별 별도 화면과 한국어 제목 제공</td></tr>
+<tr><td>고급</td><td><code>/developer</code>, <code>/api-tools</code></td><td>raw JSON, curl, smoke 링크 전용</td></tr>
+<tr><td>매니저</td><td><code>/db-guide</code>, <code>/work-status</code></td><td>DB 읽기 전용 확인과 9520 작업 현황 분리</td></tr>
 </tbody></table></section>"""
         content += """<section class="card ok"><h2>비기술 사용자 완료 조건</h2>
 <p class="small">9620을 처음 열면 로그인/회원가입을 먼저 보고, 성공 후 관리자 개요에서 카메라/이벤트/인증/모델 상태를 확인합니다. 운영자는 카메라 관리와 이벤트/처리 페이지를 별도 화면으로 이동해 사용하며, raw JSON과 curl 예시는 고급/API 페이지에만 있습니다. DB 확인은 DB 확인 안내 페이지의 읽기 전용 명령만 사용합니다.</p></section>"""
