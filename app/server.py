@@ -1379,6 +1379,57 @@ ADMIN_PAGES = [
 ]
 
 
+def admin_pages_manifest() -> dict[str, Any]:
+    """Return the visible admin route split without exposing raw operator data."""
+    categories = {
+        "/login": "auth_landing",
+        "/signup": "auth_landing",
+        "/dashboard": "operator",
+        "/cameras": "operator",
+        "/events": "operator",
+        "/auth": "operator",
+        "/model": "operator",
+        "/settings": "operator",
+        "/developer": "developer_advanced",
+        "/db-guide": "manager_db_guide",
+        "/work-status": "operations_link",
+        "/logout": "auth_landing",
+    }
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "default_route": "/",
+        "post_login_route": "/dashboard",
+        "login_signup_first": True,
+        "separate_pages": True,
+        "raw_json_links_page": "/developer",
+        "normal_operator_pages_expose_raw_json_links": False,
+        "pages": [
+            {
+                "path": path,
+                "title": title,
+                "category": categories.get(path, "operator"),
+                "normal_operator_page": categories.get(path) == "operator",
+                "raw_json_links_allowed": path == "/developer",
+            }
+            for path, title in ADMIN_PAGES
+        ],
+        "aliases": {
+            "/": "/login",
+            "/overview": "/dashboard",
+            "/api-tools": "/developer",
+            "/project": "/dashboard",
+        },
+        "privacy": {
+            "contains_session_tokens": False,
+            "contains_auth_hashes": False,
+            "contains_stream_references": False,
+            "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def _admin_css() -> str:
     return """
 body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0f1217;color:#f5f7fb;margin:0}
@@ -1579,7 +1630,7 @@ setAuthToken(authToken());
 
     if page == "/developer":
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
 curl -s http://127.0.0.1:9620/api/auth/login -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password"}}'
@@ -1651,6 +1702,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
         elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
             self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
+        elif path == "/api/admin-pages":
+            self.send_json(admin_pages_manifest())
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})
         elif path == "/api/summary":

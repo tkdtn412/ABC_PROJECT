@@ -812,6 +812,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             rendered = self.html(route)
             self.assertNotIn('href="/api/health"', rendered)
             self.assertNotIn('href="/api/dashboard-state"', rendered)
+            self.assertNotIn('href="/api/admin-pages"', rendered)
             self.assertNotIn("DB 확인 안내", rendered)
 
         developer = self.html("/developer")
@@ -819,6 +820,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("API raw JSON 링크", developer)
         self.assertIn('href="/api/health"', developer)
         self.assertIn('href="/api/dashboard-state"', developer)
+        self.assertIn('href="/api/admin-pages"', developer)
         self.assertIn('href="/api/readiness"', developer)
         self.assertIn('href="/api/cameras/health"', developer)
         self.assertIn('href="/api/captures/recent"', developer)
@@ -847,6 +849,32 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("paste-session-token-here", developer)
         self.assertNotIn("ABC_PROJECT/project_file", developer)
         self.assertNotIn("ABC_PROJECT/project_file", db_guide)
+
+    def test_admin_pages_manifest_documents_multi_page_operator_split(self):
+        manifest = self.get_json("/api/admin-pages")
+        raw = json.dumps(manifest, ensure_ascii=False)
+        pages = {page["path"]: page for page in manifest["pages"]}
+
+        self.assertTrue(manifest["login_signup_first"])
+        self.assertTrue(manifest["separate_pages"])
+        self.assertEqual(manifest["default_route"], "/")
+        self.assertEqual(manifest["post_login_route"], "/dashboard")
+        self.assertEqual(manifest["raw_json_links_page"], "/developer")
+        self.assertFalse(manifest["normal_operator_pages_expose_raw_json_links"])
+        for route in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"):
+            self.assertIn(route, pages)
+            self.assertTrue(pages[route]["normal_operator_page"])
+            self.assertFalse(pages[route]["raw_json_links_allowed"])
+        self.assertEqual(pages["/developer"]["category"], "developer_advanced")
+        self.assertTrue(pages["/developer"]["raw_json_links_allowed"])
+        self.assertEqual(pages["/db-guide"]["category"], "manager_db_guide")
+        self.assertEqual(manifest["aliases"]["/api-tools"], "/developer")
+        self.assertFalse(manifest["privacy"]["contains_auth_hashes"])
+        self.assertFalse(manifest["privacy"]["contains_stream_references"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
 
     def test_db_inspection_api_lists_tables_counts_without_secret_columns_or_rows(self):
         self.post_json(
