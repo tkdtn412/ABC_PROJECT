@@ -1717,6 +1717,65 @@ def admin_page_guide_map() -> dict[str, Any]:
     }
 
 
+def admin_operator_home_summary(db_path: Path) -> list[dict[str, str]]:
+    """Return operator route summaries for the overview page without raw API links."""
+    summary = public_summary(db_path)
+    auth_summary = get_auth_summary(db_path)
+    detector = public_detector_summary()
+    workflow = event_workflow_summary(db_path)
+    return [
+        {
+            "label": "관리자 개요",
+            "route": "/dashboard",
+            "summary": f"카메라 {summary['online_camera_count']}/{summary['camera_count']} online, 미해결 이벤트 {workflow.get('unresolved', 0)}건",
+            "next_check": "전체 상태와 우선 조치 확인",
+        },
+        {
+            "label": "카메라 관리",
+            "route": "/cameras",
+            "summary": f"등록 {summary['camera_count']}대, stale {summary.get('stale_camera_count', 0)}대",
+            "next_check": "heartbeat, probe/capture 상태 확인",
+        },
+        {
+            "label": "이벤트/처리",
+            "route": "/events?unresolved_only=1",
+            "summary": f"신규 {summary['new_event_count']}건, 미해결 {workflow.get('unresolved', 0)}건",
+            "next_check": "new -> acknowledged -> resolved 처리",
+        },
+        {
+            "label": "현재 세션",
+            "route": "/session",
+            "summary": f"사용자 {auth_summary['user_count']}명, 활성 세션 {auth_summary['active_session_count']}개",
+            "next_check": "브라우저 세션 유효성과 개별 폐기 확인",
+        },
+        {
+            "label": "모델/YOLO",
+            "route": "/model",
+            "summary": f"모델 상태 {detector.get('model_status', 'unknown')}, backend {detector.get('backend_type', 'unknown')}",
+            "next_check": "fallback/실제 추론 준비 상태 확인",
+        },
+        {
+            "label": "DB 확인 안내",
+            "route": "/db-guide",
+            "summary": "SQLite 읽기 전용 확인 절차 제공",
+            "next_check": "필요 시 매니저가 안전 명령만 사용",
+        },
+    ]
+
+
+def _operator_home_summary_table(db_path: Path) -> str:
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(row['label'])}</td>"
+        f"<td><a class=\"button\" href=\"{html.escape(row['route'])}\">{html.escape(row['route'])}</a></td>"
+        f"<td>{html.escape(row['summary'])}</td>"
+        f"<td>{html.escape(row['next_check'])}</td>"
+        "</tr>"
+        for row in admin_operator_home_summary(db_path)
+    )
+    return f"<table><thead><tr><th>페이지</th><th>이동</th><th>현재 요약</th><th>다음 확인</th></tr></thead><tbody>{rows}</tbody></table>"
+
+
 def _admin_route_flow_rows() -> list[dict[str, Any]]:
     flow = [
         ("/login", "로그인/회원가입", "auth_first"),
@@ -4231,6 +4290,9 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 <tr><td>계정/세션 확인</td><td><a class="button" href="/session">현재 세션</a></td><td>브라우저 세션 유효성, 활성 세션 수, 개별 폐기</td></tr>
 <tr><td>매니저 DB 확인</td><td><a class="button" href="/db-guide">DB 확인 안내</a></td><td>SQLite 위치와 읽기 전용 조회 명령</td></tr>
 </tbody></table></section>"""
+        content += f"""<section class="card ok"><h2>페이지별 운영 홈 요약</h2>
+<p class="small">관리자 개요에서 각 별도 페이지의 현재 상태와 다음 확인 작업을 바로 고릅니다. 이 표는 raw JSON 링크가 아니라 운영 페이지 이동만 제공합니다.</p>
+{_operator_home_summary_table(db_path)}</section>"""
         content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
         content += _operator_completion_summary_html()
         content += _operator_readiness_html(db_path)

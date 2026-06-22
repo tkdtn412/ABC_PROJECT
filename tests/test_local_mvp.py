@@ -955,6 +955,23 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered_by_route["/db-guide"])
         self.assertIn("dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다.", rendered_by_route["/work-status"])
 
+    def test_dashboard_shows_operator_home_summary_without_raw_api_links(self):
+        rendered = self.html("/dashboard")
+
+        self.assertIn("페이지별 운영 홈 요약", rendered)
+        self.assertIn("관리자 개요에서 각 별도 페이지의 현재 상태와 다음 확인 작업을 바로 고릅니다.", rendered)
+        self.assertIn("<th>페이지</th><th>이동</th><th>현재 요약</th><th>다음 확인</th>", rendered)
+        self.assertIn('<td>관리자 개요</td><td><a class="button" href="/dashboard">/dashboard</a></td>', rendered)
+        self.assertIn('<td>카메라 관리</td><td><a class="button" href="/cameras">/cameras</a></td>', rendered)
+        self.assertIn('<td>이벤트/처리</td><td><a class="button" href="/events?unresolved_only=1">/events?unresolved_only=1</a></td>', rendered)
+        self.assertIn('<td>현재 세션</td><td><a class="button" href="/session">/session</a></td>', rendered)
+        self.assertIn('<td>모델/YOLO</td><td><a class="button" href="/model">/model</a></td>', rendered)
+        self.assertIn('<td>DB 확인 안내</td><td><a class="button" href="/db-guide">/db-guide</a></td>', rendered)
+        self.assertIn("raw JSON 링크가 아니라 운영 페이지 이동만 제공합니다.", rendered)
+        self.assertNotIn('href="/api/admin-page-guide"', rendered)
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered)
+
     def test_priority_zero_html_routes_are_live_pages_not_raw_api_shortcuts(self):
         required_routes = {
             "/": ("로그인 / 회원가입", 'data-page-route="/login"'),
