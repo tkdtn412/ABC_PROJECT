@@ -47,6 +47,10 @@ DEFAULT_DB_PATH = ROOT / "local_storage" / "abc_road_cctv.db"
 CAPTURE_DIR = ROOT / "local_storage" / "camera_frames"
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 RUNTIME_MODE = "server-first-always-on"
+LOCAL_ADMIN_URL = "http://127.0.0.1:9620/"
+WIFI_ADMIN_URL = "http://32.192.196.129:9620/"
+LOCAL_WORK_STATUS_URL = "http://127.0.0.1:9520/"
+WIFI_WORK_STATUS_URL = "http://32.192.196.129:9520/"
 HAZARD_LABELS = ["pothole", "crack", "road_obstacle", "road_facility_damage", "wildlife"]
 ALLOWED_EVENT_STATUSES = {"new", "acknowledged", "resolved"}
 ALLOWED_CAMERA_STATUSES = {"online", "offline", "unknown", "maintenance"}
@@ -1055,6 +1059,45 @@ def admin_pages_manifest() -> dict[str, Any]:
         "client_side_auth_gate": True,
         "raw_json_links_page": "/developer",
         "normal_operator_pages_expose_raw_json_links": False,
+        "required_route_paths": [
+            "/",
+            "/login",
+            "/signup",
+            "/dashboard",
+            "/overview",
+            "/cameras",
+            "/events",
+            "/auth",
+            "/session",
+            "/model",
+            "/settings",
+            "/developer",
+            "/api-tools",
+            "/db-guide",
+            "/work-status",
+            "/logout",
+        ],
+        "required_smoke_paths": [
+            "/",
+            "/login",
+            "/dashboard",
+            "/cameras",
+            "/events",
+            "/auth",
+            "/model",
+            "/developer",
+            "/api/health",
+            "/api/summary",
+            "/api/dashboard-state",
+            "/api/status",
+        ],
+        "live_urls": {
+            "local_admin": LOCAL_ADMIN_URL,
+            "wifi_admin": WIFI_ADMIN_URL,
+            "local_work_status": LOCAL_WORK_STATUS_URL,
+            "wifi_work_status": WIFI_WORK_STATUS_URL,
+            "wifi_health": f"{WIFI_ADMIN_URL}api/health",
+        },
         "pages": [
             {
                 "path": path,
@@ -1351,6 +1394,7 @@ refreshCurrentSession();
 
     if page == "/developer":
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
+<section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
 <section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
