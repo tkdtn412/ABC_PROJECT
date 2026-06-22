@@ -3001,6 +3001,7 @@ def _admin_auth_gate_script(active_path: str) -> str:
 def _page_jump_control(control_id: str, *, default_path: str = "/dashboard") -> str:
     options = [
         ("/dashboard", "관리자 개요"),
+        ("/overview", "관리자 개요 별칭"),
         ("/cameras", "카메라 관리"),
         ("/events", "이벤트/처리"),
         ("/operator-checklist", "운영 체크리스트"),
