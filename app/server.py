@@ -2198,6 +2198,11 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
         { "path": "/logout", "render_path": "/logout", "title": "로그아웃", "group": "auth_first" },
     ]
     raw_api_link_marker = 'href="/api/'
+    readonly_db_command_markers = (
+        "sqlite3 -readonly local_storage/",
+        "PRAGMA query_only=ON",
+        "file:local_storage/",
+    )
     forbidden_anchor_markers = tuple(f'href="{anchor}"' for anchor in ("#overview", "#cameras", "#api-tests"))
     auth_gate_marker = "className = 'auth-gate'"
     login_redirect_marker = "window.location.href = `/login?return_to=${returnTo}`"
@@ -2227,6 +2232,7 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
             "landing_has_success_path_notice": not auth_landing_page or "로그인/회원가입 성공 후" in body,
             "raw_api_links_allowed_only_when_expected": (raw_api_link_marker in body) == (group == "developer_advanced"),
             "db_readonly_guide_visible": group != "manager_db_guide" or "sqlite3 -readonly" in body,
+            "db_readonly_commands_only_on_db_guide": (any(marker in body for marker in readonly_db_command_markers)) == (group == "manager_db_guide"),
             "client_auth_gate_policy": (auth_gate_marker in body) == (group != "auth_first"),
             "login_redirect_policy": (login_redirect_marker in body) == (group != "auth_first"),
             "route_flow_navigation_visible": route_flow_marker in body,
@@ -2263,6 +2269,7 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
             "normal_operator_pages_hide_raw_json_links": True,
             "developer_page_owns_raw_json_links": True,
             "db_guide_uses_read_only_commands": True,
+            "db_read_only_commands_visible_only_on_db_guide": True,
             "protected_pages_require_login_gate": True,
             "auth_first_pages_skip_login_gate": True,
             "route_flow_navigation_visible": True,
