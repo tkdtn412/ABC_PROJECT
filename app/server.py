@@ -1263,6 +1263,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         {"path": "/developer", "expected_title": "고급/API/테스트", "purpose": "advanced_api_only"},
         {"path": "/db-guide", "expected_title": "DB 확인 안내", "purpose": "manager_read_only_db_guide"},
         {"path": "/work-status", "expected_title": "작업 현황", "purpose": "9520_work_status_summary"},
+        {"path": "/logout", "expected_title": "로그아웃", "purpose": "browser_local_session_clear"},
     ]
     api_routes = [
         "/api/health",
@@ -1511,6 +1512,7 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
         { "path": "/db", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
         { "path": "/database", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
         { "path": "/work-status", "render_path": "/work-status", "title": "작업 현황", "group": "operations_link" },
+        { "path": "/logout", "render_path": "/logout", "title": "로그아웃", "group": "auth_first" },
     ]
     raw_api_link_marker = 'href="/api/'
     forbidden_anchor_markers = tuple(f'href="{anchor}"' for anchor in ("#overview", "#cameras", "#api-tests"))
@@ -1527,18 +1529,19 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
         else:
             body = render_admin_page(db_path, render_path).decode("utf-8")
         group = str(expected["group"])
+        auth_landing_page = render_path in {"/login", "/signup"}
         checks = {
             "title_present": str(expected["title"]) in body,
             "active_route_present": f'data-page-route="{html.escape(render_path)}"' in body,
             "no_anchor_navigation": not any(marker in body for marker in forbidden_anchor_markers),
             "auth_landing_not_dashboard": group != "auth_first" or "카메라 수/온라인" not in body,
-            "login_signup_visible": group != "auth_first" or "로그인 / 회원가입" in body,
-            "login_destination_shortcuts_visible": group != "auth_first" or "로그인 후 바로가기" in body,
+            "login_signup_visible": not auth_landing_page or "로그인 / 회원가입" in body,
+            "login_destination_shortcuts_visible": not auth_landing_page or "로그인 후 바로가기" in body,
             "top_nav_uses_page_routes": all(
                 f'href="{route}"' in body
                 for route in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/work-status")
             ),
-            "landing_has_success_path_notice": group != "auth_first" or "로그인/회원가입 성공 후" in body,
+            "landing_has_success_path_notice": not auth_landing_page or "로그인/회원가입 성공 후" in body,
             "raw_api_links_allowed_only_when_expected": (raw_api_link_marker in body) == (group == "developer_advanced"),
             "db_readonly_guide_visible": group != "manager_db_guide" or "sqlite3 -readonly" in body,
             "client_auth_gate_policy": (auth_gate_marker in body) == (group != "auth_first"),

@@ -1277,6 +1277,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(html_routes["/overview"]["purpose"], "operator_overview_alias")
         self.assertEqual(html_routes["/developer"]["purpose"], "advanced_api_only")
         self.assertEqual(html_routes["/db-guide"]["purpose"], "manager_read_only_db_guide")
+        self.assertEqual(html_routes["/logout"]["purpose"], "browser_local_session_clear")
         self.assertIn("/api/health", plan["api_routes"])
         self.assertIn("/api/dashboard-state", plan["api_routes"])
         self.assertIn("/api/admin-pages", plan["api_routes"])
@@ -1370,6 +1371,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/developer": ("고급/API/테스트", "developer_advanced"),
             "/db-guide": ("DB 확인 안내", "manager_db_guide"),
             "/work-status": ("작업 현황", "operations_link"),
+            "/logout": ("로그아웃", "auth_first"),
         }
 
         self.assertTrue(check["ok"])
@@ -1418,6 +1420,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(routes["/developer"]["checks"]["top_nav_uses_page_routes"])
         self.assertTrue(routes["/login"]["checks"]["client_auth_gate_policy"])
         self.assertTrue(routes["/signup"]["checks"]["client_auth_gate_policy"])
+        self.assertTrue(routes["/logout"]["checks"]["client_auth_gate_policy"])
+        self.assertTrue(routes["/logout"]["checks"]["login_redirect_policy"])
+        self.assertTrue(routes["/logout"]["checks"]["route_flow_navigation_visible"])
         for protected_route in ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings", "/developer", "/db-guide", "/work-status"]:
             self.assertTrue(routes[protected_route]["checks"]["client_auth_gate_policy"])
             self.assertTrue(routes[protected_route]["checks"]["login_redirect_policy"])
