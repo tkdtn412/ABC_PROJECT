@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: `/api/admin-page-boundary-matrix`를 추가하고 `/developer` 고급/API 화면에 `페이지 경계 매트릭스`를 표시해 일반 운영 페이지, 매니저 DB 안내, 고급/API 화면의 raw JSON/DB 명령 노출 경계를 route별로 검증 가능하게 했다. 일반 운영 페이지에는 새 raw endpoint 링크가 노출되지 않도록 렌더링 테스트를 추가했다. `py_compile`, 126 unittest, local 9620 HTML/API smoke 통과. Wi-Fi health는 timeout.
 - 2026-06-22 current tick: Priority 0 9620 멀티페이지 관리자 UI를 재검증했다. `py_compile` 통과, `python3 -m unittest discover -s tests -v` 124개 통과. `/`, `/login`, `/dashboard`, `/cameras`, `/events`, `/auth`, `/model`, `/developer`/`/api-tools`, `/work-status`, `/db-guide`는 로그인/회원가입-first와 별도 페이지 구조를 유지한다. 다음 반복은 Priority 0 회귀를 유지하면서 인증 세션 UX 또는 카메라 연결 상태 중 안전한 항목을 이어서 구현한다.
 - 2026-06-22 current tick: 고급/API 전용 `/api/admin-required-routes`를 추가해 필수 HTML route와 API smoke route를 `/api/admin-pages` manifest에서 파생해 바로 확인할 수 있게 했다. 링크는 `/developer`에만 노출하고 일반 운영 페이지에는 raw API 링크가 섞이지 않도록 테스트를 추가했다. `py_compile`, 124 unittest, local 9620 route/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: Priority 0 다중 페이지 9620 관리자 UI 완료 상태를 재검증했다. `py_compile`과 핵심 렌더링/DB/work-status 회귀 테스트가 통과했으며, 다음 반복은 이 회귀 검증을 유지한 상태로 인증 세션 UX, 카메라 연결 상태, 이벤트 처리 workflow, 모델 상태 개선 중 가장 안전한 항목부터 진행한다.
