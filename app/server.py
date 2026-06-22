@@ -1163,6 +1163,13 @@ def admin_pages_manifest() -> dict[str, Any]:
             "db_read_only_guide_visible": True,
             "work_status_9520_link_visible": True,
         },
+        "non_technical_user_done": {
+            "first_view": "9620 첫 화면에서 로그인/회원가입을 먼저 본다",
+            "after_login": "관리자 개요에서 카메라/이벤트/인증/모델 상태를 한눈에 본다",
+            "normal_operator_flow": "일반 운영자는 카메라 관리와 이벤트/처리 페이지를 별도 화면으로 사용한다",
+            "advanced_boundary": "raw JSON과 curl 예시는 고급/API 페이지에서만 본다",
+            "db_check": "DB 확인 안내에서 SQLite 위치와 읽기 전용 조회 명령을 본다",
+        },
         "page_groups": page_groups,
         "db_guide": {
             "route": "/db-guide",
@@ -1586,6 +1593,8 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 <tr><td>DB 확인 안내</td><td><code>/db-guide</code>에서 SQLite 위치와 읽기 전용 조회 명령 제공</td></tr>
 <tr><td>작업 현황 분리</td><td><code>/work-status</code>에서 9520 작업 현황 링크와 통합 작업/자동 검증 설명 제공</td></tr>
 </tbody></table></section>"""
+        content += """<section class="card ok"><h2>비기술 사용자 완료 조건</h2>
+<p class="small">9620을 처음 열면 로그인/회원가입을 먼저 보고, 성공 후 관리자 개요에서 카메라/이벤트/인증/모델 상태를 확인합니다. 운영자는 카메라 관리와 이벤트/처리 페이지를 별도 화면으로 이동해 사용하며, raw JSON과 curl 예시는 고급/API 페이지에만 있습니다. DB 확인은 DB 확인 안내 페이지의 읽기 전용 명령만 사용합니다.</p></section>"""
         content += """<section class="card"><h2>페이지 역할 안내</h2>
 <p class="small">첫 화면은 로그인/회원가입이며, 운영 기능은 아래 별도 페이지에서 나누어 확인합니다.</p>
 <table><thead><tr><th>페이지</th><th>경로</th><th>용도</th></tr></thead><tbody>
