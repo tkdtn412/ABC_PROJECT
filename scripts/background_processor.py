@@ -48,6 +48,85 @@ def run(cmd: str, timeout: float = 3.0) -> str:
         return f"unavailable: {exc}"
 
 
+def safe_imds(path: str, token: str = "") -> str:
+    """Read non-secret EC2 metadata fields only."""
+    header = f"-H 'X-aws-ec2-metadata-token: {token}'" if token else ""
+    return run(f"curl -fsS --max-time 2 {header} http://169.254.169.254/latest/meta-data/{path}", timeout=3.0)
+
+
+def ec2_metadata() -> dict[str, str]:
+    """Return only non-secret metadata needed for display/cost estimates."""
+    token = run(
+        "curl -fsS --max-time 2 -X PUT http://169.254.169.254/latest/api/token "
+        "-H 'X-aws-ec2-metadata-token-ttl-seconds: 60'",
+        timeout=3.0,
+    )
+    if token.startswith("unavailable:"):
+        token = ""
+    az = safe_imds("placement/availability-zone", token)
+    region = az[:-1] if az and not az.startswith("unavailable:") else "us-east-1"
+    instance_type = safe_imds("instance-type", token)
+    lifecycle = safe_imds("instance-life-cycle", token)
+    if lifecycle.startswith("unavailable:"):
+        lifecycle = "on-demand"
+    return {
+        "region": region,
+        "availability_zone": az,
+        "instance_type": instance_type,
+        "purchase_option": lifecycle or "on-demand",
+    }
+
+
+def root_disk_gib() -> float:
+    raw = run("lsblk -b -dn -o SIZE /dev/nvme0n1 2>/dev/null || true", timeout=2.0)
+    try:
+        return round(int(raw.strip()) / (1024**3), 1)
+    except Exception:
+        return 30.0
+
+
+def uptime_hours() -> float:
+    try:
+        return float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0]) / 3600
+    except Exception:
+        return 0.0
+
+
+def aws_cost_estimate() -> dict[str, Any]:
+    """Return a transparent AWS estimate for the current single EC2 server.
+
+    Billing API credentials are not available here, so the dashboard shows a
+    pricing-formula estimate instead of pretending to know the final invoice.
+    Rate used: us-east-1 Linux On-Demand t3.small + root EBS estimate.
+    """
+    meta = ec2_metadata()
+    instance_type = meta.get("instance_type") or "t3.small"
+    region = meta.get("region") or "us-east-1"
+    ec2_hourly_usd_by_region_type = {("us-east-1", "t3.small"): 0.0208}
+    ec2_hourly = ec2_hourly_usd_by_region_type.get((region, instance_type), 0.0208)
+    disk_gib = root_disk_gib()
+    ebs_monthly_per_gib = 0.08  # gp3 public storage price in us-east-1, excludes IOPS add-ons.
+    ebs_hourly = disk_gib * ebs_monthly_per_gib / (30 * 24)
+    total_hourly = ec2_hourly + ebs_hourly
+    hours = uptime_hours()
+    return {
+        "currency": "USD",
+        "instance_type": instance_type,
+        "region": region,
+        "purchase_option": meta.get("purchase_option", "on-demand"),
+        "ec2_compute_usd_per_hour": round(ec2_hourly, 4),
+        "root_ebs_gib": disk_gib,
+        "root_ebs_assumption": "gp3 $0.08/GB-month, data transfer/tax/snapshot excluded",
+        "root_ebs_usd_per_hour_estimate": round(ebs_hourly, 4),
+        "total_usd_per_hour_estimate": round(total_hourly, 4),
+        "total_usd_per_day_estimate": round(total_hourly * 24, 2),
+        "total_usd_per_30day_month_estimate": round(total_hourly * 24 * 30, 2),
+        "current_boot_uptime_hours": round(hours, 2),
+        "current_boot_cost_estimate_usd": round(total_hourly * hours, 2),
+        "accuracy": "estimate_from_public_price_not_billing_api",
+    }
+
+
 def port_open(port: int) -> bool:
     sock = socket.socket()
     sock.settimeout(0.2)
@@ -150,10 +229,29 @@ def update_once() -> dict[str, Any]:
     for name in ["backendworker", "visionworker", "dashboardworker", "devopsworker", "qaworker", "docsworker"]:
         worker_status.setdefault(name, {"state": "offline", "task": None, "last_heartbeat": None})
 
+    server_cost = aws_cost_estimate()
     for server in ["abc-hermes-server", "abc-yolo-gpu-worker"]:
         cost.setdefault(server, {"provider": "aws", "state": "unknown", "estimated_cost": None, "last_checked": None})
         cost[server]["last_checked"] = ts
-    cost["abc-yolo-gpu-worker"]["note"] = "GPU server not ready/created yet; do not start paid GPU work without approval."
+    cost["abc-hermes-server"].update(
+        {
+            "state": "running_verified_ssh",
+            "estimated_cost": (
+                f"약 ${server_cost['total_usd_per_hour_estimate']}/시간, "
+                f"${server_cost['total_usd_per_day_estimate']}/일, "
+                f"${server_cost['total_usd_per_30day_month_estimate']}/30일"
+            ),
+            "cost_breakdown": server_cost,
+            "note": "현재 단일 EC2 서버 추정치입니다. AWS Billing API가 아니라 공개 단가 기반이며 세금/데이터전송/스냅샷은 제외합니다.",
+        }
+    )
+    cost["abc-yolo-gpu-worker"].update(
+        {
+            "state": "not_started",
+            "estimated_cost": "$0.00 - GPU 서버 미시작",
+            "note": "GPU server not ready/created yet; do not start paid GPU work without approval.",
+        }
+    )
 
     codex.setdefault("codex_5h_remaining", "unknown")
     codex.setdefault("codex_weekly_remaining", "unknown")

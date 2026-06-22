@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read-only ABC Road CCTV project status dashboard.
 
-Stdlib-only so it can run in the current WSL environment without installing packages.
+Stdlib-only so it can run in the current WSL/AWS environment without installing packages.
 It serves:
-- /              simple Korean HTML dashboard
+- /              Korean operations dashboard focused on non-engineer-readable progress
 - /api/status    JSON summary used for smoke tests and future integrations
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import argparse
 import html
 import json
 import os
+import re
 import socket
 import subprocess
 import time
@@ -19,6 +20,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
@@ -26,6 +28,47 @@ LOGS = ROOT / "logs"
 DEFAULT_PORT = 9520
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 OLD_PROJECT_PATH = "/home/jjy_laptop/hrd/ABC_PROJECT/project_file"
+KST = ZoneInfo("Asia/Seoul")
+PROCESS_PATTERN = "status_dashboard.py|background_processor.py|python3 -m app.server|app/server.py"
+
+
+STATUS_LABELS = {
+    "running_verified_ssh": "서버 실행 중",
+    "not_started": "미시작",
+    "running": "진행 중",
+    "working": "작업 중",
+    "open": "열림",
+    "ready": "준비됨",
+    "ready_with_warnings": "주의 필요",
+    "stopped": "중지",
+    "idle": "대기",
+    "closed": "닫힘",
+    "unknown": "확인 중",
+    "blocked": "막힘",
+    "offline": "오프라인",
+    "failed": "실패",
+    "completed": "완료",
+    "success": "성공",
+}
+
+TONE_BY_STATUS = {
+    "running_verified_ssh": "good",
+    "not_started": "neutral",
+    "running": "good",
+    "working": "good",
+    "open": "good",
+    "ready": "good",
+    "completed": "done",
+    "success": "done",
+    "ready_with_warnings": "warn",
+    "unknown": "warn",
+    "blocked": "bad",
+    "offline": "bad",
+    "failed": "bad",
+    "stopped": "neutral",
+    "idle": "neutral",
+    "closed": "neutral",
+}
 
 
 def read_json(path: Path, default: Any) -> Any:
@@ -71,19 +114,187 @@ def configured_ports() -> list[int]:
     return sorted(set(ports))
 
 
+def parse_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def display_time(dt: datetime | None) -> str:
+    if dt is None:
+        return "시간 정보 없음"
+    return dt.astimezone(KST).strftime("%Y/%m/%d %H:%M:%S")
+
+
+def human_duration(seconds: int | float | None) -> str:
+    if seconds is None:
+        return "알 수 없음"
+    seconds = max(0, int(seconds))
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+    parts: list[str] = []
+    if days:
+        parts.append(f"{days}일")
+    if hours or days:
+        parts.append(f"{hours}시간")
+    if minutes or hours or days:
+        parts.append(f"{minutes}분")
+    if not parts:
+        parts.append(f"{secs}초")
+    return " ".join(parts)
+
+
+def seconds_since(dt: datetime | None, *, now: datetime | None = None) -> int | None:
+    if dt is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    return max(0, int((now - dt).total_seconds()))
+
+
+def clamp_percent(value: Any, default: int = 0) -> int:
+    try:
+        return max(0, min(100, int(float(value))))
+    except (TypeError, ValueError):
+        return default
+
+
+def state_percent(state: str, explicit: Any = None) -> int:
+    if explicit is not None:
+        return clamp_percent(explicit)
+    return {
+        "completed": 100,
+        "success": 100,
+        "ready": 100,
+        "running": 65,
+        "working": 65,
+        "ready_with_warnings": 80,
+        "blocked": 35,
+        "failed": 15,
+        "idle": 0,
+        "stopped": 0,
+        "offline": 0,
+    }.get(str(state).lower(), 0)
+
+
+def status_label(value: Any) -> str:
+    raw = str(value or "unknown").strip().lower()
+    label = STATUS_LABELS.get(raw, raw)
+    return f"{label} ({raw})" if raw not in STATUS_LABELS else label
+
+
+def ko_text(value: Any) -> str:
+    """Translate common runtime/status phrases so the dashboard is Korean-first."""
+    text = str(value or "")
+    exact = {
+        "background processor / progress dashboard monitoring": "백그라운드 처리기 / 진행 현황 대시보드 감시",
+        "continuous feature coding: auth DB API camera YOLO status": "기능 개발 계속 진행: 로그인·DB·API·카메라·YOLO 상태",
+        "single laptop camera path next": "다음 작업: 노트북 단일 카메라 연결 경로 확인",
+        "local dashboard improvement next": "다음 작업: 로컬 대시보드 개선",
+        "server-first migration blocked: SSH timeout to known AWS IP; need current EC2 IP/state/security group": "서버 우선 전환 막힘: AWS SSH 시간초과, 현재 EC2 IP/상태/보안그룹 확인 필요",
+        "local smoke tests next": "다음 작업: 로컬 기본 동작 테스트",
+        "local mode docs updated": "로컬 모드 문서 업데이트됨",
+        "iteration 6 coding": "기능 개발 반복 6 진행 중",
+        "iteration 5 coding": "기능 개발 반복 5 진행 중",
+        "iteration 4 coding": "기능 개발 반복 4 진행 중",
+        "verified_live_on_local_9620_external_wifi_health_timeout": "로컬 9620 검증 완료, 외부 Wi‑Fi 접속은 시간초과",
+        "local-mvp-camera-sender-ready": "로컬 MVP 카메라 송신 준비 단계",
+        "local_laptop_only_isolated": "로컬 노트북 전용 격리 모드",
+    }
+    if text in exact:
+        return exact[text]
+    return text
+
+
+def tone(value: Any) -> str:
+    return TONE_BY_STATUS.get(str(value or "unknown").strip().lower(), "neutral")
+
+
+def badge(value: Any) -> str:
+    raw = str(value or "unknown").strip().lower()
+    return f'<span class="badge badge-{tone(raw)}">{html.escape(status_label(raw))}</span>'
+
+
+def list_items(items: Any) -> str:
+    if not items:
+        return "<li>없음</li>"
+    if not isinstance(items, list):
+        items = [items]
+    rows = []
+    for item in items:
+        if isinstance(item, dict):
+            label = item.get("message") or item.get("task") or item.get("title") or item
+            at = display_time(parse_dt(str(item.get("time") or item.get("completed_at") or item.get("updated_at") or "")))
+            rows.append(f"<li><b>{html.escape(at)}</b> {html.escape(str(label))}</li>")
+        else:
+            rows.append(f"<li>{html.escape(str(item))}</li>")
+    return "".join(rows)
+
+
 def process_lines(pattern: str) -> list[str]:
     out = run(["bash", "-lc", f"pgrep -af {json.dumps(pattern)} | grep -v grep || true"])
     if not out or out.startswith("unavailable:"):
         return []
-    return [line for line in out.splitlines() if line.strip()]
+    return [line for line in out.splitlines() if line.strip() and "pgrep -af" not in line]
 
 
 def current_project_processes() -> str:
-    lines = []
-    for line in process_lines("status_dashboard.py|background_processor.py"):
-        if "ABC_ROAD_CCTV_PROJECT" in line or "scripts/status_dashboard.py" in line or "scripts/background_processor.py" in line:
-            lines.append(line)
-    return "\n".join(lines) if lines else "no current-project harness processes found"
+    records = process_details()
+    if not records:
+        return "no current-project harness processes found"
+    return "\n".join(f"{p['pid']} {p['state']} {p['command']}" for p in records)
+
+
+def process_details(*, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Return process-level status with start time and elapsed time.
+
+    Only current project dashboard/app/background processes are included. Legacy ABC_PROJECT
+    processes are intentionally ignored by the caller's isolation rules.
+    """
+    now = now or datetime.now(timezone.utc)
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for line in process_lines(PROCESS_PATTERN):
+        if not any(token in line for token in ("ABC_ROAD_CCTV_PROJECT", "scripts/status_dashboard.py", "scripts/background_processor.py", "app.server", "app/server.py")):
+            continue
+        pid = line.split(maxsplit=1)[0]
+        if pid in seen or not pid.isdigit():
+            continue
+        seen.add(pid)
+        ps = run(["ps", "-p", pid, "-o", "pid=,stat=,etimes=,cmd="], timeout=1.0)
+        source = ps if ps and not ps.startswith("unavailable:") else line
+        match = re.match(r"\s*(\d+)\s+(\S+)\s+(\d+)\s+(.+)", source)
+        if match:
+            _, stat, etimes, command = match.groups()
+            elapsed_seconds = int(etimes)
+        else:
+            stat = "?"
+            elapsed_seconds = None
+            command = line.split(maxsplit=1)[1] if " " in line else line
+        start_dt = now.replace(microsecond=0) if elapsed_seconds is None else datetime.fromtimestamp(now.timestamp() - elapsed_seconds, tz=timezone.utc)
+        name = "상태 대시보드" if "status_dashboard.py" in command else "백그라운드 처리기" if "background_processor.py" in command else "관리자 앱 서버"
+        state = "running" if stat != "?" else "unknown"
+        records.append(
+            {
+                "pid": int(pid),
+                "name": name,
+                "state": state,
+                "stat": stat,
+                "started_at": start_dt.isoformat(),
+                "started_at_display": display_time(start_dt),
+                "elapsed_seconds": elapsed_seconds,
+                "elapsed_display": human_duration(elapsed_seconds),
+                "progress_percent": 65 if state == "running" else 0,
+                "command": command,
+            }
+        )
+    return sorted(records, key=lambda item: item["name"])
 
 
 def isolation_warnings() -> list[str]:
@@ -94,105 +305,302 @@ def isolation_warnings() -> list[str]:
     return []
 
 
-def newest_log_tail() -> list[str]:
+def newest_log_tail(limit: int = 20) -> list[str]:
     candidates = sorted(LOGS.glob("abc_background_processor_*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not candidates:
         return []
     lines = candidates[0].read_text(encoding="utf-8", errors="replace").splitlines()
-    return lines[-20:]
+    return lines[-limit:]
+
+
+def latest_processor_log_path() -> Path | None:
+    candidates = sorted(LOGS.glob("abc_background_processor_*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0] if candidates else None
+
+
+def timeline_items(project: dict[str, Any], workers: dict[str, Any], processes: list[dict[str, Any]], *, limit: int = 40) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    project_updated = parse_dt(project.get("updated_at"))
+    for achievement in project.get("last_3h_achievements") or []:
+        if isinstance(achievement, dict):
+            at = parse_dt(str(achievement.get("time") or achievement.get("completed_at") or achievement.get("updated_at") or "")) or project_updated
+            text = achievement.get("message") or achievement.get("title") or achievement
+        else:
+            at = project_updated
+            text = achievement
+        items.append({"at": at, "at_display": display_time(at), "kind": "완료", "message": str(text), "tone": "done"})
+    for name, info in workers.items():
+        at = parse_dt(info.get("last_heartbeat"))
+        if at:
+            state = str(info.get("state") or "unknown")
+            items.append(
+                {
+                    "at": at,
+                    "at_display": display_time(at),
+                    "kind": "작업자",
+                    "message": f"{name}: {status_label(state)} - {ko_text(info.get('task') or '작업 내용 없음')}",
+                    "tone": tone(state),
+                }
+            )
+    for process in processes:
+        at = parse_dt(process.get("started_at"))
+        items.append(
+            {
+                "at": at,
+                "at_display": display_time(at),
+                "kind": "시작",
+                "message": f"{process['name']} 프로세스 시작 (PID {process['pid']}, 경과 {process['elapsed_display']})",
+                "tone": "good",
+            }
+        )
+    for line in newest_log_tail(limit=80):
+        raw_time, _, rest = line.partition(" ")
+        at = parse_dt(raw_time)
+        if at is None:
+            continue
+        progress = re.search(r"progress=(\d+)", rest)
+        status = re.search(r"status=([^\s]+)", rest)
+        phase = re.search(r"phase=([^\s]+)", rest)
+        pieces = []
+        if status:
+            pieces.append(f"상태 {status_label(status.group(1))}")
+        if progress:
+            pieces.append(f"진행률 {progress.group(1)}%")
+        if phase:
+            pieces.append(f"단계 {phase.group(1)}")
+        items.append(
+            {
+                "at": at,
+                "at_display": display_time(at),
+                "kind": "로그",
+                "message": " / ".join(pieces) if pieces else rest,
+                "tone": tone(status.group(1) if status else "unknown"),
+            }
+        )
+    items.sort(key=lambda item: item.get("at") or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    deduped: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        key = (item.get("at_display", ""), item.get("message", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        item.pop("at", None)
+        deduped.append(item)
+        if len(deduped) >= limit:
+            break
+    return deduped
+
+
+def worker_cards(workers: dict[str, Any], *, now: datetime | None = None) -> list[dict[str, Any]]:
+    now = now or datetime.now(timezone.utc)
+    cards: list[dict[str, Any]] = []
+    for name, info in workers.items():
+        state = str(info.get("state") or "unknown")
+        start_dt = parse_dt(info.get("started_at") or info.get("last_started_at") or info.get("last_heartbeat"))
+        elapsed = seconds_since(start_dt, now=now)
+        progress = state_percent(state, info.get("progress_percent"))
+        cards.append(
+            {
+                "name": name,
+                "state": state,
+                "state_label": status_label(state),
+                "tone": tone(state),
+                "task": ko_text(info.get("task") or "작업 내용 없음"),
+                "started_at_display": display_time(start_dt) if start_dt else "시작 기록 없음",
+                "elapsed_seconds": elapsed,
+                "elapsed_display": human_duration(elapsed),
+                "last_heartbeat_display": display_time(parse_dt(info.get("last_heartbeat"))),
+                "progress_percent": progress,
+            }
+        )
+    return cards
 
 
 def status_snapshot() -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
     project = read_json(RUNTIME / "project_status.json", {})
     workers = read_json(RUNTIME / "worker_status.json", {})
     cost = read_json(RUNTIME / "cost_status.json", {})
     codex = read_json(RUNTIME / "codex_usage_status.json", {})
+    feature_worker = read_json(RUNTIME / "abc_road_feature_dev_status.json", {})
+    processes = process_details(now=now)
     ports = {str(p): port_state(p) for p in configured_ports()}
-    processes = current_project_processes()
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": now.isoformat(),
+        "generated_at_display": display_time(now),
         "root": str(ROOT),
         "project": project,
         "workers": workers,
+        "worker_cards": worker_cards(workers, now=now),
+        "feature_worker": feature_worker,
         "cost": cost,
         "codex": codex,
         "ports": ports,
         "git_status": run(["git", "status", "--short", "--branch"], timeout=2.0),
-        "processes": processes,
+        "processes": current_project_processes(),
+        "process_details": processes,
         "isolation_warnings": isolation_warnings(),
         "latest_processor_log_tail": newest_log_tail(),
+        "timeline": timeline_items(project, workers, processes),
     }
 
 
-def badge(value: str) -> str:
-    color = {
-        "running": "#0a7f35",
-        "working": "#0a7f35",
-        "open": "#0a7f35",
-        "stopped": "#777",
-        "idle": "#777",
-        "closed": "#777",
-        "unknown": "#b36b00",
-        "blocked": "#b00020",
-        "offline": "#b00020",
-        "failed": "#b00020",
-    }.get(str(value), "#444")
-    return f'<span style="background:{color};color:white;padding:2px 7px;border-radius:999px;font-size:12px">{html.escape(str(value))}</span>'
+def progress_bar(percent: Any, label: str = "") -> str:
+    value = clamp_percent(percent)
+    return (
+        f'<div class="progress" aria-label="{html.escape(label or "progress")}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{value}">'
+        f'<span style="width:{value}%"></span></div>'
+    )
 
 
-def list_items(items: Any) -> str:
+def timeline_html(items: list[dict[str, Any]]) -> str:
     if not items:
-        return "<li>없음</li>"
-    if not isinstance(items, list):
-        items = [items]
-    return "".join(f"<li>{html.escape(str(x))}</li>" for x in items)
+        return '<div class="empty">표시할 시간별 작업 기록이 없습니다.</div>'
+    return "".join(
+        f'<li class="timeline-item timeline-{html.escape(str(item.get("tone", "neutral")))}">'
+        f'<time>{html.escape(str(item.get("at_display") or "시간 없음"))}</time>'
+        f'<strong>{html.escape(str(item.get("kind") or "기록"))}</strong>'
+        f'<p>{html.escape(str(item.get("message") or ""))}</p>'
+        f'</li>'
+        for item in items
+    )
+
+
+def elapsed_dd(seconds: Any, display: Any) -> str:
+    """Render elapsed time; only attach the live timer when a real baseline exists."""
+    if seconds is None:
+        return f'<dd>{html.escape(str(display or "알 수 없음"))}</dd>'
+    return f'<dd data-elapsed-seconds="{html.escape(str(max(0, int(seconds))))}">{html.escape(str(display))}</dd>'
+
+
+def process_cards_html(processes: list[dict[str, Any]]) -> str:
+    if not processes:
+        return '<div class="empty">현재 이 프로젝트에서 감지된 대시보드/앱/백그라운드 프로세스가 없습니다.</div>'
+    cards = []
+    for proc in processes:
+        pct = proc.get("progress_percent", 0)
+        cards.append(
+            f'<article class="process-card">'
+            f'<div class="row between"><h3>{html.escape(str(proc["name"]))}</h3>{badge(proc.get("state"))}</div>'
+            f'<p class="muted">PID {html.escape(str(proc["pid"]))} · Linux 상태 {html.escape(str(proc["stat"]))}</p>'
+            f'<dl class="meta-grid"><div><dt>시작</dt><dd>{html.escape(str(proc["started_at_display"]))}</dd></div>'
+            f'<div><dt>경과</dt>{elapsed_dd(proc.get("elapsed_seconds"), proc.get("elapsed_display"))}</div>'
+            f'<div><dt>진행</dt><dd>{html.escape(str(pct))}%</dd></div></dl>'
+            f'{progress_bar(pct, str(proc["name"]))}'
+            f'<details><summary>실행 명령 보기</summary><code>{html.escape(str(proc["command"]))}</code></details>'
+            f'</article>'
+        )
+    return "".join(cards)
+
+
+def worker_cards_html(cards: list[dict[str, Any]]) -> str:
+    if not cards:
+        return '<div class="empty">작업자 상태 파일이 비어 있습니다.</div>'
+    rendered = []
+    for card in cards:
+        rendered.append(
+            f'<article class="worker-card worker-{html.escape(card["tone"])}">'
+            f'<div class="row between"><h3>{html.escape(card["name"])}</h3>{badge(card["state"])}</div>'
+            f'<p class="task">{html.escape(card["task"])}</p>'
+            f'<dl class="meta-grid"><div><dt>시작/기준</dt><dd>{html.escape(card["started_at_display"])}</dd></div>'
+            f'<div><dt>경과</dt>{elapsed_dd(card.get("elapsed_seconds"), card.get("elapsed_display"))}</div>'
+            f'<div><dt>마지막 확인</dt><dd>{html.escape(card["last_heartbeat_display"])}</dd></div></dl>'
+            f'{progress_bar(card["progress_percent"], card["name"])}'
+            f'<p class="percent">{html.escape(str(card["progress_percent"]))}%</p>'
+            f'</article>'
+        )
+    return "".join(rendered)
+
+
+def cost_rows_html(cost: dict[str, Any]) -> str:
+    rows = []
+    for name, info in cost.items():
+        breakdown = info.get("cost_breakdown") if isinstance(info.get("cost_breakdown"), dict) else {}
+        if breakdown:
+            detail = (
+                f"인스턴스 {html.escape(str(breakdown.get('instance_type', 'unknown')))} / "
+                f"리전 {html.escape(str(breakdown.get('region', 'unknown')))}<br>"
+                f"EC2 ${html.escape(str(breakdown.get('ec2_compute_usd_per_hour')))} / 시간 + "
+                f"EBS {html.escape(str(breakdown.get('root_ebs_gib')))}GiB "
+                f"${html.escape(str(breakdown.get('root_ebs_usd_per_hour_estimate')))} / 시간<br>"
+                f"현재 부팅 후 약 ${html.escape(str(breakdown.get('current_boot_cost_estimate_usd')))} "
+                f"({html.escape(str(breakdown.get('current_boot_uptime_hours')))}시간 기준)"
+            )
+        else:
+            detail = html.escape(str(info.get("note") or "세부 비용 정보 없음"))
+        rows.append(
+            f"<tr><td>{html.escape(name)}</td><td>{badge(info.get('state','unknown'))}</td>"
+            f"<td><strong>{html.escape(str(info.get('estimated_cost') or '확인 중'))}</strong><br><span class='small'>{detail}</span></td>"
+            f"<td>{html.escape(str(info.get('last_checked')))}</td></tr>"
+        )
+    return "".join(rows) or "<tr><td colspan=4>비용 상태 없음</td></tr>"
 
 
 def render_html(data: dict[str, Any]) -> bytes:
     project = data.get("project", {})
-    workers = data.get("workers", {})
     cost = data.get("cost", {})
     codex = data.get("codex", {})
     isolation = data.get("isolation_warnings") or []
-    worker_rows = "".join(
-        f"<tr><td>{html.escape(name)}</td><td>{badge(info.get('state','unknown'))}</td><td>{html.escape(str(info.get('task')))}</td><td>{html.escape(str(info.get('last_heartbeat')))}</td></tr>"
-        for name, info in workers.items()
-    ) or "<tr><td colspan=4>작업자 상태 없음</td></tr>"
-    cost_rows = "".join(
-        f"<tr><td>{html.escape(name)}</td><td>{badge(info.get('state','unknown'))}</td><td>{html.escape(str(info.get('estimated_cost')))}</td><td>{html.escape(str(info.get('last_checked')))}</td></tr>"
-        for name, info in cost.items()
-    ) or "<tr><td colspan=4>비용 상태 없음</td></tr>"
+    processes = data.get("process_details") or []
     port_rows = "".join(f"<tr><td>{p}</td><td>{badge(s)}</td></tr>" for p, s in data.get("ports", {}).items())
     log = "\n".join(data.get("latest_processor_log_tail", [])) or "로그 없음"
+    overall = project.get("overall_status", "unknown")
+    progress = clamp_percent(project.get("progress_percent"), default=0)
+    active_mode = ko_text(project.get("active_mode") or project.get("default_runtime") or "unknown")
+    latest_iteration = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
+    feature_worker = data.get("feature_worker") if isinstance(data.get("feature_worker"), dict) else {}
+
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{PROJECT_NAME} 작업 현황</title>
 <meta http-equiv="refresh" content="15">
 <style>
-body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:24px;background:#f6f7f9;color:#111}}
-.card{{background:white;border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 1px 8px #0001}}
-table{{border-collapse:collapse;width:100%;background:white}}th,td{{border-bottom:1px solid #eee;padding:8px;text-align:left;vertical-align:top}}
-pre{{background:#111;color:#eee;padding:12px;border-radius:10px;overflow:auto}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}}
-.small{{color:#666;font-size:13px}}
-</style></head><body>
-<h1>{PROJECT_NAME} 작업 현황 대시보드</h1>
-<p class="small">자동 새로고침: 15초 / 생성시각 UTC: {html.escape(str(data.get('generated_at')))}</p>
-<div class="card"><h2>프로젝트 격리 상태</h2><p>이 화면은 <b>{PROJECT_NAME}</b>의 `runtime/*.json`과 현재 하네스 프로세스만 표시합니다.</p><ul>{list_items(isolation) if isolation else '<li>기존 ABC_PROJECT 프로세스 영향 없음</li>'}</ul></div>
-<div class="grid">
-  <div class="card"><h2>전체 상태</h2><p>{badge(project.get('overall_status','unknown'))}</p><p>진행률: <b>{html.escape(str(project.get('progress_percent','unknown')))}%</b></p><p>단계: {html.escape(str(project.get('phase','unknown')))}</p></div>
-  <div class="card"><h2>Codex 사용량</h2><p>5시간 기준: <b>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</b></p><p>주간 기준: <b>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</b></p><p class="small">모르면 unknown으로 표시합니다. 추정값을 지어내지 않습니다.</p></div>
-</div>
-<div class="card"><h2>최근 3시간 성과</h2><ul>{list_items(project.get('last_3h_achievements'))}</ul></div>
-<div class="card"><h2>다음 작업</h2><ul>{list_items(project.get('next_actions'))}</ul></div>
-<div class="card"><h2>막힌 점 / 사용자 필요</h2><ul>{list_items(project.get('blockers'))}</ul></div>
-<div class="card"><h2>서버별 비용/상태</h2><table><tr><th>서버</th><th>상태</th><th>예상 비용</th><th>확인 시각</th></tr>{cost_rows}</table></div>
-<div class="card"><h2>작업자/프로세스 상태</h2><table><tr><th>작업자</th><th>상태</th><th>작업</th><th>heartbeat</th></tr>{worker_rows}</table></div>
-<div class="card"><h2>포트 상태</h2><table><tr><th>포트</th><th>상태</th></tr>{port_rows}</table></div>
-<div class="card"><h2>프로세스</h2><pre>{html.escape(str(data.get('processes')))}</pre></div>
-<div class="card"><h2>Git 상태</h2><pre>{html.escape(str(data.get('git_status')))}</pre></div>
-<div class="card"><h2>최근 백그라운드 로그</h2><pre>{html.escape(log)}</pre></div>
-</body></html>"""
+:root{{color-scheme:dark;--bg:#08090a;--panel:#0f1011;--surface:rgba(255,255,255,.045);--surface2:rgba(255,255,255,.07);--border:rgba(255,255,255,.08);--text:#f7f8f8;--muted:#8a8f98;--muted2:#62666d;--accent:#7170ff;--good:#27a644;--done:#10b981;--warn:#d99a27;--bad:#ef4444;}}
+*{{box-sizing:border-box}} body{{margin:0;background:radial-gradient(circle at 15% -10%,rgba(113,112,255,.18),transparent 35%),linear-gradient(180deg,#08090a,#0b0d10 40%,#08090a);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-feature-settings:"cv01","ss03";}}
+a{{color:#a8b0ff}} .page{{width:min(1440px,100%);margin:0 auto;padding:24px}} .hero{{display:flex;gap:20px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;padding:24px 0 12px}}
+h1{{font-size:clamp(30px,5vw,56px);line-height:1;letter-spacing:-1.05px;margin:0 0 12px;font-weight:590}} h2{{font-size:20px;margin:0 0 14px;letter-spacing:-.24px}} h3{{font-size:15px;margin:0;font-weight:590}} p{{line-height:1.55}} .muted,.small{{color:var(--muted);font-size:13px}} .mono,code,pre{{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}}
+.card,.worker-card,.process-card{{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:18px;box-shadow:inset 0 0 24px rgba(255,255,255,.015)}} .card strong{{font-weight:590}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}} .wide-grid{{display:grid;grid-template-columns:1.15fr .85fr;gap:14px}} .worker-grid,.process-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}}
+.row{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}} .between{{justify-content:space-between}} .hero-actions{{display:flex;gap:10px;flex-wrap:wrap}} .pill{{border:1px solid var(--border);border-radius:999px;padding:8px 12px;background:rgba(255,255,255,.03);color:#d0d6e0;font-size:13px}}
+.badge{{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:590;border:1px solid var(--border)}} .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}} .badge-good{{color:var(--good);background:rgba(39,166,68,.12)}} .badge-done{{color:var(--done);background:rgba(16,185,129,.12)}} .badge-warn{{color:var(--warn);background:rgba(217,154,39,.12)}} .badge-bad{{color:var(--bad);background:rgba(239,68,68,.12)}} .badge-neutral{{color:#a8b3c5;background:rgba(255,255,255,.04)}}
+.kpi{{display:flex;flex-direction:column;gap:8px;min-height:145px}} .kpi-value{{font-size:34px;font-weight:590;letter-spacing:-.7px}} .task{{min-height:48px;color:#d0d6e0}} .percent{{text-align:right;margin:.45rem 0 0;color:#d0d6e0;font-size:13px}}
+.progress{{height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.06)}} .progress span{{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),#8bd3ff)}}
+.meta-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}} dt{{color:var(--muted2);font-size:11px;margin-bottom:4px}} dd{{margin:0;font-size:13px;color:#d0d6e0;word-break:break-word}}
+.timeline{{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-height:680px;overflow:auto}} .timeline-item{{position:relative;padding:12px 12px 12px 42px;border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025)}} .timeline-item::before{{content:"";position:absolute;left:16px;top:18px;width:10px;height:10px;border-radius:50%;background:#8a8f98;box-shadow:0 0 0 5px rgba(255,255,255,.04)}} .timeline-good::before{{background:var(--good)}} .timeline-done::before{{background:var(--done)}} .timeline-warn::before{{background:var(--warn)}} .timeline-bad::before{{background:var(--bad)}} .timeline time{{display:block;color:#d0d6e0;font-family:ui-monospace,monospace;font-size:12px;margin-bottom:4px}} .timeline p{{margin:4px 0 0;color:#a8b3c5;font-size:14px}}
+table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-bottom:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}} th{{color:#d0d6e0;font-weight:510;font-size:12px}} .table-wrap{{overflow:auto}} pre{{background:#050607;color:#d0d6e0;padding:14px;border-radius:12px;border:1px solid var(--border);overflow:auto;font-size:12px}} details{{margin-top:10px}} summary{{cursor:pointer;color:#d0d6e0;font-size:13px}} details code{{display:block;margin-top:8px;color:#a8b3c5;word-break:break-all}}
+.empty{{border:1px dashed var(--border);border-radius:14px;padding:18px;color:var(--muted);background:rgba(255,255,255,.02)}} .warning{{border-color:rgba(217,154,39,.5);background:rgba(217,154,39,.08)}}
+@media (max-width:900px){{.page{{padding:16px}}.wide-grid{{grid-template-columns:1fr}}.meta-grid{{grid-template-columns:1fr}}.hero{{padding-top:16px}}.card,.worker-card,.process-card{{padding:15px;border-radius:15px}}}}
+@media (max-width:560px){{.page{{padding:12px}}h1{{font-size:30px}}.grid,.worker-grid,.process-grid{{grid-template-columns:1fr}}.hero-actions{{width:100%}}.pill{{width:100%;justify-content:center}}}}
+</style></head><body><main class="page">
+<section class="hero">
+  <div><h1>작업 현황 대시보드</h1><p class="muted">비전공자도 바로 볼 수 있게 “무슨 작업 중인지 · 언제 시작했는지 · 얼마나 지났는지 · 몇 %인지”를 프로세스/작업자별로 표시합니다.</p></div>
+  <div class="hero-actions"><span class="pill">자동 새로고침 15초</span><span class="pill">표시 시각 KST {html.escape(str(data.get('generated_at_display')))}</span><span class="pill">ROOT {html.escape(str(data.get('root')))}</span></div>
+</section>
+<section class="grid">
+  <article class="card kpi"><h2>전체 상태</h2><div>{badge(overall)}</div><div class="kpi-value">{progress}%</div>{progress_bar(progress, '전체 진행률')}<p class="muted">단계: {html.escape(ko_text(project.get('phase','unknown')))} · 모드: {html.escape(str(active_mode))}</p></article>
+  <article class="card kpi"><h2>현재 주 작업</h2><div>{badge(feature_worker.get('state') or overall)}</div><p>{html.escape(ko_text(feature_worker.get('message') or latest_iteration.get('feature') or project.get('phase') or '작업 정보 확인 중'))}</p><p class="muted">최근 반복: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
+  <article class="card kpi"><h2>Codex 사용량</h2><p>5시간 기준 <strong>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</strong></p><p>주간 기준 <strong>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</strong></p><p class="muted">모르면 unknown으로 표시합니다. 추정값을 지어내지 않습니다.</p></article>
+</section>
+<section class="card {'warning' if isolation else ''}"><h2>프로젝트 격리 상태</h2><p>이 화면은 <b>{PROJECT_NAME}</b>의 runtime JSON, 로그, 현재 하네스 프로세스만 표시합니다.</p><ul>{list_items(isolation) if isolation else '<li>기존 ABC_PROJECT 프로세스 영향 없음</li>'}</ul></section>
+<section class="wide-grid">
+  <article class="card"><h2>시간별 작업 기록</h2><p class="muted">예: 2026/06/22 12:13:23 로그인 UI 완성 형식으로, 완료/로그/시작/작업자 heartbeat를 최신순 표시합니다.</p><ol class="timeline">{timeline_html(data.get('timeline') or [])}</ol></article>
+  <article class="card"><h2>최근 완료/성과</h2><ul>{list_items(project.get('last_3h_achievements'))}</ul><h2>다음 작업</h2><ul>{list_items(project.get('next_actions'))}</ul><h2>막힌 점 / 사용자 필요</h2><ul>{list_items(project.get('blockers'))}</ul></article>
+</section>
+<section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>
+<section class="card"><h2>프로세스별 실시간 상태</h2><p class="muted">실제 OS 프로세스를 읽어 시작 시각과 경과 시간을 표시합니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>
+<section class="grid">
+  <article class="card"><h2>서버별 비용/상태</h2><div class="table-wrap"><table><tr><th>서버</th><th>상태</th><th>예상 비용</th><th>확인 시각</th></tr>{cost_rows_html(cost)}</table></div></article>
+  <article class="card"><h2>포트 상태</h2><div class="table-wrap"><table><tr><th>포트</th><th>상태</th></tr>{port_rows}</table></div></article>
+</section>
+<section class="grid">
+  <article class="card"><h2>Git 상태</h2><pre>{html.escape(str(data.get('git_status')))}</pre></article>
+  <article class="card"><h2>최근 백그라운드 로그</h2><pre>{html.escape(log)}</pre></article>
+</section>
+</main><script>
+function fmtDuration(total){{total=Math.max(0,Math.floor(total));const d=Math.floor(total/86400);total%=86400;const h=Math.floor(total/3600);total%=3600;const m=Math.floor(total/60);const s=total%60;const parts=[];if(d)parts.push(`${{d}}일`);if(h||d)parts.push(`${{h}}시간`);if(m||h||d)parts.push(`${{m}}분`);if(!parts.length)parts.push(`${{s}}초`);return parts.join(' ');}}
+setInterval(()=>{{document.querySelectorAll('[data-elapsed-seconds]').forEach((el)=>{{const next=Number(el.dataset.elapsedSeconds||0)+1;el.dataset.elapsedSeconds=String(next);el.textContent=fmtDuration(next);}});}},1000);
+</script></body></html>"""
     return html_text.encode("utf-8")
 
 
