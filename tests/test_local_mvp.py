@@ -1352,9 +1352,34 @@ class LocalMvpHttpTests(unittest.TestCase):
         raw = json.dumps(check, ensure_ascii=False)
         routes = {route["path"]: route for route in check["routes"]}
         developer = self.html("/developer")
+        required_visible_routes = {
+            "/": ("로그인 / 회원가입", "auth_first"),
+            "/login": ("로그인 / 회원가입", "auth_first"),
+            "/dashboard": ("관리자 개요", "operator"),
+            "/cameras": ("카메라 관리", "operator"),
+            "/events": ("이벤트/처리 workflow", "operator"),
+            "/auth": ("인증/세션 관리", "operator"),
+            "/model": ("모델/YOLO 상태", "operator"),
+            "/settings": ("운영 설정", "operator"),
+            "/developer": ("고급/API/테스트", "developer_advanced"),
+            "/db-guide": ("DB 확인 안내", "manager_db_guide"),
+            "/work-status": ("작업 현황", "operations_link"),
+        }
 
         self.assertTrue(check["ok"])
         self.assertGreaterEqual(check["route_count"], 18)
+        for route, (title, group) in required_visible_routes.items():
+            self.assertIn(route, routes)
+            self.assertEqual(routes[route]["group"], group)
+            self.assertTrue(routes[route]["checks"]["title_present"], route)
+            rendered_html = self.html(route)
+            self.assertIn(title, rendered_html)
+            self.assertIn("관리자 페이지 이동 흐름", rendered_html)
+        for route in ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings", "/db-guide", "/work-status"]:
+            self.assertNotIn('href="/api/health"', self.html(route))
+        self.assertIn('href="/api/health"', developer)
+        self.assertIn("sqlite3 -readonly", self.html("/db-guide"))
+        self.assertIn("dashboardworker와 qaworker는", self.html("/work-status"))
         self.assertEqual(routes["/"]["renders_as"], "/login")
         self.assertEqual(routes["/"]["group"], "auth_first")
         self.assertTrue(routes["/"]["checks"]["login_signup_visible"])
