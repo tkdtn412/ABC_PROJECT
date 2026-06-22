@@ -471,15 +471,16 @@ def progress_bar(percent: Any, label: str = "") -> str:
 
 
 def checklist_marker(status: str, checked: bool, label: str) -> str:
-    """Render different visual marks; only completed items are real checked boxes."""
-    if checked or status == "완료":
-        return f'<input class="check-box" type="checkbox" disabled checked aria-label="{html.escape(label)} 완료">'
-    if "막힘" in status or "확인 필요" in status:
+    """Render different visual marks; only actually completed/confirmed rows use checked boxes."""
+    normalized = str(status or "")
+    if "막힘" in normalized or "확인 필요" in normalized:
         return '<span class="state-mark state-blocked" aria-label="막힘/확인 필요">!</span>'
-    if "진행" in status:
+    if "진행" in normalized or "작업 중" in normalized or "실행 중" in normalized:
         return '<span class="state-mark state-working" aria-label="진행 중">▶</span>'
-    if "대기" in status:
+    if "대기" in normalized:
         return '<span class="state-mark state-waiting" aria-label="대기">○</span>'
+    if checked or normalized in {"완료", "성공", "확인됨"}:
+        return f'<input class="check-box" type="checkbox" disabled checked aria-label="{html.escape(label)} 완료">'
     return '<span class="state-mark state-open" aria-label="미완료">–</span>'
 
 
@@ -743,7 +744,6 @@ def render_html(data: dict[str, Any]) -> bytes:
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{PROJECT_NAME} 작업 현황</title>
-<meta http-equiv="refresh" content="15">
 <style>
 :root{{color-scheme:dark;--bg:#08090a;--panel:#0f1011;--surface:rgba(255,255,255,.045);--surface2:rgba(255,255,255,.07);--border:rgba(255,255,255,.08);--text:#f7f8f8;--muted:#8a8f98;--muted2:#62666d;--accent:#7170ff;--good:#27a644;--done:#10b981;--warn:#d99a27;--bad:#ef4444;}}
 *{{box-sizing:border-box}} body{{margin:0;background:radial-gradient(circle at 15% -10%,rgba(113,112,255,.18),transparent 35%),linear-gradient(180deg,#08090a,#0b0d10 40%,#08090a);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-feature-settings:"cv01","ss03";}}
@@ -765,8 +765,8 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
 @media (max-width:560px){{.page{{padding:12px}}h1{{font-size:30px}}.grid,.worker-grid,.process-grid{{grid-template-columns:1fr}}.hero-actions{{width:100%}}.pill{{width:100%;justify-content:center}}}}
 </style></head><body><main class="page">
 <section class="hero">
-  <div><h1>작업 현황 대시보드</h1><p class="muted">진행도 % 대신 작업 체크리스트로 “완료/진행 중/대기/막힘”을 체크·미체크 상태로 확인합니다. 시작 시각과 경과 시간은 그대로 표시합니다.</p></div>
-  <div class="hero-actions"><span class="pill">자동 새로고침 15초</span><span class="pill">표시 시각 KST {html.escape(str(data.get('generated_at_display')))}</span><span class="pill">ROOT {html.escape(str(data.get('root')))}</span></div>
+  <div><h1>작업 현황 대시보드</h1><p class="muted">진행도 % 대신 작업 체크리스트로 “완료/진행 중/대기/막힘”을 체크·미체크 상태로 확인합니다. 시작 시각과 경과 시간은 그대로 표시하고, 화면은 페이지 새로고침 없이 자동 갱신합니다.</p></div>
+  <div class="hero-actions"><span class="pill" id="live-status-pill">실시간 갱신 대기</span><span class="pill">표시 시각 KST <span id="dashboard-generated-at">{html.escape(str(data.get('generated_at_display')))}</span></span><span class="pill">ROOT {html.escape(str(data.get('root')))}</span></div>
 </section>
 <section class="grid">
   <article class="card kpi summary-card"><h2>백그라운드 전체가 하는 일</h2><div>{badge(feature_worker.get('state') or overall)}</div><p class="work-title">{html.escape(work_title)}</p><p class="summary-text">{html.escape(work_summary)}</p><p class="muted">최근 반복/검증: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
@@ -789,14 +789,37 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
 </section>
 </main><script>
 function fmtDuration(total){{total=Math.max(0,Math.floor(total));const d=Math.floor(total/86400);total%=86400;const h=Math.floor(total/3600);total%=3600;const m=Math.floor(total/60);const s=total%60;const parts=[];if(d)parts.push(`${{d}}일`);if(h||d)parts.push(`${{h}}시간`);if(m||h||d)parts.push(`${{m}}분`);if(!parts.length)parts.push(`${{s}}초`);return parts.join(' ');}}
-setInterval(()=>{{document.querySelectorAll('[data-elapsed-seconds]').forEach((el)=>{{const next=Number(el.dataset.elapsedSeconds||0)+1;el.dataset.elapsedSeconds=String(next);el.textContent=fmtDuration(next);}});}},1000);
+function tickElapsedTimers(){{document.querySelectorAll('[data-elapsed-seconds]').forEach((el)=>{{const next=Number(el.dataset.elapsedSeconds||0)+1;el.dataset.elapsedSeconds=String(next);el.textContent=fmtDuration(next);}});}}
+function setLivePill(text){{const pill=document.getElementById('live-status-pill');if(pill) pill.textContent=text;}}
+async function liveUpdateDashboard(){{
+  try {{
+    const response = await fetch(`${{window.location.pathname || '/'}}?live=1&t=${{Date.now()}}`, {{cache:'no-store'}});
+    if (!response.ok) throw new Error(`HTTP ${{response.status}}`);
+    const html = await response.text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const nextMain = doc.querySelector('main.page');
+    const currentMain = document.querySelector('main.page');
+    if (nextMain && currentMain) {{
+      currentMain.innerHTML = nextMain.innerHTML;
+      const generatedAt = document.getElementById('dashboard-generated-at')?.textContent || new Date().toLocaleTimeString();
+      setLivePill(`실시간 갱신 완료 · ${{generatedAt}}`);
+    }}
+  }} catch (err) {{
+    setLivePill(`실시간 갱신 오류 · ${{new Date().toLocaleTimeString()}}`);
+    console.warn('live dashboard update failed', err);
+  }}
+}}
+setInterval(tickElapsedTimers,1000);
+setInterval(liveUpdateDashboard,5000);
+setTimeout(liveUpdateDashboard,1000);
 </script></body></html>"""
     return html_text.encode("utf-8")
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.startswith("/api/status"):
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/api/status"):
             body = json.dumps(status_snapshot(), ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -804,7 +827,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path in ("/", "/project", "/status"):
+        if path in ("/", "/project", "/status"):
             body = render_html(status_snapshot())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
