@@ -4445,11 +4445,18 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 class LocalMvpHandler(BaseHTTPRequestHandler):
     db_path: Path
 
+    def send_common_security_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+
     def send_json(self, data: Any, status: int = 200) -> None:
         body = json_bytes(data)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_common_security_headers()
         self.end_headers()
         self.wfile.write(body)
 
@@ -4457,6 +4464,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_common_security_headers()
         self.end_headers()
         self.wfile.write(body)
 

@@ -765,6 +765,41 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             return resp.read().decode("utf-8")
 
+    def response_headers(self, path, method="GET", headers=None):
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            method=method,
+            headers=headers or {},
+        )
+        with request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            resp.read()
+            return resp.headers
+
+    def error_response_headers(self, path, expected_status, method="GET", headers=None):
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            method=method,
+            headers=headers or {},
+        )
+        with self.assertRaises(HTTPError) as raised:
+            request.urlopen(req, timeout=5)
+        self.assertEqual(raised.exception.code, expected_status)
+        raised.exception.read()
+        return raised.exception.headers
+
+    def assert_no_store_security_headers(self, headers):
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertEqual(headers.get("Pragma"), "no-cache")
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
+
+    def test_admin_and_api_responses_are_not_browser_cached(self):
+        for path in ("/", "/login", "/dashboard", "/developer", "/api/health", "/api/dashboard-state", "/api/status"):
+            self.assert_no_store_security_headers(self.response_headers(path))
+
+        self.assert_no_store_security_headers(self.error_response_headers("/api/auth/me", expected_status=401))
+
     def test_admin_ui_starts_with_login_signup_landing(self):
         html = self.html("/")
         login_html = self.html("/login")
