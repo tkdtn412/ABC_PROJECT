@@ -1963,6 +1963,7 @@ def admin_pages_manifest() -> dict[str, Any]:
     required_smoke_paths = [
         "/",
         "/login",
+        "/signup",
         "/dashboard",
         "/overview",
         "/cameras",
