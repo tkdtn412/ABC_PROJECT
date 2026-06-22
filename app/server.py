@@ -1686,6 +1686,9 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
         content += """<section class="card"><h2>페이지 바로가기</h2>
 <p class="small">운영자는 필요한 작업 화면으로 직접 이동합니다. API 원문 확인은 고급/API에서만 다룹니다.</p>
 <p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/operator-checklist">운영 체크리스트</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/session">현재 세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/db-guide">DB 확인 안내</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
+        content += """<section class="card"><h2>세션 빠른 작업</h2>
+<p class="small">로그인 직후 현재 브라우저 세션이 유효한지 확인하고, 필요하면 서버 세션 폐기 또는 브라우저 로그아웃으로 이어집니다. 이 개요 화면에는 세션 원문과 인증 검증값을 표시하지 않습니다.</p>
+<p><a class="button" href="/session">현재 세션 확인</a> <a class="button" href="/auth">로그인/회원가입 관리</a> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>"""
         content += """<script>
 async function refreshOverviewCards() {
   const status = document.getElementById('overview-live-status');

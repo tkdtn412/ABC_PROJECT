@@ -910,6 +910,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/db-guide"', dashboard_html)
         self.assertIn("DB 확인 안내", dashboard_html)
         self.assertIn('href="/work-status"', dashboard_html)
+        self.assertIn("세션 빠른 작업", dashboard_html)
+        self.assertIn("로그인 직후 현재 브라우저 세션이 유효한지 확인", dashboard_html)
+        self.assertIn("서버 세션 폐기 또는 브라우저 로그아웃", dashboard_html)
+        self.assertIn("세션 원문과 인증 검증값을 표시하지 않습니다", dashboard_html)
+        self.assertIn('href="/session">현재 세션 확인</a>', dashboard_html)
+        self.assertIn('href="/auth">로그인/회원가입 관리</a>', dashboard_html)
+        self.assertIn('href="/logout">브라우저 로그아웃</a>', dashboard_html)
         self.assertNotIn('href="/api/health"', dashboard_html)
 
     def test_admin_source_no_long_anchor_dashboard_regression(self):
