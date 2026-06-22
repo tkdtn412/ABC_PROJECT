@@ -3659,6 +3659,21 @@ def _page_boundary_notice_html(active_path: str) -> str:
     )
 
 
+def _page_split_status_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    raw_json_owner = "/developer"
+    db_guide_owner = "/db-guide"
+    route_mode = "login_first" if canonical_path in {"/login", "/signup"} else "separate_admin_page"
+    return (
+        '<section class="page-guide split-status" aria-label="다중 페이지 분리 상태">'
+        '<div><span>다중 페이지 분리 상태</span>'
+        f"<strong>현재 화면은 <code>{html.escape(canonical_path)}</code> 독립 route로 렌더링됩니다.</strong>"
+        f"<p class=\"small\">모드: <code>{html.escape(route_mode)}</code> / raw JSON 전용: "
+        f"<code>{html.escape(raw_json_owner)}</code> / DB 읽기 전용 안내: <code>{html.escape(db_guide_owner)}</code></p></div>"
+        "</section>"
+    )
+
+
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     nav = _admin_nav_html(active_path)
     page_badge = (
@@ -3674,7 +3689,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_boundary_notice_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
