@@ -742,6 +742,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("로그인 / 회원가입", signup_html)
         self.assertIn("로컬 mock 회원가입", signup_html)
         self.assertIn("인증 검증값과 실제 세션 값", html)
+        self.assertNotIn("className = 'auth-gate'", html)
+        self.assertNotIn("로그인/회원가입 먼저 진행합니다", html)
         self.assertNotIn("token_hash", html)
         self.assertNotIn("password_hash", html)
         self.assertNotIn("token hash", html)
@@ -807,6 +809,34 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="#cameras"', source)
         self.assertNotIn('href="#api-tests"', source)
         self.assertNotIn('class="section-nav"', source)
+
+    def test_admin_protected_pages_have_login_first_client_gate(self):
+        protected_pages = [
+            "/dashboard",
+            "/cameras",
+            "/events",
+            "/auth",
+            "/session",
+            "/model",
+            "/settings",
+            "/developer",
+            "/db-guide",
+            "/work-status",
+        ]
+        for route in protected_pages:
+            rendered = self.html(route)
+            self.assertIn("className = 'auth-gate'", rendered)
+            self.assertIn("로그인/회원가입 먼저 진행합니다", rendered)
+            self.assertIn("abcRoadCctvSessionToken", rendered)
+            self.assertIn("abcRoadSessionToken", rendered)
+            self.assertIn("window.location.href = '/login'", rendered)
+            self.assertNotIn("session_token", rendered)
+            self.assertNotIn("token_hash", rendered)
+            self.assertNotIn("password_hash", rendered)
+
+        self.assertNotIn("className = 'auth-gate'", self.html("/login"))
+        self.assertNotIn("className = 'auth-gate'", self.html("/signup"))
+        self.assertNotIn("className = 'auth-gate'", self.html("/logout"))
 
     def test_current_session_page_checks_browser_local_mock_session_safely(self):
         rendered = self.html("/session")
@@ -913,6 +943,7 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertTrue(manifest["login_signup_first"])
         self.assertTrue(manifest["separate_pages"])
+        self.assertTrue(manifest["client_side_auth_gate"])
         self.assertEqual(manifest["default_route"], "/")
         self.assertEqual(manifest["post_login_route"], "/dashboard")
         self.assertEqual(manifest["raw_json_links_page"], "/developer")

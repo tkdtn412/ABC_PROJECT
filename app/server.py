@@ -1052,6 +1052,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "post_login_route": "/dashboard",
         "login_signup_first": True,
         "separate_pages": True,
+        "client_side_auth_gate": True,
         "raw_json_links_page": "/developer",
         "normal_operator_pages_expose_raw_json_links": False,
         "pages": [
@@ -1093,7 +1094,27 @@ a{color:#dbeafe;text-decoration:none}.top{border-bottom:1px solid #293241;backgr
 table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #2b3544;padding:9px;text-align:left;vertical-align:top}th{color:#9fd3ff}
 button,input{border-radius:8px;border:1px solid #334155;background:#101827;color:#fff;padding:8px 10px}button,.button{background:#2563eb;border-color:#3b82f6;color:#fff;display:inline-block;padding:9px 12px;border-radius:8px}
 pre{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;overflow:auto;color:#dbeafe}.warning{border-left:4px solid #f59e0b;background:#241b0f}.ok{border-left:4px solid #22c55e;background:#102017}
+.auth-gate{border:1px solid #f59e0b;background:#241b0f;border-radius:8px;padding:12px;margin:0 0 16px;color:#fde68a}
 """
+
+
+def _admin_auth_gate_script(active_path: str) -> str:
+    if active_path in {"/login", "/signup", "/logout"}:
+        return ""
+    return """
+<script>
+(function () {
+  const authValue = localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
+  if (authValue) return;
+  const gate = document.createElement('section');
+  gate.className = 'auth-gate';
+  gate.setAttribute('role', 'alert');
+  gate.textContent = '로그인/회원가입 먼저 진행합니다. 로컬 mock 세션이 없어 로그인 화면으로 이동합니다.';
+  const page = document.querySelector('.page');
+  if (page) page.prepend(gate);
+  setTimeout(() => { window.location.href = '/login'; }, 900);
+})();
+</script>"""
 
 
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
@@ -1106,7 +1127,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a><nav class="nav" aria-label="관리자 페이지">{nav}</nav></div></header>
-<main class="page"><p class="small">페이지 구분: {html.escape(page_badge)}</p>{content}</main></body></html>"""
+<main class="page"><p class="small">페이지 구분: {html.escape(page_badge)}</p>{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
