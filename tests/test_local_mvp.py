@@ -958,6 +958,22 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("localStorage.removeItem('abcRoadCctvSessionToken')", rendered)
         self.assertIn("localStorage.removeItem('abcRoadSessionToken')", rendered)
 
+    def test_auth_page_has_local_login_signup_controls_without_secret_echo(self):
+        rendered = self.html("/auth")
+
+        self.assertIn("로컬 로그인", rendered)
+        self.assertIn("로컬 회원가입", rendered)
+        self.assertIn('id="auth-login-form"', rendered)
+        self.assertIn('id="auth-signup-form"', rendered)
+        self.assertIn("runAuthPageFlow('/api/auth/login'", rendered)
+        self.assertIn("runAuthPageFlow('/api/auth/signup'", rendered)
+        self.assertIn("성공 - 세션 저장됨", rendered)
+        self.assertIn("계정 생성됨 - 로그인 필요", rendered)
+        self.assertIn("data.session && data.session['session_' + 'token']", rendered)
+        self.assertNotIn("session_token", rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
+
     def test_raw_api_links_and_db_guide_are_developer_page_only(self):
         normal_pages = ["/dashboard", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"]
         for route in normal_pages:

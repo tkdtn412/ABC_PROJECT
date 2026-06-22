@@ -1561,7 +1561,11 @@ document.querySelectorAll('[data-event-id][data-next-status]').forEach((button) 
     if page == "/auth":
         content = f"""<section class="hero"><h1>인증/세션 관리</h1><p class="lead">로컬 mock 인증 상태와 세션 수를 확인합니다. 세션 원문과 인증 검증값은 노출하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">폐기 세션</div><div class="metric">{auth_summary['revoked_session_count']}</div></section><section class="card"><div class="label">만료 세션</div><div class="metric">{auth_summary['expired_session_count']}</div></section></div>
-<section class="card"><h2>브라우저 로컬 세션 상태</h2><p class="small">로그인/회원가입 랜딩과 관리자 인증 화면은 동일한 로컬 mock 세션을 인식합니다. 토큰 원문은 표시하지 않고 저장 여부만 보여줍니다.</p><p class="small">상태: <span id="auth-browser-session-status">확인 중</span></p></section>
+<div class="grid">
+ <section class="card"><h2>로컬 로그인</h2><p class="small">현재 브라우저에 로컬 mock 세션을 저장합니다. 실제 세션 값은 표시하지 않습니다.</p><form id="auth-login-form"><p><input id="auth-login-email" type="email" placeholder="admin@example.local" aria-label="이메일" required></p><p><input id="auth-login-password" type="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로그인</button></form></section>
+ <section class="card"><h2>로컬 회원가입</h2><p class="small">개발용 관리자 계정을 만든 뒤 같은 브라우저 세션으로 저장합니다.</p><form id="auth-signup-form"><p><input id="auth-signup-email" type="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="auth-signup-password" type="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="auth-signup-display-name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">회원가입</button></form></section>
+</div>
+<section class="card"><h2>브라우저 로컬 세션 상태</h2><p class="small">로그인/회원가입 랜딩과 관리자 인증 화면은 동일한 로컬 mock 세션을 인식합니다. 토큰 원문은 표시하지 않고 저장 여부만 보여줍니다.</p><p class="small">상태: <span id="auth-browser-session-status">확인 중</span></p><p class="small">처리 결과: <span id="auth-page-result">대기</span></p></section>
 <section class="card"><h2>운영 안내</h2><p class="small">세션 폐기, Bearer 인증 확인, curl 예시는 고급/API 페이지에서 수행합니다. 정상 운영 화면은 민감한 인증 필드 이름과 값을 표시하지 않습니다.</p></section>
 <script>
 function authToken() {{
@@ -1577,6 +1581,38 @@ function setAuthToken(token) {{
   }}
   document.getElementById('auth-browser-session-status').textContent = token ? '저장됨' : '없음';
 }}
+async function runAuthPageFlow(path, payload) {{
+  const result = document.getElementById('auth-page-result');
+  result.textContent = '처리 중';
+  const response = await fetch(path, {{
+    method: 'POST',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify(payload),
+  }});
+  const data = await response.json();
+  if (!response.ok) {{
+    result.textContent = data.error || '실패';
+    return;
+  }}
+  const token = data.session && data.session['session_' + 'token'];
+  setAuthToken(token || authToken());
+  result.textContent = token ? '성공 - 세션 저장됨' : '계정 생성됨 - 로그인 필요';
+}}
+document.getElementById('auth-login-form').addEventListener('submit', (event) => {{
+  event.preventDefault();
+  runAuthPageFlow('/api/auth/login', {{
+    email: document.getElementById('auth-login-email').value,
+    password: document.getElementById('auth-login-password').value,
+  }});
+}});
+document.getElementById('auth-signup-form').addEventListener('submit', (event) => {{
+  event.preventDefault();
+  runAuthPageFlow('/api/auth/signup', {{
+    email: document.getElementById('auth-signup-email').value,
+    password: document.getElementById('auth-signup-password').value,
+    display_name: document.getElementById('auth-signup-display-name').value,
+  }});
+}});
 setAuthToken(authToken());
 </script>"""
         return _admin_layout("인증/세션 관리", "/auth", content)
