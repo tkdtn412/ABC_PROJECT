@@ -1039,6 +1039,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn("매니저 DB 확인 체크리스트", body)
             self.assertNotIn("일반 운영 화면과의 분리", body)
             self.assertNotIn('href="/api/db/inspection"', body)
+            self.assertNotIn("운영/고급 경계 요약", body)
 
     def test_dashboard_shows_operator_home_summary_without_raw_api_links(self):
         rendered = self.html("/dashboard")
@@ -1775,6 +1776,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("페이지 경계 매트릭스", developer)
         self.assertIn("일반 운영 화면, 매니저 DB 확인, 고급/API 화면이 어떤 정보를 표시할 수 있는지 route별로 고정합니다.", developer)
         self.assertIn("<th>경로</th><th>그룹</th><th>raw JSON</th><th>DB 명령</th><th>표시 역할</th>", developer)
+        self.assertIn("운영/고급 경계 요약", developer)
+        self.assertIn("일반 운영 페이지가 raw JSON 링크와 DB 조회 명령을 숨기는지 고급/API에서만 요약합니다.", developer)
+        self.assertIn("<th>경계 상태</th><th>일반 운영 페이지</th><th>실패 페이지</th>", developer)
+        self.assertIn("<td>통과</td><td>9</td><td>없음</td>", developer)
         self.assertIn("완료 기준 체크리스트", developer)
         self.assertIn("Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다", developer)
         self.assertIn("<th>항목</th><th>route</th><th>상태</th><th>증거</th>", developer)

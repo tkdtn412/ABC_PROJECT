@@ -5147,10 +5147,16 @@ refreshCurrentSession();
                 ("DB 읽기 전용 명령", page_contract["db_read_only_commands_visible_only_on"]),
             )
         )
+        boundary_ok_text = "통과" if boundary_matrix["ok"] and operator_boundary["ok"] else "확인 필요"
+        boundary_operator_count = len(
+            [row for row in boundary_matrix["matrix"] if row.get("normal_operator_page")]
+        )
+        boundary_failed_pages = ", ".join(operator_boundary["failed_pages"]) or "없음"
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>고급/API 별칭</h2><p class="small"><code>/api-tools</code>는 같은 고급/API 전용 화면으로 연결되는 별칭입니다. 일반 운영자는 이 화면 대신 <code>/dashboard</code>, <code>/cameras</code>, <code>/events</code>를 사용합니다.</p><p><a class="button" href="/api-tools">/api-tools 별칭으로 열기</a> <a class="button" href="/developer">/developer 기본 경로로 열기</a></p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
 <section class="card ok"><h2>관리자 페이지 계약</h2><p class="small">비기술 사용자가 보는 9620 흐름을 고급/API에서 한 번에 점검합니다. 일반 운영 화면은 이 진단 표 대신 각 업무 페이지를 보여줍니다.</p><table><thead><tr><th>항목</th><th>계약</th></tr></thead><tbody>{page_contract_rows}</tbody></table></section>
+<section class="card ok"><h2>운영/고급 경계 요약</h2><p class="small">일반 운영 페이지가 raw JSON 링크와 DB 조회 명령을 숨기는지 고급/API에서만 요약합니다.</p><table><thead><tr><th>경계 상태</th><th>일반 운영 페이지</th><th>실패 페이지</th></tr></thead><tbody><tr><td>{html.escape(boundary_ok_text)}</td><td>{html.escape(str(boundary_operator_count))}</td><td>{html.escape(boundary_failed_pages)}</td></tr></tbody></table><p class="small">운영 화면에는 이 raw 진단 링크를 표시하지 않고, 상세는 아래 경계 매트릭스와 <code>/api/admin-operator-page-boundary</code>에서만 확인합니다.</p></section>
 <section class="card ok"><h2>완료 기준 체크리스트</h2><p class="small">Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다. 일반 운영 화면에는 raw API 진단을 섞지 않습니다.</p><table><thead><tr><th>항목</th><th>route</th><th>상태</th><th>증거</th></tr></thead><tbody>{done_rows}</tbody></table></section>
 <section class="card"><h2>필수 페이지 제목 매트릭스</h2><p class="small">로그인-first 관리자 UI의 필수 화면 제목과 raw JSON 노출 경계를 고급/API에서만 점검합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th></tr></thead><tbody>{page_title_rows}</tbody></table><p><a class="button" href="/api/admin-page-titles">/api/admin-page-titles 열기</a> <a class="button" href="/api/admin-completion-status">/api/admin-completion-status 열기</a></p></section>
 <section class="card ok"><h2>렌더링 self-check 요약</h2><p class="small">서버가 로그인/회원가입 첫 화면, 별도 관리자 route, raw JSON 격리, DB 안내 노출을 HTML 렌더링 기준으로 점검한 결과입니다. 이 요약은 고급/API 화면에만 표시합니다.</p><table><tbody>
