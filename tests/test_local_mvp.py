@@ -3715,6 +3715,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(state["admin_ui"]["first_screen"]["login_signup_first"])
         self.assertEqual(state["admin_ui"]["summary"]["raw_json_links_page"], "/developer")
         self.assertEqual(state["admin_ui"]["summary"]["db_guide_route"], "/db-guide")
+        self.assertEqual(state["admin_ui"]["page_contract"]["first_screen"], "로그인/회원가입")
+        self.assertEqual(state["admin_ui"]["page_contract"]["post_login_route"], "/dashboard")
+        self.assertIn("/cameras", state["admin_ui"]["page_contract"]["operator_pages"])
+        self.assertIn("/events", state["admin_ui"]["page_contract"]["operator_pages"])
+        self.assertEqual(state["admin_ui"]["page_contract"]["advanced_page"], "/developer")
+        self.assertEqual(state["admin_ui"]["page_contract"]["api_raw_json_visible_only_on"], "/developer")
+        self.assertEqual(state["admin_ui"]["page_contract"]["db_read_only_commands_visible_only_on"], "/db-guide")
         self.assertFalse(state["admin_ui"]["policy"]["raw_json_links_rendered"])
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("http://127.0.0.1:9621/video", raw)
@@ -3733,6 +3740,22 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(state["admin_ui"]["ok"])
         self.assertEqual(state["admin_ui"]["operator_text"]["status"], "다중 페이지 관리자 UI 사용 가능")
         self.assertNotIn('href="/api/dashboard-state"', rendered)
+
+    def test_developer_page_shows_admin_page_contract_without_leaking_to_operator_pages(self):
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        state = self.get_json("/api/dashboard-state")
+
+        self.assertIn("관리자 페이지 계약", developer)
+        self.assertIn("<td>첫 화면</td><td>로그인/회원가입</td>", developer)
+        self.assertIn("<td>로그인 후 기본 이동</td><td>/dashboard</td>", developer)
+        self.assertIn("<td>운영 페이지</td><td>/dashboard, /cameras, /events, /auth, /session, /model, /settings</td>", developer)
+        self.assertIn("<td>매니저 페이지</td><td>/db-guide, /work-status</td>", developer)
+        self.assertIn("<td>고급/API 전용</td><td>/developer</td>", developer)
+        self.assertIn("<td>raw JSON 노출</td><td>/developer</td>", developer)
+        self.assertIn("<td>DB 읽기 전용 명령</td><td>/db-guide</td>", developer)
+        self.assertEqual(state["admin_ui"]["page_contract"]["manager_pages"], ["/db-guide", "/work-status"])
+        self.assertNotIn("관리자 페이지 계약", dashboard)
 
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
         self.post_json(

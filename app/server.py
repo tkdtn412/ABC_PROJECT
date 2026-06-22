@@ -3095,6 +3095,15 @@ def admin_operator_readiness(db_path: Path) -> dict[str, Any]:
             "db_guide_route": manifest["operator_completion_check"]["db_route"],
             "work_status_route": manifest["operator_completion_check"]["work_status_route"],
         },
+        "page_contract": {
+            "first_screen": "로그인/회원가입",
+            "post_login_route": "/dashboard",
+            "operator_pages": ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+            "manager_pages": ["/db-guide", "/work-status"],
+            "advanced_page": "/developer",
+            "api_raw_json_visible_only_on": "/developer",
+            "db_read_only_commands_visible_only_on": "/db-guide",
+        },
         "operator_text": {
             "status": "다중 페이지 관리자 UI 사용 가능" if completion["ok"] and audit["ok"] else "관리자 UI 점검 필요",
             "next": "9620 첫 화면에서 로그인/회원가입 후 관리자 개요, 카메라 관리, 이벤트/처리 순서로 확인합니다.",
@@ -4921,9 +4930,26 @@ refreshCurrentSession();
             "</tr>"
             for row in admin_page_title_matrix()
         )
+        page_contract = admin_operator_readiness(db_path)["page_contract"]
+        page_contract_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(label)}</td>"
+            f"<td>{html.escape(value)}</td>"
+            "</tr>"
+            for label, value in (
+                ("첫 화면", page_contract["first_screen"]),
+                ("로그인 후 기본 이동", page_contract["post_login_route"]),
+                ("운영 페이지", ", ".join(page_contract["operator_pages"])),
+                ("매니저 페이지", ", ".join(page_contract["manager_pages"])),
+                ("고급/API 전용", page_contract["advanced_page"]),
+                ("raw JSON 노출", page_contract["api_raw_json_visible_only_on"]),
+                ("DB 읽기 전용 명령", page_contract["db_read_only_commands_visible_only_on"]),
+            )
+        )
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>고급/API 별칭</h2><p class="small"><code>/api-tools</code>는 같은 고급/API 전용 화면으로 연결되는 별칭입니다. 일반 운영자는 이 화면 대신 <code>/dashboard</code>, <code>/cameras</code>, <code>/events</code>를 사용합니다.</p><p><a class="button" href="/api-tools">/api-tools 별칭으로 열기</a> <a class="button" href="/developer">/developer 기본 경로로 열기</a></p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
+<section class="card ok"><h2>관리자 페이지 계약</h2><p class="small">비기술 사용자가 보는 9620 흐름을 고급/API에서 한 번에 점검합니다. 일반 운영 화면은 이 진단 표 대신 각 업무 페이지를 보여줍니다.</p><table><thead><tr><th>항목</th><th>계약</th></tr></thead><tbody>{page_contract_rows}</tbody></table></section>
 <section class="card ok"><h2>완료 기준 체크리스트</h2><p class="small">Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다. 일반 운영 화면에는 raw API 진단을 섞지 않습니다.</p><table><thead><tr><th>항목</th><th>route</th><th>상태</th><th>증거</th></tr></thead><tbody>{done_rows}</tbody></table></section>
 <section class="card"><h2>필수 페이지 제목 매트릭스</h2><p class="small">로그인-first 관리자 UI의 필수 화면 제목과 raw JSON 노출 경계를 고급/API에서만 점검합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th></tr></thead><tbody>{page_title_rows}</tbody></table><p><a class="button" href="/api/admin-page-titles">/api/admin-page-titles 열기</a> <a class="button" href="/api/admin-completion-status">/api/admin-completion-status 열기</a></p></section>
 <section class="card ok"><h2>렌더링 self-check 요약</h2><p class="small">서버가 로그인/회원가입 첫 화면, 별도 관리자 route, raw JSON 격리, DB 안내 노출을 HTML 렌더링 기준으로 점검한 결과입니다. 이 요약은 고급/API 화면에만 표시합니다.</p><table><tbody>
