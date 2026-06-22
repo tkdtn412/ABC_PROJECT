@@ -2675,6 +2675,11 @@ pre{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;o
 
 
 def _admin_nav_html(active_path: str) -> str:
+    def render_link(href: str, label: str) -> str:
+        active = href == active_path
+        current_attr = ' aria-current="page"' if active else ""
+        return f'<a class="{"active" if active else ""}" href="{href}"{current_attr}>{label}</a>'
+
     groups = [
         (
             "auth",
@@ -2714,10 +2719,7 @@ def _admin_nav_html(active_path: str) -> str:
     ]
     rendered_groups = []
     for key, title, aria_label, links in groups:
-        link_html = "".join(
-            f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
-            for href, label in links
-        )
+        link_html = "".join(render_link(href, label) for href, label in links)
         rendered_groups.append(
             f'<div class="nav-group"><span class="nav-title">{html.escape(title)}</span>'
             f'<nav class="nav {html.escape(key)}" aria-label="{html.escape(aria_label)}">{link_html}</nav></div>'
