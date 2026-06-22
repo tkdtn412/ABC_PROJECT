@@ -1479,8 +1479,20 @@ refreshCurrentSession();
         return _admin_layout("모델/YOLO 상태", "/model", content)
 
     if page == "/settings":
-        content = """<section class="hero"><h1>운영 설정</h1><p class="lead">서버 URL, 카메라 ID, confidence, FPS, ROI, 이벤트 정책은 코드 하드코딩 대신 DB/env/config 기반으로 관리합니다.</p></section>
-<section class="card"><h2>설정 원칙</h2><p class="small">현재 화면은 설정 정책 확인용입니다. 값 변경 API는 고급/API 페이지 또는 별도 운영 폼으로 분리해서 다룹니다.</p></section>"""
+        content = f"""<section class="hero"><h1>운영 설정</h1><p class="lead">서버 URL, 카메라 ID, confidence, FPS, ROI, 이벤트 정책은 코드 하드코딩 대신 DB/env/config 기반으로 관리합니다.</p></section>
+<div class="grid">
+ <section class="card"><div class="label">실행 모드</div><div class="metric">{html.escape(RUNTIME_MODE)}</div><p class="small">기본 실행 대상은 항상 켜진 서버입니다.</p></section>
+ <section class="card"><div class="label">DB 파일</div><div class="metric">SQLite</div><p class="small"><code>local_storage/abc_road_cctv.db</code> ignored/local 전용</p></section>
+ <section class="card"><div class="label">캡처 저장</div><div class="metric">local only</div><p class="small">개발/테스트 프레임은 ignored local_storage 아래에만 저장합니다.</p></section>
+ <section class="card"><div class="label">모델 설정</div><div class="metric">{html.escape(str(detector.get('model_status')))}</div><p class="small">모델 경로는 공개 UI에서 절대경로를 표시하지 않습니다.</p></section>
+</div>
+<section class="card"><h2>변경 가능 정책</h2><table><thead><tr><th>영역</th><th>현재 운영 원칙</th><th>정상 변경 위치</th></tr></thead><tbody>
+<tr><td>카메라 ID/heartbeat</td><td>DB 등록값과 heartbeat API 기준</td><td>카메라 관리/API</td></tr>
+<tr><td>FPS/confidence/ROI</td><td>허용 목록과 범위 검증 후 저장</td><td>카메라 settings API</td></tr>
+<tr><td>이벤트 workflow</td><td>new → acknowledged → resolved 전방향 처리</td><td>이벤트/처리 페이지</td></tr>
+<tr><td>인증 세션</td><td>로컬 mock users/sessions 기반, 검증값 비공개</td><td>인증/세션 및 현재 세션 페이지</td></tr>
+</tbody></table></section>
+<section class="card warning"><h2>고급 변경</h2><p class="small">raw JSON, curl, DB 직접 조회 절차는 일반 운영 화면이 아니라 고급/API와 매니저용 DB 페이지에서만 다룹니다.</p></section>"""
         return _admin_layout("운영 설정", "/settings", content)
 
     if page == "/developer":

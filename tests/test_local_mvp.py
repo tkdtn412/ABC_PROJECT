@@ -1017,6 +1017,31 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", rendered)
         self.assertNotIn("stream_url", rendered)
 
+    def test_settings_page_shows_read_only_operational_policy_without_raw_api_links(self):
+        rendered = self.html("/settings")
+
+        self.assertIn("운영 설정", rendered)
+        self.assertIn("실행 모드", rendered)
+        self.assertIn("server-first-always-on", rendered)
+        self.assertIn("DB 파일", rendered)
+        self.assertIn("local_storage/abc_road_cctv.db", rendered)
+        self.assertIn("캡처 저장", rendered)
+        self.assertIn("local only", rendered)
+        self.assertIn("모델 설정", rendered)
+        self.assertIn("변경 가능 정책", rendered)
+        self.assertIn("카메라 ID/heartbeat", rendered)
+        self.assertIn("FPS/confidence/ROI", rendered)
+        self.assertIn("new → acknowledged → resolved", rendered)
+        self.assertIn("인증 세션", rendered)
+        self.assertIn("고급 변경", rendered)
+        self.assertIn("페이지 구분: 일반 운영 화면", rendered)
+        self.assertNotIn('href="/api/health"', rendered)
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
+        self.assertNotIn("stream_url", rendered)
+        self.assertNotIn("/home/jjy_laptop", rendered)
+
     def test_events_page_has_operator_workflow_buttons_without_raw_api_links(self):
         created = self.post_json(
             "/api/events",
