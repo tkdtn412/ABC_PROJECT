@@ -1366,7 +1366,7 @@ setAuthToken(authToken());
     if page == "/session":
         content = f"""<section class="hero"><h1>현재 세션</h1><p class="lead">로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션을 확인합니다. 정상 세션이면 사용자와 세션 요약만 표시하고, 토큰 원문과 해시는 표시하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">전체 로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">전체 활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">브라우저 세션</div><div class="metric" id="browser-session-state">확인 중</div></section></div>
-<section class="card ok"><h2>세션 확인 결과</h2><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
+<section class="card ok"><h2>세션 확인 결과</h2><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <button id="session-server-logout-button" type="button">현재 서버 세션 폐기</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
 <section class="card warning"><h2>표시 제한</h2><p class="small">이 페이지는 브라우저 저장 여부와 안전한 사용자/세션 개수만 보여줍니다. 인증 검증값, 토큰 원문, 해시, 비밀번호 관련 값은 표시하지 않습니다.</p></section>
 <script>
 function currentSessionToken() {{
@@ -1404,7 +1404,25 @@ async function refreshCurrentSession() {{
     checkedEl.textContent = new Date().toLocaleTimeString();
   }}
 }}
+async function revokeCurrentServerSession() {{
+  const token = currentSessionToken();
+  const state = document.getElementById('browser-session-state');
+  if (!token) {{
+    state.textContent = '없음';
+    return;
+  }}
+  try {{
+    await fetch('/api/auth/logout', {{method: 'DELETE', headers: {{Authorization: `Bearer ${{token}}`}}}});
+  }} finally {{
+    localStorage.removeItem('abcRoadCctvSessionToken');
+    localStorage.removeItem('abcRoadSessionToken');
+    state.textContent = '폐기됨';
+    document.getElementById('session-user').textContent = '다시 로그인 필요';
+    document.getElementById('session-active-count').textContent = '0';
+  }}
+}}
 document.getElementById('session-refresh-button').addEventListener('click', refreshCurrentSession);
+document.getElementById('session-server-logout-button').addEventListener('click', revokeCurrentServerSession);
 refreshCurrentSession();
 </script>"""
         return _admin_layout("현재 세션", "/session", content)
