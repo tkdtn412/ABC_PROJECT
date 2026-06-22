@@ -1412,6 +1412,32 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="/api/health"', dashboard)
         self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", dashboard)
 
+    def test_admin_pages_explain_9620_product_ui_separate_from_9520_work_status(self):
+        pages = {
+            "/": "이 화면에서 로그인 또는 회원가입을 먼저 선택",
+            "/dashboard": "로그인 후 이 별도 관리자 페이지에서 업무 처리",
+            "/cameras": "로그인 후 이 별도 관리자 페이지에서 업무 처리",
+            "/developer": "로그인 후 이 별도 관리자 페이지에서 업무 처리",
+            "/work-status": "로그인 후 이 별도 관리자 페이지에서 업무 처리",
+        }
+
+        for route, expected_first_step in pages.items():
+            rendered = self.html(route)
+            self.assertIn('aria-label="9620 관리자 화면 안내"', rendered)
+            self.assertIn("9620 관리자 화면 안내", rendered)
+            self.assertIn("9620은 제품 관리자 UI, 9520은 작업 현황 UI입니다.", rendered)
+            self.assertIn("<th>화면</th><th>역할</th><th>첫 동작</th>", rendered)
+            self.assertIn("<td>9620 관리자</td><td>로그인/회원가입, 카메라, 이벤트, 인증, 모델, DB 안내</td>", rendered)
+            self.assertIn("<td>9520 작업 현황</td><td>작업자, 비용, Codex 사용량, 장기 실행 상태</td>", rendered)
+            self.assertIn(expected_first_step, rendered)
+            self.assertIn("일반 운영자는 업무별 관리자 route를 사용하고, raw JSON은 고급/API에서만 확인합니다.", rendered)
+
+        for route in ("/", "/dashboard", "/cameras", "/work-status"):
+            rendered = self.html(route)
+            self.assertNotIn('href="/api/dashboard-state"', rendered)
+            self.assertNotIn('href="/api/status"', rendered)
+        self.assertIn('href="/api/dashboard-state"', self.html("/developer"))
+
     def test_admin_top_nav_splits_operator_manager_and_advanced_pages(self):
         normal_pages = {
             "/dashboard": "관리자 개요",
