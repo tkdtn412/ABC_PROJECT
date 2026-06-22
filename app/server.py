@@ -3360,7 +3360,16 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric" id="overview-model-status">{html.escape(str(detector.get('model_status')))}</div><p class="small" id="overview-model-detail">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
  <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
 </div>
-<section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
+<section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
+<section class="card"><h2>로그인 이후 추천 이동</h2>
+<p class="small">처음 접속한 사용자가 로그인/회원가입 뒤 길게 스크롤하지 않고 업무별 페이지로 바로 이동하도록 안내합니다.</p>
+<table><thead><tr><th>상황</th><th>먼저 열 페이지</th><th>확인할 내용</th></tr></thead><tbody>
+<tr><td>처음 들어온 운영자</td><td><a class="button" href="/dashboard">관리자 개요</a></td><td>카메라 수, 신규/미해결 이벤트, 인증/세션, 모델 준비 상태</td></tr>
+<tr><td>카메라 이상 의심</td><td><a class="button" href="/cameras">카메라 관리</a></td><td>online/stale/offline, heartbeat, probe/capture 요약</td></tr>
+<tr><td>도로 위험 알림 처리</td><td><a class="button" href="/events?unresolved_only=1">미해결 이벤트</a></td><td>new 확인, acknowledged 처리, resolved 완료</td></tr>
+<tr><td>계정/세션 확인</td><td><a class="button" href="/session">현재 세션</a></td><td>브라우저 세션 유효성, 활성 세션 수, 개별 폐기</td></tr>
+<tr><td>매니저 DB 확인</td><td><a class="button" href="/db-guide">DB 확인 안내</a></td><td>SQLite 위치와 읽기 전용 조회 명령</td></tr>
+</tbody></table></section>"""
         content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
         content += _operator_completion_summary_html()
         content += _operator_readiness_html(db_path)
