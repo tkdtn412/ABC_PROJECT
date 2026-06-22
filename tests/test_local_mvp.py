@@ -755,6 +755,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/overview": "관리자 개요",
             "/cameras": "카메라 관리",
             "/events": "이벤트/처리 workflow",
+            "/operator-checklist": "운영 체크리스트",
             "/auth": "인증/세션 관리",
             "/session": "현재 세션",
             "/model": "모델/YOLO 상태",
@@ -774,6 +775,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn('href="/dashboard"', rendered)
             self.assertIn('href="/cameras"', rendered)
             self.assertIn('href="/events"', rendered)
+            self.assertIn('href="/operator-checklist"', rendered)
             self.assertIn('href="/auth"', rendered)
             self.assertIn('href="/session"', rendered)
             self.assertIn('href="/model"', rendered)
@@ -796,6 +798,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("운영자는 필요한 작업 화면으로 직접 이동합니다", dashboard_html)
         self.assertIn('href="/cameras"', dashboard_html)
         self.assertIn('href="/events"', dashboard_html)
+        self.assertIn('href="/operator-checklist"', dashboard_html)
         self.assertIn('href="/session"', dashboard_html)
         self.assertIn('href="/work-status"', dashboard_html)
         self.assertNotIn('href="/api/health"', dashboard_html)
@@ -815,6 +818,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/dashboard",
             "/cameras",
             "/events",
+            "/operator-checklist",
             "/auth",
             "/session",
             "/model",
@@ -893,7 +897,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("localStorage.removeItem('abcRoadSessionToken')", rendered)
 
     def test_raw_api_links_and_db_guide_are_developer_page_only(self):
-        normal_pages = ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"]
+        normal_pages = ["/dashboard", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"]
         for route in normal_pages:
             rendered = self.html(route)
             self.assertIn("페이지 구분: 일반 운영 화면", rendered)
@@ -967,6 +971,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(manifest["normal_operator_pages_expose_raw_json_links"])
         self.assertIn("/", manifest["required_route_paths"])
         self.assertIn("/login", manifest["required_route_paths"])
+        self.assertIn("/operator-checklist", manifest["required_route_paths"])
         self.assertIn("/api-tools", manifest["required_route_paths"])
         self.assertIn("/api/health", manifest["required_smoke_paths"])
         self.assertIn("/api/dashboard-state", manifest["required_smoke_paths"])
@@ -976,7 +981,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(manifest["live_urls"]["wifi_health"], "http://32.192.196.129:9620/api/health")
         self.assertEqual(manifest["live_urls"]["local_work_status"], "http://127.0.0.1:9520/")
         self.assertEqual(manifest["live_urls"]["wifi_work_status"], "http://32.192.196.129:9520/")
-        for route in ("/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"):
+        for route in ("/dashboard", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"):
             self.assertIn(route, pages)
             self.assertTrue(pages[route]["normal_operator_page"])
             self.assertFalse(pages[route]["raw_json_links_allowed"])
@@ -990,6 +995,27 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_operator_checklist_page_is_normal_ui_without_raw_api_links(self):
+        rendered = self.html("/operator-checklist")
+
+        self.assertIn("운영 체크리스트", rendered)
+        self.assertIn("오늘 확인할 항목", rendered)
+        self.assertIn("카메라 연결", rendered)
+        self.assertIn("이벤트 처리 대기", rendered)
+        self.assertIn("관리자 세션", rendered)
+        self.assertIn("모델 준비", rendered)
+        self.assertIn("DB 확인", rendered)
+        self.assertIn("다음 운영 행동", rendered)
+        self.assertIn("페이지 구분: 일반 운영 화면", rendered)
+        self.assertIn('href="/cameras"', rendered)
+        self.assertIn('href="/events"', rendered)
+        self.assertIn('href="/session"', rendered)
+        self.assertNotIn('href="/api/health"', rendered)
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
+        self.assertNotIn("stream_url", rendered)
 
     def test_events_page_has_operator_workflow_buttons_without_raw_api_links(self):
         created = self.post_json(

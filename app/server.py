@@ -1021,6 +1021,7 @@ ADMIN_PAGES = [
     ("/dashboard", "관리자 개요"),
     ("/cameras", "카메라 관리"),
     ("/events", "이벤트/처리"),
+    ("/operator-checklist", "운영 체크리스트"),
     ("/auth", "인증/세션"),
     ("/session", "현재 세션"),
     ("/model", "모델/YOLO"),
@@ -1040,6 +1041,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/dashboard": "operator",
         "/cameras": "operator",
         "/events": "operator",
+        "/operator-checklist": "operator",
         "/auth": "operator",
         "/session": "operator",
         "/model": "operator",
@@ -1073,6 +1075,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/overview",
             "/cameras",
             "/events",
+            "/operator-checklist",
             "/auth",
             "/session",
             "/model",
@@ -1090,6 +1093,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/cameras",
             "/events",
             "/auth",
+            "/operator-checklist",
             "/model",
             "/developer",
             "/work-status",
@@ -1304,7 +1308,7 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
         content += """<section class="card"><h2>페이지 바로가기</h2>
 <p class="small">운영자는 필요한 작업 화면으로 직접 이동합니다. API 원문 확인은 고급/API에서만 다룹니다.</p>
-<p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/session">현재 세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
+<p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/operator-checklist">운영 체크리스트</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/session">현재 세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
         return _admin_layout("관리자 개요", "/dashboard", content)
 
     if page == "/cameras":
@@ -1345,6 +1349,41 @@ document.querySelectorAll('[data-event-id][data-next-status]').forEach((button) 
 }});
 </script>"""
         return _admin_layout("이벤트/처리", "/events", content)
+
+    if page == "/operator-checklist":
+        camera_health = public_camera_health_status(db_path)
+        online = camera_health["camera_health_counts"].get("online", 0)
+        stale = camera_health["camera_health_counts"].get("stale", 0)
+        offline = camera_health["camera_health_counts"].get("offline", 0)
+        model_ready = detector.get("real_model_inference_active") is True
+        auth_ready = auth_summary["active_session_count"] > 0
+        unresolved = int(workflow.get("unresolved", 0) or 0)
+        checklist_items = [
+            ("카메라 연결", online > 0 and stale == 0 and offline == 0, f"online {online} / stale {stale} / offline {offline}"),
+            ("이벤트 처리 대기", unresolved == 0, f"미해결 {unresolved}건"),
+            ("관리자 세션", auth_ready, f"활성 세션 {auth_summary['active_session_count']}건"),
+            ("모델 준비", model_ready, "실제 YOLO 추론 활성" if model_ready else "fallback/설정 확인 필요"),
+            ("DB 확인", bool(public_db_inspection(db_path).get("db_exists")), "local_storage SQLite 확인 가능"),
+        ]
+        rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(name)}</td>"
+            f"<td>{'정상' if ok else '확인 필요'}</td>"
+            f"<td>{html.escape(detail)}</td>"
+            "</tr>"
+            for name, ok, detail in checklist_items
+        )
+        next_action = (
+            "카메라 heartbeat 또는 probe-report를 먼저 확인"
+            if online == 0
+            else "신규/확인됨 이벤트를 처리"
+            if unresolved
+            else "세션과 모델 상태를 주기적으로 점검"
+        )
+        content = f"""<section class="hero"><h1>운영 체크리스트</h1><p class="lead">비전문 운영자가 9620에서 순서대로 확인할 항목입니다. raw API 링크 없이 정상/확인 필요 상태만 보여줍니다.</p></section>
+<section class="card"><h2>오늘 확인할 항목</h2><table><thead><tr><th>항목</th><th>상태</th><th>근거</th></tr></thead><tbody>{rows}</tbody></table></section>
+<section class="card ok"><h2>다음 운영 행동</h2><p class="small">{html.escape(next_action)}</p><p><a class="button" href="/cameras">카메라 확인</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/session">현재 세션 확인</a></p></section>"""
+        return _admin_layout("운영 체크리스트", "/operator-checklist", content)
 
     if page == "/auth":
         content = f"""<section class="hero"><h1>인증/세션 관리</h1><p class="lead">로컬 mock 인증 상태와 세션 수를 확인합니다. 세션 원문과 인증 검증값은 노출하지 않습니다.</p></section>
@@ -1517,7 +1556,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
-        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
+        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
             self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
         elif path == "/api/admin-pages":
             self.send_json(admin_pages_manifest())
