@@ -1795,6 +1795,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(completion["summary"]["work_status_route"], "/work-status")
         self.assertGreaterEqual(completion["summary"]["checked_render_routes"], 18)
         self.assertEqual(completion["summary"]["failed_render_routes"], 0)
+        done_by_item = {item["item"]: item for item in completion["definition_of_done_checks"]}
+        self.assertEqual(done_by_item["첫 화면 로그인/회원가입"]["route"], "/")
+        self.assertEqual(done_by_item["관리자 기능 별도 페이지"]["route"], "/dashboard /cameras /events /auth /model /settings")
+        self.assertEqual(done_by_item["raw JSON 고급/API 격리"]["route"], "/developer")
+        self.assertEqual(done_by_item["DB 읽기 전용 확인 안내"]["route"], "/db-guide")
+        self.assertEqual(done_by_item["작업 현황 분리"]["route"], "/work-status")
+        self.assertIn("/ and /login render 로그인 / 회원가입 before dashboard", done_by_item["첫 화면 로그인/회원가입"]["evidence"])
+        self.assertIn("normal operator pages hide /api links", done_by_item["raw JSON 고급/API 격리"]["evidence"])
+        self.assertIn("SQLite path and sqlite3 -readonly commands", done_by_item["DB 읽기 전용 확인 안내"]["evidence"])
         outcome_names = {item["name"] for item in completion["visible_outcomes"]}
         self.assertIn("첫 화면 로그인/회원가입", outcome_names)
         self.assertIn("관리자 기능 별도 페이지", outcome_names)
