@@ -782,6 +782,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("탐지기/모델 준비", dashboard_html)
         self.assertIn("마지막 새로고침", dashboard_html)
         self.assertIn("일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고", dashboard_html)
+        self.assertIn("페이지 바로가기", dashboard_html)
+        self.assertIn("운영자는 필요한 작업 화면으로 직접 이동합니다", dashboard_html)
+        self.assertIn('href="/cameras"', dashboard_html)
+        self.assertIn('href="/events"', dashboard_html)
+        self.assertIn('href="/work-status"', dashboard_html)
+        self.assertNotIn('href="/api/health"', dashboard_html)
 
     def test_logout_page_clears_local_mock_token_without_exposing_secrets(self):
         rendered = self.html("/logout")
