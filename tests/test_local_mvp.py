@@ -911,6 +911,44 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered_by_route["/db-guide"])
         self.assertIn("dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다.", rendered_by_route["/work-status"])
 
+    def test_priority_zero_html_routes_are_live_pages_not_raw_api_shortcuts(self):
+        required_routes = {
+            "/": ("로그인 / 회원가입", 'data-page-route="/login"'),
+            "/login": ("로그인 / 회원가입", 'data-page-route="/login"'),
+            "/signup": ("로그인 / 회원가입", 'data-page-route="/signup"'),
+            "/dashboard": ("관리자 개요", 'data-page-route="/dashboard"'),
+            "/cameras": ("카메라 관리", 'data-page-route="/cameras"'),
+            "/events": ("이벤트/처리 workflow", 'data-page-route="/events"'),
+            "/auth": ("인증/세션 관리", 'data-page-route="/auth"'),
+            "/model": ("모델/YOLO 상태", 'data-page-route="/model"'),
+            "/settings": ("운영 설정", 'data-page-route="/settings"'),
+            "/developer": ("고급/API/테스트", 'data-page-route="/developer"'),
+            "/api-tools": ("고급/API/테스트", 'data-page-route="/developer"'),
+            "/work-status": ("작업 현황", 'data-page-route="/work-status"'),
+            "/db-guide": ("DB 확인 안내", 'data-page-route="/db-guide"'),
+        }
+        normal_operator_routes = ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings", "/work-status")
+
+        rendered = {}
+        for route, (title, marker) in required_routes.items():
+            body = self.html(route)
+            rendered[route] = body
+            self.assertIn(title, body)
+            self.assertIn(marker, body)
+            self.assertIn('href="/dashboard"', body)
+            self.assertIn('href="/cameras"', body)
+            self.assertIn('href="/events"', body)
+
+        self.assertIn("로컬 mock 로그인", rendered["/"])
+        self.assertIn("로컬 mock 회원가입", rendered["/"])
+        self.assertNotIn("카메라 수/온라인", rendered["/"])
+        self.assertNotIn('href="/api/health"', rendered["/"])
+        for route in normal_operator_routes:
+            self.assertNotIn('href="/api/dashboard-state"', rendered[route])
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered[route])
+        self.assertIn('href="/api/dashboard-state"', rendered["/developer"])
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered["/db-guide"])
+
     def test_admin_ui_uses_separate_pages_not_anchor_sections(self):
         required_pages = {
             "/dashboard": "관리자 개요",

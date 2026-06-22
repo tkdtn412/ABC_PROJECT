@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: 9620 Priority 0 필수 HTML route가 실제 HTTP 200 HTML 페이지로 렌더링되고, `/`와 `/login`이 로그인/회원가입 first screen이며, 일반 운영 페이지에 raw API/DB 직접 조회 링크가 섞이지 않는다는 회귀 테스트를 추가했다. `/developer`는 raw API 링크 전용, `/db-guide`는 SQLite 읽기 전용 안내 전용으로 계속 분리한다.
 - 2026-06-22 current tick: 모든 9620 관리자 화면 상단 내비게이션의 `운영자 핵심`/`매니저·고급` 분리와 일반 운영 페이지 raw API 링크 비노출을 회귀 테스트로 고정했다. `/dashboard`, `/cameras`, `/events`는 DB 직접 조회 명령과 raw API 링크를 숨기고, `/db-guide`는 읽기 전용 DB 안내, `/developer`는 raw API 링크 전용으로 유지된다. `py_compile` 및 전체 unittest 131개 통과, 9620 local HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/` 로그인/회원가입 랜딩의 `return_to` 바로가기와 허용 이동 안내를 보강해 `/model`, `/settings`, `/work-status`도 로그인 성공 후 바로 열 수 있음을 비기술 사용자에게 명확히 표시했다. 렌더링 테스트가 모델/설정/작업현황 바로가기와 허용 route 안내를 검증하며, `py_compile` 및 전체 unittest 130개가 통과했다. raw JSON/API 링크는 계속 `/developer` 고급/API 전용이다.
 - 2026-06-22 current tick: 고급/API 전용 `/api/admin-page-cards`를 추가해 각 관리자 페이지의 title/audience/task/next route/raw JSON 허용 여부/DB 명령 허용 여부를 안전한 route metadata로 점검할 수 있게 했다. 링크는 `/developer`에만 노출하고 `/dashboard`에는 노출하지 않도록 테스트를 추가했다. `py_compile`, 전체 unittest 130개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
