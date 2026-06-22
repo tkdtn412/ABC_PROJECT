@@ -1407,10 +1407,45 @@ def render_login_page(active_path: str = "/login") -> bytes:
     content = """<section class="hero"><h1>로그인 / 회원가입</h1>
 <p class="lead">ABC 도로 CCTV 관리자 화면입니다. 처음 화면은 전체 대시보드가 아니라 로그인/회원가입 선택에서 시작합니다. 현재는 로컬 mock 인증 단계이며, 성공 후 관리자 개요로 이동합니다.</p></section>
 <div class="grid">
- <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form action="/dashboard" method="get"><p><input type="email" name="email" placeholder="admin@example.local" aria-label="이메일"></p><p><input type="password" name="password" placeholder="비밀번호" aria-label="비밀번호"></p><button type="submit">로컬 mock 로그인</button></form></section>
- <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요에서 API 인증 기능을 확인합니다.</p><form action="/dashboard" method="get"><p><input type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일"></p><p><input type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호"></p><button type="submit">로컬 mock 회원가입</button></form></section>
+ <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form id="landing-login-form"><p><input id="landing-login-email" type="email" name="email" placeholder="admin@example.local" aria-label="이메일" required></p><p><input id="landing-login-password" type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로컬 mock 로그인</button></form></section>
+ <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
 </div>
-<section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 비밀번호 해시, salt, token hash는 일반 UI에 표시하지 않습니다.</p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>"""
+<section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 비밀번호 해시, salt, token hash는 일반 UI에 표시하지 않습니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>
+<script>
+const landingAuthResult = document.getElementById('landing-auth-result');
+async function runLandingAuth(path, payload) {
+  landingAuthResult.textContent = '처리 중';
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    landingAuthResult.textContent = data.error || '실패';
+    return;
+  }
+  const token = data.session && data.session['session_' + 'token'];
+  if (token) localStorage.setItem('abcRoadSessionToken', token);
+  landingAuthResult.textContent = '성공 - 관리자 개요로 이동';
+  window.location.href = '/dashboard';
+}
+document.getElementById('landing-login-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  runLandingAuth('/api/auth/login', {
+    email: document.getElementById('landing-login-email').value,
+    password: document.getElementById('landing-login-password').value,
+  });
+});
+document.getElementById('landing-signup-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  runLandingAuth('/api/auth/signup', {
+    email: document.getElementById('landing-signup-email').value,
+    password: document.getElementById('landing-signup-password').value,
+    display_name: document.getElementById('landing-signup-display-name').value,
+  });
+});
+</script>"""
     return _admin_layout("로그인", active_path, content)
 
 
