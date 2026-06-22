@@ -2164,6 +2164,62 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn(second_token, raw)
         self.assertNotIn(other_token, raw)
 
+    def test_auth_delete_logout_all_revokes_only_authenticated_users_sessions(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "other@example.local", "password": "local-test-password", "display_name": "다른 사용자"},
+        )
+        first_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        second_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        other_login = self.post_json(
+            "/api/auth/login",
+            {"email": "other@example.local", "password": "local-test-password"},
+        )
+        first_token = first_login["session"]["session_token"]
+        second_token = second_login["session"]["session_token"]
+        other_token = other_login["session"]["session_token"]
+
+        missing_bearer = self.delete_json_error("/api/auth/logout-all", expected_status=401)
+        logout_all = self.delete_json("/api/auth/logout-all", headers={"Authorization": f"Bearer {first_token}"})
+        first_invalid = self.get_json_error("/api/auth/me", expected_status=401, headers={"Authorization": f"Bearer {first_token}"})
+        second_invalid = self.get_json_error("/api/auth/me", expected_status=401, headers={"Authorization": f"Bearer {second_token}"})
+        other_still_valid = self.get_json("/api/auth/me", headers={"Authorization": f"Bearer {other_token}"})
+        raw = json.dumps(
+            {
+                "missing_bearer": missing_bearer,
+                "logout_all": logout_all,
+                "first_invalid": first_invalid,
+                "second_invalid": second_invalid,
+                "other_still_valid": other_still_valid,
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertEqual(missing_bearer["error"], "invalid_session")
+        self.assertTrue(logout_all["revoked"])
+        self.assertEqual(logout_all["revoked_count"], 2)
+        self.assertEqual(logout_all["summary"]["active"], 0)
+        self.assertEqual(logout_all["summary"]["revoked"], 2)
+        self.assertEqual(logout_all["policy"]["auth_source"], "authorization_bearer")
+        self.assertFalse(logout_all["policy"]["exposes_session_tokens"])
+        self.assertEqual(first_invalid["error"], "invalid_session")
+        self.assertEqual(second_invalid["error"], "invalid_session")
+        self.assertEqual(other_still_valid["user"]["email"], "other@example.local")
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(first_token, raw)
+        self.assertNotIn(second_token, raw)
+        self.assertNotIn(other_token, raw)
+
     def test_auth_get_me_and_sessions_accept_bearer_without_token_leak(self):
         self.post_json(
             "/api/auth/signup",
