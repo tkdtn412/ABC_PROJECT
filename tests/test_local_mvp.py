@@ -959,6 +959,61 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("ABC_PROJECT/project_file", developer)
         self.assertNotIn("ABC_PROJECT/project_file", db_guide)
 
+    def test_cameras_page_has_operator_filters_and_sanitized_rows(self):
+        old_seen = (datetime.now(timezone.utc) - timedelta(seconds=95)).isoformat()
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "camera-filter-stale",
+                "name": "지연 카메라",
+                "location": "local",
+                "status": "online",
+                "heartbeat_interval_seconds": 10,
+                "settings": {"fps": 2, "private_path": "/home/jjy_laptop/private/frame.jpg"},
+                "stream_url": "http://127.0.0.1:9621/private",
+            },
+        )
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update cameras set last_seen_at=? where camera_id='camera-filter-stale'", (old_seen,))
+            conn.commit()
+        self.post_json(
+            "/api/cameras/probe-report",
+            {
+                "camera_id": "camera-filter-ready",
+                "status": "online",
+                "probe": {"available": True, "backend": "mock"},
+                "capture": {"captured": True, "file_name": "ready.jpg", "frame_path": "/home/jjy_laptop/private/ready.jpg"},
+            },
+        )
+
+        all_html = self.html("/cameras")
+        stale_html = self.html("/cameras?health=stale")
+        ready_html = self.html("/cameras?connection=capture_ready")
+
+        self.assertIn("카메라 필터", all_html)
+        self.assertIn("현재 필터: 전체", all_html)
+        self.assertIn('href="/cameras?health=online"', all_html)
+        self.assertIn('href="/cameras?health=stale"', all_html)
+        self.assertIn('href="/cameras?health=offline"', all_html)
+        self.assertIn('href="/cameras?connection=capture_ready"', all_html)
+        self.assertIn('href="/cameras?connection=unavailable"', all_html)
+        self.assertIn("capture ready", all_html)
+        self.assertIn("camera-filter-stale", all_html)
+        self.assertIn("camera-filter-ready", all_html)
+        self.assertIn("현재 필터: health=stale", stale_html)
+        self.assertIn("camera-filter-stale", stale_html)
+        self.assertNotIn("camera-filter-ready", stale_html)
+        self.assertIn("현재 필터: connection=capture_ready", ready_html)
+        self.assertIn("camera-filter-ready", ready_html)
+        self.assertNotIn("camera-filter-stale", ready_html)
+        self.assertNotIn('href="/api/cameras"', all_html)
+        self.assertNotIn('href="/api/dashboard-state"', all_html)
+        self.assertNotIn("stream_url", all_html)
+        self.assertNotIn("http://127.0.0.1:9621/private", all_html)
+        self.assertNotIn("/home/jjy_laptop/private", all_html)
+        self.assertNotIn("token_hash", all_html)
+        self.assertNotIn("password_hash", all_html)
+
     def test_admin_pages_manifest_documents_multi_page_operator_split(self):
         manifest = self.get_json("/api/admin-pages")
         raw = json.dumps(manifest, ensure_ascii=False)
@@ -981,6 +1036,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api-tools", manifest["required_route_paths"])
         self.assertIn("/api/health", manifest["required_smoke_paths"])
         self.assertIn("/api/dashboard-state", manifest["required_smoke_paths"])
+        self.assertIn("/settings", manifest["required_smoke_paths"])
+        self.assertIn("/api-tools", manifest["required_smoke_paths"])
+        self.assertIn("/db-guide", manifest["required_smoke_paths"])
         self.assertIn("/work-status", manifest["required_smoke_paths"])
         self.assertEqual(manifest["live_urls"]["local_admin"], "http://127.0.0.1:9620/")
         self.assertEqual(manifest["live_urls"]["wifi_admin"], "http://32.192.196.129:9620/")
@@ -1165,6 +1223,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("id", tables["sessions"]["public_columns"])
         self.assertGreaterEqual(tables["sessions"]["hidden_sensitive_column_count"], 1)
         self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', inspected["safe_read_only_commands"])
+        self.assertIn(
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
+            inspected["safe_read_only_commands"],
+        )
         self.assertNotIn("admin@example.local", raw)
         self.assertNotIn("local-test-password", raw)
         self.assertNotIn("password_hash", raw)

@@ -697,6 +697,7 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
         ],
         "policy": {
             "read_only": True,
@@ -1095,7 +1096,10 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/auth",
             "/operator-checklist",
             "/model",
+            "/settings",
             "/developer",
+            "/api-tools",
+            "/db-guide",
             "/work-status",
             "/api/health",
             "/api/summary",
@@ -1250,6 +1254,50 @@ def _camera_table(cameras: list[dict[str, Any]]) -> str:
     return f"<table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>last_seen</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
+def _camera_counts(cameras: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {
+        "online": 0,
+        "stale": 0,
+        "offline": 0,
+        "unknown": 0,
+        "capture_ready": 0,
+        "probe_ready": 0,
+        "unavailable": 0,
+    }
+    for camera in cameras:
+        health_status = camera_public_health(camera)["health_status"]
+        connection_status = camera_connection_status(camera)["status"]
+        counts[health_status if health_status in {"online", "stale", "offline"} else "unknown"] += 1
+        if connection_status in {"capture_ready", "probe_ready", "unavailable"}:
+            counts[connection_status] += 1
+    return counts
+
+
+def _filter_cameras_for_page(
+    cameras: list[dict[str, Any]],
+    params: dict[str, list[str]],
+) -> tuple[list[dict[str, Any]], str]:
+    health_filter = str(params.get("health", [""])[0] or "").strip().lower()
+    connection_filter = str(params.get("connection", [""])[0] or "").strip().lower()
+    if health_filter not in {"", "online", "stale", "offline", "unknown"}:
+        health_filter = ""
+    if connection_filter not in {"", "capture_ready", "probe_ready", "unavailable", "unknown"}:
+        connection_filter = ""
+
+    filtered = cameras
+    if health_filter:
+        filtered = [camera for camera in filtered if camera_public_health(camera)["health_status"] == health_filter]
+    if connection_filter:
+        filtered = [camera for camera in filtered if camera_connection_status(camera)["status"] == connection_filter]
+
+    current_filter = "전체"
+    if health_filter:
+        current_filter = f"health={health_filter}"
+    if connection_filter:
+        current_filter = f"connection={connection_filter}" if current_filter == "전체" else f"{current_filter}, connection={connection_filter}"
+    return filtered, current_filter
+
+
 def _event_table(events: list[dict[str, Any]]) -> str:
     rows = "".join(_event_row_html(event) for event in events) or "<tr><td colspan=8>이벤트 없음</td></tr>"
     return f"<table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
@@ -1313,8 +1361,17 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
         return _admin_layout("관리자 개요", "/dashboard", content)
 
     if page == "/cameras":
+        camera_counts = _camera_counts(cameras)
+        filtered_cameras, current_filter = _filter_cameras_for_page(cameras, params)
         content = f"""<section class="hero"><h1>카메라 관리</h1><p class="lead">등록 카메라, heartbeat 기반 health, probe/capture 연결 상태를 확인합니다. stream URL과 로컬 경로는 표시하지 않습니다.</p></section>
-<section class="card"><h2>카메라 목록</h2>{_camera_table(cameras)}</section>
+<div class="grid">
+ <section class="card"><div class="label">online</div><div class="metric">{camera_counts['online']}</div></section>
+ <section class="card"><div class="label">stale</div><div class="metric">{camera_counts['stale']}</div></section>
+ <section class="card"><div class="label">offline</div><div class="metric">{camera_counts['offline']}</div></section>
+ <section class="card"><div class="label">capture ready</div><div class="metric">{camera_counts['capture_ready']}</div></section>
+</div>
+<section class="card"><h2>카메라 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. 일반 운영 화면에서 상태별 카메라만 빠르게 확인합니다.</p><p><a class="button" href="/cameras">전체</a> <a class="button" href="/cameras?health=online">온라인</a> <a class="button" href="/cameras?health=stale">지연</a> <a class="button" href="/cameras?health=offline">오프라인</a> <a class="button" href="/cameras?connection=capture_ready">캡처 준비</a> <a class="button" href="/cameras?connection=unavailable">연결 불가</a></p></section>
+<section class="card"><h2>카메라 목록</h2>{_camera_table(filtered_cameras)}</section>
 <section class="card"><h2>카메라 연결/capture 상태</h2><p class="small">현재 capture는 개발용 로컬 저장만 허용되며, 화면에는 파일명/상태 metadata만 표시합니다. 실제 프레임/영상은 일반 UI에서 노출하지 않습니다.</p></section>"""
         return _admin_layout("카메라 관리", "/cameras", content)
 
