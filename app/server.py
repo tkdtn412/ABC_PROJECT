@@ -2452,6 +2452,7 @@ a{color:#dbeafe;text-decoration:none}.top{border-bottom:1px solid #293241;backgr
 .nav.secondary a{background:#171d27}.nav.auth a{background:#111827}
 .nav a.active{background:#2563eb;border-color:#60a5fa}.page{width:min(1180px,100%);margin:0 auto;padding:26px 18px 46px;box-sizing:border-box}
 .route-chip{display:inline-flex;gap:6px;align-items:center;border:1px solid #334155;border-radius:8px;background:#111827;padding:6px 9px}
+.breadcrumb{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 12px;color:#aeb8c8;font-size:13px}.breadcrumb a{color:#9fd3ff}.breadcrumb strong{color:#f8fafc}
 .route-flow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #334155;background:#111827;border-radius:8px;padding:10px;margin:12px 0}
 .route-flow span{color:#9fd3ff;font-weight:700}.route-flow a{border:1px solid #334155;border-radius:8px;padding:7px 10px;background:#1d2633}
 .page-guide{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid #2b4d70;background:#102033;border-radius:8px;padding:12px;margin:12px 0}
@@ -2602,6 +2603,29 @@ def _route_flow_controls(active_path: str) -> str:
     )
 
 
+def _admin_breadcrumb_html(active_path: str, title: str) -> str:
+    page_badge = (
+        "인증 시작"
+        if active_path in {"/login", "/signup", "/logout"}
+        else "고급/API"
+        if active_path == "/developer"
+        else "매니저 확인"
+        if active_path == "/db-guide"
+        else "운영 페이지"
+    )
+    home_href = "/login" if active_path in {"/login", "/signup", "/logout"} else "/dashboard"
+    home_label = "로그인/회원가입" if home_href == "/login" else "관리자 개요"
+    return (
+        '<nav class="breadcrumb" aria-label="현재 위치">'
+        f'<a href="{html.escape(home_href)}">{html.escape(home_label)}</a>'
+        '<span>/</span>'
+        f'<span>{html.escape(page_badge)}</span>'
+        '<span>/</span>'
+        f'<strong>{html.escape(title)}</strong>'
+        "</nav>"
+    )
+
+
 def _page_task_guide_html(active_path: str) -> str:
     canonical_path = canonical_admin_page(active_path)
     guide = ADMIN_PAGE_GUIDES.get(canonical_path, ADMIN_PAGE_GUIDES["/dashboard"])
@@ -2630,7 +2654,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 

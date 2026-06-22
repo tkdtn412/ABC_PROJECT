@@ -903,6 +903,8 @@ class LocalMvpHttpTests(unittest.TestCase):
             )
             self.assertIn(f'data-page-route="{expected_active}"', rendered)
             self.assertIn(f"현재 페이지: <code>{expected_active}</code>", rendered)
+            self.assertIn('aria-label="현재 위치"', rendered)
+            self.assertIn("<strong>", rendered)
             self.assertIn("관리자 페이지 이동 흐름", rendered)
             self.assertIn("이 페이지에서 할 일", rendered)
             self.assertIn('aria-label="현재 페이지 작업 안내"', rendered)
