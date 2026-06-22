@@ -43,6 +43,7 @@ CAPTURE_DIR = ROOT / "local_storage" / "camera_frames"
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 RUNTIME_MODE = "server-first-always-on"
 HAZARD_LABELS = ["pothole", "crack", "road_obstacle", "road_facility_damage", "wildlife"]
+ALLOWED_EVENT_STATUSES = {"new", "acknowledged", "resolved"}
 
 
 def json_bytes(data: Any) -> bytes:
@@ -230,6 +231,11 @@ def public_event_with_details(event: dict[str, Any] | None) -> dict[str, Any] | 
         if key not in {"private_path", "stream_url", "token_hash", "password_hash"}
     }
     return safe_event
+
+
+def normalize_event_status(value: Any) -> str | None:
+    status = str(value or "new").strip().lower()
+    return status if status in ALLOWED_EVENT_STATUSES else None
 
 
 def public_detector_summary() -> dict[str, Any]:
@@ -1160,6 +1166,10 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if not camera_id or not label:
                 self.send_json({"error": "camera_id_and_label_required"}, status=400)
                 return
+            event_status = normalize_event_status(payload.get("status"))
+            if event_status is None:
+                self.send_json({"error": "invalid_event_status", "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES)}, status=400)
+                return
             known_cameras = {camera["camera_id"] for camera in list_cameras(self.db_path)}
             if camera_id not in known_cameras:
                 upsert_camera(self.db_path, camera_id=camera_id, name=camera_id, location="registered by event")
@@ -1169,10 +1179,19 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 label=label,
                 confidence=float(payload.get("confidence", 0.0)),
                 risk=str(payload.get("risk") or "unknown"),
-                status=str(payload.get("status") or "new"),
+                status=event_status,
                 details=payload.get("details") if isinstance(payload.get("details"), dict) else {},
             )
-            self.send_json({"event": event})
+            self.send_json(
+                {
+                    "event": public_event_with_details(event),
+                    "policy": {
+                        "metadata_only": True,
+                        "details_sanitized": True,
+                        "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES),
+                    },
+                }
+            )
         elif path == "/api/events/status":
             try:
                 event_id = int(payload.get("event_id") or 0)
@@ -1257,6 +1276,10 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if not policy.should_emit:
                 self.send_json({"event": None, "detection": detection.__dict__, "policy": {"status": policy.status, **policy.details}})
                 return
+            event_status = normalize_event_status(payload.get("status"))
+            if event_status is None:
+                self.send_json({"error": "invalid_event_status", "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES)}, status=400)
+                return
             details = dict(detection.details)
             details["event_policy"] = policy.details
             event = create_event(
@@ -1265,10 +1288,10 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 label=detection.label,
                 confidence=detection.confidence,
                 risk=detection.risk,
-                status=str(payload.get("status") or "new"),
+                status=event_status,
                 details=details,
             )
-            self.send_json({"event": event, "detection": detection.__dict__, "policy": {"status": policy.status, **policy.details}})
+            self.send_json({"event": public_event_with_details(event), "detection": detection.__dict__, "policy": {"status": policy.status, **policy.details}})
         elif path == "/api/auth/signup":
             try:
                 user = create_user(

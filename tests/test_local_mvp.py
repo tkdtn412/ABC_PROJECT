@@ -859,6 +859,64 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("http://127.0.0.1:9621/private", raw)
 
+    def test_event_create_api_sanitizes_details_and_rejects_invalid_status(self):
+        created = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "sanitize-create-cam",
+                "label": "road_obstacle",
+                "confidence": 0.93,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "privacy": "metadata_only_no_frame_storage",
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                    "token_hash": "must-not-leak",
+                    "password_hash": "must-not-leak-password",
+                },
+            },
+        )
+        rejected = self.post_json_error(
+            "/api/events",
+            {
+                "camera_id": "sanitize-create-cam",
+                "label": "road_obstacle",
+                "confidence": 0.7,
+                "risk": "medium",
+                "status": "deleted",
+            },
+            expected_status=400,
+        )
+        events = self.get_json("/api/events?camera_id=sanitize-create-cam")
+        raw = json.dumps({"created": created, "rejected": rejected, "events": events}, ensure_ascii=False)
+
+        self.assertEqual(created["event"]["details"], {"privacy": "metadata_only_no_frame_storage"})
+        self.assertTrue(created["policy"]["details_sanitized"])
+        self.assertEqual(rejected["error"], "invalid_event_status")
+        self.assertEqual(len(events["events"]), 1)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("http://127.0.0.1:9621/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
+    def test_detect_metadata_rejects_invalid_event_status_before_persisting(self):
+        rejected = self.post_json_error(
+            "/api/detect-metadata",
+            {
+                "camera_id": "metadata-invalid-status-cam",
+                "metadata": {"motion_score": 0.9, "obstruction_score": 0.9, "camera_available": True},
+                "status": "deleted",
+            },
+            expected_status=400,
+        )
+        summary = self.get_json("/api/summary")
+
+        self.assertEqual(rejected["error"], "invalid_event_status")
+        self.assertEqual(summary["event_count"], 0)
+
     def test_public_status_marks_stale_camera_and_hides_private_fields(self):
         self.post_json(
             "/api/cameras",
