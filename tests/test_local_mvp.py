@@ -2521,16 +2521,34 @@ class CameraSenderTests(unittest.TestCase):
             calls.append((server_url, path, payload, timeout))
             return {"ok": True, "path": path}
 
+        def fake_get_json(server_url, path, timeout=5.0):
+            self.assertEqual(path, "/api/cameras/config?camera_id=laptop-cam-1")
+            return {
+                "camera_config": {
+                    "camera_id": "laptop-cam-1",
+                    "heartbeat_interval_seconds": 11,
+                    "settings": {
+                        "fps": 5,
+                        "confidence_threshold": 0.68,
+                        "event_cooldown_seconds": 21,
+                        "roi": {"x1": 0.0, "y1": 0.45, "x2": 1.0, "y2": 1.0},
+                        "stream_url": "http://127.0.0.1/private",
+                    },
+                }
+            }
+
         stdout = io.StringIO()
         with redirect_stdout(stdout):
             with patch("scripts.camera_sender.probe_camera", side_effect=fake_probe_camera):
                 with patch("scripts.camera_sender.capture_camera_frame", side_effect=fake_capture_camera_frame):
-                    with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
-                        exit_code = camera_sender.run(args)
+                    with patch("scripts.camera_sender.get_json", side_effect=fake_get_json):
+                        with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+                            exit_code = camera_sender.run(args)
 
         actions = camera_sender.selected_actions(args)
         paths = [call[1] for call in calls]
         raw_calls = json.dumps(calls, ensure_ascii=False)
+        raw_runtime_calls = json.dumps(calls[1:], ensure_ascii=False)
         raw_stdout = stdout.getvalue()
 
         self.assertEqual(exit_code, 0)
@@ -2540,16 +2558,62 @@ class CameraSenderTests(unittest.TestCase):
         self.assertTrue(actions["capture_frame"])
         self.assertTrue(actions["probe_report"])
         self.assertTrue(actions["heartbeat"])
+        self.assertTrue(actions["sync_settings"])
         self.assertEqual(paths, ["/api/cameras", "/api/cameras/heartbeat", "/api/cameras/probe-report"])
         self.assertEqual(calls[0][2]["camera_id"], "laptop-cam-1")
         self.assertEqual(calls[1][2]["metadata"]["capture"]["file_name"], "private.jpg")
+        self.assertEqual(calls[1][2]["metadata"]["sender_settings"]["fps"], 5.0)
+        self.assertEqual(calls[1][2]["metadata"]["sender_settings"]["confidence_threshold"], 0.68)
+        self.assertEqual(calls[1][2]["metadata"]["sender_settings"]["event_cooldown_seconds"], 21.0)
+        self.assertEqual(calls[1][2]["metadata"]["sender_settings"]["roi"]["y1"], 0.45)
         self.assertEqual(calls[2][2]["capture"]["file_name"], "private.jpg")
         self.assertNotIn("frame_path", raw_calls)
         self.assertNotIn("capture_dir", raw_calls)
+        self.assertNotIn("stream_url", raw_runtime_calls)
         self.assertIn('"file_name": "private.jpg"', raw_stdout)
+        self.assertIn('"synced": true', raw_stdout)
         self.assertNotIn("frame_path", raw_stdout)
         self.assertNotIn("capture_dir", raw_stdout)
+        self.assertNotIn("stream_url", raw_stdout)
         self.assertNotIn("/home/jjy_laptop", raw_stdout)
+
+    def test_camera_sender_dev_camera_check_continues_when_sync_settings_unavailable(self):
+        from urllib.error import URLError
+        from scripts import camera_sender
+
+        args = camera_sender.build_parser().parse_args([
+            "--server-url",
+            "http://127.0.0.1:9620",
+            "--camera-id",
+            "new-local-cam",
+            "--dev-camera-check",
+        ])
+        calls = []
+
+        def fake_post_json(server_url, path, payload, timeout=5.0):
+            calls.append((server_url, path, payload, timeout))
+            return {"ok": True, "path": path}
+
+        with redirect_stdout(io.StringIO()) as stdout:
+            with patch("scripts.camera_sender.get_json", side_effect=URLError("camera config not ready")):
+                with patch("scripts.camera_sender.probe_camera", return_value={"available": True, "frame_saved": False}):
+                    with patch(
+                        "scripts.camera_sender.capture_camera_frame",
+                        return_value={"available": False, "captured": False, "frame_saved": False, "reason": "opencv_unavailable"},
+                    ):
+                        with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+                            exit_code = camera_sender.run(args)
+
+        raw_calls = json.dumps(calls, ensure_ascii=False)
+        raw_runtime_calls = json.dumps(calls[1:], ensure_ascii=False)
+        raw_stdout = stdout.getvalue()
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual([call[1] for call in calls], ["/api/cameras", "/api/cameras/heartbeat", "/api/cameras/probe-report"])
+        self.assertEqual(calls[1][2]["metadata"]["sender_settings"], {})
+        self.assertIn('"synced": false', raw_stdout)
+        self.assertNotIn("stream_url", raw_runtime_calls)
+        self.assertNotIn("token_hash", raw_calls)
 
     def test_camera_sender_can_run_detect_metadata_without_forced_register(self):
         from scripts.camera_sender import build_parser, run

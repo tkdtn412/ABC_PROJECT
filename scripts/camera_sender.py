@@ -91,7 +91,25 @@ def sender_runtime_settings(config_response: dict[str, Any] | None) -> dict[str,
         "confidence_threshold": _bounded_number(settings.get("confidence_threshold"), default=0.55, minimum=0.0, maximum=1.0),
         "event_cooldown_seconds": max(0.0, _positive_number(settings.get("event_cooldown_seconds"), default=0.0)),
         "roi": settings.get("roi") if isinstance(settings.get("roi"), dict) else None,
-        "privacy": "metadata_only_no_stream_url_no_private_path",
+        "privacy": "metadata_only_no_stream_reference_no_private_path",
+    }
+
+
+def sync_sender_settings(config: CameraConfig) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Fetch server-side camera settings without making camera checks depend on it."""
+    try:
+        config_response = fetch_camera_config(config)
+    except error.URLError as exc:
+        return {}, {
+            "synced": False,
+            "reason": type(exc).__name__,
+            "privacy": "metadata_only_no_stream_reference_no_private_path",
+        }
+    settings = sender_runtime_settings(config_response)
+    return settings, {
+        "synced": True,
+        "settings": settings,
+        "privacy": "metadata_only_no_stream_reference_no_private_path",
     }
 
 
@@ -566,7 +584,7 @@ def selected_actions(args: argparse.Namespace) -> dict[str, bool]:
         "capture_frame": bool(args.capture_frame or dev_check),
         "windows_dshow": bool(args.windows_dshow),
         "list_windows_cameras": bool(args.list_windows_cameras),
-        "sync_settings": bool(args.sync_settings),
+        "sync_settings": bool(args.sync_settings or dev_check),
         "dev_camera_check": dev_check,
     }
 
@@ -625,11 +643,10 @@ def run(args: argparse.Namespace) -> int:
     try:
         capture = None
         if actions["sync_settings"]:
-            config_response = fetch_camera_config(config)
-            runtime_settings = sender_runtime_settings(config_response)
-            print(json.dumps({"synced_settings": runtime_settings}, ensure_ascii=False), flush=True)
+            runtime_settings, sync_report = sync_sender_settings(config)
+            print(json.dumps({"synced_settings": sync_report}, ensure_ascii=False), flush=True)
             if args.loop:
-                args.interval = float(runtime_settings["heartbeat_interval_seconds"])
+                args.interval = float(runtime_settings.get("heartbeat_interval_seconds", args.interval))
         if actions["list_windows_cameras"]:
             print(json.dumps({"windows_directshow": probe}, ensure_ascii=False), flush=True)
         if actions["capture_frame"]:
