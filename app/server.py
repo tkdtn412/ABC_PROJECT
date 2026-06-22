@@ -1512,6 +1512,67 @@ def _event_table(events: list[dict[str, Any]]) -> str:
     return f"<table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
+def _overview_attention_table(
+    db_path: Path,
+    cameras: list[dict[str, Any]],
+    workflow: dict[str, Any],
+    auth_summary: dict[str, Any],
+    detector: dict[str, Any],
+) -> str:
+    camera_counts = _camera_counts(cameras)
+    unresolved = int(workflow.get("unresolved", 0) or 0)
+    attention_rows = [
+        {
+            "area": "카메라",
+            "state": "확인 필요" if camera_counts["online"] == 0 or camera_counts["stale"] > 0 or camera_counts["offline"] > 0 else "정상",
+            "detail": f"online {camera_counts['online']} / stale {camera_counts['stale']} / offline {camera_counts['offline']}",
+            "href": "/cameras",
+            "action": "카메라 관리 열기",
+        },
+        {
+            "area": "이벤트",
+            "state": "처리 필요" if unresolved else "대기 없음",
+            "detail": f"미해결 {unresolved}건 / 신규 {workflow.get('new', 0)}건",
+            "href": "/events?unresolved_only=1" if unresolved else "/events",
+            "action": "이벤트 처리 열기",
+        },
+        {
+            "area": "인증/세션",
+            "state": "로그인 필요" if int(auth_summary.get("active_session_count", 0) or 0) == 0 else "세션 있음",
+            "detail": f"사용자 {auth_summary.get('user_count', 0)} / 활성 세션 {auth_summary.get('active_session_count', 0)}",
+            "href": "/session",
+            "action": "현재 세션 확인",
+        },
+        {
+            "area": "모델/YOLO",
+            "state": "실제 추론 활성" if detector.get("real_model_inference_active") is True else "설정 확인",
+            "detail": str(detector.get("model_status") or "unknown"),
+            "href": "/model",
+            "action": "모델 상태 열기",
+        },
+        {
+            "area": "DB",
+            "state": "확인 가능" if Path(db_path).exists() else "생성 전",
+            "detail": "SQLite 읽기 전용 확인 절차 제공",
+            "href": "/db-guide",
+            "action": "DB 확인 안내 열기",
+        },
+    ]
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(row['area'])}</td>"
+        f"<td>{html.escape(row['state'])}</td>"
+        f"<td>{html.escape(row['detail'])}</td>"
+        f"<td><a class=\"button\" href=\"{html.escape(row['href'])}\">{html.escape(row['action'])}</a></td>"
+        "</tr>"
+        for row in attention_rows
+    )
+    return (
+        "<table><thead><tr><th>영역</th><th>상태</th><th>요약</th><th>다음 화면</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
 def _db_guide_content(db_path: Path) -> str:
     inspection = public_db_inspection(db_path)
     db_path_text = html.escape(str(inspection.get("db_path") or DEFAULT_DB_PATH.relative_to(ROOT)))
@@ -1654,6 +1715,9 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
+        content += f"""<section class="card"><h2>현재 주의 항목</h2>
+<p class="small">관리자 개요에서 바로 확인해야 할 운영 항목을 모아 보여줍니다. 각 버튼은 raw JSON이 아니라 별도 관리자 페이지로 이동합니다.</p>
+{_overview_attention_table(db_path, cameras, workflow, auth_summary, detector)}</section>"""
         content += """<section class="card ok"><h2>다중 페이지 전환 확인</h2>
 <table><thead><tr><th>완료 조건</th><th>현재 화면 증거</th></tr></thead><tbody>
 <tr><td>첫 화면 로그인/회원가입</td><td><code>/</code>, <code>/login</code>, <code>/signup</code>에서 로그인/회원가입 선택 후 <code>/dashboard</code>로 이동</td></tr>
