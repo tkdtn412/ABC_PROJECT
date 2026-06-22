@@ -1117,7 +1117,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "auth_first": ["/", "/login", "/signup", "/logout"],
             "operator": ["/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"],
             "developer_advanced": ["/developer", "/api-tools"],
-            "manager_db_guide": ["/db-guide"],
+            "manager_db_guide": ["/db-guide", "/db", "/database"],
             "work_status": ["/work-status"],
         },
         "db_guide": {
@@ -1147,6 +1147,8 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/developer",
             "/api-tools",
             "/db-guide",
+            "/db",
+            "/database",
             "/work-status",
             "/logout",
         ],
@@ -1163,6 +1165,8 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/developer",
             "/api-tools",
             "/db-guide",
+            "/db",
+            "/database",
             "/work-status",
             "/api/health",
             "/api/summary",
@@ -1191,6 +1195,8 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/": "/login",
             "/overview": "/dashboard",
             "/api-tools": "/developer",
+            "/db": "/db-guide",
+            "/database": "/db-guide",
             "/project": "/dashboard",
         },
         "privacy": {
@@ -1441,7 +1447,7 @@ def _db_guide_content(db_path: Path) -> str:
             '<p class="small">아직 DB 파일이 없습니다. 앱이 초기화되거나 API가 호출되면 local_storage 아래에 생성됩니다.</p></section>'
         )
     return f"""<section class="hero"><h1>DB 확인 안내</h1><p class="lead">매니저가 SQLite DB 테이블과 최근 행을 직접 확인할 때 쓰는 읽기 전용 안내입니다. DB 파일은 local_storage 아래 ignored/local 전용입니다.</p></section>
-<section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p></section>
+<section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p><p class="small">안내 별칭: <code>/db</code>, <code>/database</code>도 이 페이지로 연결됩니다.</p></section>
 {table_summary}
 <section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
@@ -1980,8 +1986,17 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
-        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
-            self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path, params))
+        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/db", "/database", "/work-status", "/logout", "/project"}:
+            page = (
+                "/developer"
+                if path == "/api-tools"
+                else "/db-guide"
+                if path in {"/db", "/database"}
+                else "/dashboard"
+                if path == "/project"
+                else path
+            )
+            self.send_html(render_admin_page(self.db_path, page, params))
         elif path == "/api/admin-pages":
             self.send_json(admin_pages_manifest())
         elif path == "/api/health":

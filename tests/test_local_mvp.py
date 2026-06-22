@@ -822,6 +822,8 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/api-tools": "고급/API/테스트",
             "/signup": "로그인 / 회원가입",
             "/db-guide": "DB 확인 안내",
+            "/db": "DB 확인 안내",
+            "/database": "DB 확인 안내",
             "/work-status": "작업 현황",
             "/logout": "로그아웃",
         }
@@ -830,7 +832,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         for route, title in required_pages.items():
             rendered = self.html(route)
             self.assertIn(title, rendered)
-            expected_active = "/developer" if route == "/api-tools" else "/dashboard" if route == "/overview" else route
+            expected_active = (
+                "/developer"
+                if route == "/api-tools"
+                else "/db-guide"
+                if route in {"/db", "/database"}
+                else "/dashboard"
+                if route == "/overview"
+                else route
+            )
             self.assertIn(f'data-page-route="{expected_active}"', rendered)
             self.assertIn(f"현재 페이지: <code>{expected_active}</code>", rendered)
             self.assertIn('href="/dashboard"', rendered)
@@ -1049,6 +1059,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("DB 확인 안내", db_guide)
         self.assertIn("SQLite DB 파일", db_guide)
         self.assertIn("현재 DB 안전 요약", db_guide)
+        self.assertIn("안내 별칭: <code>/db</code>, <code>/database</code>도 이 페이지로 연결됩니다.", db_guide)
         self.assertIn("테이블", db_guide)
         self.assertIn("행 수", db_guide)
         self.assertIn("일반 확인용 컬럼", db_guide)
@@ -1150,7 +1161,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/events", manifest["page_groups"]["operator"])
         self.assertIn("/developer", manifest["page_groups"]["developer_advanced"])
         self.assertIn("/api-tools", manifest["page_groups"]["developer_advanced"])
-        self.assertEqual(manifest["page_groups"]["manager_db_guide"], ["/db-guide"])
+        self.assertEqual(manifest["page_groups"]["manager_db_guide"], ["/db-guide", "/db", "/database"])
         self.assertEqual(manifest["page_groups"]["work_status"], ["/work-status"])
         self.assertEqual(manifest["db_guide"]["route"], "/db-guide")
         self.assertEqual(manifest["db_guide"]["db_path"], "local_storage/abc_road_cctv.db")
@@ -1163,11 +1174,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/login", manifest["required_route_paths"])
         self.assertIn("/operator-checklist", manifest["required_route_paths"])
         self.assertIn("/api-tools", manifest["required_route_paths"])
+        self.assertIn("/db", manifest["required_route_paths"])
+        self.assertIn("/database", manifest["required_route_paths"])
         self.assertIn("/api/health", manifest["required_smoke_paths"])
         self.assertIn("/api/dashboard-state", manifest["required_smoke_paths"])
         self.assertIn("/settings", manifest["required_smoke_paths"])
         self.assertIn("/api-tools", manifest["required_smoke_paths"])
         self.assertIn("/db-guide", manifest["required_smoke_paths"])
+        self.assertIn("/db", manifest["required_smoke_paths"])
+        self.assertIn("/database", manifest["required_smoke_paths"])
         self.assertIn("/work-status", manifest["required_smoke_paths"])
         self.assertEqual(manifest["live_urls"]["local_admin"], "http://127.0.0.1:9620/")
         self.assertEqual(manifest["live_urls"]["wifi_admin"], "http://32.192.196.129:9620/")
@@ -1182,6 +1197,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(pages["/developer"]["raw_json_links_allowed"])
         self.assertEqual(pages["/db-guide"]["category"], "manager_db_guide")
         self.assertEqual(manifest["aliases"]["/api-tools"], "/developer")
+        self.assertEqual(manifest["aliases"]["/db"], "/db-guide")
+        self.assertEqual(manifest["aliases"]["/database"], "/db-guide")
         self.assertFalse(manifest["privacy"]["contains_auth_hashes"])
         self.assertFalse(manifest["privacy"]["contains_stream_references"])
         self.assertNotIn("password_hash", raw)
