@@ -1527,6 +1527,11 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
             "auth_landing_not_dashboard": group != "auth_first" or "카메라 수/온라인" not in body,
             "login_signup_visible": group != "auth_first" or "로그인 / 회원가입" in body,
             "login_destination_shortcuts_visible": group != "auth_first" or "로그인 후 바로가기" in body,
+            "top_nav_uses_page_routes": all(
+                f'href="{route}"' in body
+                for route in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/work-status")
+            ),
+            "landing_has_success_path_notice": group != "auth_first" or "로그인/회원가입 성공 후" in body,
             "raw_api_links_allowed_only_when_expected": (raw_api_link_marker in body) == (group == "developer_advanced"),
             "db_readonly_guide_visible": group != "manager_db_guide" or "sqlite3 -readonly" in body,
             "client_auth_gate_policy": (auth_gate_marker in body) == (group != "auth_first"),
@@ -1556,6 +1561,8 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
             "protected_pages_require_login_gate": True,
             "auth_first_pages_skip_login_gate": True,
             "route_flow_navigation_visible": True,
+            "top_navigation_uses_separate_routes": True,
+            "landing_success_path_explained": True,
             "contains_rendered_html": False,
         },
         "privacy": {
@@ -1701,7 +1708,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
  <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form id="landing-login-form"><p><input id="landing-login-email" type="email" name="email" placeholder="admin@example.local" aria-label="이메일" required></p><p><input id="landing-login-password" type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로컬 mock 로그인</button></form></section>
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
 </div>
-<section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 인증 검증값과 실제 세션 값은 일반 UI에 표시하지 않습니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>
+<section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 인증 검증값과 실제 세션 값은 일반 UI에 표시하지 않습니다.</p><p class="small">로그인/회원가입 성공 후 관리자 개요로 이동합니다. 세션 없이 직접 관리자 페이지를 열면 로그인 화면으로 돌아오도록 안내합니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/login?return_to=/dashboard">로그인/회원가입 성공 후 관리자 개요 열기</a></p></section>
 <section class="card"><h2>페이지 찾기</h2><p class="small">로그인 후 열 관리자 화면을 미리 고를 수 있습니다. 운영 화면과 고급/API 화면은 각각 별도 경로로 이동합니다.</p>""" + _page_jump_control("landing-page-jump") + """</section>
 <section class="card"><h2>로그인 후 이동할 화면</h2><table><thead><tr><th>화면</th><th>경로</th><th>용도</th></tr></thead><tbody>
 <tr><td>관리자 개요</td><td><code>/dashboard</code></td><td>카메라/이벤트/인증/모델 상태를 한눈에 확인</td></tr>
