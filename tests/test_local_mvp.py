@@ -1823,6 +1823,12 @@ class LocalMvpHttpTests(unittest.TestCase):
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
             guide["safe_read_only_commands"],
         )
+        self.assertIn(
+            'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as camera_count from cameras;"',
+            guide["safe_read_only_commands"],
+        )
+        self.assertIn("쓰기 차단 확인", db_guide)
+        self.assertIn("PRAGMA query_only=ON; select status,count(*) as count from events group by status;", db_guide)
         self.assertIn("auth_verifier_values", guide["do_not_query"])
         self.assertIn("local_capture_paths", guide["do_not_query"])
         self.assertTrue(guide["policy"]["read_only"])
