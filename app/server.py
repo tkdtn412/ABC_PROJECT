@@ -1106,6 +1106,24 @@ def admin_pages_manifest() -> dict[str, Any]:
         "client_side_auth_gate": True,
         "raw_json_links_page": "/developer",
         "normal_operator_pages_expose_raw_json_links": False,
+        "page_groups": {
+            "auth_first": ["/", "/login", "/signup", "/logout"],
+            "operator": ["/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"],
+            "developer_advanced": ["/developer", "/api-tools"],
+            "manager_db_guide": ["/db-guide"],
+            "work_status": ["/work-status"],
+        },
+        "db_guide": {
+            "route": "/db-guide",
+            "db_path": "local_storage/abc_road_cctv.db",
+            "read_only": True,
+            "normal_ui_exposes_secret_columns": False,
+            "safe_command_examples": [
+                'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
+                'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
+                'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
+            ],
+        },
         "required_route_paths": [
             "/",
             "/login",
