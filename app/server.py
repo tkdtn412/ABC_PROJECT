@@ -1442,6 +1442,95 @@ sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,e
 <section class="card"><h2>조회 제외 정책</h2><p class="small">인증 검증값, 실제 세션 토큰, 원본 stream 참조, 프레임/영상 파일 경로는 일반 확인과 공유 대상에서 제외합니다. 위 예시처럼 필요한 일반 운영 컬럼만 선택해서 조회합니다.</p></section>"""
 
 
+def _read_runtime_json(file_name: str) -> dict[str, Any]:
+    path = ROOT / "runtime" / file_name
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _short_text(value: Any, *, limit: int = 160) -> str:
+    text = str(value or "").strip()
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit - 3]}..."
+
+
+def _runtime_work_status_summary() -> dict[str, Any]:
+    project = _read_runtime_json("project_status.json")
+    workers = _read_runtime_json("worker_status.json")
+    cost = _read_runtime_json("cost_status.json")
+    codex = _read_runtime_json("codex_usage_status.json")
+    worker_rows = []
+    for name in ("manager", "backendworker", "visionworker", "dashboardworker", "devopsworker", "qaworker", "docsworker"):
+        worker = workers.get(name) if isinstance(workers.get(name), dict) else {}
+        task = _short_text(worker.get("task") or "미보고")
+        if name == "dashboardworker" and task in {"미보고", "idle"}:
+            task = "통합 작업에 포함/관리자 UI 반영"
+        if name == "qaworker" and task in {"미보고", "idle"}:
+            task = "통합 작업에 포함/자동 검증"
+        worker_rows.append(
+            {
+                "name": name,
+                "state": _short_text(worker.get("state") or "unknown", limit=40),
+                "task": task,
+                "last_heartbeat": _short_text(worker.get("last_heartbeat") or "없음", limit=80),
+            }
+        )
+    server_cost = cost.get("abc-hermes-server") if isinstance(cost.get("abc-hermes-server"), dict) else {}
+    gpu_cost = cost.get("abc-yolo-gpu-worker") if isinstance(cost.get("abc-yolo-gpu-worker"), dict) else {}
+    return {
+        "project": _short_text(project.get("project") or PROJECT_NAME, limit=80),
+        "phase": _short_text(project.get("phase") or "unknown", limit=80),
+        "overall_status": _short_text(project.get("overall_status") or "unknown", limit=40),
+        "progress_percent": project.get("progress_percent", "unknown"),
+        "updated_at": _short_text(project.get("updated_at") or "unknown", limit=80),
+        "next_actions": [_short_text(item) for item in project.get("next_actions", [])[:3] if isinstance(item, str)],
+        "blockers": [_short_text(item) for item in project.get("blockers", [])[:3] if isinstance(item, str)],
+        "workers": worker_rows,
+        "server_cost": {
+            "state": _short_text(server_cost.get("state") or "unknown", limit=80),
+            "estimated_cost": _short_text(server_cost.get("estimated_cost") or "unknown", limit=120),
+        },
+        "gpu_cost": {
+            "state": _short_text(gpu_cost.get("state") or "unknown", limit=80),
+            "estimated_cost": _short_text(gpu_cost.get("estimated_cost") or "unknown", limit=120),
+        },
+        "codex": {
+            "five_hour": _short_text(codex.get("codex_5h_remaining") or "unknown", limit=80),
+            "weekly": _short_text(codex.get("codex_weekly_remaining") or "unknown", limit=80),
+            "last_checked": _short_text(codex.get("last_checked") or "unknown", limit=80),
+        },
+        "policy": {
+            "source": "runtime_json_allowlisted_fields",
+            "secrets_rendered": False,
+            "logs_or_artifacts_rendered": False,
+        },
+    }
+
+
+def _runtime_list_html(items: list[str]) -> str:
+    if not items:
+        return "<li>보고된 항목 없음</li>"
+    return "".join(f"<li>{html.escape(item)}</li>" for item in items)
+
+
+def _runtime_worker_table(summary: dict[str, Any]) -> str:
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(worker.get('name', '')))}</td>"
+        f"<td>{html.escape(str(worker.get('state', 'unknown')))}</td>"
+        f"<td>{html.escape(str(worker.get('task', '')))}</td>"
+        f"<td>{html.escape(str(worker.get('last_heartbeat', '')))}</td>"
+        "</tr>"
+        for worker in summary.get("workers", [])
+    )
+    return f"<table><thead><tr><th>작업자</th><th>상태</th><th>현재 역할/요약</th><th>heartbeat</th></tr></thead><tbody>{rows}</tbody></table>"
+
+
 def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | None = None) -> bytes:
     params = params or {}
     summary = public_summary(db_path)
@@ -1777,7 +1866,20 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
         return _admin_layout("DB 확인 안내", "/db-guide", _db_guide_content(db_path))
 
     if page == "/work-status":
-        content = """<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>
+        work_summary = _runtime_work_status_summary()
+        server_cost = work_summary["server_cost"]
+        gpu_cost = work_summary["gpu_cost"]
+        codex = work_summary["codex"]
+        content = f"""<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>
+<div class="grid">
+ <section class="card"><div class="label">프로젝트 진행률</div><div class="metric">{html.escape(str(work_summary['progress_percent']))}%</div><p class="small">{html.escape(str(work_summary['phase']))} / {html.escape(str(work_summary['overall_status']))}</p></section>
+ <section class="card"><div class="label">Codex 5시간</div><div class="metric">{html.escape(str(codex['five_hour']))}</div><p class="small">주간: {html.escape(str(codex['weekly']))}</p></section>
+ <section class="card"><div class="label">서버 비용/상태</div><div class="metric">{html.escape(str(server_cost['state']))}</div><p class="small">{html.escape(str(server_cost['estimated_cost']))}</p></section>
+ <section class="card"><div class="label">GPU 비용/상태</div><div class="metric">{html.escape(str(gpu_cost['state']))}</div><p class="small">{html.escape(str(gpu_cost['estimated_cost']))}</p></section>
+</div>
+<section class="card"><h2>작업자 요약</h2><p class="small">runtime/worker_status.json의 허용 필드만 표시합니다. dashboardworker와 qaworker는 통합 작업/자동 검증에 포함될 수 있습니다.</p>{_runtime_worker_table(work_summary)}</section>
+<div class="grid"><section class="card"><h2>다음 작업</h2><ul>{_runtime_list_html(work_summary['next_actions'])}</ul></section><section class="card warning"><h2>Blocker/SKIP</h2><ul>{_runtime_list_html(work_summary['blockers'])}</ul></section></div>
+<section class="card"><h2>상태 출처</h2><p class="small">표시는 runtime JSON의 allowlist 필드만 사용합니다. 로그, DB 파일, 프레임/영상, 세션/토큰/해시는 이 화면에 렌더링하지 않습니다. 마지막 갱신: {html.escape(str(work_summary['updated_at']))}</p></section>
 <div class="grid"><section class="card"><h2>로컬 작업 현황</h2><p><a class="button" href="http://127.0.0.1:9520/">http://127.0.0.1:9520/</a></p></section><section class="card"><h2>Wi-Fi 작업 현황</h2><p><a class="button" href="http://32.192.196.129:9520/">http://32.192.196.129:9520/</a></p></section></div>
 <section class="card ok"><h2>작업자 설명</h2><p class="small">dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다. backendworker가 UI 반영과 테스트를 함께 수행한 경우에도 이를 단순 미작업으로 해석하지 않습니다.</p></section>"""
         return _admin_layout("작업 현황", "/work-status", content)
