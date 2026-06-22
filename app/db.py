@@ -111,16 +111,35 @@ def _public_user(row: sqlite3.Row | dict[str, Any] | None) -> dict[str, Any] | N
 
 def _public_session(row: sqlite3.Row | dict[str, Any], session_token: str | None = None) -> dict[str, Any]:
     data = dict(row)
+    expires_at = str(data["expires_at"] or "")
+    revoked_at = data.get("revoked_at")
+    status = "active"
+    expires_at_dt = _parse_utc(expires_at)
+    if revoked_at:
+        status = "revoked"
+    elif expires_at_dt is not None and expires_at_dt <= _utc_now_dt():
+        status = "expired"
     public = {
         "id": data["id"],
         "user_id": data["user_id"],
         "created_at": data["created_at"],
-        "expires_at": data["expires_at"],
-        "revoked_at": data.get("revoked_at"),
+        "expires_at": expires_at,
+        "revoked_at": revoked_at,
+        "status": status,
     }
     if session_token is not None:
         public["session_token"] = session_token
     return public
+
+
+def _parse_utc(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def connect(db_path: str | Path) -> sqlite3.Connection:

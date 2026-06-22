@@ -1016,9 +1016,9 @@ function renderAuthSessions(sessions) {{
     return;
   }}
   rows.innerHTML = sessions.map((session) => {{
-    const active = !session.revoked_at;
-    const action = active ? `<button type="button" data-session-id="${{esc(session.id)}}">폐기</button>` : '<span class="small">폐기됨</span>';
-    return `<tr><td>${{esc(session.id)}}</td><td>${{active ? 'active' : 'revoked'}}</td><td>${{esc(session.created_at)}}</td><td>${{esc(session.expires_at)}}</td><td>${{action}}</td></tr>`;
+    const active = session.status === 'active';
+    const action = active ? `<button type="button" data-session-id="${{esc(session.id)}}">폐기</button>` : `<span class="small">${{esc(session.status || 'inactive')}}</span>`;
+    return `<tr><td>${{esc(session.id)}}</td><td>${{esc(session.status || 'unknown')}}</td><td>${{esc(session.created_at)}}</td><td>${{esc(session.expires_at)}}</td><td>${{action}}</td></tr>`;
   }}).join('');
   rows.querySelectorAll('[data-session-id]').forEach((button) => {{
     button.onclick = () => revokeAuthSession(button.getAttribute('data-session-id'));

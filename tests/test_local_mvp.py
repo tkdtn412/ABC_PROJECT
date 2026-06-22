@@ -112,6 +112,29 @@ class LocalMvpDbTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn(session["session_token"], raw)
 
+    def test_session_listing_marks_expired_sessions_without_exposing_tokens(self):
+        user = create_user(self.db_path, email="admin@example.local", password="local-test-password", display_name="관리자")
+        active = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
+        expired = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
+        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update sessions set expires_at=? where id=?", (expired_at, expired["id"]))
+            conn.commit()
+
+        sessions = list_user_sessions(self.db_path, user_id=user["id"])
+        summary = get_session_summary(self.db_path, user_id=user["id"])
+        by_id = {session["id"]: session for session in sessions}
+        raw = json.dumps({"sessions": sessions, "summary": summary}, ensure_ascii=False)
+
+        self.assertEqual(by_id[active["id"]]["status"], "active")
+        self.assertEqual(by_id[expired["id"]]["status"], "expired")
+        self.assertEqual(summary["active"], 1)
+        self.assertEqual(summary["expired"], 1)
+        self.assertIsNone(get_user_by_session(self.db_path, expired["session_token"]))
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn(active["session_token"], raw)
+        self.assertNotIn(expired["session_token"], raw)
+
     def test_revoke_user_sessions_invalidates_all_active_sessions_without_hash(self):
         user = create_user(self.db_path, email="admin@example.local", password="local-test-password", display_name="관리자")
         first = create_session(self.db_path, user_id=user["id"], ttl_seconds=3600)
@@ -1893,21 +1916,40 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/api/auth/login",
             {"email": "admin@example.local", "password": "local-test-password"},
         )
+        expired_login = self.post_json(
+            "/api/auth/login",
+            {"email": "admin@example.local", "password": "local-test-password"},
+        )
+        expired_at = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update sessions set expires_at=? where id=?", (expired_at, expired_login["session"]["id"]))
+            conn.commit()
         token = login["session"]["session_token"]
         headers = {"Authorization": f"Bearer {token}"}
 
         me = self.get_json("/api/auth/me", headers=headers)
         sessions = self.get_json("/api/auth/sessions", headers=headers)
         missing = self.get_json_error("/api/auth/me", expected_status=401)
+        expired_rejected = self.post_json_error(
+            "/api/auth/me",
+            {},
+            expected_status=401,
+            headers={"Authorization": f"Bearer {expired_login['session']['session_token']}"},
+        )
         raw = json.dumps({"me": me, "sessions": sessions, "missing": missing}, ensure_ascii=False)
+        session_statuses = {session["id"]: session["status"] for session in sessions["sessions"]}
 
         self.assertEqual(me["user"]["email"], "admin@example.local")
-        self.assertEqual(sessions["summary"], {"total": 1, "active": 1, "revoked": 0, "expired": 0})
+        self.assertEqual(sessions["summary"], {"total": 2, "active": 1, "revoked": 0, "expired": 1})
         self.assertEqual(sessions["sessions"][0]["user_id"], me["user"]["id"])
+        self.assertEqual(session_statuses[login["session"]["id"]], "active")
+        self.assertEqual(session_statuses[expired_login["session"]["id"]], "expired")
         self.assertFalse(sessions["policy"]["exposes_session_tokens"])
         self.assertEqual(missing["error"], "invalid_session")
+        self.assertEqual(expired_rejected["error"], "invalid_session")
         self.assertNotIn("token_hash", raw)
         self.assertNotIn(token, raw)
+        self.assertNotIn(expired_login["session"]["session_token"], raw)
 
     def test_auth_status_endpoint_and_dashboard_state_are_aggregate_only(self):
         self.post_json(
