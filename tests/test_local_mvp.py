@@ -716,8 +716,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         with request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=5) as resp:
             html = resp.read().decode("utf-8")
         self.assertIn("ABC_ROAD_CCTV_PROJECT 관리자 대시보드", html)
+        self.assertIn("화면 역할 안내", html)
         self.assertIn("9620 = CCTV 관리자 앱 대시보드", html)
         self.assertIn("9520 = 작업 현황/매니저/프로세스 대시보드", html)
+        self.assertIn("로컬 CCTV 관리자 9620", html)
+        self.assertIn("Wi-Fi CCTV 관리자 9620", html)
+        self.assertIn("로컬 작업 현황 9520", html)
+        self.assertIn("Wi-Fi 작업 현황 9520", html)
         self.assertIn('href="#overview"', html)
         self.assertIn('href="#cameras"', html)
         self.assertIn('href="#events-workflow"', html)

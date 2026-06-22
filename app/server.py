@@ -965,6 +965,8 @@ body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101318
 .card{{background:#171d26;border:1px solid #2b3544;border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 10px 30px #0005}}
 .section{{margin:26px 0 34px}}.section>h2{{font-size:24px;margin:0 0 8px}}.section-lead{{color:#c6d2e3;margin:0 0 14px;max-width:900px}}
 .notice{{background:#10223a;border:1px solid #2f6aa3;border-radius:14px;padding:16px;margin:16px 0}}
+.role-list{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin:12px 0}}
+.role-item{{background:#0f1b2b;border:1px solid #284563;border-radius:10px;padding:12px}}
 .hero-actions,.section-nav{{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}}
 .section-nav a,.hero-actions a{{background:#1f2937;border:1px solid #334155}}
 .guidance{{background:#142019;border-left:4px solid #22c55e;border-radius:10px;padding:12px 14px;margin:14px 0;color:#d7f8df}}
@@ -980,7 +982,7 @@ select,input{{background:#111827;border:1px solid #334155}}
 </style></head><body>
 <h1>{PROJECT_NAME} 관리자 대시보드</h1>
 <p class="small">서버 우선 CCTV/webcam 도로 위험 MVP / 기존 ABC_PROJECT와 격리 / 자동 새로고침 10초</p>
-<div class="notice"><b>대시보드 구분</b><p>9620 = CCTV 관리자 앱 대시보드입니다. 카메라, 이벤트 처리, 인증, 모델/API 상태를 봅니다.</p><p>9520 = 작업 현황/매니저/프로세스 대시보드입니다. 자동 작업자, 비용, Codex 사용량, 프로세스 상태를 봅니다.</p><div class="hero-actions"><a href="http://127.0.0.1:9620/">CCTV 관리자 앱</a><a href="http://127.0.0.1:9520/">작업 현황 대시보드</a><a href="http://32.192.196.129:9520/">Wi-Fi 작업 현황</a></div></div>
+<div class="notice"><b>화면 역할 안내</b><div class="role-list"><div class="role-item"><b>9620 = CCTV 관리자 앱 대시보드</b><p class="small">카메라, 이벤트 처리, 인증, 모델/API 상태를 운영합니다.</p></div><div class="role-item"><b>9520 = 작업 현황/매니저/프로세스 대시보드</b><p class="small">자동 작업자, 비용, Codex 사용량, 프로세스 상태를 확인합니다.</p></div></div><div class="hero-actions"><a href="http://127.0.0.1:9620/">로컬 CCTV 관리자 9620</a><a href="http://32.192.196.129:9620/">Wi-Fi CCTV 관리자 9620</a><a href="http://127.0.0.1:9520/">로컬 작업 현황 9520</a><a href="http://32.192.196.129:9520/">Wi-Fi 작업 현황 9520</a></div></div>
 <nav class="section-nav" aria-label="관리자 대시보드 섹션"><a href="#overview">개요</a><a href="#cameras">카메라</a><a href="#events-workflow">이벤트/처리 workflow</a><a href="#auth-sessions">인증/세션</a><a href="#model-yolo">모델/YOLO</a><a href="#api-tests">API/테스트</a><a href="#work-status">작업 현황 링크</a></nav>
 <section id="overview" class="section"><h2>개요</h2><p class="section-lead">비전공자도 바로 볼 수 있도록 지금 운영 상태와 다음 조치를 먼저 보여줍니다.</p>
 <div class="card"><h2>최근 작업/운영 안내</h2><p>관리자 화면을 개요, 카메라, 이벤트/처리 workflow, 인증/세션, 모델/YOLO, API/테스트, 작업 현황 링크로 분리했습니다. 백엔드/API 기능이 먼저 추가된 뒤 화면 반영이 이어질 수 있어 UI가 최근 작업 내용과 조금 다르게 보일 수 있습니다.</p><p class="small">운영 순서: 카메라 온라인/스테일 상태 확인 → unresolved 이벤트 처리 → 인증 세션 확인 → 모델 준비 상태 확인. 민감한 토큰, 경로, 영상/프레임 내용은 이 화면에 표시하지 않습니다.</p></div>
