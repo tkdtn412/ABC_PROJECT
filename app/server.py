@@ -2364,6 +2364,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         {"path": "/model", "expected_title": "모델/YOLO 상태", "purpose": "detector_readiness"},
         {"path": "/settings", "expected_title": "운영 설정", "purpose": "operator_policy"},
         {"path": "/developer", "expected_title": "고급/API/테스트", "purpose": "advanced_api_only"},
+        {"path": "/api-tools", "expected_title": "고급/API/테스트", "purpose": "advanced_api_alias"},
         {"path": "/db-guide", "expected_title": "DB 확인 안내", "purpose": "manager_read_only_db_guide"},
         {"path": "/work-status", "expected_title": "작업 현황", "purpose": "9520_work_status_summary"},
         {"path": "/logout", "expected_title": "로그아웃", "purpose": "browser_local_session_clear"},
@@ -4626,6 +4627,7 @@ refreshCurrentSession();
             for row in admin_page_title_matrix()
         )
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
+<section class="card ok"><h2>고급/API 별칭</h2><p class="small"><code>/api-tools</code>는 같은 고급/API 전용 화면으로 연결되는 별칭입니다. 일반 운영자는 이 화면 대신 <code>/dashboard</code>, <code>/cameras</code>, <code>/events</code>를 사용합니다.</p><p><a class="button" href="/api-tools">/api-tools 별칭으로 열기</a> <a class="button" href="/developer">/developer 기본 경로로 열기</a></p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
 <section class="card ok"><h2>완료 기준 체크리스트</h2><p class="small">Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다. 일반 운영 화면에는 raw API 진단을 섞지 않습니다.</p><table><thead><tr><th>항목</th><th>route</th><th>상태</th><th>증거</th></tr></thead><tbody>{done_rows}</tbody></table></section>
 <section class="card"><h2>필수 페이지 제목 매트릭스</h2><p class="small">로그인-first 관리자 UI의 필수 화면 제목과 raw JSON 노출 경계를 고급/API에서만 점검합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th></tr></thead><tbody>{page_title_rows}</tbody></table><p><a class="button" href="/api/admin-page-titles">/api/admin-page-titles 열기</a> <a class="button" href="/api/admin-completion-status">/api/admin-completion-status 열기</a></p></section>
