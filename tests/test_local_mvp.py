@@ -800,6 +800,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/events"', dashboard_html)
         self.assertIn('href="/operator-checklist"', dashboard_html)
         self.assertIn('href="/session"', dashboard_html)
+        self.assertIn('href="/db-guide"', dashboard_html)
+        self.assertIn("DB 확인 안내", dashboard_html)
         self.assertIn('href="/work-status"', dashboard_html)
         self.assertNotIn('href="/api/health"', dashboard_html)
 
@@ -904,7 +906,11 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn('href="/api/health"', rendered)
             self.assertNotIn('href="/api/dashboard-state"', rendered)
             self.assertNotIn('href="/api/admin-pages"', rendered)
-            self.assertNotIn("DB 확인 안내", rendered)
+            if route == "/dashboard":
+                self.assertIn("DB 확인 안내", rendered)
+                self.assertIn('href="/db-guide"', rendered)
+            else:
+                self.assertNotIn("DB 확인 안내", rendered)
             self.assertNotIn("token hash", rendered)
             self.assertNotIn("password hash", rendered)
             self.assertNotIn("token_hash", rendered)

@@ -1309,7 +1309,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
         content += """<section class="card"><h2>페이지 바로가기</h2>
 <p class="small">운영자는 필요한 작업 화면으로 직접 이동합니다. API 원문 확인은 고급/API에서만 다룹니다.</p>
-<p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/operator-checklist">운영 체크리스트</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/session">현재 세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
+<p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/operator-checklist">운영 체크리스트</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/session">현재 세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/db-guide">DB 확인 안내</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
         return _admin_layout("관리자 개요", "/dashboard", content)
 
     if page == "/cameras":
