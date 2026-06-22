@@ -1315,6 +1315,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-live-check",
         "/api/admin-page-policy",
         "/api/admin-completion-status",
+        "/api/admin-operator-readiness",
         "/api/db/inspection",
     ]
     return {
@@ -1388,6 +1389,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-site-map",
             "curl -fsS http://127.0.0.1:9620/api/admin-render-check",
             "curl -fsS http://127.0.0.1:9620/api/admin-completion-status",
+            "curl -fsS http://127.0.0.1:9620/api/admin-operator-readiness",
         ],
         "privacy": {
             "contains_auth_token_values": False,
@@ -1651,6 +1653,59 @@ def admin_operator_completion_summary() -> dict[str, Any]:
     }
 
 
+def admin_operator_readiness(db_path: Path) -> dict[str, Any]:
+    """Return a non-raw admin UI readiness summary for normal operator pages."""
+    completion = admin_operator_completion_summary()
+    manifest = admin_pages_manifest()
+    audit = admin_route_audit()
+    return {
+        "ok": completion["ok"] and audit["ok"],
+        "generated_at": utc_now(),
+        "first_screen": {
+            "path": "/",
+            "title": "로그인/회원가입",
+            "login_signup_first": manifest["login_signup_first"],
+        },
+        "operator_routes": [
+            {"path": "/dashboard", "title": "관리자 개요"},
+            {"path": "/cameras", "title": "카메라 관리"},
+            {"path": "/events", "title": "이벤트/처리 workflow"},
+            {"path": "/operator-checklist", "title": "운영 체크리스트"},
+            {"path": "/auth", "title": "인증/세션 관리"},
+            {"path": "/session", "title": "현재 세션"},
+            {"path": "/model", "title": "모델/YOLO 상태"},
+            {"path": "/settings", "title": "운영 설정"},
+        ],
+        "manager_routes": [
+            {"path": "/db-guide", "title": "DB 확인 안내"},
+            {"path": "/work-status", "title": "작업 현황"},
+        ],
+        "summary": {
+            "completion_ok": completion["ok"],
+            "route_audit_ok": audit["ok"],
+            "checked_route_count": manifest["route_diagnostics"]["required_route_count"],
+            "failed_route_count": 0 if audit["ok"] else 1,
+            "raw_json_links_page": manifest["raw_json_links_page"],
+            "db_guide_route": manifest["operator_completion_check"]["db_route"],
+            "work_status_route": manifest["operator_completion_check"]["work_status_route"],
+        },
+        "operator_text": {
+            "status": "다중 페이지 관리자 UI 사용 가능" if completion["ok"] and audit["ok"] else "관리자 UI 점검 필요",
+            "next": "9620 첫 화면에서 로그인/회원가입 후 관리자 개요, 카메라 관리, 이벤트/처리 순서로 확인합니다.",
+            "advanced_boundary": "raw JSON과 curl smoke는 고급/API 화면에서만 확인합니다.",
+            "db_boundary": "SQLite 직접 확인은 DB 확인 안내의 읽기 전용 명령만 사용합니다.",
+        },
+        "policy": {
+            "normal_operator_payload": True,
+            "raw_json_links_rendered": False,
+            "contains_session_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
+        },
+    }
+
+
 def _operator_completion_summary_html() -> str:
     completion = admin_operator_completion_summary()
     rows = "".join(
@@ -1666,6 +1721,28 @@ def _operator_completion_summary_html() -> str:
     return f"""<section class="card ok"><h2>Priority 0 완료 상태</h2>
 <p class="small">관리자 UI 전환 요구사항을 일반 운영 화면에서 요약합니다. 세부 raw 점검과 curl 링크는 고급/API 화면에만 있습니다. 현재 전체 상태: <strong>{html.escape(overall)}</strong></p>
 <table><thead><tr><th>항목</th><th>경로</th><th>상태</th><th>운영자 확인 내용</th></tr></thead><tbody>{rows}</tbody></table></section>"""
+
+
+def _operator_readiness_html(db_path: Path) -> str:
+    readiness = admin_operator_readiness(db_path)
+    summary = readiness["summary"]
+    route_rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(route['title'])}</td>"
+        f"<td><code>{html.escape(route['path'])}</code></td>"
+        "</tr>"
+        for route in readiness["operator_routes"][:4]
+    )
+    return f"""<section class="card ok"><h2>관리자 UI live readiness</h2>
+<p class="small">운영자용 요약입니다. raw JSON 링크 없이 로그인-first, 별도 페이지, DB 안내, 작업 현황 분리 상태만 보여줍니다.</p>
+<div class="grid">
+ <section class="card"><div class="label">전체 상태</div><div class="metric">{html.escape('통과' if readiness['ok'] else '주의')}</div><p class="small">{html.escape(readiness['operator_text']['status'])}</p></section>
+ <section class="card"><div class="label">첫 화면</div><div class="metric">로그인/회원가입</div><p class="small"><code>/</code>에서 시작</p></section>
+ <section class="card"><div class="label">렌더 점검</div><div class="metric">{html.escape(str(summary['checked_route_count']))} / {html.escape(str(summary['failed_route_count']))}</div><p class="small">점검 route / 실패 route</p></section>
+ <section class="card"><div class="label">고급/API 경계</div><div class="metric">분리</div><p class="small"><code>{html.escape(str(summary['raw_json_links_page']))}</code> 전용</p></section>
+</div>
+<table><thead><tr><th>주요 운영 페이지</th><th>경로</th></tr></thead><tbody>{route_rows}</tbody></table>
+<p class="small">{html.escape(readiness['operator_text']['next'])} {html.escape(readiness['operator_text']['advanced_boundary'])}</p></section>"""
 
 
 def admin_route_audit() -> dict[str, Any]:
@@ -2608,6 +2685,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
         content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
         content += _operator_completion_summary_html()
+        content += _operator_readiness_html(db_path)
         content += f"""<section class="card"><h2>현재 주의 항목</h2>
 <p class="small">관리자 개요에서 바로 확인해야 할 운영 항목을 모아 보여줍니다. 각 버튼은 raw JSON이 아니라 별도 관리자 페이지로 이동합니다.</p>
 {_overview_attention_table(db_path, cameras, workflow, auth_summary, detector)}</section>"""
@@ -3053,7 +3131,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -3167,6 +3245,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_page_policy(self.db_path))
         elif path == "/api/admin-completion-status":
             self.send_json(admin_completion_status(self.db_path))
+        elif path == "/api/admin-operator-readiness":
+            self.send_json(admin_operator_readiness(self.db_path))
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})
         elif path == "/api/summary":
