@@ -4427,7 +4427,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">인증/세션 상태</div><div class="metric" id="overview-auth-count">{auth_summary['user_count']} / {auth_summary['active_session_count']}</div><p class="small">로컬 사용자 / 활성 세션, 인증 내부값 비공개</p></section>
  <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric" id="overview-model-status">{html.escape(str(detector.get('model_status')))}</div><p class="small" id="overview-model-detail">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
  <section class="card"><div class="label">관리자 UI 전환</div><div class="metric" id="overview-admin-ui-status">점검 중</div><p class="small" id="overview-admin-ui-detail">로그인-first / 별도 페이지 / 고급 API 분리</p></section>
- <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
+ <section class="card"><div class="label">마지막 갱신 시각</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">서버 생성 시각 기준, 이후 30초마다 자동 갱신</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
 <section class="card"><h2>로그인 이후 추천 이동</h2>
