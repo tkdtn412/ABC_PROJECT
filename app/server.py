@@ -1237,7 +1237,15 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
         f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
         for href, label in ADMIN_PAGES
     )
-    page_badge = "고급 전용" if active_path == "/developer" else "매니저 확인" if active_path == "/db-guide" else "일반 운영 화면"
+    page_badge = (
+        "로그인/회원가입"
+        if active_path in {"/login", "/signup", "/logout"}
+        else "고급 전용"
+        if active_path == "/developer"
+        else "매니저 확인"
+        if active_path == "/db-guide"
+        else "일반 운영 화면"
+    )
     body = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
