@@ -800,6 +800,37 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assert_no_store_security_headers(self.error_response_headers("/api/auth/me", expected_status=401))
 
+    def test_priority_zero_required_html_routes_return_pages_over_http(self):
+        required_pages = {
+            "/": "로그인 / 회원가입",
+            "/login": "로그인 / 회원가입",
+            "/signup": "로그인 / 회원가입",
+            "/dashboard": "관리자 개요",
+            "/cameras": "카메라 관리",
+            "/events": "이벤트/처리 workflow",
+            "/auth": "인증/세션 관리",
+            "/model": "모델/YOLO 상태",
+            "/settings": "운영 설정",
+            "/db-guide": "DB 확인 안내",
+            "/work-status": "작업 현황",
+            "/developer": "고급/API/테스트",
+            "/api-tools": "고급/API/테스트",
+        }
+        normal_operator_paths = {"/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"}
+
+        for path, expected_title in required_pages.items():
+            with request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as resp:
+                body = resp.read().decode("utf-8")
+                self.assertEqual(resp.status, 200)
+                self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+            self.assertIn(expected_title, body)
+            self.assertIn("ABC_ROAD_CCTV_PROJECT", body)
+            self.assertIn("data-page-route=", body)
+            self.assertIn('href="/dashboard"', body)
+            if path in normal_operator_paths:
+                self.assertNotIn('href="/api/dashboard-state"', body)
+                self.assertNotIn('sqlite3 -readonly', body)
+
     def test_admin_ui_starts_with_login_signup_landing(self):
         html = self.html("/")
         login_html = self.html("/login")
