@@ -1602,6 +1602,72 @@ def admin_completion_status(db_path: Path) -> dict[str, Any]:
     }
 
 
+def admin_operator_completion_summary() -> dict[str, Any]:
+    """Return a non-raw, operator-safe Priority 0 completion summary."""
+    manifest = admin_pages_manifest()
+    audit = admin_route_audit()
+    checks = [
+        {
+            "name": "첫 화면 로그인/회원가입",
+            "route": "/",
+            "ok": manifest["first_screen"]["renders_route"] == "/login"
+            and manifest["first_screen"]["full_dashboard_first"] is False,
+            "operator_text": "9620 첫 화면이 전체 대시보드가 아니라 로그인/회원가입 선택으로 시작합니다.",
+        },
+        {
+            "name": "관리자 기능 별도 페이지",
+            "route": "/dashboard, /cameras, /events, /auth, /model, /settings",
+            "ok": manifest["separate_pages"] is True and audit["route_checks"]["operator_routes_registered"] is True,
+            "operator_text": "카메라, 이벤트, 인증, 모델, 설정이 긴 단일 페이지가 아닌 독립 화면입니다.",
+        },
+        {
+            "name": "고급/API 격리",
+            "route": "/developer",
+            "ok": audit["route_checks"]["raw_json_links_developer_only"] is True,
+            "operator_text": "raw JSON, curl, smoke 링크는 고급/API 화면에만 있습니다.",
+        },
+        {
+            "name": "DB 확인 안내",
+            "route": "/db-guide",
+            "ok": audit["route_checks"]["db_read_only_commands_documented"] is True
+            and audit["route_checks"]["db_write_block_commands_documented"] is True,
+            "operator_text": "SQLite 위치와 읽기 전용 조회 절차가 매니저 확인 화면에 분리되어 있습니다.",
+        },
+        {
+            "name": "작업 현황 분리",
+            "route": "/work-status",
+            "ok": audit["route_checks"]["work_status_registered"] is True,
+            "operator_text": "9520 작업 현황은 제품 관리자 화면과 별도로 연결됩니다.",
+        },
+    ]
+    return {
+        "ok": all(item["ok"] for item in checks),
+        "checks": checks,
+        "policy": {
+            "normal_operator_page": True,
+            "raw_json_links_rendered": False,
+            "secret_fields_rendered": False,
+        },
+    }
+
+
+def _operator_completion_summary_html() -> str:
+    completion = admin_operator_completion_summary()
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(item['name'])}</td>"
+        f"<td><code>{html.escape(item['route'])}</code></td>"
+        f"<td>{'통과' if item['ok'] else '주의'}</td>"
+        f"<td>{html.escape(item['operator_text'])}</td>"
+        "</tr>"
+        for item in completion["checks"]
+    )
+    overall = "통과" if completion["ok"] else "주의 필요"
+    return f"""<section class="card ok"><h2>Priority 0 완료 상태</h2>
+<p class="small">관리자 UI 전환 요구사항을 일반 운영 화면에서 요약합니다. 세부 raw 점검과 curl 링크는 고급/API 화면에만 있습니다. 현재 전체 상태: <strong>{html.escape(overall)}</strong></p>
+<table><thead><tr><th>항목</th><th>경로</th><th>상태</th><th>운영자 확인 내용</th></tr></thead><tbody>{rows}</tbody></table></section>"""
+
+
 def admin_route_audit() -> dict[str, Any]:
     """Return a compact route-policy audit for the advanced/API page."""
     manifest = admin_pages_manifest()
@@ -2541,6 +2607,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
         content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
+        content += _operator_completion_summary_html()
         content += f"""<section class="card"><h2>현재 주의 항목</h2>
 <p class="small">관리자 개요에서 바로 확인해야 할 운영 항목을 모아 보여줍니다. 각 버튼은 raw JSON이 아니라 별도 관리자 페이지로 이동합니다.</p>
 {_overview_attention_table(db_path, cameras, workflow, auth_summary, detector)}</section>"""
