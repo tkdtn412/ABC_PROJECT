@@ -1724,8 +1724,12 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 
 
 def render_login_page(active_path: str = "/login") -> bytes:
-    content = """<section class="hero"><h1>로그인 / 회원가입</h1>
+    selected_mode = "회원가입" if active_path == "/signup" else "로그인"
+    alternate_path = "/login" if active_path == "/signup" else "/signup"
+    alternate_label = "로그인 화면으로 전환" if active_path == "/signup" else "회원가입 화면으로 전환"
+    content = f"""<section class="hero"><h1>로그인 / 회원가입</h1>
 <p class="lead">ABC 도로 CCTV 관리자 화면입니다. 처음 화면은 전체 대시보드가 아니라 로그인/회원가입 선택에서 시작합니다. 현재는 로컬 mock 인증 단계이며, 성공 후 관리자 개요로 이동합니다.</p></section>
+<section class="card ok"><h2>현재 선택: {html.escape(selected_mode)}</h2><p class="small"><code>{html.escape(active_path)}</code> 경로에서 시작했습니다. 로그인과 회원가입은 첫 화면에서 모두 가능하며, 성공 후 안전한 관리자 경로로 이동합니다.</p><p><a class="button" href="{html.escape(alternate_path)}">{html.escape(alternate_label)}</a> <a class="button" href="/dashboard">관리자 개요</a></p></section>
 <div class="grid">
  <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form id="landing-login-form"><p><input id="landing-login-email" type="email" name="email" placeholder="admin@example.local" aria-label="이메일" required></p><p><input id="landing-login-password" type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로컬 mock 로그인</button></form></section>
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
@@ -1787,7 +1791,7 @@ document.getElementById('landing-signup-form').addEventListener('submit', (event
   });
 });
 </script>"""
-    return _admin_layout("로그인", active_path, content)
+    return _admin_layout("로그인 / 회원가입", active_path, content)
 
 
 def render_logout_page() -> bytes:
