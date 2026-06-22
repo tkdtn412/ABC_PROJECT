@@ -717,6 +717,8 @@ class LocalMvpHttpTests(unittest.TestCase):
             html = resp.read().decode("utf-8")
         self.assertIn("ABC_ROAD_CCTV_PROJECT 관리자 대시보드", html)
         self.assertIn("화면 역할 안내", html)
+        self.assertIn("현재 화면", html)
+        self.assertIn("CCTV 관리자 앱 9620", html)
         self.assertIn("9620 = CCTV 관리자 앱 대시보드", html)
         self.assertIn("9520 = 작업 현황/매니저/프로세스 대시보드", html)
         self.assertIn("로컬 CCTV 관리자 9620", html)
@@ -730,6 +732,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="#model-yolo"', html)
         self.assertIn('href="#api-tests"', html)
         self.assertIn('href="#work-status"', html)
+        for area_number in range(1, 8):
+            self.assertIn(f"관리 영역 {area_number}", html)
+        self.assertIn("관리자 대시보드 섹션", html)
         self.assertIn("최근 작업/운영 안내", html)
         self.assertIn("백엔드/API 기능이 먼저 추가된 뒤 화면 반영이 이어질 수", html)
         self.assertIn("카메라 수/온라인", html)
