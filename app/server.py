@@ -2499,9 +2499,31 @@ document.getElementById('landing-signup-form').addEventListener('submit', (event
 
 def render_logout_page() -> bytes:
     content = """<section class="hero"><h1>로그아웃</h1>
-<p class="lead">이 브라우저에 저장된 로컬 mock 세션을 제거했습니다. 서버 세션 폐기는 고급/API 페이지의 Bearer logout API로 확인할 수 있습니다.</p></section>
-<section class="card ok"><h2>로컬 화면 상태</h2><p class="small">브라우저 localStorage의 abcRoadSessionToken/abcRoadCctvSessionToken 값을 삭제합니다. 비밀번호, 세션 원문, 인증 검증값은 화면에 표시하지 않습니다.</p><p><a class="button" href="/login">로그인 화면으로 이동</a> <a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>
-<script>localStorage.removeItem('abcRoadSessionToken');localStorage.removeItem('abcRoadCctvSessionToken');</script>"""
+<p class="lead">이 브라우저에 저장된 로컬 mock 세션을 제거하고, 가능하면 현재 서버 세션도 폐기합니다. 토큰 원문은 화면에 표시하지 않습니다.</p></section>
+<section class="card ok"><h2>로컬 화면 상태</h2><p class="small">브라우저 localStorage의 abcRoadSessionToken/abcRoadCctvSessionToken 값을 삭제합니다. 비밀번호, 세션 원문, 인증 검증값은 화면에 표시하지 않습니다.</p><p class="small">서버 세션 폐기 결과: <span id="logout-server-result">확인 중</span></p><p><button id="logout-server-retry" type="button">서버 세션 폐기 다시 시도</button> <a class="button" href="/login">로그인 화면으로 이동</a> <a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>
+<script>
+async function revokeLogoutPageServerSession() {
+  const token = localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
+  const result = document.getElementById('logout-server-result');
+  if (!token) {
+    result.textContent = '저장된 브라우저 세션 없음';
+    localStorage.removeItem('abcRoadSessionToken');
+    localStorage.removeItem('abcRoadCctvSessionToken');
+    return;
+  }
+  try {
+    const response = await fetch('/api/auth/logout', {method: 'DELETE', headers: {Authorization: `Bearer ${token}`}});
+    result.textContent = response.ok ? '서버 세션 폐기 완료' : '서버 세션 폐기 실패 또는 이미 만료';
+  } catch (_error) {
+    result.textContent = '서버 세션 폐기 확인 실패';
+  } finally {
+    localStorage.removeItem('abcRoadSessionToken');
+    localStorage.removeItem('abcRoadCctvSessionToken');
+  }
+}
+document.getElementById('logout-server-retry').addEventListener('click', revokeLogoutPageServerSession);
+revokeLogoutPageServerSession();
+</script>"""
     return _admin_layout("로그아웃", "/logout", content)
 
 
