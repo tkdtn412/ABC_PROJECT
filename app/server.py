@@ -356,6 +356,96 @@ def public_camera_health_status(db_path: Path) -> dict[str, Any]:
     }
 
 
+def readiness_status(db_path: Path) -> dict[str, Any]:
+    """Return a product-readiness summary without secrets, paths, or pixels."""
+    camera_health = public_camera_health_status(db_path)
+    detector = public_detector_summary()
+    auth = get_auth_summary(db_path)
+    summary = public_summary(db_path)
+    health_counts = camera_health["camera_health_counts"]
+    checks = {
+        "api": {"ok": True, "status": "ready"},
+        "camera_registered": {
+            "ok": camera_health["camera_count"] > 0,
+            "status": "ready" if camera_health["camera_count"] > 0 else "missing",
+            "count": camera_health["camera_count"],
+        },
+        "camera_online": {
+            "ok": health_counts.get("online", 0) > 0,
+            "status": "ready" if health_counts.get("online", 0) > 0 else "attention",
+            "online": health_counts.get("online", 0),
+            "stale": health_counts.get("stale", 0),
+            "offline": health_counts.get("offline", 0),
+            "unknown": health_counts.get("unknown", 0),
+        },
+        "auth_local_mock": {
+            "ok": auth["user_count"] > 0,
+            "status": "configured" if auth["user_count"] > 0 else "no_local_users",
+            "user_count": auth["user_count"],
+            "active_session_count": auth["active_session_count"],
+        },
+        "detector_contract": {
+            "ok": detector["fallback_detector_active"] is True,
+            "status": detector["model_status"] or "unknown",
+            "backend_type": detector["backend_type"],
+            "real_model_inference_active": detector["real_model_inference_active"],
+        },
+        "event_workflow": {
+            "ok": True,
+            "status": "ready",
+            "event_count": summary["event_count"],
+            "new_event_count": summary["new_event_count"],
+            "event_status_counts": summary["event_status_counts"],
+        },
+        "privacy": {
+            "ok": True,
+            "status": "metadata_only",
+            "contains_private_paths": False,
+            "contains_stream_urls": False,
+            "contains_real_camera_pixels": False,
+            "exposes_auth_hashes": False,
+        },
+    }
+    blockers = [
+        name
+        for name, check in checks.items()
+        if name not in {"auth_local_mock", "detector_contract"} and not bool(check.get("ok"))
+    ]
+    warnings = []
+    if auth["user_count"] == 0:
+        warnings.append("local_admin_user_not_created")
+    if health_counts.get("stale", 0) > 0:
+        warnings.append("stale_camera_present")
+    if health_counts.get("offline", 0) > 0:
+        warnings.append("offline_camera_present")
+    if not detector["real_model_inference_active"]:
+        warnings.append("real_yolo_inference_not_active")
+    overall_status = "blocked" if blockers else "ready_with_warnings" if warnings else "ready"
+    return {
+        "generated_at": utc_now(),
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "overall_status": overall_status,
+        "progress_percent": 80 if overall_status == "ready" else 65 if overall_status == "ready_with_warnings" else 40,
+        "checks": checks,
+        "blockers": blockers,
+        "warnings": warnings,
+        "smoke_urls": {
+            "health": "/api/health",
+            "summary": "/api/summary",
+            "dashboard_state": "/api/dashboard-state",
+            "camera_health": "/api/cameras/health",
+            "readiness": "/api/readiness",
+        },
+        "next_safe_actions": [
+            "create_local_admin_user" if auth["user_count"] == 0 else "keep_local_sessions_reviewed",
+            "run_camera_sender_probe_report" if health_counts.get("online", 0) == 0 else "keep_camera_heartbeat_running",
+            "configure_local_model_path_when_ready" if detector["model_status"] == "not_configured" else "review_real_model_loader_plan",
+        ],
+        "privacy": checks["privacy"],
+    }
+
+
 def list_local_capture_records(capture_dir: str | Path | None = None, *, limit: int = 10) -> dict[str, Any]:
     """Return recent local capture metadata without exposing private paths or pixels."""
     manifest_path = Path(capture_dir or CAPTURE_DIR) / "capture_manifest.jsonl"
@@ -411,6 +501,7 @@ def dashboard_state(db_path: Path) -> dict[str, Any]:
         "generated_at": utc_now(),
         "mode": RUNTIME_MODE,
         "summary": public_summary(db_path),
+        "readiness": readiness_status(db_path),
         "auth": get_auth_summary(db_path),
         "detector": public_detector_summary(),
         "captures": list_local_capture_records(limit=5),
@@ -536,6 +627,7 @@ select,input{{background:#111827;border:1px solid #334155}}
  <div class="card"><h2>detect-metadata 테스트</h2><p class="small">영상/프레임 없이 synthetic metadata만 POST하여 detector 계약과 이벤트 생성을 검증합니다.</p><p><button id="detect-metadata-test-button" type="button">metadata 검증 실행</button></p><p class="small">마지막 검증: <span id="detect-metadata-result">아직 실행 안 함</span></p></div>
  <div class="card"><h2>위험도 요약</h2><p><span class="badge risk-high">high <span id="risk-high-count">{risk_counts['high']}</span></span> <span class="badge risk-medium">medium <span id="risk-medium-count">{risk_counts['medium']}</span></span></p><p><span class="badge risk-low">low <span id="risk-low-count">{risk_counts['low']}</span></span> <span class="badge risk-none">none <span id="risk-none-count">{risk_counts['none']}</span></span></p></div>
  <div class="card"><h2>모델 상태</h2><p><span class="badge" id="model-status">{html.escape(str(detector_status['model_status']))}</span></p><p class="small">backend <span id="detector-backend">{html.escape(str(detector_status['backend_type']))}</span> / fallback <span id="fallback-detector-active">{str(detector_status['fallback_detector_active']).lower()}</span> / real inference <span id="real-model-active">{str(detector_status['real_model_inference_active']).lower()}</span></p><p class="small">contract <span id="detector-contract-version">{html.escape(str(detector_status['contract']['version']))}</span> / input <span id="detector-contract-input">{html.escape(str(detector_status['contract']['accepted_input']))}</span></p></div>
+ <div class="card"><h2>준비 상태</h2><p><span class="badge" id="readiness-status">확인 중</span> <span id="readiness-progress">0</span>%</p><p class="small">blockers <span id="readiness-blockers">0</span> / warnings <span id="readiness-warnings">0</span></p><p class="small" id="readiness-next-action">대기</p></div>
  <div class="card"><h2>로컬 캡처</h2><p><span class="badge">private local</span></p><p class="small">최근 manifest <span id="capture-record-count">0</span>건 / 파일명만 표시</p><p class="small" id="latest-capture">아직 확인 안 함</p></div>
  <div class="card"><h2>로컬 로그인 mock</h2><p><span class="badge">local-only</span></p><p class="small">users/sessions DB + stdlib hashlib salt 해시. 외부 공개 전용 아님.</p><p class="small">상태: <span id="auth-status">로그인 안 됨</span></p><p class="small">사용자 <span id="auth-user-count">0</span> / 활성 세션 <span id="auth-active-session-count">0</span></p></div>
 </div>
@@ -544,7 +636,7 @@ select,input{{background:#111827;border:1px solid #334155}}
 <div class="card"><h2>카메라 목록</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>probe/capture</th><th>last_seen</th><th>heartbeat(초)</th></tr></thead><tbody id="camera-rows">{camera_rows}</tbody></table></div>
 <div class="card"><h2>카메라 설정</h2><p class="small">stream_url은 화면에 표시하지 않고 DB에 보존합니다. ROI/threshold/FPS/cooldown만 metadata 정책으로 갱신합니다.</p><form id="camera-settings-form"><p><label>카메라 ID <input id="settings-camera-id" value="laptop-cam-1"></label> <label>FPS <input id="settings-fps" type="number" min="1" max="30" value="2"></label> <label>threshold <input id="settings-threshold" type="number" min="0" max="1" step="0.01" value="0.55"></label> <label>cooldown(초) <input id="settings-cooldown" type="number" min="0" value="30"></label> <label>heartbeat(초) <input id="settings-heartbeat" type="number" min="1" value="30"></label></p><p><button type="submit">설정 저장</button> <span class="small" id="settings-update-result">아직 저장 안 함</span></p></form></div>
 <div class="card"><h2>이벤트 목록</h2><p class="small">필터: <select id="risk-filter"><option value="all">모든 위험도</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="none">none</option><option value="unknown">unknown</option></select> <select id="status-filter"><option value="all">모든 상태</option><option value="new">new</option><option value="acknowledged">acknowledged</option><option value="resolved">resolved</option></select> <span id="visible-event-count">{len(events)}</span>건 표시 / 상태 변경: <span id="event-status-update-result">대기</span></p><table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody id="event-rows">{event_rows}</tbody></table></div>
- <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
+ <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
 <script>
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]));
 function cameraProbeSummary(c) {{
@@ -577,6 +669,11 @@ async function refreshDashboardState() {{
   document.getElementById('real-model-active').textContent = String(data.detector?.real_model_inference_active || false);
   document.getElementById('detector-contract-version').textContent = data.detector?.contract?.version || 'unknown';
   document.getElementById('detector-contract-input').textContent = data.detector?.contract?.accepted_input || 'unknown';
+  document.getElementById('readiness-status').textContent = data.readiness?.overall_status || 'unknown';
+  document.getElementById('readiness-progress').textContent = data.readiness?.progress_percent || 0;
+  document.getElementById('readiness-blockers').textContent = data.readiness?.blockers?.length || 0;
+  document.getElementById('readiness-warnings').textContent = data.readiness?.warnings?.length || 0;
+  document.getElementById('readiness-next-action').textContent = data.readiness?.next_safe_actions?.[0] || '대기';
   document.getElementById('capture-record-count').textContent = data.captures?.record_count || 0;
   const latestCapture = data.captures?.records?.[0];
   document.getElementById('latest-capture').textContent = latestCapture ? `${{latestCapture.captured_at}} / ${{latestCapture.camera_id}} / ${{latestCapture.file_name}}` : '최근 캡처 manifest 없음';
@@ -834,6 +931,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(list_local_capture_records(limit=int(params.get("limit", ["10"])[0] or 10)))
         elif path == "/api/public-status":
             self.send_json(public_status(self.db_path))
+        elif path == "/api/readiness":
+            self.send_json(readiness_status(self.db_path))
         elif path == "/api/cameras/health":
             self.send_json(public_camera_health_status(self.db_path))
         elif path in ("/api/detector/status", "/api/model/status"):

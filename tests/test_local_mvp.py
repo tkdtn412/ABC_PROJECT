@@ -582,7 +582,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/model/status", html)
         self.assertIn("/api/auth/status", html)
         self.assertIn("/api/cameras/health", html)
+        self.assertIn("/api/readiness", html)
         self.assertIn("모델 상태", html)
+        self.assertIn("준비 상태", html)
+        self.assertIn("readiness-status", html)
         self.assertIn("model-status", html)
         self.assertIn("/api/public-status", html)
         self.assertIn("event-status-update-result", html)
@@ -679,6 +682,75 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("http://127.0.0.1:9621/video", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_readiness_endpoint_summarizes_operational_state_safely(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "ready-cam",
+                "name": "준비 상태 카메라",
+                "location": "Windows laptop",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/private-video",
+                "settings": {"private_path": "/home/jjy_laptop/private/frame.jpg"},
+            },
+        )
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        self.post_json(
+            "/api/cameras/heartbeat",
+            {
+                "camera_id": "ready-cam",
+                "status": "online",
+                "metadata": {"available": True, "privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        created = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "ready-cam",
+                "label": "road_obstacle",
+                "confidence": 0.9,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private-video",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+
+        readiness = self.get_json("/api/readiness")
+        state = self.get_json("/api/dashboard-state")
+        raw = json.dumps({"readiness": readiness, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(readiness["project"], "ABC_ROAD_CCTV_PROJECT")
+        self.assertEqual(readiness["mode"], "server-first-always-on")
+        self.assertIn(readiness["overall_status"], {"ready", "ready_with_warnings"})
+        self.assertGreaterEqual(readiness["progress_percent"], 65)
+        self.assertTrue(readiness["checks"]["api"]["ok"])
+        self.assertTrue(readiness["checks"]["camera_registered"]["ok"])
+        self.assertGreaterEqual(readiness["checks"]["camera_online"]["online"], 1)
+        self.assertTrue(readiness["checks"]["auth_local_mock"]["ok"])
+        self.assertTrue(readiness["checks"]["detector_contract"]["ok"])
+        self.assertFalse(readiness["checks"]["detector_contract"]["real_model_inference_active"])
+        self.assertEqual(readiness["checks"]["event_workflow"]["event_count"], 1)
+        self.assertEqual(readiness["checks"]["event_workflow"]["new_event_count"], 1)
+        self.assertEqual(readiness["smoke_urls"]["readiness"], "/api/readiness")
+        self.assertEqual(state["readiness"]["checks"]["event_workflow"]["event_count"], 1)
+        self.assertEqual(state["events"][0]["id"], created["event"]["id"])
+        self.assertFalse(readiness["privacy"]["contains_private_paths"])
+        self.assertFalse(readiness["privacy"]["contains_stream_urls"])
+        self.assertNotIn("admin@example.local", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-video", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
 
     def test_public_camera_and_event_lists_hide_private_fields(self):
         self.post_json(
