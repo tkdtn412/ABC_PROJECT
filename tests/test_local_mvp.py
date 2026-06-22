@@ -14,13 +14,16 @@ from app.db import (
     create_event,
     create_session,
     get_auth_summary,
+    get_camera_heartbeat_summary,
     create_user,
     get_session_summary,
     get_summary,
     get_user_by_session,
     init_db,
+    list_camera_heartbeats,
     list_user_sessions,
     list_events,
+    record_camera_heartbeat,
     revoke_session,
     revoke_user_session_by_id,
     revoke_user_sessions,
@@ -77,6 +80,7 @@ class LocalMvpDbTests(unittest.TestCase):
             tables = {row[0] for row in conn.execute("select name from sqlite_master where type='table'")}
         self.assertIn("users", tables)
         self.assertIn("sessions", tables)
+        self.assertIn("camera_heartbeats", tables)
 
         user = create_user(self.db_path, email="admin@example.local", password="local-test-password", display_name="관리자")
         self.assertEqual(user["email"], "admin@example.local")
@@ -173,11 +177,44 @@ class LocalMvpDbTests(unittest.TestCase):
         with sqlite3.connect(self.db_path) as conn:
             indexes = {row[1] for row in conn.execute("pragma index_list(events)").fetchall()}
             session_indexes = {row[1] for row in conn.execute("pragma index_list(sessions)").fetchall()}
+            heartbeat_indexes = {row[1] for row in conn.execute("pragma index_list(camera_heartbeats)").fetchall()}
 
         self.assertIn("idx_events_camera_created_at", indexes)
         self.assertIn("idx_events_status_created_at", indexes)
         self.assertIn("idx_sessions_token_hash", session_indexes)
         self.assertIn("idx_sessions_user_active", session_indexes)
+        self.assertIn("idx_camera_heartbeats_camera_created_at", heartbeat_indexes)
+
+    def test_camera_heartbeat_history_records_metadata_without_private_fields(self):
+        upsert_camera(self.db_path, camera_id="history-cam", name="이력 카메라", location="local")
+        first = record_camera_heartbeat(
+            self.db_path,
+            camera_id="history-cam",
+            status="online",
+            available=True,
+            source="unit-test",
+            metadata={"available": True, "policy": "metadata_only_history_no_paths_streams_tokens_or_pixels"},
+        )
+        second = record_camera_heartbeat(
+            self.db_path,
+            camera_id="history-cam",
+            status="offline",
+            available=False,
+            source="unit-test",
+            metadata={"available": False, "reason": "camera_not_opened"},
+        )
+        records = list_camera_heartbeats(self.db_path, camera_id="history-cam")
+        summary = get_camera_heartbeat_summary(self.db_path)
+        raw = json.dumps({"records": records, "summary": summary}, ensure_ascii=False)
+
+        self.assertEqual(records[0]["id"], second["id"])
+        self.assertEqual(records[1]["id"], first["id"])
+        self.assertFalse(records[0]["available"])
+        self.assertEqual(summary["total"], 2)
+        self.assertEqual(summary["unavailable"], 1)
+        self.assertEqual(summary["latest"]["id"], second["id"])
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("token_hash", raw)
 
     def test_init_db_migrates_legacy_tables_before_creating_indexes(self):
         legacy_db = Path(self.tmp.name) / "legacy.db"
@@ -582,9 +619,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/model/status", html)
         self.assertIn("/api/auth/status", html)
         self.assertIn("/api/cameras/health", html)
+        self.assertIn("/api/cameras/heartbeats", html)
         self.assertIn("/api/readiness", html)
         self.assertIn("모델 상태", html)
         self.assertIn("준비 상태", html)
+        self.assertIn("카메라 이력", html)
+        self.assertIn("camera-heartbeat-count", html)
+        self.assertIn("latest-camera-heartbeat", html)
         self.assertIn("readiness-status", html)
         self.assertIn("model-status", html)
         self.assertIn("/api/public-status", html)
@@ -1095,6 +1136,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(updated_settings["camera"]["heartbeat_interval_seconds"], 20)
         self.assertEqual(updated_settings["camera"]["stream_url"], "http://127.0.0.1:9621/video")
         self.assertEqual(heartbeat["camera"]["status"], "online")
+        self.assertEqual(heartbeat["heartbeat"]["camera_id"], "camera-laptop-002")
+        self.assertTrue(heartbeat["heartbeat"]["available"])
         self.assertIsNotNone(heartbeat["camera"]["last_seen_at"])
         self.assertIsNone(heartbeat["event"])
         self.assertEqual(heartbeat["policy"]["status"], "heartbeat_camera_state_only")
@@ -1104,7 +1147,84 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(summary["event_count"], 1)
         self.assertIn('"last_seen_at"', raw_state)
         self.assertIn('"heartbeat_interval_seconds"', raw_state)
+        self.assertEqual(state["camera_heartbeats"]["record_count"], 1)
         self.assertNotIn("http://127.0.0.1:9621/video", raw_state)
+
+    def test_camera_heartbeat_history_api_is_metadata_only(self):
+        healthy = self.post_json(
+            "/api/cameras/heartbeat",
+            {
+                "camera_id": "heartbeat-history-cam",
+                "status": "online",
+                "metadata": {
+                    "source": "unit-test-heartbeat",
+                    "available": True,
+                    "probe": {
+                        "available": True,
+                        "backend": "opencv",
+                        "frame_path": "/home/jjy_laptop/private/probe.jpg",
+                    },
+                    "sender_settings": {"fps": 3, "confidence_threshold": 0.7},
+                    "stream_url": "http://127.0.0.1:9621/private",
+                    "token_hash": "must-not-leak",
+                    "privacy": "metadata_only_no_frame_storage",
+                },
+            },
+        )
+        unavailable = self.post_json(
+            "/api/cameras/heartbeat",
+            {
+                "camera_id": "heartbeat-history-cam",
+                "status": "offline",
+                "metadata": {
+                    "source": "unit-test-heartbeat",
+                    "available": False,
+                    "reason": "camera_not_opened",
+                    "capture": {
+                        "captured": False,
+                        "capture_dir": "/home/jjy_laptop/private",
+                    },
+                },
+            },
+        )
+
+        history = self.get_json("/api/cameras/heartbeats?camera_id=heartbeat-history-cam&limit=5")
+        summary = self.get_json("/api/summary")
+        health = self.get_json("/api/cameras/health")
+        state = self.get_json("/api/dashboard-state")
+        invalid_limit = self.get_json_error("/api/cameras/heartbeats?limit=bad", expected_status=400)
+        raw = json.dumps(
+            {
+                "healthy": healthy,
+                "unavailable": unavailable,
+                "history": history,
+                "summary": summary,
+                "health": health,
+                "state": state,
+                "invalid_limit": invalid_limit,
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertTrue(healthy["heartbeat"]["available"])
+        self.assertFalse(unavailable["heartbeat"]["available"])
+        self.assertEqual(unavailable["event"]["label"], "camera_unavailable")
+        self.assertEqual(history["record_count"], 2)
+        self.assertEqual(history["records"][0]["status"], "offline")
+        self.assertEqual(history["records"][1]["metadata"]["probe"]["backend"], "opencv")
+        self.assertEqual(summary["camera_heartbeat_summary"]["total"], 2)
+        self.assertEqual(summary["camera_heartbeat_summary"]["unavailable"], 1)
+        self.assertEqual(health["heartbeat_summary"]["total"], 2)
+        self.assertEqual(state["camera_heartbeats"]["record_count"], 2)
+        self.assertEqual(invalid_limit["error"], "invalid_limit")
+        self.assertFalse(history["privacy"]["contains_private_paths"])
+        self.assertNotIn("frame_path", raw)
+        self.assertNotIn("capture_dir", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("http://127.0.0.1:9621/private", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
 
     def test_camera_external_settings_are_allow_listed_and_range_checked(self):
         registered = self.post_json(

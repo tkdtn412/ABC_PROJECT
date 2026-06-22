@@ -14,6 +14,7 @@ from app.db import (
     create_event,
     create_session,
     get_auth_summary,
+    get_camera_heartbeat_summary,
     create_user,
     get_event,
     get_session_summary,
@@ -21,9 +22,11 @@ from app.db import (
     get_user_by_email,
     get_user_by_session,
     init_db,
+    list_camera_heartbeats,
     list_cameras,
     list_events,
     list_user_sessions,
+    record_camera_heartbeat,
     revoke_session,
     revoke_user_session_by_id,
     revoke_user_sessions,
@@ -378,9 +381,89 @@ def heartbeat_event_payload(camera_id: str, metadata: dict[str, Any]) -> dict[st
         "status": "new",
         "details": {
             "source": "camera_heartbeat_api",
-            "metadata": metadata,
+            "metadata": sanitize_heartbeat_metadata(metadata),
             "privacy": "metadata_only_no_frame_storage",
             "policy": "healthy_heartbeats_update_camera_only_unavailable_heartbeats_create_events",
+        },
+    }
+
+
+def _availability_from_metadata(metadata: dict[str, Any]) -> bool | None:
+    for key in ("available", "camera_available"):
+        if isinstance(metadata.get(key), bool):
+            return metadata[key]
+    probe = metadata.get("probe") if isinstance(metadata.get("probe"), dict) else {}
+    if isinstance(probe.get("available"), bool):
+        return probe["available"]
+    return None
+
+
+def sanitize_heartbeat_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Keep heartbeat history useful while dropping paths, stream URLs, pixels, and tokens."""
+    source = ""
+    safe: dict[str, Any] = {}
+    if isinstance(metadata, dict):
+        source = str(metadata.get("source") or "")[:80]
+        availability = _availability_from_metadata(metadata)
+        if availability is not None:
+            safe["available"] = availability
+        if isinstance(metadata.get("privacy"), str):
+            safe["privacy"] = metadata["privacy"][:80]
+        probe = metadata.get("probe") if isinstance(metadata.get("probe"), dict) else {}
+        if probe:
+            safe["probe"] = {
+                key: probe.get(key)
+                for key in ("available", "backend", "reason", "device_count", "width", "height", "fps", "frame_saved")
+                if probe.get(key) is not None
+            }
+        capture = metadata.get("capture") if isinstance(metadata.get("capture"), dict) else {}
+        if capture:
+            safe["capture"] = {
+                key: capture.get(key)
+                for key in ("captured", "frame_saved", "backend", "reason", "file_name", "size_bytes", "captured_at")
+                if capture.get(key) is not None
+            }
+        sender_settings = metadata.get("sender_settings") if isinstance(metadata.get("sender_settings"), dict) else {}
+        if sender_settings:
+            safe["sender_settings"] = {
+                key: sender_settings.get(key)
+                for key in ("fps", "confidence_threshold", "event_cooldown_seconds", "roi")
+                if sender_settings.get(key) is not None
+            }
+    safe["source"] = source or "camera_api"
+    safe["policy"] = "metadata_only_history_no_paths_streams_tokens_or_pixels"
+    return safe
+
+
+def public_heartbeat_record(record: dict[str, Any]) -> dict[str, Any]:
+    metadata = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+    return {
+        "id": record.get("id"),
+        "camera_id": record.get("camera_id", ""),
+        "status": record.get("status", "unknown"),
+        "available": record.get("available"),
+        "source": record.get("source", ""),
+        "created_at": record.get("created_at", ""),
+        "metadata": {
+            key: metadata.get(key)
+            for key in ("available", "privacy", "probe", "capture", "sender_settings", "policy")
+            if metadata.get(key) is not None
+        },
+    }
+
+
+def public_camera_heartbeat_history(db_path: Path, *, camera_id: str | None = None, limit: int = 20) -> dict[str, Any]:
+    records = [public_heartbeat_record(record) for record in list_camera_heartbeats(db_path, camera_id=camera_id, limit=limit)]
+    return {
+        "records": records,
+        "record_count": len(records),
+        "filters": {"camera_id": camera_id, "limit": max(1, min(200, int(limit)))},
+        "privacy": {
+            "metadata_only": True,
+            "contains_private_paths": False,
+            "contains_stream_urls": False,
+            "contains_real_camera_pixels": False,
+            "contains_auth_hashes": False,
         },
     }
 
@@ -390,6 +473,11 @@ def public_summary(db_path: Path) -> dict[str, Any]:
     latest_event = summary.get("latest_event")
     if isinstance(latest_event, dict):
         summary["latest_event"] = public_event(latest_event)
+    heartbeat_summary = get_camera_heartbeat_summary(db_path)
+    latest_heartbeat = heartbeat_summary.get("latest")
+    if isinstance(latest_heartbeat, dict):
+        heartbeat_summary["latest"] = public_heartbeat_record(latest_heartbeat)
+    summary["camera_heartbeat_summary"] = heartbeat_summary
     return summary
 
 
@@ -434,6 +522,7 @@ def public_camera_health_status(db_path: Path) -> dict[str, Any]:
         "mode": RUNTIME_MODE,
         "camera_count": len(cameras),
         "camera_health_counts": counts,
+        "heartbeat_summary": public_summary(db_path).get("camera_heartbeat_summary"),
         "cameras": [
             {
                 "camera_id": camera.get("camera_id", ""),
@@ -604,6 +693,7 @@ def dashboard_state(db_path: Path) -> dict[str, Any]:
         "auth": get_auth_summary(db_path),
         "detector": public_detector_summary(),
         "captures": list_local_capture_records(limit=5),
+        "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
         "risk_counts": risk_counts,
         "status_counts": status_counts,
         "cameras": [public_camera(camera) for camera in cameras],
@@ -727,6 +817,7 @@ select,input{{background:#111827;border:1px solid #334155}}
  <div class="card"><h2>위험도 요약</h2><p><span class="badge risk-high">high <span id="risk-high-count">{risk_counts['high']}</span></span> <span class="badge risk-medium">medium <span id="risk-medium-count">{risk_counts['medium']}</span></span></p><p><span class="badge risk-low">low <span id="risk-low-count">{risk_counts['low']}</span></span> <span class="badge risk-none">none <span id="risk-none-count">{risk_counts['none']}</span></span></p></div>
  <div class="card"><h2>모델 상태</h2><p><span class="badge" id="model-status">{html.escape(str(detector_status['model_status']))}</span></p><p class="small">backend <span id="detector-backend">{html.escape(str(detector_status['backend_type']))}</span> / fallback <span id="fallback-detector-active">{str(detector_status['fallback_detector_active']).lower()}</span> / real inference <span id="real-model-active">{str(detector_status['real_model_inference_active']).lower()}</span></p><p class="small">contract <span id="detector-contract-version">{html.escape(str(detector_status['contract']['version']))}</span> / input <span id="detector-contract-input">{html.escape(str(detector_status['contract']['accepted_input']))}</span></p></div>
  <div class="card"><h2>준비 상태</h2><p><span class="badge" id="readiness-status">확인 중</span> <span id="readiness-progress">0</span>%</p><p class="small">blockers <span id="readiness-blockers">0</span> / warnings <span id="readiness-warnings">0</span></p><p class="small" id="readiness-next-action">대기</p></div>
+ <div class="card"><h2>카메라 이력</h2><p><span class="badge">heartbeat <span id="camera-heartbeat-count">0</span></span></p><p class="small">최근: <span id="latest-camera-heartbeat">아직 없음</span></p></div>
  <div class="card"><h2>로컬 캡처</h2><p><span class="badge">private local</span></p><p class="small">최근 manifest <span id="capture-record-count">0</span>건 / 파일명만 표시</p><p class="small" id="latest-capture">아직 확인 안 함</p></div>
  <div class="card"><h2>로컬 로그인 mock</h2><p><span class="badge">local-only</span></p><p class="small">users/sessions DB + stdlib hashlib salt 해시. 외부 공개 전용 아님.</p><p class="small">상태: <span id="auth-status">로그인 안 됨</span></p><p class="small">사용자 <span id="auth-user-count">0</span> / 활성 세션 <span id="auth-active-session-count">0</span></p></div>
 </div>
@@ -735,7 +826,7 @@ select,input{{background:#111827;border:1px solid #334155}}
 <div class="card"><h2>카메라 목록</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>probe/capture</th><th>last_seen</th><th>heartbeat(초)</th></tr></thead><tbody id="camera-rows">{camera_rows}</tbody></table></div>
 <div class="card"><h2>카메라 설정</h2><p class="small">stream_url은 화면에 표시하지 않고 DB에 보존합니다. ROI/threshold/FPS/cooldown만 metadata 정책으로 갱신합니다.</p><form id="camera-settings-form"><p><label>카메라 ID <input id="settings-camera-id" value="laptop-cam-1"></label> <label>FPS <input id="settings-fps" type="number" min="1" max="30" value="2"></label> <label>threshold <input id="settings-threshold" type="number" min="0" max="1" step="0.01" value="0.55"></label> <label>cooldown(초) <input id="settings-cooldown" type="number" min="0" value="30"></label> <label>heartbeat(초) <input id="settings-heartbeat" type="number" min="1" value="30"></label></p><p><button type="submit">설정 저장</button> <span class="small" id="settings-update-result">아직 저장 안 함</span></p></form></div>
 <div class="card"><h2>이벤트 목록</h2><p class="small">필터: <select id="risk-filter"><option value="all">모든 위험도</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="none">none</option><option value="unknown">unknown</option></select> <select id="status-filter"><option value="all">모든 상태</option><option value="new">new</option><option value="acknowledged">acknowledged</option><option value="resolved">resolved</option></select> <span id="visible-event-count">{len(events)}</span>건 표시 / 상태 변경: <span id="event-status-update-result">대기</span></p><table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody id="event-rows">{event_rows}</tbody></table></div>
- <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
+ <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/cameras/heartbeats">camera-heartbeats</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
 <script>
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]));
 function cameraProbeSummary(c) {{
@@ -773,6 +864,9 @@ async function refreshDashboardState() {{
   document.getElementById('readiness-blockers').textContent = data.readiness?.blockers?.length || 0;
   document.getElementById('readiness-warnings').textContent = data.readiness?.warnings?.length || 0;
   document.getElementById('readiness-next-action').textContent = data.readiness?.next_safe_actions?.[0] || '대기';
+  document.getElementById('camera-heartbeat-count').textContent = data.camera_heartbeats?.record_count || 0;
+  const latestHeartbeat = data.camera_heartbeats?.records?.[0];
+  document.getElementById('latest-camera-heartbeat').textContent = latestHeartbeat ? `${{latestHeartbeat.created_at}} / ${{latestHeartbeat.camera_id}} / ${{latestHeartbeat.status}} / available ${{latestHeartbeat.available}}` : '최근 heartbeat 없음';
   document.getElementById('capture-record-count').textContent = data.captures?.record_count || 0;
   const latestCapture = data.captures?.records?.[0];
   document.getElementById('latest-capture').textContent = latestCapture ? `${{latestCapture.captured_at}} / ${{latestCapture.camera_id}} / ${{latestCapture.file_name}}` : '최근 캡처 manifest 없음';
@@ -1034,6 +1128,14 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(readiness_status(self.db_path))
         elif path == "/api/cameras/health":
             self.send_json(public_camera_health_status(self.db_path))
+        elif path == "/api/cameras/heartbeats":
+            camera_filter = str(params.get("camera_id", [""])[0] or "").strip()
+            try:
+                limit = max(1, min(200, int(params.get("limit", ["20"])[0] or 20)))
+            except ValueError:
+                self.send_json({"error": "invalid_limit"}, status=400)
+                return
+            self.send_json(public_camera_heartbeat_history(self.db_path, camera_id=camera_filter or None, limit=limit))
         elif path in ("/api/detector/status", "/api/model/status"):
             self.send_json({"detector": build_detector_from_env().status()})
         elif path == "/api/auth/status":
@@ -1234,11 +1336,20 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 ) or camera
             metadata_payload = payload.get("metadata")
             metadata: dict[str, Any] = metadata_payload if isinstance(metadata_payload, dict) else {}
+            heartbeat_record = record_camera_heartbeat(
+                self.db_path,
+                camera_id=camera_id,
+                status=camera_status,
+                available=_availability_from_metadata(metadata),
+                source=str(metadata.get("source") or "camera_heartbeat_api"),
+                metadata=sanitize_heartbeat_metadata(metadata),
+            )
             event_payload = heartbeat_event_payload(camera_id, metadata)
             event = create_event(self.db_path, **event_payload) if event_payload else None
             self.send_json(
                 {
                     "camera": public_camera(camera),
+                    "heartbeat": public_heartbeat_record(heartbeat_record),
                     "event": public_event_with_details(event),
                     "policy": {
                         "status": "camera_health_event_created" if event else "heartbeat_camera_state_only",
@@ -1280,10 +1391,19 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 camera_id=camera_id,
                 settings={"last_probe": report},
             )
+            heartbeat_record = record_camera_heartbeat(
+                self.db_path,
+                camera_id=camera_id,
+                status=camera_status,
+                available=report.get("probe", {}).get("available") if isinstance(report.get("probe"), dict) else None,
+                source=str(report.get("source") or "camera_probe_report"),
+                metadata=sanitize_heartbeat_metadata({"source": report.get("source"), "probe": report.get("probe"), "capture": report.get("capture")}),
+            )
             self.send_json(
                 {
                     "camera": public_camera(updated or camera),
                     "probe_report": report,
+                    "heartbeat": public_heartbeat_record(heartbeat_record),
                     "policy": {
                         "metadata_only": True,
                         "contains_private_paths": False,

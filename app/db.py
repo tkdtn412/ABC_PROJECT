@@ -57,6 +57,17 @@ create table if not exists sessions (
     revoked_at text,
     foreign key(user_id) references users(id)
 );
+
+create table if not exists camera_heartbeats (
+    id integer primary key autoincrement,
+    camera_id text not null,
+    status text not null,
+    available integer,
+    source text not null default '',
+    metadata_json text not null default '{}',
+    created_at text not null,
+    foreign key(camera_id) references cameras(camera_id)
+);
 """
 
 INDEX_SCHEMA = """
@@ -64,6 +75,7 @@ create index if not exists idx_events_camera_created_at on events(camera_id, cre
 create index if not exists idx_events_status_created_at on events(status, created_at);
 create index if not exists idx_sessions_token_hash on sessions(token_hash);
 create index if not exists idx_sessions_user_active on sessions(user_id, revoked_at, expires_at);
+create index if not exists idx_camera_heartbeats_camera_created_at on camera_heartbeats(camera_id, created_at);
 """
 
 
@@ -304,6 +316,87 @@ def _event_from_row(row: sqlite3.Row) -> dict[str, Any]:
     data = dict(row)
     data["details"] = json.loads(data.pop("details_json") or "{}")
     return data
+
+
+def _heartbeat_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    data = dict(row)
+    try:
+        metadata = json.loads(data.pop("metadata_json") or "{}")
+    except json.JSONDecodeError:
+        metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    data["available"] = None if data.get("available") is None else bool(data.get("available"))
+    data["metadata"] = metadata
+    return data
+
+
+def record_camera_heartbeat(
+    db_path: str | Path,
+    *,
+    camera_id: str,
+    status: str,
+    available: bool | None = None,
+    source: str = "",
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Append one sanitized camera heartbeat/probe history record."""
+    ts = utc_now()
+    available_value = None if available is None else 1 if available else 0
+    with connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            insert into camera_heartbeats(camera_id, status, available, source, metadata_json, created_at)
+            values(?, ?, ?, ?, ?, ?)
+            """,
+            (
+                camera_id,
+                status,
+                available_value,
+                source[:80],
+                json.dumps(metadata or {}, ensure_ascii=False, sort_keys=True),
+                ts,
+            ),
+        )
+        conn.commit()
+        if cur.lastrowid is None:
+            raise RuntimeError("camera heartbeat insert did not return an id")
+        row = conn.execute("select * from camera_heartbeats where id=?", (int(cur.lastrowid),)).fetchone()
+    if row is None:
+        raise RuntimeError("created camera heartbeat was not found")
+    return _heartbeat_from_row(row)
+
+
+def list_camera_heartbeats(
+    db_path: str | Path,
+    *,
+    camera_id: str | None = None,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    filters: list[str] = []
+    values: list[Any] = []
+    if camera_id:
+        filters.append("camera_id=?")
+        values.append(camera_id)
+    where = f" where {' and '.join(filters)}" if filters else ""
+    values.append(max(1, min(200, int(limit))))
+    with connect(db_path) as conn:
+        rows = conn.execute(f"select * from camera_heartbeats{where} order by id desc limit ?", values).fetchall()
+    return [_heartbeat_from_row(row) for row in rows]
+
+
+def get_camera_heartbeat_summary(db_path: str | Path) -> dict[str, Any]:
+    with connect(db_path) as conn:
+        total = conn.execute("select count(*) from camera_heartbeats").fetchone()[0]
+        unavailable = conn.execute("select count(*) from camera_heartbeats where available=0").fetchone()[0]
+        latest = conn.execute("select * from camera_heartbeats order by id desc limit 1").fetchone()
+        rows = conn.execute("select camera_id, max(created_at) from camera_heartbeats group by camera_id").fetchall()
+    return {
+        "total": int(total or 0),
+        "unavailable": int(unavailable or 0),
+        "camera_count": len(rows),
+        "latest": _heartbeat_from_row(latest) if latest else None,
+    }
 
 
 def list_events(
