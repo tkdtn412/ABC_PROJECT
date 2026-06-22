@@ -5072,6 +5072,12 @@ refreshCurrentSession();
 <tr><td>이벤트 workflow</td><td>new → acknowledged → resolved 전방향 처리</td><td>이벤트/처리 페이지</td></tr>
 <tr><td>인증 세션</td><td>로컬 mock users/sessions 기반, 검증값 비공개</td><td>인증/세션 및 현재 세션 페이지</td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>카메라 sender 동기화 범위</h2><p class="small">노트북/서버 sender가 가져갈 수 있는 값은 운영 안전 설정으로 제한합니다. 스트림 주소, 로컬 캡처 경로, 인증 값은 동기화 대상이 아닙니다.</p><table><thead><tr><th>동기화 항목</th><th>허용 범위</th><th>적용 대상</th></tr></thead><tbody>
+<tr><td>fps</td><td>0.1~60.0</td><td>카메라 sender 처리 속도</td></tr>
+<tr><td>confidence_threshold</td><td>0.0~1.0</td><td>탐지 결과 이벤트 후보 기준</td></tr>
+<tr><td>event_cooldown_seconds</td><td>0~86400</td><td>중복 이벤트 억제 정책</td></tr>
+<tr><td>roi</td><td>문자열 또는 0~1 좌표 rectangle/polygon</td><td>도로 영역 필터 정책</td></tr>
+</tbody></table></section>
 <section class="card"><h2>운영 정책 기준값</h2><p class="small">운영자가 설정을 바꾸기 전에 확인할 수 있는 안전 기준입니다. 실제 값 변경은 각 전용 페이지나 검증된 API 흐름을 통해서만 처리합니다.</p><table><thead><tr><th>정책</th><th>기준</th><th>운영자가 볼 화면</th></tr></thead><tbody>
 <tr><td>카메라 stale 판정</td><td>last_seen_at이 heartbeat interval의 2배를 넘으면 stale</td><td>카메라 관리</td></tr>
 <tr><td>허용 카메라 설정 키</td><td>fps, confidence_threshold, event_cooldown_seconds, roi</td><td>운영 설정 / 카메라 관리</td></tr>
