@@ -1545,11 +1545,11 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
     if page in {"/dashboard", "/overview"}:
         content = f"""<section class="hero"><h1>관리자 개요</h1><p class="lead">카메라, 이벤트, 인증, 모델 상태를 한눈에 보고 필요한 세부 페이지로 이동합니다.</p></section>
 <div class="grid">
- <section class="card"><div class="label">카메라 수/온라인</div><div class="metric">{summary['online_camera_count']} / {summary['camera_count']}</div><p class="small">세부 관리는 카메라 관리 페이지에서 확인</p></section>
- <section class="card"><div class="label">이벤트 수/신규/미해결</div><div class="metric">{summary['event_count']} / {summary['new_event_count']} / {workflow.get('unresolved', 0)}</div><p class="small">new → acknowledged → resolved workflow</p></section>
- <section class="card"><div class="label">인증/세션 상태</div><div class="metric">{auth_summary['user_count']} / {auth_summary['active_session_count']}</div><p class="small">로컬 사용자 / 활성 세션, 해시 비공개</p></section>
- <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric">{html.escape(str(detector.get('model_status')))}</div><p class="small">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
- <section class="card"><div class="label">마지막 새로고침</div><div class="metric">{html.escape(last_refresh)}</div><p class="small">페이지 로드 시점 기준</p></section>
+ <section class="card"><div class="label">카메라 수/온라인</div><div class="metric" id="overview-camera-count">{summary['online_camera_count']} / {summary['camera_count']}</div><p class="small">세부 관리는 카메라 관리 페이지에서 확인</p></section>
+ <section class="card"><div class="label">이벤트 수/신규/미해결</div><div class="metric" id="overview-event-count">{summary['event_count']} / {summary['new_event_count']} / {workflow.get('unresolved', 0)}</div><p class="small">new → acknowledged → resolved workflow</p></section>
+ <section class="card"><div class="label">인증/세션 상태</div><div class="metric" id="overview-auth-count">{auth_summary['user_count']} / {auth_summary['active_session_count']}</div><p class="small">로컬 사용자 / 활성 세션, 인증 내부값 비공개</p></section>
+ <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric" id="overview-model-status">{html.escape(str(detector.get('model_status')))}</div><p class="small" id="overview-model-detail">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
+ <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
         content += """<section class="card"><h2>페이지 역할 안내</h2>
@@ -1564,6 +1564,31 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
         content += """<section class="card"><h2>페이지 바로가기</h2>
 <p class="small">운영자는 필요한 작업 화면으로 직접 이동합니다. API 원문 확인은 고급/API에서만 다룹니다.</p>
 <p><a class="button" href="/cameras">카메라 관리</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/operator-checklist">운영 체크리스트</a> <a class="button" href="/auth">인증/세션</a> <a class="button" href="/session">현재 세션</a> <a class="button" href="/model">모델/YOLO</a> <a class="button" href="/settings">운영 설정</a> <a class="button" href="/db-guide">DB 확인 안내</a> <a class="button" href="/work-status">작업 현황</a></p></section>"""
+        content += """<script>
+async function refreshOverviewCards() {
+  const status = document.getElementById('overview-live-status');
+  try {
+    const response = await fetch('/api/dashboard-state', {cache: 'no-store'});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    const summary = data.summary || {};
+    const workflow = data.event_workflow || {};
+    const auth = data.auth || {};
+    const detector = data.detector || {};
+    document.getElementById('overview-camera-count').textContent = `${summary.online_camera_count || 0} / ${summary.camera_count || 0}`;
+    document.getElementById('overview-event-count').textContent = `${summary.event_count || 0} / ${summary.new_event_count || 0} / ${workflow.unresolved || 0}`;
+    document.getElementById('overview-auth-count').textContent = `${auth.user_count || 0} / ${auth.active_session_count || 0}`;
+    document.getElementById('overview-model-status').textContent = detector.model_status || 'unknown';
+    document.getElementById('overview-model-detail').textContent = `backend ${detector.backend_type || 'unknown'} / real inference ${Boolean(detector.real_model_inference_active)}`;
+    document.getElementById('overview-last-refresh').textContent = data.generated_at || new Date().toISOString();
+    status.textContent = '자동 갱신됨';
+  } catch (err) {
+    status.textContent = '자동 갱신 실패';
+  }
+}
+refreshOverviewCards();
+setInterval(refreshOverviewCards, 30000);
+</script>"""
         return _admin_layout("관리자 개요", "/dashboard", content)
 
     if page == "/cameras":
