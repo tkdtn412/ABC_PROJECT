@@ -831,6 +831,26 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertNotIn('href="/api/dashboard-state"', body)
                 self.assertNotIn('sqlite3 -readonly', body)
 
+    def test_priority_zero_route_aliases_render_canonical_admin_pages_over_http(self):
+        aliases = {
+            "/overview": ("관리자 개요", 'data-page-route="/dashboard"'),
+            "/project": ("관리자 개요", 'data-page-route="/dashboard"'),
+            "/api-tools": ("고급/API/테스트", 'data-page-route="/developer"'),
+            "/db": ("DB 확인 안내", 'data-page-route="/db-guide"'),
+            "/database": ("DB 확인 안내", 'data-page-route="/db-guide"'),
+            "/database-guide": ("DB 확인 안내", 'data-page-route="/db-guide"'),
+        }
+
+        for path, (title, active_route) in aliases.items():
+            body = self.html(path)
+
+            self.assertIn(title, body)
+            self.assertIn(active_route, body)
+            self.assertIn("관리자 페이지 이동 흐름", body)
+            self.assertNotIn('href="#overview"', body)
+            self.assertNotIn('href="#cameras"', body)
+            self.assertNotIn('href="#api-tests"', body)
+
     def test_admin_ui_starts_with_login_signup_landing(self):
         html = self.html("/")
         login_html = self.html("/login")
