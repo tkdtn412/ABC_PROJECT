@@ -949,6 +949,27 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/api/dashboard-state"', rendered["/developer"])
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered["/db-guide"])
 
+    def test_admin_top_navigation_uses_routes_not_hash_anchors(self):
+        rendered = self.html("/dashboard")
+        required_route_links = (
+            'href="/dashboard"',
+            'href="/cameras"',
+            'href="/events"',
+            'href="/auth"',
+            'href="/model"',
+            'href="/settings"',
+            'href="/developer"',
+            'href="/work-status"',
+        )
+
+        self.assertIn('aria-label="관리자 페이지"', rendered)
+        for link in required_route_links:
+            self.assertIn(link, rendered)
+        self.assertNotIn('href="#overview"', rendered)
+        self.assertNotIn('href="#cameras"', rendered)
+        self.assertNotIn('href="#events"', rendered)
+        self.assertNotIn('href="#api-tests"', rendered)
+
     def test_admin_ui_uses_separate_pages_not_anchor_sections(self):
         required_pages = {
             "/dashboard": "관리자 개요",
