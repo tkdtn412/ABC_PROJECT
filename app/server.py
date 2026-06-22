@@ -1236,6 +1236,7 @@ def dashboard_state(db_path: Path) -> dict[str, Any]:
         "camera_event_summary": public_camera_event_summary(db_path),
         "event_workflow": event_workflow_summary(db_path),
         "event_status_history": public_event_status_history(db_path, limit=10),
+        "admin_ui": admin_operator_readiness(db_path),
         "risk_counts": risk_counts,
         "status_counts": status_counts,
         "cameras": [public_camera(camera) for camera in cameras],
@@ -3685,6 +3686,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">가장 오래된 미해결</div><div class="metric" id="overview-oldest-unresolved">{html.escape(str(workflow.get('oldest_unresolved_age_minutes') if workflow.get('oldest_unresolved_age_minutes') is not None else '없음'))}</div><p class="small">분 단위 경과 / 상태 {html.escape(str(workflow.get('unresolved_sla_status') or 'none'))}</p></section>
  <section class="card"><div class="label">인증/세션 상태</div><div class="metric" id="overview-auth-count">{auth_summary['user_count']} / {auth_summary['active_session_count']}</div><p class="small">로컬 사용자 / 활성 세션, 인증 내부값 비공개</p></section>
  <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric" id="overview-model-status">{html.escape(str(detector.get('model_status')))}</div><p class="small" id="overview-model-detail">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
+ <section class="card"><div class="label">관리자 UI 전환</div><div class="metric" id="overview-admin-ui-status">점검 중</div><p class="small" id="overview-admin-ui-detail">로그인-first / 별도 페이지 / 고급 API 분리</p></section>
  <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
@@ -3759,12 +3761,16 @@ async function refreshOverviewCards() {
     const workflow = data.event_workflow || {};
     const auth = data.auth || {};
     const detector = data.detector || {};
+    const adminUi = data.admin_ui || {};
+    const adminSummary = adminUi.summary || {};
     document.getElementById('overview-camera-count').textContent = `${summary.online_camera_count || 0} / ${summary.camera_count || 0}`;
     document.getElementById('overview-event-count').textContent = `${summary.event_count || 0} / ${summary.new_event_count || 0} / ${workflow.unresolved || 0}`;
     document.getElementById('overview-oldest-unresolved').textContent = workflow.oldest_unresolved_age_minutes ?? '없음';
     document.getElementById('overview-auth-count').textContent = `${auth.user_count || 0} / ${auth.active_session_count || 0}`;
     document.getElementById('overview-model-status').textContent = detector.model_status || 'unknown';
     document.getElementById('overview-model-detail').textContent = `backend ${detector.backend_type || 'unknown'} / real inference ${Boolean(detector.real_model_inference_active)}`;
+    document.getElementById('overview-admin-ui-status').textContent = adminUi.ok ? '통과' : '점검 필요';
+    document.getElementById('overview-admin-ui-detail').textContent = `API ${adminSummary.raw_json_links_page || '/developer'} / DB ${adminSummary.db_guide_route || '/db-guide'}`;
     document.getElementById('overview-last-refresh').textContent = data.generated_at || new Date().toISOString();
     status.textContent = '자동 갱신됨';
   } catch (err) {

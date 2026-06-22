@@ -3253,9 +3253,29 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(state["risk_counts"], {"high": 1, "medium": 0, "low": 0, "none": 1, "unknown": 0})
         self.assertEqual(state["status_counts"]["new"], 1)
         self.assertEqual(state["status_counts"]["acknowledged"], 1)
+        self.assertTrue(state["admin_ui"]["ok"])
+        self.assertEqual(state["admin_ui"]["first_screen"]["path"], "/")
+        self.assertTrue(state["admin_ui"]["first_screen"]["login_signup_first"])
+        self.assertEqual(state["admin_ui"]["summary"]["raw_json_links_page"], "/developer")
+        self.assertEqual(state["admin_ui"]["summary"]["db_guide_route"], "/db-guide")
+        self.assertFalse(state["admin_ui"]["policy"]["raw_json_links_rendered"])
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("http://127.0.0.1:9621/video", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_overview_polls_admin_ui_transition_status_without_raw_api_links(self):
+        rendered = self.html("/dashboard")
+        state = self.get_json("/api/dashboard-state")
+
+        self.assertIn("관리자 UI 전환", rendered)
+        self.assertIn('id="overview-admin-ui-status"', rendered)
+        self.assertIn('id="overview-admin-ui-detail"', rendered)
+        self.assertIn("const adminUi = data.admin_ui || {};", rendered)
+        self.assertIn("adminUi.ok ? '통과' : '점검 필요'", rendered)
+        self.assertIn("adminSummary.raw_json_links_page", rendered)
+        self.assertTrue(state["admin_ui"]["ok"])
+        self.assertEqual(state["admin_ui"]["operator_text"]["status"], "다중 페이지 관리자 UI 사용 가능")
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
 
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
         self.post_json(
