@@ -1268,6 +1268,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-pages",
         "/api/admin-smoke-plan",
         "/api/admin-route-audit",
+        "/api/admin-render-check",
         "/api/db/inspection",
     ]
     return {
@@ -1305,6 +1306,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-pages",
             "curl -fsS http://127.0.0.1:9620/api/admin-smoke-plan",
             "curl -fsS http://127.0.0.1:9620/api/admin-route-audit",
+            "curl -fsS http://127.0.0.1:9620/api/admin-render-check",
         ],
         "privacy": {
             "contains_auth_token_values": False,
@@ -1353,6 +1355,78 @@ def admin_route_audit() -> dict[str, Any]:
         },
         "privacy": {
             "exposes_auth_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
+def admin_render_check(db_path: Path) -> dict[str, Any]:
+    """Render key admin pages and return a compact regression check."""
+    route_expectations = [
+        { "path": "/", "render_path": "/login", "title": "로그인 / 회원가입", "group": "auth_first" },
+        { "path": "/login", "render_path": "/login", "title": "로그인 / 회원가입", "group": "auth_first" },
+        { "path": "/signup", "render_path": "/signup", "title": "로그인 / 회원가입", "group": "auth_first" },
+        { "path": "/dashboard", "render_path": "/dashboard", "title": "관리자 개요", "group": "operator" },
+        { "path": "/overview", "render_path": "/dashboard", "title": "관리자 개요", "group": "operator" },
+        { "path": "/cameras", "render_path": "/cameras", "title": "카메라 관리", "group": "operator" },
+        { "path": "/events", "render_path": "/events", "title": "이벤트/처리 workflow", "group": "operator" },
+        { "path": "/operator-checklist", "render_path": "/operator-checklist", "title": "운영 체크리스트", "group": "operator" },
+        { "path": "/auth", "render_path": "/auth", "title": "인증/세션 관리", "group": "operator" },
+        { "path": "/session", "render_path": "/session", "title": "현재 세션", "group": "operator" },
+        { "path": "/model", "render_path": "/model", "title": "모델/YOLO 상태", "group": "operator" },
+        { "path": "/settings", "render_path": "/settings", "title": "운영 설정", "group": "operator" },
+        { "path": "/developer", "render_path": "/developer", "title": "고급/API/테스트", "group": "developer_advanced" },
+        { "path": "/api-tools", "render_path": "/developer", "title": "고급/API/테스트", "group": "developer_advanced" },
+        { "path": "/db-guide", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
+        { "path": "/db", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
+        { "path": "/database", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
+        { "path": "/work-status", "render_path": "/work-status", "title": "작업 현황", "group": "operations_link" },
+    ]
+    raw_api_link_marker = 'href="/api/'
+    forbidden_anchor_markers = tuple(f'href="{anchor}"' for anchor in ("#overview", "#cameras", "#api-tests"))
+    results = []
+    for expected in route_expectations:
+        render_path = str(expected["render_path"])
+        if render_path in {"/login", "/signup"}:
+            body = render_login_page(render_path).decode("utf-8")
+        else:
+            body = render_admin_page(db_path, render_path).decode("utf-8")
+        group = str(expected["group"])
+        checks = {
+            "title_present": str(expected["title"]) in body,
+            "active_route_present": f'data-page-route="{html.escape(render_path)}"' in body,
+            "no_anchor_navigation": not any(marker in body for marker in forbidden_anchor_markers),
+            "auth_landing_not_dashboard": group != "auth_first" or "카메라 수/온라인" not in body,
+            "login_signup_visible": group != "auth_first" or "로그인 / 회원가입" in body,
+            "raw_api_links_allowed_only_when_expected": (raw_api_link_marker in body) == (group == "developer_advanced"),
+            "db_readonly_guide_visible": group != "manager_db_guide" or "sqlite3 -readonly" in body,
+        }
+        results.append(
+            {
+                "path": expected["path"],
+                "renders_as": render_path,
+                "group": group,
+                "ok": all(checks.values()),
+                "checks": checks,
+            }
+        )
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "ok": all(item["ok"] for item in results),
+        "route_count": len(results),
+        "routes": results,
+        "policy": {
+            "first_screen_login_signup": True,
+            "normal_operator_pages_hide_raw_json_links": True,
+            "developer_page_owns_raw_json_links": True,
+            "db_guide_uses_read_only_commands": True,
+            "contains_rendered_html": False,
+        },
+        "privacy": {
+            "exposes_session_values": False,
             "contains_auth_hashes": False,
             "contains_private_paths": False,
             "metadata_only": True,
@@ -2192,7 +2266,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -2294,6 +2368,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_smoke_plan())
         elif path == "/api/admin-route-audit":
             self.send_json(admin_route_audit())
+        elif path == "/api/admin-render-check":
+            self.send_json(admin_render_check(self.db_path))
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})
         elif path == "/api/summary":
