@@ -400,7 +400,9 @@ def send_heartbeat_event(
     config: CameraConfig,
     probe: dict[str, Any] | None = None,
     capture: dict[str, Any] | None = None,
+    runtime_settings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    settings = runtime_settings if isinstance(runtime_settings, dict) else {}
     return post_json(
         config.server_url,
         "/api/cameras/heartbeat",
@@ -411,6 +413,11 @@ def send_heartbeat_event(
                 "source": "camera_sender_skeleton",
                 "probe": probe or {"available": "not_probed"},
                 "capture": public_capture_metadata(capture),
+                "sender_settings": {
+                    key: settings[key]
+                    for key in ("fps", "confidence_threshold", "event_cooldown_seconds", "roi")
+                    if key in settings and settings[key] is not None
+                },
                 "available": (probe or {}).get("available", True),
                 "privacy": "metadata_only_api_local_private_capture_optional",
             },
@@ -656,7 +663,7 @@ def run(args: argparse.Namespace) -> int:
             print(json.dumps({"registered": registered, "probe": probe}, ensure_ascii=False), flush=True)
         if actions["heartbeat"]:
             while True:
-                result = send_heartbeat_event(config, probe, capture)
+                result = send_heartbeat_event(config, probe, capture, runtime_settings)
                 print(json.dumps({"heartbeat": result}, ensure_ascii=False), flush=True)
                 if not actions["loop"]:
                     break

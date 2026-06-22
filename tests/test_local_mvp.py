@@ -1761,6 +1761,58 @@ class CameraSenderTests(unittest.TestCase):
         self.assertNotIn("/home/jjy_laptop", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_camera_sender_sync_settings_applies_to_heartbeat_metadata(self):
+        from scripts import camera_sender
+
+        args = camera_sender.build_parser().parse_args([
+            "--server-url",
+            "http://127.0.0.1:9620",
+            "--camera-id",
+            "heartbeat-sync-cam",
+            "--sync-settings",
+            "--heartbeat",
+        ])
+        calls = []
+
+        def fake_get_json(server_url, path, timeout=5.0):
+            return {
+                "camera_config": {
+                    "camera_id": "heartbeat-sync-cam",
+                    "heartbeat_interval_seconds": 9,
+                    "settings": {
+                        "fps": 6,
+                        "confidence_threshold": 0.72,
+                        "event_cooldown_seconds": 18,
+                        "roi": {"polygon": [{"x": 0.2, "y": 0.5}, {"x": 0.8, "y": 0.5}, {"x": 0.5, "y": 1.0}]},
+                        "stream_url": "http://127.0.0.1/private",
+                        "private_path": "/home/jjy_laptop/private/frame.jpg",
+                        "token_hash": "must-not-leak",
+                    },
+                }
+            }
+
+        def fake_post_json(server_url, path, payload, timeout=5.0):
+            calls.append((server_url, path, payload, timeout))
+            return {"ok": True}
+
+        with patch("scripts.camera_sender.get_json", side_effect=fake_get_json):
+            with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+                exit_code = camera_sender.run(args)
+
+        payload = calls[0][2]
+        raw = json.dumps(payload, ensure_ascii=False)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(calls[0][1], "/api/cameras/heartbeat")
+        self.assertEqual(payload["metadata"]["sender_settings"]["fps"], 6.0)
+        self.assertEqual(payload["metadata"]["sender_settings"]["confidence_threshold"], 0.72)
+        self.assertEqual(payload["metadata"]["sender_settings"]["event_cooldown_seconds"], 18.0)
+        self.assertEqual(payload["metadata"]["sender_settings"]["roi"]["polygon"][0]["x"], 0.2)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
     def test_camera_sender_capture_frame_requires_safe_private_storage(self):
         from scripts.camera_sender import _safe_capture_dir, build_parser, selected_actions
 
@@ -2043,6 +2095,12 @@ class CameraSenderTests(unittest.TestCase):
         self.assertEqual(args.windows_device_name, "Integrated Camera")
         self.assertTrue(metadata["camera_available"])
         self.assertEqual(metadata["privacy"], "metadata_only_no_frame_storage")
+
+    def test_windows_camera_sender_wrapper_exposes_sync_settings_option(self):
+        script = (Path(__file__).resolve().parents[1] / "scripts" / "start_camera_sender_windows.ps1").read_text(encoding="utf-8")
+
+        self.assertIn("[switch]$SyncSettings", script)
+        self.assertIn('if ($SyncSettings) { $ArgsList += "--sync-settings" }', script)
 
 
 class EventPolicyTests(unittest.TestCase):

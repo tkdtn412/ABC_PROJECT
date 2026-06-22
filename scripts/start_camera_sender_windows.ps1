@@ -14,6 +14,7 @@ param(
     [switch]$DevCameraCheck,
     [switch]$Heartbeat,
     [switch]$DetectMetadata,
+    [switch]$SyncSettings,
     [double]$MotionScore = 0.0,
     [double]$ObstructionScore = 0.0,
     [switch]$Loop
@@ -50,6 +51,7 @@ if ($CaptureFrame) {
 }
 if ($Heartbeat) { $ArgsList += "--heartbeat" }
 if ($DetectMetadata) { $ArgsList += @("--detect-metadata", "--motion-score", $MotionScore, "--obstruction-score", $ObstructionScore) }
+if ($SyncSettings) { $ArgsList += "--sync-settings" }
 if ($Loop) { $ArgsList += "--loop" }
 
 Write-Host "ABC_ROAD_CCTV camera sender starting (metadata-only API; optional local private frame capture)"
