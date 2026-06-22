@@ -1386,6 +1386,8 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
     ]
     raw_api_link_marker = 'href="/api/'
     forbidden_anchor_markers = tuple(f'href="{anchor}"' for anchor in ("#overview", "#cameras", "#api-tests"))
+    auth_gate_marker = "className = 'auth-gate'"
+    login_redirect_marker = "window.location.href = `/login?return_to=${returnTo}`"
     results = []
     for expected in route_expectations:
         render_path = str(expected["render_path"])
@@ -1402,6 +1404,8 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
             "login_signup_visible": group != "auth_first" or "로그인 / 회원가입" in body,
             "raw_api_links_allowed_only_when_expected": (raw_api_link_marker in body) == (group == "developer_advanced"),
             "db_readonly_guide_visible": group != "manager_db_guide" or "sqlite3 -readonly" in body,
+            "client_auth_gate_policy": (auth_gate_marker in body) == (group != "auth_first"),
+            "login_redirect_policy": (login_redirect_marker in body) == (group != "auth_first"),
         }
         results.append(
             {
@@ -1423,6 +1427,8 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
             "normal_operator_pages_hide_raw_json_links": True,
             "developer_page_owns_raw_json_links": True,
             "db_guide_uses_read_only_commands": True,
+            "protected_pages_require_login_gate": True,
+            "auth_first_pages_skip_login_gate": True,
             "contains_rendered_html": False,
         },
         "privacy": {
