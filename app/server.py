@@ -16,6 +16,7 @@ from app.db import (
     create_session,
     get_auth_summary,
     get_camera_heartbeat_summary,
+    get_camera_event_summary,
     create_user,
     get_event,
     get_session_summary,
@@ -182,7 +183,7 @@ def camera_connection_status(camera: dict[str, Any]) -> dict[str, Any]:
             "last_reported_at": None,
             "backend": "unknown",
             "reason": "no_probe_report",
-            "privacy": "metadata_only_no_private_paths",
+            "privacy": "metadata_only_no_local_paths",
         }
     probe = last_probe.get("probe") if isinstance(last_probe.get("probe"), dict) else {}
     capture = last_probe.get("capture") if isinstance(last_probe.get("capture"), dict) else {}
@@ -204,7 +205,7 @@ def camera_connection_status(camera: dict[str, Any]) -> dict[str, Any]:
         "backend": probe.get("backend") or capture.get("backend") or "unknown",
         "reason": probe.get("reason") or capture.get("reason"),
         "last_capture_file": capture.get("file_name"),
-        "privacy": "metadata_only_no_private_paths",
+        "privacy": "metadata_only_no_local_paths",
     }
 
 
@@ -548,6 +549,41 @@ def event_workflow_summary(db_path: Path) -> dict[str, Any]:
     }
 
 
+def public_camera_event_summary(db_path: Path) -> dict[str, Any]:
+    """Return per-camera event workload without event details or private paths."""
+    records = []
+    total_unresolved = 0
+    for summary in get_camera_event_summary(db_path):
+        unresolved = int(summary.get("unresolved_count", 0) or 0)
+        total_unresolved += unresolved
+        latest_event = summary.get("latest_event")
+        records.append(
+            {
+                "camera_id": summary.get("camera_id", ""),
+                "name": summary.get("name", ""),
+                "camera_status": summary.get("camera_status", "unknown"),
+                "last_seen_at": summary.get("last_seen_at"),
+                "event_count": int(summary.get("event_count", 0) or 0),
+                "unresolved_count": unresolved,
+                "status_counts": summary.get("status_counts", {}),
+                "risk_counts": summary.get("risk_counts", {}),
+                "latest_event": public_event(latest_event) if isinstance(latest_event, dict) else None,
+            }
+        )
+    return {
+        "records": records,
+        "camera_count": len(records),
+        "total_unresolved": total_unresolved,
+        "privacy": {
+            "contains_private_details": False,
+            "contains_stream_urls": False,
+            "contains_private_paths": False,
+            "contains_auth_hashes": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def _privacy_findings(value: Any) -> set[str]:
     """Find private data categories in public payloads without echoing values."""
     private_keys = {
@@ -593,6 +629,7 @@ def privacy_self_check(db_path: Path) -> dict[str, Any]:
         "camera_health": public_camera_health_status(db_path),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=20),
         "event_workflow": event_workflow_summary(db_path),
+        "camera_event_summary": public_camera_event_summary(db_path),
         "event_status_history": public_event_status_history(db_path, limit=20),
         "captures_recent": list_local_capture_records(limit=10),
         "readiness": readiness_status(db_path),
@@ -927,6 +964,7 @@ def dashboard_state(db_path: Path) -> dict[str, Any]:
         "detector": public_detector_summary(),
         "captures": list_local_capture_records(limit=5),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
+        "camera_event_summary": public_camera_event_summary(db_path),
         "event_workflow": event_workflow_summary(db_path),
         "event_status_history": public_event_status_history(db_path, limit=10),
         "risk_counts": risk_counts,
@@ -957,7 +995,7 @@ def sanitize_probe_report(payload: dict[str, Any]) -> dict[str, Any]:
         "height": probe.get("height"),
         "fps": probe.get("fps"),
         "frame_saved": probe.get("frame_saved"),
-        "privacy": "metadata_only_no_private_paths",
+        "privacy": "metadata_only_no_local_paths",
     }
     allowed_capture = {
         "available": capture.get("available"),
@@ -968,7 +1006,7 @@ def sanitize_probe_report(payload: dict[str, Any]) -> dict[str, Any]:
         "file_name": capture.get("file_name"),
         "size_bytes": capture.get("size_bytes"),
         "captured_at": capture.get("captured_at"),
-        "privacy": "metadata_only_no_private_paths",
+        "privacy": "metadata_only_no_local_paths",
     }
     return {
         "reported_at": utc_now(),
@@ -1105,6 +1143,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/api/summary",
             "/api/dashboard-state",
             "/api/status",
+            "/api/cameras/event-summary",
         ],
         "live_urls": {
             "local_admin": LOCAL_ADMIN_URL,
@@ -1298,6 +1337,40 @@ def _filter_cameras_for_page(
     return filtered, current_filter
 
 
+def _camera_event_summary_table(summary: dict[str, Any]) -> str:
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(record.get('camera_id') or ''))}</td>"
+        f"<td>{html.escape(str(record.get('event_count') or 0))}</td>"
+        f"<td>{html.escape(str(record.get('unresolved_count') or 0))}</td>"
+        f"<td>{html.escape(str(record.get('status_counts', {}).get('new', 0)))}</td>"
+        f"<td>{html.escape(str(record.get('status_counts', {}).get('acknowledged', 0)))}</td>"
+        f"<td>{html.escape(str(record.get('status_counts', {}).get('resolved', 0)))}</td>"
+        f"<td>{html.escape(str(record.get('risk_counts', {}).get('high', 0)))}</td>"
+        "</tr>"
+        for record in summary.get("records", [])
+    ) or "<tr><td colspan=7>카메라별 이벤트 없음</td></tr>"
+    return (
+        "<table><thead><tr><th>카메라</th><th>전체</th><th>미해결</th><th>신규</th>"
+        f"<th>확인됨</th><th>해결됨</th><th>high</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _filter_camera_event_summary(summary: dict[str, Any], cameras: list[dict[str, Any]]) -> dict[str, Any]:
+    allowed_camera_ids = {str(camera.get("camera_id") or "") for camera in cameras}
+    filtered_records = [
+        record
+        for record in summary.get("records", [])
+        if str(record.get("camera_id") or "") in allowed_camera_ids
+    ]
+    filtered = dict(summary)
+    filtered["records"] = filtered_records
+    filtered["record_count"] = len(filtered_records)
+    filtered["camera_count"] = len(filtered_records)
+    filtered["total_unresolved"] = sum(int(record.get("unresolved_count") or 0) for record in filtered_records)
+    return filtered
+
+
 def _event_table(events: list[dict[str, Any]]) -> str:
     rows = "".join(_event_row_html(event) for event in events) or "<tr><td colspan=8>이벤트 없음</td></tr>"
     return f"<table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
@@ -1363,6 +1436,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
     if page == "/cameras":
         camera_counts = _camera_counts(cameras)
         filtered_cameras, current_filter = _filter_cameras_for_page(cameras, params)
+        camera_events = _filter_camera_event_summary(public_camera_event_summary(db_path), filtered_cameras)
         content = f"""<section class="hero"><h1>카메라 관리</h1><p class="lead">등록 카메라, heartbeat 기반 health, probe/capture 연결 상태를 확인합니다. stream URL과 로컬 경로는 표시하지 않습니다.</p></section>
 <div class="grid">
  <section class="card"><div class="label">online</div><div class="metric">{camera_counts['online']}</div></section>
@@ -1372,6 +1446,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 </div>
 <section class="card"><h2>카메라 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. 일반 운영 화면에서 상태별 카메라만 빠르게 확인합니다.</p><p><a class="button" href="/cameras">전체</a> <a class="button" href="/cameras?health=online">온라인</a> <a class="button" href="/cameras?health=stale">지연</a> <a class="button" href="/cameras?health=offline">오프라인</a> <a class="button" href="/cameras?connection=capture_ready">캡처 준비</a> <a class="button" href="/cameras?connection=unavailable">연결 불가</a></p></section>
 <section class="card"><h2>카메라 목록</h2>{_camera_table(filtered_cameras)}</section>
+<section class="card"><h2>카메라별 이벤트 요약</h2><p class="small">카메라별 신규/확인/해결 workload를 민감 detail 없이 집계합니다.</p>{_camera_event_summary_table(camera_events)}</section>
 <section class="card"><h2>카메라 연결/capture 상태</h2><p class="small">현재 capture는 개발용 로컬 저장만 허용되며, 화면에는 파일명/상태 metadata만 표시합니다. 실제 프레임/영상은 일반 UI에서 노출하지 않습니다.</p></section>"""
         return _admin_layout("카메라 관리", "/cameras", content)
 
@@ -1483,10 +1558,34 @@ setAuthToken(authToken());
         content = f"""<section class="hero"><h1>현재 세션</h1><p class="lead">로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션을 확인합니다. 정상 세션이면 사용자와 세션 요약만 표시하고, 토큰 원문과 해시는 표시하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">전체 로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">전체 활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">브라우저 세션</div><div class="metric" id="browser-session-state">확인 중</div></section></div>
 <section class="card ok"><h2>세션 확인 결과</h2><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <button id="session-server-logout-button" type="button">현재 서버 세션 폐기</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
+<section class="card"><h2>내 세션 목록</h2><p class="small">현재 사용자에게 속한 세션만 안전한 ID/상태/시간으로 표시합니다. 활성 행은 개별 폐기할 수 있고, 폐기 완료/만료 행은 읽기 전용입니다.</p><table><thead><tr><th>ID</th><th>상태</th><th>생성</th><th>만료</th><th>처리</th></tr></thead><tbody id="session-list-body"><tr><td colspan="5">확인 중</td></tr></tbody></table></section>
 <section class="card warning"><h2>표시 제한</h2><p class="small">이 페이지는 브라우저 저장 여부와 안전한 사용자/세션 개수만 보여줍니다. 인증 검증값, 토큰 원문, 해시, 비밀번호 관련 값은 표시하지 않습니다.</p></section>
 <script>
 function currentSessionToken() {{
   return localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
+}}
+function sessionStatusLabel(status) {{
+  if (status === 'active') return '폐기 가능';
+  if (status === 'revoked') return '폐기 완료/만료';
+  if (status === 'expired') return '폐기 완료/만료';
+  return '확인 필요';
+}}
+function renderSessionRows(items) {{
+  const body = document.getElementById('session-list-body');
+  const rows = Array.isArray(items) ? items : [];
+  if (!rows.length) {{
+    body.innerHTML = '<tr><td colspan="5">표시할 세션 없음</td></tr>';
+    return;
+  }}
+  body.innerHTML = rows.map((item) => {{
+    const safeId = Number(item.id || 0);
+    const status = String(item.status || 'unknown');
+    const label = sessionStatusLabel(status);
+    const action = status === 'active'
+      ? `<button type="button" data-session-id="${{safeId}}" onclick="revokeListedSession(${{safeId}})">개별 폐기</button>`
+      : '<span class="small">읽기 전용</span>';
+    return `<tr><td>${{safeId}}</td><td>${{label}}</td><td>${{item.created_at || ''}}</td><td>${{item.expires_at || ''}}</td><td>${{action}}</td></tr>`;
+  }}).join('');
 }}
 async function refreshCurrentSession() {{
   const state = document.getElementById('browser-session-state');
@@ -1501,6 +1600,7 @@ async function refreshCurrentSession() {{
     activeEl.textContent = '0';
     totalEl.textContent = '0';
     checkedEl.textContent = new Date().toLocaleTimeString();
+    renderSessionRows([]);
     return;
   }}
   try {{
@@ -1512,13 +1612,29 @@ async function refreshCurrentSession() {{
     activeEl.textContent = data.summary?.active ?? 0;
     totalEl.textContent = data.summary?.total ?? 0;
     checkedEl.textContent = new Date().toLocaleTimeString();
+    renderSessionRows(data.sessions || []);
   }} catch (err) {{
     state.textContent = '무효';
     userEl.textContent = '다시 로그인 필요';
     activeEl.textContent = '0';
     totalEl.textContent = '0';
     checkedEl.textContent = new Date().toLocaleTimeString();
+    renderSessionRows([]);
   }}
+}}
+async function revokeListedSession(sessionId) {{
+  const token = currentSessionToken();
+  if (!token || !sessionId) return;
+  const response = await fetch('/api/auth/sessions/revoke', {{
+    method: 'DELETE',
+    headers: {{'Content-Type': 'application/json', Authorization: `Bearer ${{token}}`}},
+    body: JSON.stringify({{session_id: Number(sessionId)}}),
+  }});
+  if (!response.ok) {{
+    document.getElementById('browser-session-state').textContent = '폐기 실패';
+    return;
+  }}
+  await refreshCurrentSession();
 }}
 async function revokeCurrentServerSession() {{
   const token = currentSessionToken();
@@ -1535,6 +1651,7 @@ async function revokeCurrentServerSession() {{
     state.textContent = '폐기됨';
     document.getElementById('session-user').textContent = '다시 로그인 필요';
     document.getElementById('session-active-count').textContent = '0';
+    renderSessionRows([]);
   }}
 }}
 document.getElementById('session-refresh-button').addEventListener('click', refreshCurrentSession);
@@ -1569,7 +1686,7 @@ refreshCurrentSession();
     if page == "/developer":
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
 curl -s http://127.0.0.1:9620/api/auth/login -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password"}}'
@@ -1661,6 +1778,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(public_db_inspection(self.db_path))
         elif path == "/api/cameras/health":
             self.send_json(public_camera_health_status(self.db_path))
+        elif path == "/api/cameras/event-summary":
+            self.send_json(public_camera_event_summary(self.db_path))
         elif path == "/api/cameras/heartbeats":
             camera_filter = str(params.get("camera_id", [""])[0] or "").strip()
             try:
@@ -1690,7 +1809,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if user is None:
                 self.send_json({"error": "invalid_session"}, status=401)
                 return
-            self.send_json({"user": user, "policy": {"local_mock_only": True}})
+            self.send_json(
+                {
+                    "user": user,
+                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
+                }
+            )
         elif path == "/api/auth/sessions":
             session_token = self.bearer_token()
             user = get_user_by_session(self.db_path, session_token)
@@ -2136,7 +2261,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if user is None:
                 self.send_json({"error": "invalid_session"}, status=401)
                 return
-            self.send_json({"user": user, "policy": {"local_mock_only": True}})
+            self.send_json(
+                {
+                    "user": user,
+                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
+                }
+            )
         elif path == "/api/auth/logout":
             session_token = self.session_token_from_request(payload)
             if not revoke_session(self.db_path, session_token):
@@ -2179,6 +2310,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 {
                     "revoked": True,
                     "session_id": session_id,
+                    "revoked_session_id": session_id,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
                     "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
                     "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
@@ -2263,6 +2395,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 {
                     "revoked": True,
                     "session_id": session_id,
+                    "revoked_session_id": session_id,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
                     "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
                     "policy": {

@@ -16,6 +16,7 @@ from app.db import (
     create_session,
     get_auth_summary,
     get_camera_heartbeat_summary,
+    get_camera_event_summary,
     create_user,
     get_session_summary,
     get_summary,
@@ -475,6 +476,53 @@ class LocalMvpDbTests(unittest.TestCase):
         self.assertEqual([event["id"] for event in unresolved], [acknowledged["id"], new_event["id"]])
         self.assertTrue(all(event["status"] != "resolved" for event in unresolved))
 
+    def test_camera_event_summary_counts_workflow_without_private_details(self):
+        upsert_camera(self.db_path, camera_id="summary-cam-a", name="요약 A", location="local")
+        upsert_camera(self.db_path, camera_id="summary-cam-b", name="요약 B", location="local")
+        create_event(
+            self.db_path,
+            camera_id="summary-cam-a",
+            label="road_obstacle",
+            confidence=0.91,
+            risk="high",
+            status="new",
+            details={"private_path": "/home/jjy_laptop/private/a.jpg", "token_hash": "must-not-leak"},
+        )
+        create_event(
+            self.db_path,
+            camera_id="summary-cam-a",
+            label="road_obstacle",
+            confidence=0.82,
+            risk="medium",
+            status="acknowledged",
+            details={"stream_url": "http://127.0.0.1/private-video"},
+        )
+        create_event(
+            self.db_path,
+            camera_id="summary-cam-b",
+            label="road_obstacle",
+            confidence=0.75,
+            risk="medium",
+            status="resolved",
+            details={"privacy": "metadata_only_no_frame_storage"},
+        )
+
+        summaries = get_camera_event_summary(self.db_path)
+        by_camera = {summary["camera_id"]: summary for summary in summaries}
+        raw = json.dumps(summaries, ensure_ascii=False)
+
+        self.assertEqual(by_camera["summary-cam-a"]["event_count"], 2)
+        self.assertEqual(by_camera["summary-cam-a"]["unresolved_count"], 2)
+        self.assertEqual(by_camera["summary-cam-a"]["status_counts"]["new"], 1)
+        self.assertEqual(by_camera["summary-cam-a"]["status_counts"]["acknowledged"], 1)
+        self.assertEqual(by_camera["summary-cam-a"]["risk_counts"]["high"], 1)
+        self.assertEqual(by_camera["summary-cam-b"]["event_count"], 1)
+        self.assertEqual(by_camera["summary-cam-b"]["unresolved_count"], 0)
+        self.assertNotIn("private_path", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("must-not-leak", raw)
+
     def test_public_status_marks_stale_camera_without_private_fields(self):
         from app.server import public_status
 
@@ -850,13 +898,20 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("현재 세션", rendered)
         self.assertIn("페이지 구분: 일반 운영 화면", rendered)
         self.assertIn("로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션", rendered)
-        self.assertIn("id=\"browser-session-state\"", rendered)
+        self.assertIn("내 활성 세션: <span id=\"session-active-count\">0</span> / 전체: <span id=\"session-total-count\">0</span>", rendered)
         self.assertIn("id=\"session-refresh-button\"", rendered)
         self.assertIn("id=\"session-server-logout-button\"", rendered)
         self.assertIn("현재 서버 세션 폐기", rendered)
+        self.assertIn("내 세션 목록", rendered)
+        self.assertIn('id="session-list-body"', rendered)
+        self.assertIn("data-session-id", rendered)
+        self.assertIn("revokeListedSession", rendered)
+        self.assertIn("폐기 가능", rendered)
+        self.assertIn("폐기 완료/만료", rendered)
         self.assertIn("localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken')", rendered)
         self.assertIn("fetch('/api/auth/sessions'", rendered)
         self.assertIn("fetch('/api/auth/logout'", rendered)
+        self.assertIn("fetch('/api/auth/sessions/revoke'", rendered)
         self.assertIn("method: 'DELETE'", rendered)
         self.assertIn("Authorization: `Bearer ${token}`", rendered)
         self.assertIn("localStorage.removeItem('abcRoadCctvSessionToken')", rendered)
@@ -1260,6 +1315,71 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(status["privacy"]["contains_private_paths"])
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("token_hash", raw)
+
+    def test_camera_event_summary_api_and_page_show_safe_workload_counts(self):
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "camera-workload-a",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "private_path": "/home/jjy_laptop/private/frame-a.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private-video",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "camera-workload-a",
+                "label": "road_obstacle",
+                "confidence": 0.82,
+                "risk": "medium",
+                "status": "acknowledged",
+                "details": {"private_path": "/home/jjy_laptop/private/frame-b.jpg"},
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "camera-workload-b",
+                "label": "road_obstacle",
+                "confidence": 0.75,
+                "risk": "medium",
+                "status": "resolved",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+
+        summary = self.get_json("/api/cameras/event-summary")
+        state = self.get_json("/api/dashboard-state")
+        cameras_html = self.html("/cameras")
+        developer_html = self.html("/developer")
+        raw = json.dumps({"summary": summary, "state": state}, ensure_ascii=False)
+        by_camera = {record["camera_id"]: record for record in summary["records"]}
+
+        self.assertIn("camera-workload-a", by_camera)
+        self.assertEqual(by_camera["camera-workload-a"]["event_count"], 2)
+        self.assertEqual(by_camera["camera-workload-a"]["unresolved_count"], 2)
+        self.assertEqual(by_camera["camera-workload-a"]["status_counts"]["new"], 1)
+        self.assertEqual(by_camera["camera-workload-a"]["status_counts"]["acknowledged"], 1)
+        self.assertEqual(by_camera["camera-workload-b"]["unresolved_count"], 0)
+        self.assertEqual(summary["total_unresolved"], 2)
+        self.assertIn("camera_event_summary", state)
+        self.assertIn("카메라별 이벤트 요약", cameras_html)
+        self.assertIn("camera-workload-a", cameras_html)
+        self.assertIn('href="/api/cameras/event-summary"', developer_html)
+        self.assertNotIn('href="/api/cameras/event-summary"', cameras_html)
+        self.assertNotIn('"private_path"', raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn('"token_hash"', raw)
+        self.assertNotIn("must-not-leak", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn("http://127.0.0.1:9621/private-video", raw)
 
     def test_status_dashboard_explains_integrated_dashboard_and_qa_roles(self):
         from scripts.status_dashboard import ko_text, worker_cards
@@ -2655,6 +2775,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(signup["user"]["email"], "admin@example.local")
         self.assertEqual(login["user"]["email"], "admin@example.local")
         self.assertEqual(me["user"]["email"], "admin@example.local")
+        self.assertEqual(me["summary"], {"total": 1, "active": 1, "revoked": 0, "expired": 0})
+        self.assertFalse(me["policy"]["exposes_session_tokens"])
         self.assertIn("session_token", login["session"])
         self.assertNotIn("local-test-password", raw)
         self.assertNotIn("password_hash", raw)
@@ -2704,6 +2826,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         raw = json.dumps({"me": me, "sessions": sessions, "logout": logout, "invalid_me": invalid_me}, ensure_ascii=False)
 
         self.assertEqual(me["user"]["email"], "admin@example.local")
+        self.assertEqual(me["summary"]["active"], 1)
+        self.assertEqual(me["summary"]["total"], 1)
         self.assertEqual(sessions["summary"]["active"], 1)
         self.assertEqual(sessions["summary"]["total"], 1)
         self.assertEqual(len(sessions["sessions"]), 1)
@@ -2804,13 +2928,17 @@ class LocalMvpHttpTests(unittest.TestCase):
         )
 
         self.assertTrue(revoked_second["revoked"])
+        self.assertEqual(revoked_second["session_id"], second_login["session"]["id"])
+        self.assertEqual(revoked_second["revoked_session_id"], second_login["session"]["id"])
         self.assertEqual(revoked_second["summary"]["active"], 1)
         self.assertEqual(revoked_second["summary"]["revoked"], 1)
         self.assertEqual(other_rejected["error"], "session_not_found_or_inactive")
         self.assertEqual(second_invalid["error"], "invalid_session")
         self.assertEqual(first_still_valid["user"]["email"], "admin@example.local")
+        self.assertEqual(first_still_valid["summary"]["active"], 1)
         self.assertEqual(other_still_valid["user"]["email"], "other@example.local")
         self.assertTrue(revoked_current["revoked"])
+        self.assertEqual(revoked_current["revoked_session_id"], first_login["session"]["id"])
         self.assertEqual(revoked_current["summary"]["active"], 0)
         self.assertEqual(first_invalid["error"], "invalid_session")
         self.assertNotIn("token_hash", raw)
@@ -2873,6 +3001,8 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertEqual(missing_bearer["error"], "invalid_session")
         self.assertTrue(revoked_second["revoked"])
+        self.assertEqual(revoked_second["session_id"], second_login["session"]["id"])
+        self.assertEqual(revoked_second["revoked_session_id"], second_login["session"]["id"])
         self.assertEqual(revoked_second["summary"]["active"], 1)
         self.assertEqual(revoked_second["summary"]["revoked"], 1)
         self.assertEqual(revoked_second["policy"]["auth_source"], "authorization_bearer")
@@ -2882,6 +3012,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(current_revoked["policy"]["auth_source"], "authorization_bearer")
         self.assertEqual(first_invalid["error"], "invalid_session")
         self.assertEqual(other_still_valid["user"]["email"], "other@example.local")
+        self.assertEqual(other_still_valid["summary"]["active"], 1)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn(first_token, raw)
         self.assertNotIn(second_token, raw)
@@ -2976,6 +3107,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         session_statuses = {session["id"]: session["status"] for session in sessions["sessions"]}
 
         self.assertEqual(me["user"]["email"], "admin@example.local")
+        self.assertEqual(me["summary"], {"total": 2, "active": 1, "revoked": 0, "expired": 1})
         self.assertEqual(sessions["summary"], {"total": 2, "active": 1, "revoked": 0, "expired": 1})
         self.assertEqual(sessions["sessions"][0]["user_id"], me["user"]["id"])
         self.assertEqual(session_statuses[login["session"]["id"]], "active")

@@ -472,6 +472,91 @@ def list_events(
     return [_event_from_row(row) for row in rows]
 
 
+def get_camera_event_summary(db_path: str | Path) -> list[dict[str, Any]]:
+    """Return per-camera event aggregates without event details or private fields."""
+    with connect(db_path) as conn:
+        cameras = conn.execute(
+            """
+            select camera_id, name, status, last_seen_at
+            from cameras
+            order by camera_id
+            """
+        ).fetchall()
+        grouped_events = conn.execute(
+            """
+            select camera_id, status, risk, count(*) as count
+            from events
+            group by camera_id, status, risk
+            """
+        ).fetchall()
+        latest_events = conn.execute(
+            """
+            select events.*
+            from events
+            join (
+                select camera_id, max(id) as latest_id
+                from events
+                group by camera_id
+            ) latest on latest.latest_id = events.id
+            """
+        ).fetchall()
+
+    summaries: dict[str, dict[str, Any]] = {}
+    for camera in cameras:
+        summaries[str(camera["camera_id"])] = {
+            "camera_id": camera["camera_id"],
+            "name": camera["name"],
+            "camera_status": camera["status"],
+            "last_seen_at": camera["last_seen_at"],
+            "event_count": 0,
+            "unresolved_count": 0,
+            "status_counts": {"new": 0, "acknowledged": 0, "resolved": 0, "unknown": 0},
+            "risk_counts": {"high": 0, "medium": 0, "low": 0, "none": 0, "unknown": 0},
+            "latest_event": None,
+        }
+    for row in grouped_events:
+        camera_id = str(row["camera_id"] or "")
+        if camera_id not in summaries:
+            summaries[camera_id] = {
+                "camera_id": camera_id,
+                "name": camera_id,
+                "camera_status": "unknown",
+                "last_seen_at": None,
+                "event_count": 0,
+                "unresolved_count": 0,
+                "status_counts": {"new": 0, "acknowledged": 0, "resolved": 0, "unknown": 0},
+                "risk_counts": {"high": 0, "medium": 0, "low": 0, "none": 0, "unknown": 0},
+                "latest_event": None,
+            }
+        summary = summaries[camera_id]
+        count = int(row["count"] or 0)
+        status = str(row["status"] or "unknown")
+        risk = str(row["risk"] or "unknown")
+        status_key = status if status in summary["status_counts"] else "unknown"
+        risk_key = risk if risk in summary["risk_counts"] else "unknown"
+        summary["event_count"] += count
+        summary["status_counts"][status_key] += count
+        summary["risk_counts"][risk_key] += count
+        if status_key != "resolved":
+            summary["unresolved_count"] += count
+    for event in latest_events:
+        parsed = _event_from_row(event)
+        camera_id = str(parsed.get("camera_id") or "")
+        if camera_id in summaries:
+            summaries[camera_id]["latest_event"] = {
+                "id": parsed.get("id"),
+                "camera_id": parsed.get("camera_id", ""),
+                "label": parsed.get("label", ""),
+                "confidence": parsed.get("confidence", 0.0),
+                "risk": parsed.get("risk", "unknown"),
+                "status": parsed.get("status", "unknown"),
+                "status_updated_at": parsed.get("status_updated_at"),
+                "status_updated_by_user_id": parsed.get("status_updated_by_user_id"),
+                "created_at": parsed.get("created_at", ""),
+            }
+    return list(summaries.values())
+
+
 def update_event_status(
     db_path: str | Path,
     *,
