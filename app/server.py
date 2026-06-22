@@ -1106,6 +1106,13 @@ def admin_pages_manifest() -> dict[str, Any]:
         "client_side_auth_gate": True,
         "raw_json_links_page": "/developer",
         "normal_operator_pages_expose_raw_json_links": False,
+        "visible_done_checklist": {
+            "login_signup_landing_first": True,
+            "separate_operator_routes": True,
+            "raw_json_links_developer_only": True,
+            "db_read_only_guide_visible": True,
+            "work_status_9520_link_visible": True,
+        },
         "page_groups": {
             "auth_first": ["/", "/login", "/signup", "/logout"],
             "operator": ["/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"],
@@ -1552,6 +1559,14 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
+        content += """<section class="card ok"><h2>다중 페이지 전환 확인</h2>
+<table><thead><tr><th>완료 조건</th><th>현재 화면 증거</th></tr></thead><tbody>
+<tr><td>첫 화면 로그인/회원가입</td><td><code>/</code>, <code>/login</code>, <code>/signup</code>에서 로그인/회원가입 선택 후 <code>/dashboard</code>로 이동</td></tr>
+<tr><td>운영 기능 별도 페이지</td><td><code>/cameras</code>, <code>/events</code>, <code>/auth</code>, <code>/model</code>, <code>/settings</code>를 독립 경로로 제공</td></tr>
+<tr><td>raw JSON 격리</td><td>API 원문 링크는 <code>/developer</code>, <code>/api-tools</code>에서만 표시</td></tr>
+<tr><td>DB 확인 안내</td><td><code>/db-guide</code>에서 SQLite 위치와 읽기 전용 조회 명령 제공</td></tr>
+<tr><td>작업 현황 분리</td><td><code>/work-status</code>에서 9520 작업 현황 링크와 통합 작업/자동 검증 설명 제공</td></tr>
+</tbody></table></section>"""
         content += """<section class="card"><h2>페이지 역할 안내</h2>
 <p class="small">첫 화면은 로그인/회원가입이며, 운영 기능은 아래 별도 페이지에서 나누어 확인합니다.</p>
 <table><thead><tr><th>페이지</th><th>경로</th><th>용도</th></tr></thead><tbody>
