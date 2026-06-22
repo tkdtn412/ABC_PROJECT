@@ -1519,6 +1519,31 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_admin_live_check_lists_required_live_routes_without_secret_data(self):
+        live_check = self.get_json("/api/admin-live-check")
+        raw = json.dumps(live_check, ensure_ascii=False)
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+
+        self.assertTrue(live_check["ok"])
+        self.assertEqual(live_check["scope"], "admin_live_route_check")
+        self.assertEqual(live_check["local_base_url"], "http://127.0.0.1:9620/")
+        self.assertEqual(live_check["wifi_health_url"], "http://32.192.196.129:9620/api/health")
+        for path in ("/", "/login", "/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/db-guide", "/work-status"):
+            self.assertIn(path, live_check["html_paths"])
+        for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status", "/api/admin-render-check", "/api/db/inspection"):
+            self.assertIn(path, live_check["api_paths"])
+        self.assertEqual(live_check["browser_sequence"][0]["path"], "/")
+        self.assertIn("로그인/회원가입 첫 화면", live_check["browser_sequence"][0]["expected"])
+        self.assertIn("SQLite 읽기 전용 DB 확인 안내", live_check["browser_sequence"][-1]["expected"])
+        self.assertIn('href="/api/admin-live-check"', developer_html)
+        self.assertNotIn('href="/api/admin-live-check"', dashboard_html)
+        self.assertFalse(live_check["privacy"]["contains_auth_hashes"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_cameras_page_has_operator_filters_and_sanitized_rows(self):
         old_seen = (datetime.now(timezone.utc) - timedelta(seconds=95)).isoformat()
         self.post_json(
