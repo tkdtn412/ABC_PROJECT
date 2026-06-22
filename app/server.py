@@ -3845,6 +3845,7 @@ document.querySelectorAll('[data-event-id][data-next-status]').forEach((button) 
 </div>
 <section class="card"><h2>브라우저 로컬 세션 상태</h2><p class="small">로그인/회원가입 랜딩과 관리자 인증 화면은 동일한 로컬 mock 세션을 인식합니다. 토큰 원문은 표시하지 않고 저장 여부만 보여줍니다.</p><p class="small">상태: <span id="auth-browser-session-status">확인 중</span></p><p class="small">처리 결과: <span id="auth-page-result">대기</span></p></section>
 <section class="card ok"><h2>세션 집계 새로고침</h2><p class="small">공개 집계 API로 사용자 수와 세션 상태 수만 다시 읽습니다. 사용자 이메일, 세션 원문, 인증 검증값은 표시하지 않습니다.</p><p><button type="button" id="auth-summary-refresh-button">세션 집계 새로고침</button> <span id="auth-summary-refresh-result">대기</span></p></section>
+<section class="card"><h2>인증 화면 이동</h2><p class="small">처음 온 운영자는 로그인/회원가입 랜딩으로 돌아가고, 이미 로그인한 운영자는 현재 세션 페이지에서 서버 세션 폐기와 개별 세션 상태를 확인합니다. 매니저 DB 절차와 raw API 점검은 각각 분리된 화면에서 확인합니다.</p><p><a class="button" href="/login?return_to=/dashboard">로그인 첫 화면</a> <a class="button" href="/session">현재 세션 확인</a> <a class="button" href="/db-guide">매니저 DB 절차</a> <a class="button" href="/developer">고급/API</a></p></section>
 <section class="card"><h2>운영 안내</h2><p class="small">세션 폐기, Bearer 인증 확인, curl 예시는 고급/API 페이지에서 수행합니다. 정상 운영 화면은 민감한 인증 필드 이름과 값을 표시하지 않습니다.</p></section>
 <script>
 function authToken() {{
