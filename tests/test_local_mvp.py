@@ -1020,6 +1020,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("raw JSON 링크는 <code>/developer</code> 고급/API 화면에서만 확인", rendered)
         self.assertIn("<td>일반 운영 페이지</td><td>상태와 처리 버튼만 표시, DB 명령과 raw API 링크 숨김</td>", rendered)
         self.assertIn("SQLite 위치, 읽기 전용 명령, 안전 조회 원칙만 표시", rendered)
+        self.assertIn("매니저 DB 확인 체크리스트", rendered)
+        self.assertIn("<th>확인</th><th>기준</th><th>통과 조건</th>", rendered)
+        self.assertIn("<td>읽기 전용</td><td><code>-readonly</code> 또는 <code>mode=ro</code> 사용</td><td>쓰기/마이그레이션 명령을 실행하지 않음</td>", rendered)
+        self.assertIn("<td>컬럼 allowlist</td><td>예시 명령처럼 필요한 컬럼명만 선택</td><td><code>select *</code>를 사용하지 않음</td>", rendered)
+        self.assertIn("일반 운영자는 이 절차 대신 카메라/이벤트/인증/모델 페이지를 사용합니다.", rendered)
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered)
         self.assertNotIn("token_hash", rendered)
         self.assertNotIn("password_hash", rendered)
@@ -1031,6 +1036,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         for route in normal_operator_routes:
             body = self.html(route)
             self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+            self.assertNotIn("매니저 DB 확인 체크리스트", body)
             self.assertNotIn("일반 운영 화면과의 분리", body)
             self.assertNotIn('href="/api/db/inspection"', body)
 
