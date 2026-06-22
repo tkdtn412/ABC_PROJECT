@@ -641,6 +641,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/auth/login", html)
         self.assertIn("/api/auth/logout-all", html)
         self.assertIn("abcRoadCctvSessionToken", html)
+        self.assertIn("auth-curl-examples", html)
+        self.assertIn("curl -s http://127.0.0.1:9620/api/auth/signup", html)
+        self.assertIn("Authorization: Bearer $ABC_SESSION_TOKEN", html)
+        self.assertIn("paste-session-token-here", html)
+        self.assertNotIn("token_hash", html)
+        self.assertNotIn("password_hash", html)
         self.assertNotIn("ABC_PROJECT/project_file", html)
 
     def test_detector_status_endpoint_reports_mock_fallback_without_private_paths(self):
