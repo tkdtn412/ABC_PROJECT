@@ -1460,6 +1460,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(plan["live_smoke_urls"]["wifi"]["status"], "http://32.192.196.129:9620/api/status")
         self.assertEqual(html_routes["/"]["expected_title"], "로그인 / 회원가입")
         self.assertEqual(html_routes["/"]["purpose"], "first_screen_auth_landing")
+        self.assertEqual(html_routes["/signup"]["expected_title"], "로그인 / 회원가입")
+        self.assertEqual(html_routes["/signup"]["purpose"], "signup_landing")
         self.assertEqual(html_routes["/dashboard"]["expected_title"], "관리자 개요")
         self.assertEqual(html_routes["/overview"]["purpose"], "operator_overview_alias")
         self.assertEqual(html_routes["/developer"]["purpose"], "advanced_api_only")
@@ -1526,6 +1528,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("manager_db_guide", groups)
         self.assertIn("operations_link", groups)
         self.assertIn("developer_advanced", groups)
+        self.assertEqual(groups["auth_first"]["page_count"], 4)
+        self.assertEqual(groups["auth_first"]["paths"], ["/", "/login", "/signup", "/logout"])
         self.assertEqual(groups["operator"]["page_count"], 8)
         self.assertIn("/dashboard", groups["operator"]["paths"])
         self.assertIn("/cameras", groups["operator"]["paths"])
@@ -1533,6 +1537,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(pages["/"]["group"], "auth_first")
         self.assertFalse(pages["/"]["requires_browser_session"])
         self.assertFalse(pages["/"]["raw_json_links_allowed"])
+        self.assertEqual(pages["/login"]["group"], "auth_first")
+        self.assertEqual(pages["/login"]["purpose"], "기존 로컬 mock 계정으로 로그인")
+        self.assertFalse(pages["/login"]["requires_browser_session"])
+        self.assertFalse(pages["/login"]["raw_json_links_allowed"])
+        self.assertEqual(pages["/signup"]["group"], "auth_first")
+        self.assertEqual(pages["/signup"]["title"], "회원가입")
+        self.assertIn("새 로컬 mock 관리자 계정", pages["/signup"]["purpose"])
+        self.assertFalse(pages["/signup"]["requires_browser_session"])
+        self.assertFalse(pages["/signup"]["raw_json_links_allowed"])
         self.assertEqual(pages["/dashboard"]["title"], "관리자 개요")
         self.assertTrue(pages["/dashboard"]["operator_visible"])
         self.assertFalse(pages["/dashboard"]["raw_json_links_allowed"])
@@ -1541,11 +1554,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(pages["/db-guide"]["raw_json_links_allowed"])
         self.assertEqual(pages["/developer"]["group"], "developer_advanced")
         self.assertTrue(pages["/developer"]["raw_json_links_allowed"])
+        self.assertEqual(pages["/logout"]["group"], "auth_first")
+        self.assertFalse(pages["/logout"]["requires_browser_session"])
+        self.assertFalse(pages["/logout"]["raw_json_links_allowed"])
         self.assertEqual(site_map["operator_policy"]["raw_json_links_page"], "/developer")
         self.assertEqual(site_map["operator_policy"]["db_guide_page"], "/db-guide")
         self.assertEqual(site_map["operator_policy"]["work_status_page"], "/work-status")
         self.assertTrue(site_map["operator_policy"]["normal_operator_pages_hide_raw_json_links"])
         self.assertIn("관리자 사이트맵", developer)
+        self.assertIn("<td><code>/signup</code></td><td>회원가입</td><td>auth_first</td><td>숨김</td>", developer)
         self.assertIn("<td><code>/dashboard</code></td><td>관리자 개요</td><td>operator</td><td>숨김</td>", developer)
         self.assertIn("<td><code>/developer</code></td><td>고급/API/테스트</td><td>developer_advanced</td><td>허용</td>", developer)
         self.assertIn('href="/api/admin-site-map"', developer)
@@ -1607,6 +1624,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         required_visible_routes = {
             "/": ("로그인 / 회원가입", "auth_first"),
             "/login": ("로그인 / 회원가입", "auth_first"),
+            "/signup": ("로그인 / 회원가입", "auth_first"),
             "/dashboard": ("관리자 개요", "operator"),
             "/cameras": ("카메라 관리", "operator"),
             "/events": ("이벤트/처리 workflow", "operator"),
@@ -1714,7 +1732,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(live_check["scope"], "admin_live_route_check")
         self.assertEqual(live_check["local_base_url"], "http://127.0.0.1:9620/")
         self.assertEqual(live_check["wifi_health_url"], "http://32.192.196.129:9620/api/health")
-        for path in ("/", "/login", "/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/db-guide", "/work-status"):
+        for path in ("/", "/login", "/signup", "/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/db-guide", "/work-status"):
             self.assertIn(path, live_check["html_paths"])
         for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status", "/api/admin-render-check", "/api/db/inspection"):
             self.assertIn(path, live_check["api_paths"])
@@ -1729,6 +1747,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(command_by_label["Wi-Fi health"]["note"], "host_network_may_timeout_even_when_local_9620_is_ok")
         self.assertEqual(live_check["browser_sequence"][0]["path"], "/")
         self.assertIn("로그인/회원가입 첫 화면", live_check["browser_sequence"][0]["expected"])
+        self.assertEqual(live_check["browser_sequence"][1]["path"], "/signup")
+        self.assertIn("회원가입 선택 화면", live_check["browser_sequence"][1]["expected"])
         self.assertIn("SQLite 읽기 전용 DB 확인 안내", live_check["browser_sequence"][-1]["expected"])
         self.assertIn('href="/api/admin-live-check"', developer_html)
         self.assertIn("라이브 smoke 명령", developer_html)
