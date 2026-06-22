@@ -1559,6 +1559,8 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 <tr><td>이벤트/처리</td><td><code>/events</code></td><td>신규 위험 이벤트 확인, acknowledged 처리, resolved 완료</td></tr>
 <tr><td>인증/세션</td><td><code>/auth</code>, <code>/session</code></td><td>로컬 mock 사용자/세션 수와 브라우저 세션 상태 확인</td></tr>
 <tr><td>모델/YOLO</td><td><code>/model</code></td><td>YOLO 설정 여부와 fallback detector 준비 상태 확인</td></tr>
+<tr><td>DB 확인 안내</td><td><code>/db-guide</code></td><td>매니저용 SQLite 위치와 읽기 전용 조회 명령 확인</td></tr>
+<tr><td>작업 현황</td><td><code>/work-status</code></td><td>9520 작업 현황 링크와 통합 작업/자동 검증 요약 확인</td></tr>
 <tr><td>고급/API</td><td><code>/developer</code>, <code>/api-tools</code></td><td>개발자 전용 raw JSON, curl, smoke 링크 확인</td></tr>
 </tbody></table></section>"""
         content += """<section class="card"><h2>페이지 바로가기</h2>
