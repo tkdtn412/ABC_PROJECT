@@ -1604,6 +1604,84 @@ def admin_page_guide_map() -> dict[str, Any]:
     }
 
 
+def _admin_route_flow_rows() -> list[dict[str, Any]]:
+    flow = [
+        ("/login", "로그인/회원가입", "auth_first"),
+        ("/dashboard", "관리자 개요", "operator"),
+        ("/cameras", "카메라 관리", "operator"),
+        ("/events", "이벤트/처리", "operator"),
+        ("/operator-checklist", "운영 체크리스트", "operator"),
+        ("/auth", "인증/세션 관리", "operator"),
+        ("/session", "현재 세션", "operator"),
+        ("/model", "모델/YOLO 상태", "operator"),
+        ("/settings", "운영 설정", "operator"),
+        ("/db-guide", "DB 확인", "manager_db_guide"),
+        ("/work-status", "작업 현황", "operations_link"),
+        ("/developer", "고급/API", "developer_advanced"),
+    ]
+    rows = []
+    for index, (path, title, group) in enumerate(flow):
+        previous_path, previous_title, _previous_group = flow[(index - 1) % len(flow)]
+        next_path, next_title, _next_group = flow[(index + 1) % len(flow)]
+        guide = ADMIN_PAGE_GUIDES.get(path, ADMIN_PAGE_GUIDES["/dashboard"])
+        rows.append(
+            {
+                "order": index + 1,
+                "path": path,
+                "title": title,
+                "group": group,
+                "audience": guide["audience"],
+                "task": guide["task"],
+                "previous_path": previous_path,
+                "previous_label": previous_title,
+                "next_path": next_path,
+                "next_label": next_title,
+                "normal_operator_page": group == "operator",
+                "raw_json_links_allowed": path == "/developer",
+                "db_read_only_commands_allowed": path == "/db-guide",
+            }
+        )
+    return rows
+
+
+def admin_route_flow() -> dict[str, Any]:
+    """Return the visible multi-page admin flow for advanced route diagnostics."""
+    rows = _admin_route_flow_rows()
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_route_flow",
+        "visible_on_all_admin_pages": True,
+        "visible_raw_link_page": "/developer",
+        "first_route": rows[0]["path"],
+        "post_login_route": "/dashboard",
+        "route_count": len(rows),
+        "routes": rows,
+        "aliases": {
+            "/": "/login",
+            "/overview": "/dashboard",
+            "/api-tools": "/developer",
+            "/db": "/db-guide",
+            "/database": "/db-guide",
+            "/database-guide": "/db-guide",
+        },
+        "policy": {
+            "login_signup_first": True,
+            "separate_pages": True,
+            "normal_operator_pages_hide_raw_json_links": True,
+            "raw_json_links_visible_only_on": "/developer",
+            "db_commands_visible_only_on": "/db-guide",
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_stream_references": False,
+            "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def admin_user_journey() -> dict[str, Any]:
     """Return role-based post-login routes without exposing raw API or secret data."""
     journeys = [
@@ -1792,6 +1870,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/api/dashboard-state",
         "/api/status",
         "/api/admin-required-routes",
+        "/api/admin-route-flow",
         "/api/admin-user-journey",
         "/api/cameras/event-summary",
         "/api/admin-operator-checklist",
@@ -1883,6 +1962,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "normal_operator_pages_have_raw_api_links": False,
             "landing_is_dashboard": False,
             "diagnostic_owner_page": "/developer",
+            "route_flow_diagnostic": "/api/admin-route-flow",
         },
         "live_urls": {
             "local_admin": LOCAL_ADMIN_URL,
@@ -2117,6 +2197,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-smoke-plan",
         "/api/admin-route-audit",
         "/api/admin-navigation",
+        "/api/admin-route-flow",
         "/api/admin-page-guide",
         "/api/admin-user-journey",
         "/api/admin-site-map",
@@ -2200,6 +2281,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-smoke-plan",
             "curl -fsS http://127.0.0.1:9620/api/admin-route-audit",
             "curl -fsS http://127.0.0.1:9620/api/admin-navigation",
+            "curl -fsS http://127.0.0.1:9620/api/admin-route-flow",
             "curl -fsS http://127.0.0.1:9620/api/admin-page-guide",
             "curl -fsS http://127.0.0.1:9620/api/admin-user-journey",
             "curl -fsS http://127.0.0.1:9620/api/admin-site-map",
@@ -2248,6 +2330,7 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
         "/api/dashboard-state",
         "/api/status",
         "/api/network/health-links",
+        "/api/admin-route-flow",
         "/api/admin-user-journey",
         "/api/admin-render-check",
         "/api/admin-live-reflection",
@@ -4230,6 +4313,7 @@ refreshCurrentSession();
         render_check = admin_render_check(db_path, include_developer_page=False)
         render_summary = render_check["summary"]
         site_map = admin_site_map()
+        route_flow = admin_route_flow()
         boundary_matrix = admin_page_boundary_matrix()
         done_rows = "".join(
             "<tr>"
@@ -4249,6 +4333,17 @@ refreshCurrentSession();
             f"<td>{html.escape(str(page.get('purpose', '')))}</td>"
             "</tr>"
             for page in site_map["pages"]
+        )
+        route_flow_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(row.get('order', '')))}</td>"
+            f"<td><code>{html.escape(str(row.get('path', '')))}</code></td>"
+            f"<td>{html.escape(str(row.get('title', '')))}</td>"
+            f"<td><code>{html.escape(str(row.get('previous_path', '')))}</code></td>"
+            f"<td><code>{html.escape(str(row.get('next_path', '')))}</code></td>"
+            f"<td>{html.escape(str(row.get('group', '')))}</td>"
+            "</tr>"
+            for row in route_flow["routes"]
         )
         boundary_rows = "".join(
             "<tr>"
@@ -4295,6 +4390,7 @@ refreshCurrentSession();
 </tbody></table><p class="small">이 표는 고급/API 전용이며, 일반 운영 페이지에는 raw JSON/API smoke 링크를 표시하지 않습니다.</p></section>
 <section class="card"><h2>라이브 smoke 명령</h2><p class="small">서버 반영 직후 운영자가 그대로 실행할 수 있는 최소 확인 명령입니다. Wi-Fi health는 이 호스트의 네트워크 경로 때문에 timeout일 수 있으므로 local 9620 결과와 분리해 판단합니다.</p><table><thead><tr><th>확인</th><th>명령</th><th>비고</th></tr></thead><tbody>{live_command_rows}</tbody></table></section>
 <section class="card"><h2>관리자 사이트맵</h2><p class="small">로그인/회원가입 첫 화면부터 운영, 매니저 확인, 고급/API까지 route별 역할을 한 표로 봅니다. 이 사이트맵 진단은 고급/API 페이지에만 표시합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th><th>용도</th></tr></thead><tbody>{site_map_rows}</tbody></table><p><a class="button" href="/api/admin-site-map">/api/admin-site-map 열기</a></p></section>
+<section class="card"><h2>관리자 route flow</h2><p class="small">상단에 보이는 이전/다음 페이지 흐름을 고급/API에서만 표로 점검합니다. 일반 운영 화면에는 이 raw 진단 링크를 표시하지 않습니다.</p><table><thead><tr><th>순서</th><th>경로</th><th>제목</th><th>이전</th><th>다음</th><th>그룹</th></tr></thead><tbody>{route_flow_rows}</tbody></table><p><a class="button" href="/api/admin-route-flow">/api/admin-route-flow 열기</a></p></section>
 <section class="card"><h2>페이지 경계 매트릭스</h2><p class="small">일반 운영 화면, 매니저 DB 확인, 고급/API 화면이 어떤 정보를 표시할 수 있는지 route별로 고정합니다. 이 표와 raw endpoint는 고급/API 페이지에만 둡니다.</p><table><thead><tr><th>경로</th><th>그룹</th><th>raw JSON</th><th>DB 명령</th><th>표시 역할</th></tr></thead><tbody>{boundary_rows}</tbody></table><p><a class="button" href="/api/admin-page-boundary-matrix">/api/admin-page-boundary-matrix 열기</a></p></section>
 <section class="card"><h2>멀티페이지 구성 진단</h2><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>
@@ -4306,7 +4402,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -4417,6 +4513,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_route_audit())
         elif path == "/api/admin-navigation":
             self.send_json(admin_navigation_map())
+        elif path == "/api/admin-route-flow":
+            self.send_json(admin_route_flow())
         elif path == "/api/admin-page-guide":
             self.send_json(admin_page_guide_map())
         elif path == "/api/admin-user-journey":
