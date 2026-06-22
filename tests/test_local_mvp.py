@@ -2088,6 +2088,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("http://127.0.0.1:9620/", html)
         self.assertIn("http://32.192.196.129:9620/", html)
         self.assertIn("9620 health 확인", html)
+        self.assertIn("Wi-Fi health는 호스트 네트워크 상태에 따라 타임아웃될 수 있으므로 로컬 health와 함께 판정합니다.", html)
         self.assertIn("http://127.0.0.1:9620/api/health", html)
         self.assertIn("http://32.192.196.129:9620/api/health", html)
         self.assertIn("http://127.0.0.1:9520/", html)
