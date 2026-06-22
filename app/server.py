@@ -1453,6 +1453,7 @@ a{color:#dbeafe;text-decoration:none}.top{border-bottom:1px solid #293241;backgr
 .metric{font-size:30px;font-weight:800;margin:8px 0}.label{color:#9fd3ff;font-size:13px}.small{color:#aeb8c8;font-size:13px;line-height:1.5}
 table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #2b3544;padding:9px;text-align:left;vertical-align:top}th{color:#9fd3ff}
 button,input{border-radius:8px;border:1px solid #334155;background:#101827;color:#fff;padding:8px 10px}button,.button{background:#2563eb;border-color:#3b82f6;color:#fff;display:inline-block;padding:9px 12px;border-radius:8px}
+select{border-radius:8px;border:1px solid #334155;background:#101827;color:#fff;padding:8px 10px}.page-jump-form{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.page-jump-form label{color:#9fd3ff;font-weight:700}
 pre{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;overflow:auto;color:#dbeafe}.warning{border-left:4px solid #f59e0b;background:#241b0f}.ok{border-left:4px solid #22c55e;background:#102017}
 .auth-gate{border:1px solid #f59e0b;background:#241b0f;border-radius:8px;padding:12px;margin:0 0 16px;color:#fde68a}
 """
@@ -1475,6 +1476,39 @@ def _admin_auth_gate_script(active_path: str) -> str:
   const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
   setTimeout(() => { window.location.href = `/login?return_to=${returnTo}`; }, 900);
 })();
+</script>"""
+
+
+def _page_jump_control(control_id: str, *, default_path: str = "/dashboard") -> str:
+    options = [
+        ("/dashboard", "관리자 개요"),
+        ("/cameras", "카메라 관리"),
+        ("/events", "이벤트/처리"),
+        ("/operator-checklist", "운영 체크리스트"),
+        ("/auth", "인증/세션 관리"),
+        ("/session", "현재 세션"),
+        ("/model", "모델/YOLO 상태"),
+        ("/settings", "운영 설정"),
+        ("/db-guide", "DB 확인 안내"),
+        ("/work-status", "작업 현황"),
+        ("/developer", "고급/API/테스트"),
+    ]
+    option_html = "".join(
+        f'<option value="{html.escape(path)}"{" selected" if path == default_path else ""}>{html.escape(label)} - {html.escape(path)}</option>'
+        for path, label in options
+    )
+    safe_id = html.escape(control_id)
+    return f"""<form id="{safe_id}" class="page-jump-form">
+<label for="{safe_id}-select">페이지 찾기</label>
+<select id="{safe_id}-select" name="route">{option_html}</select>
+<button type="submit">선택한 페이지로 이동</button>
+</form>
+<script>
+document.getElementById('{safe_id}').addEventListener('submit', (event) => {{
+  event.preventDefault();
+  const route = document.getElementById('{safe_id}-select').value || '/dashboard';
+  window.location.href = route;
+}});
 </script>"""
 
 
@@ -1508,6 +1542,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
 </div>
 <section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 인증 검증값과 실제 세션 값은 일반 UI에 표시하지 않습니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>
+<section class="card"><h2>페이지 찾기</h2><p class="small">로그인 후 열 관리자 화면을 미리 고를 수 있습니다. 운영 화면과 고급/API 화면은 각각 별도 경로로 이동합니다.</p>""" + _page_jump_control("landing-page-jump") + """</section>
 <section class="card"><h2>로그인 후 이동할 화면</h2><table><thead><tr><th>화면</th><th>경로</th><th>용도</th></tr></thead><tbody>
 <tr><td>관리자 개요</td><td><code>/dashboard</code></td><td>카메라/이벤트/인증/모델 상태를 한눈에 확인</td></tr>
 <tr><td>카메라 관리</td><td><code>/cameras</code></td><td>연결, heartbeat, stale, capture/probe 상태 확인</td></tr>
@@ -1867,6 +1902,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>"""
+        content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
         content += f"""<section class="card"><h2>현재 주의 항목</h2>
 <p class="small">관리자 개요에서 바로 확인해야 할 운영 항목을 모아 보여줍니다. 각 버튼은 raw JSON이 아니라 별도 관리자 페이지로 이동합니다.</p>
 {_overview_attention_table(db_path, cameras, workflow, auth_summary, detector)}</section>"""
