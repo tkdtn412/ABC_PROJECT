@@ -1437,13 +1437,34 @@ def _event_table(events: list[dict[str, Any]]) -> str:
 
 def _db_guide_content() -> str:
     db_path_text = html.escape(str(DEFAULT_DB_PATH.relative_to(ROOT)))
+    inspection = public_db_inspection(DEFAULT_DB_PATH)
+    if inspection.get("db_exists"):
+        table_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(table.get('name', '')))}</td>"
+            f"<td>{html.escape(str(table.get('row_count', 0)))}</td>"
+            f"<td>{html.escape(', '.join(str(column) for column in table.get('public_columns', [])))}</td>"
+            "</tr>"
+            for table in inspection.get("tables", [])
+        ) or "<tr><td colspan=3>표시할 테이블 없음</td></tr>"
+        table_summary = (
+            '<section class="card"><h2>현재 DB 안전 요약</h2>'
+            '<p class="small">행 값은 표시하지 않고 테이블명, 행 수, 일반 확인용 컬럼만 보여줍니다.</p>'
+            f"<table><thead><tr><th>테이블</th><th>행 수</th><th>일반 확인용 컬럼</th></tr></thead><tbody>{table_rows}</tbody></table></section>"
+        )
+    else:
+        table_summary = (
+            '<section class="card"><h2>현재 DB 안전 요약</h2>'
+            '<p class="small">아직 DB 파일이 없습니다. 앱이 초기화되거나 API가 호출되면 local_storage 아래에 생성됩니다.</p></section>'
+        )
     return f"""<section class="hero"><h1>DB 확인 안내</h1><p class="lead">매니저가 SQLite DB 테이블과 최근 행을 직접 확인할 때 쓰는 읽기 전용 안내입니다. DB 파일은 local_storage 아래 ignored/local 전용입니다.</p></section>
 <section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p></section>
+{table_summary}
 <section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre></section>
-<section class="card"><h2>조회 금지 필드</h2><p class="small">users.password_hash, users.password_salt, sessions.token_hash, 실제 session token, stream_url, 프레임/영상 파일 경로는 일반 확인과 공유 대상에서 제외합니다.</p></section>"""
+<section class="card"><h2>조회 제외 정책</h2><p class="small">인증 검증값, 실제 세션 토큰, 원본 stream 참조, 프레임/영상 파일 경로는 일반 확인과 공유 대상에서 제외합니다. 위 예시처럼 필요한 일반 운영 컬럼만 선택해서 조회합니다.</p></section>"""
 
 
 def render_admin_page(db_path: Path, page: str) -> bytes:
