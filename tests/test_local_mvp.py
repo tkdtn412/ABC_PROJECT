@@ -805,6 +805,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/api/readiness"', developer)
         self.assertIn('href="/api/cameras/health"', developer)
         self.assertIn('href="/api/captures/recent"', developer)
+        self.assertIn('href="/api/db/inspection"', developer)
         self.assertIn("DB 확인 안내", developer)
         self.assertIn('href="/db-guide"', developer)
         self.assertNotIn('sqlite3 local_storage/abc_road_cctv.db ".tables"', developer)
@@ -820,6 +821,52 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("paste-session-token-here", developer)
         self.assertNotIn("ABC_PROJECT/project_file", developer)
         self.assertNotIn("ABC_PROJECT/project_file", db_guide)
+
+    def test_db_inspection_api_lists_tables_counts_without_secret_columns_or_rows(self):
+        self.post_json(
+            "/api/auth/signup",
+            {"email": "admin@example.local", "password": "local-test-password", "display_name": "관리자"},
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "db-inspect-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {"private_path": "/home/jjy_laptop/private/frame.jpg", "token_hash": "must-not-leak"},
+            },
+        )
+
+        inspected = self.get_json("/api/db/inspection")
+        raw = json.dumps(inspected, ensure_ascii=False)
+        tables = {table["name"]: table for table in inspected["tables"]}
+
+        self.assertTrue(inspected["db_exists"])
+        self.assertEqual(inspected["db_path"], "local_storage/abc_road_cctv.db")
+        self.assertTrue(inspected["policy"]["read_only"])
+        self.assertTrue(inspected["policy"]["row_values_returned"] is False)
+        self.assertIn("cameras", tables)
+        self.assertIn("events", tables)
+        self.assertIn("users", tables)
+        self.assertIn("sessions", tables)
+        self.assertGreaterEqual(tables["events"]["row_count"], 1)
+        self.assertIn("camera_id", tables["events"]["public_columns"])
+        self.assertIn("id", tables["sessions"]["public_columns"])
+        self.assertGreaterEqual(tables["sessions"]["hidden_sensitive_column_count"], 1)
+        self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', inspected["safe_read_only_commands"])
+        self.assertNotIn("admin@example.local", raw)
+        self.assertNotIn("local-test-password", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("password_salt", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("settings_json", raw)
+        self.assertNotIn("details_json", raw)
+        self.assertNotIn("metadata_json", raw)
+        self.assertNotIn("must-not-leak", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
 
     def test_work_status_page_explains_integrated_dashboard_and_qa_roles(self):
         html = self.html("/work-status")

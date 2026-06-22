@@ -4,6 +4,7 @@ import argparse
 import html
 import json
 import os
+import sqlite3
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,6 +51,15 @@ HAZARD_LABELS = ["pothole", "crack", "road_obstacle", "road_facility_damage", "w
 ALLOWED_EVENT_STATUSES = {"new", "acknowledged", "resolved"}
 ALLOWED_CAMERA_STATUSES = {"online", "offline", "unknown", "maintenance"}
 ALLOWED_EXTERNAL_CAMERA_SETTINGS = {"fps", "confidence_threshold", "event_cooldown_seconds", "roi"}
+SENSITIVE_DB_COLUMNS = {
+    "password_hash",
+    "password_salt",
+    "token_hash",
+    "stream_url",
+    "settings_json",
+    "details_json",
+    "metadata_json",
+}
 
 
 def json_bytes(data: Any) -> bytes:
@@ -633,6 +643,64 @@ def public_summary(db_path: Path) -> dict[str, Any]:
     summary["camera_heartbeat_summary"] = heartbeat_summary
     summary["event_workflow"] = event_workflow_summary(db_path)
     return summary
+
+
+def public_db_inspection(db_path: Path) -> dict[str, Any]:
+    """Return manager-safe SQLite table metadata without secret columns or row values."""
+    db_path = Path(db_path)
+    relative_db_path = "local_storage/abc_road_cctv.db"
+    if not db_path.exists():
+        return {
+            "db_exists": False,
+            "db_path": relative_db_path,
+            "tables": [],
+            "table_count": 0,
+            "policy": {
+                "read_only": True,
+                "row_values_returned": False,
+                "sensitive_columns_hidden": True,
+                "secret_column_names_returned": False,
+            },
+        }
+
+    tables: list[dict[str, Any]] = []
+    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+        conn.row_factory = sqlite3.Row
+        table_names = [
+            str(row["name"])
+            for row in conn.execute(
+                "select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name"
+            ).fetchall()
+        ]
+        for table_name in table_names:
+            columns = [str(row["name"]) for row in conn.execute(f"pragma table_info({table_name})").fetchall()]
+            public_columns = [column for column in columns if column not in SENSITIVE_DB_COLUMNS]
+            row_count = int(conn.execute(f"select count(*) from {table_name}").fetchone()[0])
+            tables.append(
+                {
+                    "name": table_name,
+                    "row_count": row_count,
+                    "public_columns": public_columns,
+                    "hidden_sensitive_column_count": len(columns) - len(public_columns),
+                }
+            )
+    return {
+        "db_exists": True,
+        "db_path": relative_db_path,
+        "tables": tables,
+        "table_count": len(tables),
+        "safe_read_only_commands": [
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
+        ],
+        "policy": {
+            "read_only": True,
+            "row_values_returned": False,
+            "sensitive_columns_hidden": True,
+            "secret_column_names_returned": False,
+        },
+    }
 
 
 def public_status(db_path: Path) -> dict[str, Any]:
@@ -1430,7 +1498,7 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
 
     if page == "/developer":
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
 curl -s http://127.0.0.1:9620/api/auth/login -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password"}}'
@@ -1516,6 +1584,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(readiness_status(self.db_path))
         elif path == "/api/privacy/self-check":
             self.send_json(privacy_self_check(self.db_path))
+        elif path == "/api/db/inspection":
+            self.send_json(public_db_inspection(self.db_path))
         elif path == "/api/cameras/health":
             self.send_json(public_camera_health_status(self.db_path))
         elif path == "/api/cameras/heartbeats":
