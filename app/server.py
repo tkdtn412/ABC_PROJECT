@@ -1364,12 +1364,16 @@ def admin_route_audit() -> dict[str, Any]:
     operator_routes = set(manifest["operator_completion_check"]["operator_routes"])
     developer_routes = set(manifest["page_groups"]["developer_advanced"])
     db_routes = set(manifest["page_groups"]["manager_db_guide"])
+    db_commands = manifest["db_guide"]["safe_command_examples"]
     route_checks = {
         "landing_is_auth_first": manifest["default_route"] == "/" and manifest["first_screen"]["renders_route"] == "/login",
         "dashboard_is_separate_route": "/dashboard" in required and "/overview" in required,
         "operator_routes_registered": operator_routes.issubset(required),
         "developer_routes_registered": developer_routes.issubset(required),
         "db_guide_routes_registered": db_routes.issubset(required),
+        "db_read_only_commands_documented": bool(db_commands)
+        and all(str(command).startswith("sqlite3 -readonly local_storage/abc_road_cctv.db") for command in db_commands),
+        "db_guide_aliases_are_manager_only": db_routes == {"/db-guide", "/db", "/database"},
         "work_status_registered": "/work-status" in required,
         "route_flow_navigation_visible": manifest["operator_completion_check"]["route_flow_navigation"] is True,
         "raw_json_links_developer_only": manifest["raw_json_links_page"] == "/developer"
@@ -1389,6 +1393,7 @@ def admin_route_audit() -> dict[str, Any]:
             "operator_route_count": len(operator_routes),
             "developer_route_count": len(developer_routes),
             "db_guide_route_count": len(db_routes),
+            "db_read_only_command_count": len(db_commands),
             "post_login_route": manifest["post_login_route"],
             "raw_json_links_page": manifest["raw_json_links_page"],
         },

@@ -1232,6 +1232,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(checks["operator_routes_registered"])
         self.assertTrue(checks["developer_routes_registered"])
         self.assertTrue(checks["db_guide_routes_registered"])
+        self.assertTrue(checks["db_read_only_commands_documented"])
+        self.assertTrue(checks["db_guide_aliases_are_manager_only"])
         self.assertTrue(checks["work_status_registered"])
         self.assertTrue(checks["route_flow_navigation_visible"])
         self.assertTrue(checks["raw_json_links_developer_only"])
@@ -1241,6 +1243,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(audit["summary"]["operator_route_count"], 6)
         self.assertEqual(audit["summary"]["developer_route_count"], 2)
         self.assertEqual(audit["summary"]["db_guide_route_count"], 3)
+        self.assertEqual(audit["summary"]["db_read_only_command_count"], 3)
         self.assertIn('href="/api/admin-route-audit"', developer)
         for route in ["/dashboard", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"]:
             self.assertNotIn('href="/api/admin-route-audit"', self.html(route))
