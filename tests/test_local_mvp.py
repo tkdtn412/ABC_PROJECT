@@ -795,7 +795,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
 
     def test_admin_and_api_responses_are_not_browser_cached(self):
-        for path in ("/", "/login", "/dashboard", "/developer", "/api/health", "/api/dashboard-state", "/api/status"):
+        for path in ("/", "/login", "/signup", "/dashboard", "/developer", "/api/health", "/api/dashboard-state", "/api/status"):
             self.assert_no_store_security_headers(self.response_headers(path))
 
         self.assert_no_store_security_headers(self.error_response_headers("/api/auth/me", expected_status=401))
