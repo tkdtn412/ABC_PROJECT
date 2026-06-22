@@ -3551,6 +3551,12 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <tr><td>계정 담당</td><td><code>/auth</code>, <code>/session</code></td><td>로컬 mock 로그인과 현재 서버 세션 폐기</td></tr>
 <tr><td>매니저/개발자</td><td><code>/db-guide</code>, <code>/developer</code></td><td>DB 읽기 전용 확인과 고급/API smoke 점검</td></tr>
 </tbody></table></section>
+<section class="card"><h2>운영 화면 빠른 안내</h2><p class="small">로그인 후 처음 눌러야 할 화면을 업무 기준으로 다시 정리합니다. 여기에는 raw API 링크를 넣지 않고 사용자가 볼 관리자 route만 표시합니다.</p><table><thead><tr><th>해야 할 일</th><th>열 화면</th><th>보이는 정보</th></tr></thead><tbody>
+<tr><td>전체 상황 파악</td><td><a class="button" href="/dashboard">관리자 개요</a></td><td>카메라 온라인 현황, 신규/미해결 이벤트, 인증/세션, 모델 준비</td></tr>
+<tr><td>카메라 연결 확인</td><td><a class="button" href="/cameras">카메라 관리</a></td><td>online/stale/offline, heartbeat, probe/capture 상태</td></tr>
+<tr><td>위험 이벤트 처리</td><td><a class="button" href="/events?unresolved_only=1">미해결 이벤트</a></td><td>new 확인, acknowledged 처리, resolved 완료</td></tr>
+<tr><td>세션 확인</td><td><a class="button" href="/session">현재 세션</a></td><td>브라우저 세션 유효성, 활성 세션 수, 개별 폐기</td></tr>
+</tbody></table><p class="small">DB 읽기 전용 명령은 <code>/db-guide</code>, raw JSON과 curl은 <code>/developer</code> 전용입니다.</p></section>
 <section class="card ok"><h2>운영/매니저/고급 경계</h2><p class="small">로그인 전 첫 화면에서도 어느 메뉴를 눌러야 하는지 구분합니다. 일반 운영자는 raw JSON 없이 업무 페이지를 사용하고, 매니저는 DB/작업 현황만 별도 확인하며, 개발자용 원문 API는 고급/API에만 둡니다.</p><table><thead><tr><th>메뉴 그룹</th><th>대표 경로</th><th>첫 사용 목적</th></tr></thead><tbody>
 <tr><td>일반 운영 메뉴</td><td><a href="/dashboard">/dashboard</a>, <a href="/cameras">/cameras</a>, <a href="/events">/events</a></td><td>카메라와 이벤트를 페이지별로 확인</td></tr>
 <tr><td>매니저 확인 메뉴</td><td><a href="/db-guide">/db-guide</a>, <a href="/work-status">/work-status</a></td><td>SQLite 읽기 전용 확인과 9520 작업 현황 확인</td></tr>
