@@ -1053,6 +1053,12 @@ def admin_pages_manifest() -> dict[str, Any]:
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
         "default_route": "/",
+        "first_screen": {
+            "route": "/",
+            "renders_route": "/login",
+            "title": "로그인/회원가입",
+            "full_dashboard_first": False,
+        },
         "post_login_route": "/dashboard",
         "login_signup_first": True,
         "separate_pages": True,

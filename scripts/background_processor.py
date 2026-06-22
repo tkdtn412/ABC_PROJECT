@@ -8,6 +8,7 @@ reports can show that local background processing has started.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import socket
@@ -124,6 +125,145 @@ def aws_cost_estimate() -> dict[str, Any]:
         "current_boot_uptime_hours": round(hours, 2),
         "current_boot_cost_estimate_usd": round(total_hourly * hours, 2),
         "accuracy": "estimate_from_public_price_not_billing_api",
+    }
+
+
+def parse_codex_ts(value: Any) -> datetime | None:
+    try:
+        text = str(value).replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def format_percent(value: Any) -> str:
+    try:
+        number = float(value)
+    except Exception:
+        return "unknown"
+    if number.is_integer():
+        return f"{int(number)}%"
+    return f"{number:.1f}%"
+
+
+def format_reset_time(epoch_seconds: Any) -> str:
+    try:
+        return datetime.fromtimestamp(float(epoch_seconds), timezone.utc).isoformat()
+    except Exception:
+        return "unknown"
+
+
+def safe_rate_limit_summary(limit: dict[str, Any]) -> dict[str, Any]:
+    used = limit.get("used_percent")
+    try:
+        remaining = max(0.0, 100.0 - float(0 if used is None else used))
+    except Exception:
+        remaining = None
+    return {
+        "used_percent": used,
+        "used_percent_display": format_percent(used),
+        "remaining_percent": remaining,
+        "remaining_percent_display": format_percent(remaining),
+        "window_minutes": limit.get("window_minutes"),
+        "resets_at": limit.get("resets_at"),
+        "resets_at_iso": format_reset_time(limit.get("resets_at")),
+    }
+
+
+def collect_codex_usage_status(*, codex_home: Path | None = None, project_root: Path = ROOT, hours: int = 24) -> dict[str, Any]:
+    """Collect real Codex CLI rate-limit and hourly token usage from local session logs.
+
+    Codex does not expose a separate quota API here, but every JSONL session
+    writes non-secret `token_count` events with `rate_limits`. We use those
+    exact values and label them as observed CLI data rather than inventing a
+    monthly billing/quota number.
+    """
+    codex_home = codex_home or Path(os.getenv("CODEX_HOME", str(Path.home() / ".codex")))
+    session_root = codex_home / "sessions"
+    latest_event: dict[str, Any] | None = None
+    latest_dt: datetime | None = None
+    hourly: dict[str, dict[str, Any]] = {}
+    cutoff = datetime.now(timezone.utc).timestamp() - hours * 3600
+    files = sorted(glob.glob(str(session_root / "**" / "*.jsonl"), recursive=True))[-250:]
+    for filename in files:
+        path = Path(filename)
+        try:
+            if path.stat().st_mtime < cutoff - 3600:
+                continue
+        except OSError:
+            continue
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    if '"type":"token_count"' not in line and '"type": "token_count"' not in line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("type") != "event_msg":
+                        continue
+                    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+                    if payload.get("type") != "token_count":
+                        continue
+                    dt = parse_codex_ts(event.get("timestamp"))
+                    if not dt:
+                        continue
+                    info_candidate = payload.get("info")
+                    info = info_candidate if isinstance(info_candidate, dict) else {}
+                    last_candidate = info.get("last_token_usage")
+                    last: dict[str, Any] = last_candidate if isinstance(last_candidate, dict) else {}
+                    tokens = int(last.get("total_tokens") or 0)
+                    cached = int(last.get("cached_input_tokens") or 0)
+                    input_tokens = int(last.get("input_tokens") or 0)
+                    output_tokens = int(last.get("output_tokens") or 0)
+                    reasoning_tokens = int(last.get("reasoning_output_tokens") or 0)
+                    if dt.timestamp() >= cutoff:
+                        hour_key = dt.strftime("%Y-%m-%d %H:00 UTC")
+                        bucket = hourly.setdefault(
+                            hour_key,
+                            {
+                                "hour": hour_key,
+                                "turn_count": 0,
+                                "total_tokens": 0,
+                                "input_tokens": 0,
+                                "cached_input_tokens": 0,
+                                "output_tokens": 0,
+                                "reasoning_output_tokens": 0,
+                            },
+                        )
+                        bucket["turn_count"] += 1
+                        bucket["total_tokens"] += tokens
+                        bucket["input_tokens"] += input_tokens
+                        bucket["cached_input_tokens"] += cached
+                        bucket["output_tokens"] += output_tokens
+                        bucket["reasoning_output_tokens"] += reasoning_tokens
+                    if latest_dt is None or dt > latest_dt:
+                        latest_dt = dt
+                        latest_event = payload
+        except OSError:
+            continue
+    rate_limits = latest_event.get("rate_limits", {}) if isinstance(latest_event, dict) else {}
+    primary = safe_rate_limit_summary(rate_limits.get("primary", {}) if isinstance(rate_limits.get("primary"), dict) else {})
+    secondary = safe_rate_limit_summary(rate_limits.get("secondary", {}) if isinstance(rate_limits.get("secondary"), dict) else {})
+    hourly_rows = [hourly[key] for key in sorted(hourly.keys(), reverse=True)]
+    source_note = "Codex CLI JSONL token_count/rate_limits 이벤트에서 읽은 실제 관측값입니다. OpenAI 청구서가 아니라 CLI 제한창 기준입니다."
+    return {
+        "codex_5h_remaining": f"{primary['remaining_percent_display']} 남음 ({primary['used_percent_display']} 사용)",
+        "codex_weekly_remaining": f"{secondary['remaining_percent_display']} 남음 ({secondary['used_percent_display']} 사용)",
+        "primary_5h": primary,
+        "secondary_weekly": secondary,
+        "hourly_usage": hourly_rows[:hours],
+        "hourly_usage_window_hours": hours,
+        "latest_observed_at": latest_dt.isoformat() if latest_dt else "unknown",
+        "plan_type": rate_limits.get("plan_type") if isinstance(rate_limits, dict) else None,
+        "last_checked": now(),
+        "source": str(session_root),
+        "source_note": source_note,
+        "note": source_note,
     }
 
 
@@ -253,10 +393,7 @@ def update_once() -> dict[str, Any]:
         }
     )
 
-    codex.setdefault("codex_5h_remaining", "unknown")
-    codex.setdefault("codex_weekly_remaining", "unknown")
-    codex["last_checked"] = ts
-    codex["note"] = "No reliable CLI quota endpoint found here; keep unknown instead of inventing values."
+    codex = collect_codex_usage_status()
 
     write_json(RUNTIME / "project_status.json", project)
     write_json(RUNTIME / "worker_status.json", worker_status)

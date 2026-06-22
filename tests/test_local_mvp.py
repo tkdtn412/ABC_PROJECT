@@ -958,6 +958,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(manifest["separate_pages"])
         self.assertTrue(manifest["client_side_auth_gate"])
         self.assertEqual(manifest["default_route"], "/")
+        self.assertEqual(manifest["first_screen"]["route"], "/")
+        self.assertEqual(manifest["first_screen"]["renders_route"], "/login")
+        self.assertEqual(manifest["first_screen"]["title"], "로그인/회원가입")
+        self.assertFalse(manifest["first_screen"]["full_dashboard_first"])
         self.assertEqual(manifest["post_login_route"], "/dashboard")
         self.assertEqual(manifest["raw_json_links_page"], "/developer")
         self.assertFalse(manifest["normal_operator_pages_expose_raw_json_links"])
@@ -1124,7 +1128,23 @@ class LocalMvpHttpTests(unittest.TestCase):
                     "blockers": ["GPU 승인 대기"],
                 },
                 "feature_worker": {"state": "running", "message": "iteration 18 coding"},
-                "codex": {},
+                "codex": {
+                    "codex_5h_remaining": "98% 남음 (2% 사용)",
+                    "codex_weekly_remaining": "79% 남음 (21% 사용)",
+                    "primary_5h": {"resets_at_iso": "2026-06-22T09:45:58+00:00"},
+                    "secondary_weekly": {"resets_at_iso": "2026-06-25T08:00:00+00:00"},
+                    "latest_observed_at": "2026-06-22T05:02:49+00:00",
+                    "plan_type": "pro",
+                    "source_note": "Codex CLI JSONL token_count/rate_limits 이벤트에서 읽은 실제 관측값입니다.",
+                    "hourly_usage": [
+                        {
+                            "hour": "2026-06-22 05:00 UTC",
+                            "turn_count": 3,
+                            "total_tokens": 123456,
+                            "cached_input_tokens": 100000,
+                        }
+                    ],
+                },
                 "cost": {},
                 "ports": {},
                 "process_details": [
@@ -1169,10 +1189,80 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("카메라 연결 확인", html)
         self.assertIn("GPU 승인 대기", html)
         self.assertIn("확인 방식</dt><dd>체크리스트", html)
+        self.assertIn("5시간 기준 남은 사용량", html)
+        self.assertIn("98% 남음 (2% 사용)", html)
+        self.assertIn("주간 기준 남은 사용량", html)
+        self.assertIn("시간별 사용량 보기", html)
+        self.assertIn("2026-06-22 05:00 UTC", html)
+        self.assertIn("123,456", html)
         self.assertNotIn("<h2>전체 상태</h2>", html)
         self.assertNotIn("프로젝트 격리 상태", html)
         self.assertNotIn('role="progressbar"', html)
         self.assertNotIn(">85%</div>", html)
+
+    def test_background_processor_collects_real_codex_rate_limits_and_hourly_usage(self):
+        from scripts.background_processor import collect_codex_usage_status
+
+        with tempfile.TemporaryDirectory() as tmp:
+            session_dir = Path(tmp) / "sessions" / "2026" / "06" / "22"
+            session_dir.mkdir(parents=True)
+            session_file = session_dir / "rollout-test.jsonl"
+            events = [
+                {
+                    "timestamp": "2026-06-22T05:01:00.000Z",
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "token_count",
+                        "info": {
+                            "last_token_usage": {
+                                "input_tokens": 1000,
+                                "cached_input_tokens": 400,
+                                "output_tokens": 50,
+                                "reasoning_output_tokens": 10,
+                                "total_tokens": 1060,
+                            }
+                        },
+                        "rate_limits": {
+                            "primary": {"used_percent": 2.0, "window_minutes": 300, "resets_at": 1782121558},
+                            "secondary": {"used_percent": 21.0, "window_minutes": 10080, "resets_at": 1782344538},
+                            "plan_type": "pro",
+                        },
+                    },
+                },
+                {
+                    "timestamp": "2026-06-22T05:30:00.000Z",
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "token_count",
+                        "info": {
+                            "last_token_usage": {
+                                "input_tokens": 2000,
+                                "cached_input_tokens": 800,
+                                "output_tokens": 100,
+                                "reasoning_output_tokens": 20,
+                                "total_tokens": 2120,
+                            }
+                        },
+                        "rate_limits": {
+                            "primary": {"used_percent": 3.0, "window_minutes": 300, "resets_at": 1782121558},
+                            "secondary": {"used_percent": 22.0, "window_minutes": 10080, "resets_at": 1782344538},
+                            "plan_type": "pro",
+                        },
+                    },
+                },
+            ]
+            session_file.write_text("\n".join(json.dumps(event) for event in events) + "\n", encoding="utf-8")
+
+            status = collect_codex_usage_status(codex_home=Path(tmp), hours=24)
+
+        self.assertEqual(status["codex_5h_remaining"], "97% 남음 (3% 사용)")
+        self.assertEqual(status["codex_weekly_remaining"], "78% 남음 (22% 사용)")
+        self.assertEqual(status["plan_type"], "pro")
+        self.assertEqual(status["hourly_usage"][0]["hour"], "2026-06-22 05:00 UTC")
+        self.assertEqual(status["hourly_usage"][0]["turn_count"], 2)
+        self.assertEqual(status["hourly_usage"][0]["total_tokens"], 3180)
+        self.assertEqual(status["hourly_usage"][0]["cached_input_tokens"], 1200)
+        self.assertIn("Codex CLI JSONL token_count/rate_limits", status["source_note"])
 
     def test_detector_status_endpoint_reports_mock_fallback_without_private_paths(self):
         status = self.get_json("/api/detector/status")
