@@ -1161,6 +1161,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "visible_done_checklist": {
             "login_signup_landing_first": True,
             "separate_operator_routes": True,
+            "login_destination_shortcuts_visible": True,
             "route_flow_navigation_visible": True,
             "operator_priority_queue_visible": True,
             "raw_json_links_developer_only": True,
@@ -1407,6 +1408,7 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
             "no_anchor_navigation": not any(marker in body for marker in forbidden_anchor_markers),
             "auth_landing_not_dashboard": group != "auth_first" or "카메라 수/온라인" not in body,
             "login_signup_visible": group != "auth_first" or "로그인 / 회원가입" in body,
+            "login_destination_shortcuts_visible": group != "auth_first" or "로그인 후 바로가기" in body,
             "raw_api_links_allowed_only_when_expected": (raw_api_link_marker in body) == (group == "developer_advanced"),
             "db_readonly_guide_visible": group != "manager_db_guide" or "sqlite3 -readonly" in body,
             "client_auth_gate_policy": (auth_gate_marker in body) == (group != "auth_first"),
@@ -1591,6 +1593,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <tr><td>고급/API</td><td><code>/developer</code></td><td>개발자 전용 raw JSON, curl, smoke 링크 확인</td></tr>
 <tr><td>DB 확인</td><td><code>/db-guide</code></td><td>매니저용 SQLite 읽기 전용 조회 안내</td></tr>
 </tbody></table><p class="small">일반 운영자는 관리자 개요, 카메라 관리, 이벤트/처리 화면을 먼저 사용합니다. raw JSON 링크는 고급/API 페이지에만 둡니다.</p></section>
+<section class="card ok"><h2>로그인 후 바로가기</h2><p class="small">로그인 또는 회원가입 성공 뒤 열 화면을 먼저 고릅니다. 아래 링크는 로그인 화면에 머물면서 안전한 <code>return_to</code> 목적지만 지정합니다.</p><p><a class="button" href="/login?return_to=/dashboard">관리자 개요로 로그인</a> <a class="button" href="/login?return_to=/cameras">카메라 관리로 로그인</a> <a class="button" href="/login?return_to=/events%3Funresolved_only%3D1">미해결 이벤트로 로그인</a> <a class="button" href="/login?return_to=/session">현재 세션으로 로그인</a> <a class="button" href="/login?return_to=/db-guide">DB 확인 안내로 로그인</a></p></section>
 <script>
 const landingAuthResult = document.getElementById('landing-auth-result');
 function safeLandingReturnTo() {
