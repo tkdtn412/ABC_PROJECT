@@ -1089,6 +1089,32 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="/api/admin-page-guide"', dashboard)
         self.assertNotIn('href="/api/admin-page-guide"', cameras)
 
+    def test_admin_pages_render_visible_boundary_policy_by_page_group(self):
+        landing = self.html("/")
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        developer = self.html("/developer")
+        db_guide = self.html("/db-guide")
+        work_status = self.html("/work-status")
+
+        for rendered in (landing, dashboard, cameras, developer, db_guide, work_status):
+            self.assertIn('aria-label="페이지 경계 정책"', rendered)
+            self.assertIn("페이지 경계 정책", rendered)
+
+        self.assertIn("인증 시작 화면입니다. 대시보드 본문, raw API 링크, DB 조회 명령을 먼저 표시하지 않습니다.", landing)
+        self.assertIn("허용 표시: 로그인/회원가입 및 안전한 관리자 route 이동", landing)
+        self.assertIn("일반 운영 화면입니다. raw API 링크와 DB 직접 조회 명령은 숨기고 업무별 관리자 화면만 표시합니다.", dashboard)
+        self.assertIn("허용 표시: 카메라, 이벤트, 인증, 세션, 모델, 설정 운영", dashboard)
+        self.assertIn("일반 운영 화면입니다. raw API 링크와 DB 직접 조회 명령은 숨기고 업무별 관리자 화면만 표시합니다.", cameras)
+        self.assertIn("고급/API 전용 화면입니다. raw JSON 링크, curl, smoke 점검은 이 페이지에서만 확인합니다.", developer)
+        self.assertIn("허용 표시: API 원문 링크와 개발자 점검", developer)
+        self.assertIn("매니저 DB 확인 화면입니다. SQLite 위치와 읽기 전용 명령만 표시하고 행 값과 인증 검증값은 표시하지 않습니다.", db_guide)
+        self.assertIn("허용 표시: sqlite3 -readonly, mode=ro, PRAGMA query_only 안내", db_guide)
+        self.assertIn("작업 현황 화면입니다. 9520 현황 링크와 통합 작업/자동 검증 설명만 표시합니다.", work_status)
+        self.assertIn("허용 표시: 프로젝트 상태, 비용 상태, 작업자 요약", work_status)
+        self.assertNotIn('href="/api/health"', dashboard)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", dashboard)
+
     def test_admin_first_screen_contract_api_matches_visible_landing_policy(self):
         contract = self.get_json("/api/admin-first-screen")
         landing = self.html("/")

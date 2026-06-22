@@ -2699,6 +2699,32 @@ def _page_task_guide_html(active_path: str) -> str:
     )
 
 
+def _page_boundary_notice_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    if canonical_path in {"/login", "/signup", "/logout"}:
+        boundary = "인증 시작 화면입니다. 대시보드 본문, raw API 링크, DB 조회 명령을 먼저 표시하지 않습니다."
+        allowed = "로그인/회원가입 및 안전한 관리자 route 이동"
+    elif canonical_path == "/developer":
+        boundary = "고급/API 전용 화면입니다. raw JSON 링크, curl, smoke 점검은 이 페이지에서만 확인합니다."
+        allowed = "API 원문 링크와 개발자 점검"
+    elif canonical_path == "/db-guide":
+        boundary = "매니저 DB 확인 화면입니다. SQLite 위치와 읽기 전용 명령만 표시하고 행 값과 인증 검증값은 표시하지 않습니다."
+        allowed = "sqlite3 -readonly, mode=ro, PRAGMA query_only 안내"
+    elif canonical_path == "/work-status":
+        boundary = "작업 현황 화면입니다. 9520 현황 링크와 통합 작업/자동 검증 설명만 표시합니다."
+        allowed = "프로젝트 상태, 비용 상태, 작업자 요약"
+    else:
+        boundary = "일반 운영 화면입니다. raw API 링크와 DB 직접 조회 명령은 숨기고 업무별 관리자 화면만 표시합니다."
+        allowed = "카메라, 이벤트, 인증, 세션, 모델, 설정 운영"
+    return (
+        '<section class="page-guide" aria-label="페이지 경계 정책">'
+        '<div><span>페이지 경계 정책</span>'
+        f"<strong>{html.escape(boundary)}</strong>"
+        f"<p class=\"small\">허용 표시: {html.escape(allowed)}</p></div>"
+        "</section>"
+    )
+
+
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     nav = _admin_nav_html(active_path)
     page_badge = (
@@ -2714,7 +2740,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_boundary_notice_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
