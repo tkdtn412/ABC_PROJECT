@@ -1292,6 +1292,7 @@ setInterval(refreshDashboardState, 5000);
 
 ADMIN_PAGES = [
     ("/login", "로그인/회원가입"),
+    ("/signup", "회원가입"),
     ("/dashboard", "관리자 개요"),
     ("/cameras", "카메라 관리"),
     ("/events", "이벤트/처리"),
@@ -1333,7 +1334,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     return body.encode("utf-8")
 
 
-def render_login_page() -> bytes:
+def render_login_page(active_path: str = "/login") -> bytes:
     content = """<section class="hero"><h1>로그인 / 회원가입</h1>
 <p class="lead">ABC 도로 CCTV 관리자 화면입니다. 처음 화면은 전체 대시보드가 아니라 로그인/회원가입 선택에서 시작합니다. 현재는 로컬 mock 인증 단계이며, 성공 후 관리자 개요로 이동합니다.</p></section>
 <div class="grid">
@@ -1341,7 +1342,7 @@ def render_login_page() -> bytes:
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요에서 API 인증 기능을 확인합니다.</p><form action="/dashboard" method="get"><p><input type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일"></p><p><input type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호"></p><button type="submit">로컬 mock 회원가입</button></form></section>
 </div>
 <section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 비밀번호 해시, salt, token hash는 일반 UI에 표시하지 않습니다.</p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>"""
-    return _admin_layout("로그인", "/login", content)
+    return _admin_layout("로그인", active_path, content)
 
 
 def _camera_table(cameras: list[dict[str, Any]]) -> str:
@@ -1486,7 +1487,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         path = parsed.path
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
-            self.send_html(render_login_page())
+            self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
         elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/project"}:
             self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
         elif path == "/api/health":

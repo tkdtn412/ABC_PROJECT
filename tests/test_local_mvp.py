@@ -726,6 +726,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("로컬 mock 로그인", html)
         self.assertIn("로컬 mock 회원가입", html)
         self.assertIn('href="/login"', html)
+        self.assertIn('href="/signup"', html)
         self.assertIn('href="/dashboard"', html)
         self.assertNotIn("카메라 수/온라인", html)
         self.assertNotIn("/api/dashboard-state", html)
@@ -745,6 +746,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/settings": "운영 설정",
             "/developer": "고급/API/테스트",
             "/api-tools": "고급/API/테스트",
+            "/signup": "로그인 / 회원가입",
             "/db-guide": "DB 확인 안내",
             "/work-status": "작업 현황",
         }
