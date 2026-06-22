@@ -1371,6 +1371,12 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertTrue(check["ok"])
         self.assertGreaterEqual(check["route_count"], 18)
+        self.assertEqual(check["summary"]["checked_route_count"], check["route_count"])
+        self.assertEqual(check["summary"]["failed_route_count"], 0)
+        self.assertEqual(check["summary"]["failed_routes"], [])
+        self.assertTrue(check["summary"]["developer_page_included"])
+        self.assertGreaterEqual(check["summary"]["group_counts"]["operator"], 8)
+        self.assertEqual(check["summary"]["group_counts"]["developer_advanced"], 2)
         for route, (title, group) in required_visible_routes.items():
             self.assertIn(route, routes)
             self.assertEqual(routes[route]["group"], group)
@@ -1426,8 +1432,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(check["privacy"]["contains_auth_hashes"])
         self.assertFalse(check["privacy"]["contains_private_paths"])
         self.assertIn('href="/api/admin-render-check"', developer)
+        self.assertIn("렌더링 self-check 요약", developer)
+        self.assertIn("서버가 로그인/회원가입 첫 화면, 별도 관리자 route, raw JSON 격리, DB 안내 노출을 HTML 렌더링 기준으로 점검한 결과입니다.", developer)
+        self.assertIn("<tr><td>점검 상태</td><td>통과</td></tr>", developer)
+        self.assertIn("<tr><td>실패 route 수</td><td>0</td></tr>", developer)
+        self.assertIn("<tr><td>developer 페이지 포함</td><td>false</td></tr>", developer)
+        self.assertIn("전체 developer 페이지까지 포함한 원문 점검은 <code>/api/admin-render-check</code>에서 확인합니다.", developer)
         for route in ["/dashboard", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"]:
             self.assertNotIn('href="/api/admin-render-check"', self.html(route))
+            self.assertNotIn("렌더링 self-check 요약", self.html(route))
         self.assertNotIn("session_token", raw)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)

@@ -1485,7 +1485,7 @@ def admin_navigation_map() -> dict[str, Any]:
     }
 
 
-def admin_render_check(db_path: Path) -> dict[str, Any]:
+def admin_render_check(db_path: Path, *, include_developer_page: bool = True) -> dict[str, Any]:
     """Render key admin pages and return a compact regression check."""
     route_expectations = [
         { "path": "/", "render_path": "/login", "title": "로그인 / 회원가입", "group": "auth_first" },
@@ -1514,6 +1514,8 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
     route_flow_marker = "관리자 페이지 이동 흐름"
     results = []
     for expected in route_expectations:
+        if not include_developer_page and str(expected["render_path"]) == "/developer":
+            continue
         render_path = str(expected["render_path"])
         if render_path in {"/login", "/signup"}:
             body = render_login_page(render_path).decode("utf-8")
@@ -1547,11 +1549,23 @@ def admin_render_check(db_path: Path) -> dict[str, Any]:
                 "checks": checks,
             }
         )
+    failed_routes = [item["path"] for item in results if not item["ok"]]
+    group_counts: dict[str, int] = {}
+    for item in results:
+        group = str(item["group"])
+        group_counts[group] = group_counts.get(group, 0) + 1
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
         "ok": all(item["ok"] for item in results),
         "route_count": len(results),
+        "summary": {
+            "checked_route_count": len(results),
+            "failed_route_count": len(failed_routes),
+            "failed_routes": failed_routes,
+            "group_counts": group_counts,
+            "developer_page_included": include_developer_page,
+        },
         "routes": results,
         "policy": {
             "first_screen_login_signup": True,
@@ -2495,6 +2509,8 @@ refreshCurrentSession();
         diagnostics = manifest["route_diagnostics"]
         smoke_plan = admin_smoke_plan()
         smoke = smoke_plan["live_smoke_urls"]
+        render_check = admin_render_check(db_path, include_developer_page=False)
+        render_summary = render_check["summary"]
         done_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(check.get('item', '')))}</td>"
@@ -2507,6 +2523,12 @@ refreshCurrentSession();
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
 <section class="card ok"><h2>완료 기준 체크리스트</h2><p class="small">Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다. 일반 운영 화면에는 raw API 진단을 섞지 않습니다.</p><table><thead><tr><th>항목</th><th>route</th><th>상태</th><th>증거</th></tr></thead><tbody>{done_rows}</tbody></table></section>
+<section class="card ok"><h2>렌더링 self-check 요약</h2><p class="small">서버가 로그인/회원가입 첫 화면, 별도 관리자 route, raw JSON 격리, DB 안내 노출을 HTML 렌더링 기준으로 점검한 결과입니다. 이 요약은 고급/API 화면에만 표시합니다.</p><table><tbody>
+<tr><td>점검 상태</td><td>{html.escape('통과' if render_check['ok'] else '확인 필요')}</td></tr>
+<tr><td>점검 route 수</td><td>{html.escape(str(render_summary['checked_route_count']))}</td></tr>
+<tr><td>실패 route 수</td><td>{html.escape(str(render_summary['failed_route_count']))}</td></tr>
+<tr><td>developer 페이지 포함</td><td>{html.escape(str(render_summary['developer_page_included']).lower())}</td></tr>
+</tbody></table><p class="small">전체 developer 페이지까지 포함한 원문 점검은 <code>/api/admin-render-check</code>에서 확인합니다.</p></section>
 <section class="card"><h2>라이브 smoke URL 표</h2><table><thead><tr><th>대상</th><th>로컬</th><th>Wi-Fi</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><a href="{html.escape(smoke['local']['landing'])}">{html.escape(smoke['local']['landing'])}</a></td><td><a href="{html.escape(smoke['wifi']['landing'])}">{html.escape(smoke['wifi']['landing'])}</a></td></tr>
 <tr><td>health</td><td><a href="{html.escape(smoke['local']['health'])}">{html.escape(smoke['local']['health'])}</a></td><td><a href="{html.escape(smoke['wifi']['health'])}">{html.escape(smoke['wifi']['health'])}</a></td></tr>
