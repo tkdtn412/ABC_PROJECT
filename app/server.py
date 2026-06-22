@@ -44,6 +44,8 @@ PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 RUNTIME_MODE = "server-first-always-on"
 HAZARD_LABELS = ["pothole", "crack", "road_obstacle", "road_facility_damage", "wildlife"]
 ALLOWED_EVENT_STATUSES = {"new", "acknowledged", "resolved"}
+ALLOWED_CAMERA_STATUSES = {"online", "offline", "unknown", "maintenance"}
+ALLOWED_EXTERNAL_CAMERA_SETTINGS = {"fps", "confidence_threshold", "event_cooldown_seconds", "roi"}
 
 
 def json_bytes(data: Any) -> bytes:
@@ -236,6 +238,97 @@ def public_event_with_details(event: dict[str, Any] | None) -> dict[str, Any] | 
 def normalize_event_status(value: Any) -> str | None:
     status = str(value or "new").strip().lower()
     return status if status in ALLOWED_EVENT_STATUSES else None
+
+
+def normalize_camera_status(value: Any) -> str | None:
+    status = str(value or "online").strip().lower()
+    return status if status in ALLOWED_CAMERA_STATUSES else None
+
+
+def _bounded_float(value: Any, *, minimum: float, maximum: float) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed < minimum or parsed > maximum:
+        return None
+    return parsed
+
+
+def _bounded_int(value: Any, *, minimum: int, maximum: int) -> int | None:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed < minimum or parsed > maximum:
+        return None
+    return parsed
+
+
+def normalize_heartbeat_interval(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    return _bounded_int(value, minimum=1, maximum=3600)
+
+
+def normalize_roi(value: Any) -> Any | None:
+    if isinstance(value, str):
+        return value[:80]
+    if not isinstance(value, dict):
+        return None
+    if isinstance(value.get("polygon"), list):
+        polygon = []
+        for point in value["polygon"]:
+            if not isinstance(point, dict):
+                return None
+            x = _bounded_float(point.get("x"), minimum=0.0, maximum=1.0)
+            y = _bounded_float(point.get("y"), minimum=0.0, maximum=1.0)
+            if x is None or y is None:
+                return None
+            polygon.append({"x": round(x, 4), "y": round(y, 4)})
+        if len(polygon) < 3:
+            return None
+        return {"polygon": polygon}
+    rectangle: dict[str, float] = {}
+    for key in ("x1", "y1", "x2", "y2"):
+        parsed = _bounded_float(value.get(key), minimum=0.0, maximum=1.0)
+        if parsed is None:
+            return None
+        rectangle[key] = round(parsed, 4)
+    return rectangle
+
+
+def normalize_external_camera_settings(payload: Any, *, reject_unsupported: bool = True) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate camera settings accepted from public/admin API requests."""
+    if payload in (None, ""):
+        return {}, None
+    if not isinstance(payload, dict):
+        return None, "settings_must_be_object"
+    unsupported = sorted(str(key) for key in payload if key not in ALLOWED_EXTERNAL_CAMERA_SETTINGS)
+    if unsupported and reject_unsupported:
+        return None, "unsupported_camera_settings"
+    settings: dict[str, Any] = {}
+    if "fps" in payload:
+        fps = _bounded_float(payload.get("fps"), minimum=0.1, maximum=60.0)
+        if fps is None:
+            return None, "invalid_fps"
+        settings["fps"] = fps
+    if "confidence_threshold" in payload:
+        threshold = _bounded_float(payload.get("confidence_threshold"), minimum=0.0, maximum=1.0)
+        if threshold is None:
+            return None, "invalid_confidence_threshold"
+        settings["confidence_threshold"] = threshold
+    if "event_cooldown_seconds" in payload:
+        cooldown = _bounded_int(payload.get("event_cooldown_seconds"), minimum=0, maximum=86400)
+        if cooldown is None:
+            return None, "invalid_event_cooldown_seconds"
+        settings["event_cooldown_seconds"] = cooldown
+    if "roi" in payload:
+        roi = normalize_roi(payload.get("roi"))
+        if roi is None:
+            return None, "invalid_roi"
+        settings["roi"] = roi
+    return settings, None
 
 
 def public_detector_summary() -> dict[str, Any]:
@@ -930,7 +1023,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})
         elif path == "/api/summary":
-            self.send_json(get_summary(self.db_path))
+            self.send_json(public_summary(self.db_path))
         elif path == "/api/dashboard-state":
             self.send_json(dashboard_state(self.db_path))
         elif path == "/api/captures/recent":
@@ -1052,15 +1145,34 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if not camera_id:
                 self.send_json({"error": "camera_id_required"}, status=400)
                 return
+            camera_status = normalize_camera_status(payload.get("status"))
+            if camera_status is None:
+                self.send_json({"error": "invalid_camera_status", "allowed_statuses": sorted(ALLOWED_CAMERA_STATUSES)}, status=400)
+                return
+            heartbeat_interval = normalize_heartbeat_interval(payload.get("heartbeat_interval_seconds"))
+            if payload.get("heartbeat_interval_seconds") not in (None, "") and heartbeat_interval is None:
+                self.send_json({"error": "invalid_heartbeat_interval_seconds", "min": 1, "max": 3600}, status=400)
+                return
+            settings, settings_error = normalize_external_camera_settings(payload.get("settings"), reject_unsupported=False)
+            if settings_error:
+                self.send_json(
+                    {
+                        "error": settings_error,
+                        "allowed_settings": sorted(ALLOWED_EXTERNAL_CAMERA_SETTINGS),
+                        "policy": {"external_camera_settings_allow_list": True},
+                    },
+                    status=400,
+                )
+                return
             camera = upsert_camera(
                 self.db_path,
                 camera_id=camera_id,
                 name=str(payload.get("name") or camera_id),
                 location=str(payload.get("location") or ""),
-                status=str(payload.get("status") or "online"),
+                status=camera_status,
                 stream_url=payload.get("stream_url") if payload.get("stream_url") else None,
-                settings=payload.get("settings") if isinstance(payload.get("settings"), dict) else {},
-                heartbeat_interval_seconds=int(payload.get("heartbeat_interval_seconds") or 30),
+                settings=settings or {},
+                heartbeat_interval_seconds=heartbeat_interval or 30,
             )
             self.send_json({"camera": camera})
         elif path == "/api/cameras/settings":
@@ -1068,14 +1180,25 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if not camera_id:
                 self.send_json({"error": "camera_id_required"}, status=400)
                 return
-            settings_payload = payload.get("settings")
-            settings: dict[str, Any] = settings_payload if isinstance(settings_payload, dict) else {}
-            heartbeat_raw = payload.get("heartbeat_interval_seconds")
-            heartbeat_interval = int(heartbeat_raw) if heartbeat_raw not in (None, "") else None
+            settings, settings_error = normalize_external_camera_settings(payload.get("settings"))
+            if settings_error:
+                self.send_json(
+                    {
+                        "error": settings_error,
+                        "allowed_settings": sorted(ALLOWED_EXTERNAL_CAMERA_SETTINGS),
+                        "policy": {"external_camera_settings_allow_list": True},
+                    },
+                    status=400,
+                )
+                return
+            heartbeat_interval = normalize_heartbeat_interval(payload.get("heartbeat_interval_seconds"))
+            if payload.get("heartbeat_interval_seconds") not in (None, "") and heartbeat_interval is None:
+                self.send_json({"error": "invalid_heartbeat_interval_seconds", "min": 1, "max": 3600}, status=400)
+                return
             camera = update_camera_settings(
                 self.db_path,
                 camera_id=camera_id,
-                settings=settings,
+                settings=settings or {},
                 heartbeat_interval_seconds=heartbeat_interval,
             )
             if camera is None:
@@ -1087,10 +1210,14 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if not camera_id:
                 self.send_json({"error": "camera_id_required"}, status=400)
                 return
+            camera_status = normalize_camera_status(payload.get("status"))
+            if camera_status is None:
+                self.send_json({"error": "invalid_camera_status", "allowed_statuses": sorted(ALLOWED_CAMERA_STATUSES)}, status=400)
+                return
             camera = update_camera_heartbeat(
                 self.db_path,
                 camera_id=camera_id,
-                status=str(payload.get("status") or "online"),
+                status=camera_status,
             )
             if camera is None:
                 camera = upsert_camera(
@@ -1098,12 +1225,12 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     camera_id=camera_id,
                     name=camera_id,
                     location="registered by heartbeat",
-                    status=str(payload.get("status") or "online"),
+                    status=camera_status,
                 )
                 camera = update_camera_heartbeat(
                     self.db_path,
                     camera_id=camera_id,
-                    status=str(payload.get("status") or "online"),
+                    status=camera_status,
                 ) or camera
             metadata_payload = payload.get("metadata")
             metadata: dict[str, Any] = metadata_payload if isinstance(metadata_payload, dict) else {}
@@ -1125,10 +1252,14 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if not camera_id:
                 self.send_json({"error": "camera_id_required"}, status=400)
                 return
+            camera_status = normalize_camera_status(payload.get("status"))
+            if camera_status is None:
+                self.send_json({"error": "invalid_camera_status", "allowed_statuses": sorted(ALLOWED_CAMERA_STATUSES)}, status=400)
+                return
             camera = update_camera_heartbeat(
                 self.db_path,
                 camera_id=camera_id,
-                status=str(payload.get("status") or "online"),
+                status=camera_status,
             )
             if camera is None:
                 camera = upsert_camera(
@@ -1136,12 +1267,12 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     camera_id=camera_id,
                     name=str(payload.get("name") or camera_id),
                     location=str(payload.get("location") or "registered by probe report"),
-                    status=str(payload.get("status") or "online"),
+                    status=camera_status,
                 )
                 camera = update_camera_heartbeat(
                     self.db_path,
                     camera_id=camera_id,
-                    status=str(payload.get("status") or "online"),
+                    status=camera_status,
                 ) or camera
             report = sanitize_probe_report(payload)
             updated = update_camera_settings(

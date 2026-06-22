@@ -902,6 +902,35 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("must-not-leak", raw)
 
+    def test_summary_endpoint_sanitizes_latest_event_details(self):
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "summary-safe-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "privacy": "metadata_only_no_frame_storage",
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+
+        summary = self.get_json("/api/summary")
+        raw = json.dumps(summary, ensure_ascii=False)
+
+        self.assertEqual(summary["latest_event"]["camera_id"], "summary-safe-cam")
+        self.assertNotIn("details", summary["latest_event"])
+        self.assertNotIn('"private_path"', raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+
     def test_detect_metadata_rejects_invalid_event_status_before_persisting(self):
         rejected = self.post_json_error(
             "/api/detect-metadata",
@@ -1076,6 +1105,116 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('"last_seen_at"', raw_state)
         self.assertIn('"heartbeat_interval_seconds"', raw_state)
         self.assertNotIn("http://127.0.0.1:9621/video", raw_state)
+
+    def test_camera_external_settings_are_allow_listed_and_range_checked(self):
+        registered = self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "settings-guard-cam",
+                "name": "설정 검증 카메라",
+                "location": "local",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/private",
+                "settings": {
+                    "fps": 2,
+                    "confidence_threshold": 0.6,
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+        rejected_secret = self.post_json_error(
+            "/api/cameras/settings",
+            {
+                "camera_id": "settings-guard-cam",
+                "settings": {
+                    "fps": 3,
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                },
+            },
+            expected_status=400,
+        )
+        rejected_threshold = self.post_json_error(
+            "/api/cameras/settings",
+            {"camera_id": "settings-guard-cam", "settings": {"confidence_threshold": 1.5}},
+            expected_status=400,
+        )
+        rejected_heartbeat = self.post_json_error(
+            "/api/cameras/settings",
+            {"camera_id": "settings-guard-cam", "heartbeat_interval_seconds": 0},
+            expected_status=400,
+        )
+        updated = self.post_json(
+            "/api/cameras/settings",
+            {
+                "camera_id": "settings-guard-cam",
+                "settings": {
+                    "fps": 4,
+                    "confidence_threshold": 0.7,
+                    "event_cooldown_seconds": 10,
+                    "roi": {
+                        "polygon": [
+                            {"x": 0.2, "y": 0.5},
+                            {"x": 0.8, "y": 0.5},
+                            {"x": 1.0, "y": 1.0},
+                            {"x": 0.0, "y": 1.0},
+                        ]
+                    },
+                },
+                "heartbeat_interval_seconds": 5,
+            },
+        )
+        config = self.get_json("/api/cameras/config?camera_id=settings-guard-cam")
+        public = self.get_json("/api/public-status")
+        raw = json.dumps(
+            {
+                "registered": registered,
+                "rejected_secret": rejected_secret,
+                "rejected_threshold": rejected_threshold,
+                "rejected_heartbeat": rejected_heartbeat,
+                "updated": updated,
+                "config": config,
+                "public": public,
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertEqual(registered["camera"]["settings"], {"fps": 2.0, "confidence_threshold": 0.6})
+        self.assertTrue(rejected_secret["error"].startswith("unsupported_camera_settings"))
+        self.assertEqual(rejected_threshold["error"], "invalid_confidence_threshold")
+        self.assertEqual(rejected_heartbeat["error"], "invalid_heartbeat_interval_seconds")
+        self.assertEqual(updated["camera"]["heartbeat_interval_seconds"], 5)
+        self.assertEqual(updated["camera"]["settings"]["fps"], 4.0)
+        self.assertEqual(updated["camera"]["settings"]["event_cooldown_seconds"], 10)
+        self.assertEqual(config["camera_config"]["settings"]["roi"]["polygon"][0], {"x": 0.2, "y": 0.5})
+        self.assertNotIn('"private_path"', raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"stream_url"', json.dumps(public, ensure_ascii=False))
+
+    def test_camera_status_inputs_are_allow_listed(self):
+        invalid_register = self.post_json_error(
+            "/api/cameras",
+            {"camera_id": "bad-status-cam", "status": "compromised"},
+            expected_status=400,
+        )
+        invalid_heartbeat = self.post_json_error(
+            "/api/cameras/heartbeat",
+            {"camera_id": "bad-status-cam", "status": "compromised"},
+            expected_status=400,
+        )
+        invalid_probe = self.post_json_error(
+            "/api/cameras/probe-report",
+            {"camera_id": "bad-status-cam", "status": "compromised"},
+            expected_status=400,
+        )
+        summary = self.get_json("/api/summary")
+
+        self.assertEqual(invalid_register["error"], "invalid_camera_status")
+        self.assertEqual(invalid_heartbeat["error"], "invalid_camera_status")
+        self.assertEqual(invalid_probe["error"], "invalid_camera_status")
+        self.assertEqual(summary["camera_count"], 1)
 
     def test_camera_config_endpoint_returns_sender_settings_without_private_fields(self):
         self.post_json(
