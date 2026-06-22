@@ -750,6 +750,7 @@ class LocalMvpHttpTests(unittest.TestCase):
     def test_admin_ui_uses_separate_pages_not_anchor_sections(self):
         required_pages = {
             "/dashboard": "관리자 개요",
+            "/overview": "관리자 개요",
             "/cameras": "카메라 관리",
             "/events": "이벤트/처리 workflow",
             "/auth": "인증/세션 관리",
@@ -796,6 +797,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/session"', dashboard_html)
         self.assertIn('href="/work-status"', dashboard_html)
         self.assertNotIn('href="/api/health"', dashboard_html)
+
+    def test_admin_source_no_long_anchor_dashboard_regression(self):
+        source = (Path(__file__).resolve().parents[1] / "app" / "server.py").read_text(encoding="utf-8")
+
+        self.assertIn("def render_dashboard(db_path: Path) -> bytes:", source)
+        self.assertIn('return render_admin_page(db_path, "/dashboard")', source)
+        self.assertNotIn('href="#overview"', source)
+        self.assertNotIn('href="#cameras"', source)
+        self.assertNotIn('href="#api-tests"', source)
+        self.assertNotIn('class="section-nav"', source)
 
     def test_current_session_page_checks_browser_local_mock_session_safely(self):
         rendered = self.html("/session")
