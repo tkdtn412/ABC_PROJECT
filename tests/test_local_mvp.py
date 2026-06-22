@@ -1272,6 +1272,33 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/logout">브라우저 로그아웃</a>', dashboard_html)
         self.assertNotIn('href="/api/health"', dashboard_html)
 
+    def test_priority_zero_acceptance_api_is_developer_only_and_privacy_safe(self):
+        acceptance = self.get_json("/api/admin-priority-zero-acceptance")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        events = self.html("/events")
+        raw = json.dumps(acceptance, ensure_ascii=False)
+
+        self.assertEqual(acceptance["scope"], "admin_priority_zero_acceptance")
+        self.assertTrue(acceptance["ok"])
+        self.assertEqual(acceptance["visible_raw_link_page"], "/developer")
+        self.assertFalse(acceptance["normal_operator_pages_render_this_link"])
+        self.assertIn("첫 화면 로그인/회원가입", [check["item"] for check in acceptance["checks"]])
+        self.assertIn("관리자 기능 별도 페이지", [check["item"] for check in acceptance["checks"]])
+        self.assertIn("고급/API raw JSON 격리", [check["item"] for check in acceptance["checks"]])
+        self.assertIn("DB 확인 안내", [check["item"] for check in acceptance["checks"]])
+        self.assertIn("작업 현황 분리", [check["item"] for check in acceptance["checks"]])
+        self.assertIn("9620 첫 화면은 로그인/회원가입", acceptance["definition_of_done"]["nontechnical_first_screen"])
+        self.assertIn('href="/api/admin-priority-zero-acceptance"', developer)
+        self.assertNotIn('href="/api/admin-priority-zero-acceptance"', dashboard)
+        self.assertNotIn('href="/api/admin-priority-zero-acceptance"', cameras)
+        self.assertNotIn('href="/api/admin-priority-zero-acceptance"', events)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+
     def test_admin_page_task_guidance_is_visible_without_raw_links(self):
         guide = self.get_json("/api/admin-page-guide")
         pages = {page["path"]: page for page in guide["pages"]}
