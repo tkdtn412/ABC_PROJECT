@@ -1263,6 +1263,13 @@ def render_login_page(active_path: str = "/login") -> bytes:
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
 </div>
 <section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 인증 검증값과 실제 세션 값은 일반 UI에 표시하지 않습니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>
+<section class="card"><h2>로그인 후 이동할 화면</h2><table><thead><tr><th>화면</th><th>용도</th></tr></thead><tbody>
+<tr><td>관리자 개요</td><td>카메라/이벤트/인증/모델 상태를 한눈에 확인</td></tr>
+<tr><td>카메라 관리</td><td>연결, heartbeat, stale, capture/probe 상태 확인</td></tr>
+<tr><td>이벤트/처리</td><td>신규 위험 이벤트 확인 후 acknowledged/resolved 처리</td></tr>
+<tr><td>고급/API</td><td>개발자 전용 raw JSON, curl, smoke 링크 확인</td></tr>
+<tr><td>DB 확인</td><td>매니저용 SQLite 읽기 전용 조회 안내</td></tr>
+</tbody></table><p class="small">일반 운영자는 관리자 개요, 카메라 관리, 이벤트/처리 화면을 먼저 사용합니다. raw JSON 링크는 고급/API 페이지에만 둡니다.</p></section>
 <script>
 const landingAuthResult = document.getElementById('landing-auth-result');
 async function runLandingAuth(path, payload) {
