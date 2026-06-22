@@ -2020,6 +2020,9 @@ def admin_navigation_map() -> dict[str, Any]:
             "raw_json_links_page": manifest["raw_json_links_page"],
             "db_guide_route": manifest["operator_completion_check"]["db_route"],
             "work_status_route": manifest["operator_completion_check"]["work_status_route"],
+            "top_navigation_grouped": True,
+            "operator_core_nav_title": "운영자 핵심 메뉴",
+            "manager_advanced_nav_title": "매니저·고급 메뉴",
         },
         "privacy": {
             "contains_auth_token_values": False,
@@ -2236,6 +2239,8 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
     auth_gate_marker = "className = 'auth-gate'"
     login_redirect_marker = "window.location.href = `/login?return_to=${returnTo}`"
     route_flow_marker = "관리자 페이지 이동 흐름"
+    operator_nav_marker = 'aria-label="운영자 핵심 메뉴"'
+    advanced_nav_marker = 'aria-label="매니저·고급 메뉴"'
     results = []
     for expected in route_expectations:
         if not include_developer_page and str(expected["render_path"]) == "/developer":
@@ -2257,6 +2262,15 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
             "top_nav_uses_page_routes": all(
                 f'href="{route}"' in body
                 for route in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/work-status")
+            ),
+            "top_nav_is_grouped": operator_nav_marker in body and advanced_nav_marker in body,
+            "operator_core_nav_visible": "운영자 핵심" in body and all(
+                f'href="{route}"' in body
+                for route in ("/dashboard", "/cameras", "/events")
+            ),
+            "manager_advanced_nav_visible": "매니저·고급" in body and all(
+                f'href="{route}"' in body
+                for route in ("/db-guide", "/work-status", "/developer")
             ),
             "landing_has_success_path_notice": not auth_landing_page or "로그인/회원가입 성공 후" in body,
             "raw_api_links_allowed_only_when_expected": (raw_api_link_marker in body) == (group == "developer_advanced"),
@@ -2303,6 +2317,7 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
             "auth_first_pages_skip_login_gate": True,
             "route_flow_navigation_visible": True,
             "top_navigation_uses_separate_routes": True,
+            "top_navigation_grouped_by_user_task": True,
             "landing_success_path_explained": True,
             "contains_rendered_html": False,
         },
@@ -2319,8 +2334,9 @@ def _admin_css() -> str:
     return """
 body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0f1217;color:#f5f7fb;margin:0}
 a{color:#dbeafe;text-decoration:none}.top{border-bottom:1px solid #293241;background:#151a22;position:sticky;top:0;z-index:5}
-.top-inner{width:min(1180px,100%);margin:0 auto;padding:14px 18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-.brand{font-weight:800;color:#fff;margin-right:auto}.nav{display:flex;gap:8px;flex-wrap:wrap}.nav a{border:1px solid #334155;border-radius:8px;padding:7px 10px;background:#1d2633}
+.top-inner{width:min(1180px,100%);margin:0 auto;padding:14px 18px;display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.brand{font-weight:800;color:#fff;margin-right:auto;padding-top:8px}.nav-wrap{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}.nav{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.nav-title{color:#9fd3ff;font-size:12px;font-weight:800;padding:8px 2px 0}.nav a{border:1px solid #334155;border-radius:8px;padding:7px 10px;background:#1d2633}
+.nav.secondary a{background:#171d27}.nav.auth a{background:#111827}
 .nav a.active{background:#2563eb;border-color:#60a5fa}.page{width:min(1180px,100%);margin:0 auto;padding:26px 18px 46px;box-sizing:border-box}
 .route-chip{display:inline-flex;gap:6px;align-items:center;border:1px solid #334155;border-radius:8px;background:#111827;padding:6px 9px}
 .route-flow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #334155;background:#111827;border-radius:8px;padding:10px;margin:12px 0}
@@ -2336,6 +2352,57 @@ select{border-radius:8px;border:1px solid #334155;background:#101827;color:#fff;
 pre{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;overflow:auto;color:#dbeafe}.warning{border-left:4px solid #f59e0b;background:#241b0f}.ok{border-left:4px solid #22c55e;background:#102017}
 .auth-gate{border:1px solid #f59e0b;background:#241b0f;border-radius:8px;padding:12px;margin:0 0 16px;color:#fde68a}
 """
+
+
+def _admin_nav_html(active_path: str) -> str:
+    groups = [
+        (
+            "auth",
+            "로그인",
+            "로그인/회원가입 메뉴",
+            [
+                ("/login", "로그인"),
+                ("/signup", "회원가입"),
+                ("/logout", "로그아웃"),
+            ],
+        ),
+        (
+            "operator",
+            "운영자 핵심",
+            "운영자 핵심 메뉴",
+            [
+                ("/dashboard", "관리자 개요"),
+                ("/cameras", "카메라 관리"),
+                ("/events", "이벤트/처리"),
+                ("/operator-checklist", "체크리스트"),
+                ("/auth", "인증/세션 관리"),
+                ("/session", "현재 세션"),
+                ("/model", "모델/YOLO"),
+                ("/settings", "운영 설정"),
+            ],
+        ),
+        (
+            "secondary",
+            "매니저·고급",
+            "매니저·고급 메뉴",
+            [
+                ("/db-guide", "DB 확인"),
+                ("/work-status", "작업 현황"),
+                ("/developer", "고급/API"),
+            ],
+        ),
+    ]
+    rendered_groups = []
+    for key, title, aria_label, links in groups:
+        link_html = "".join(
+            f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
+            for href, label in links
+        )
+        rendered_groups.append(
+            f'<div class="nav-group"><span class="nav-title">{html.escape(title)}</span>'
+            f'<nav class="nav {html.escape(key)}" aria-label="{html.escape(aria_label)}">{link_html}</nav></div>'
+        )
+    return '<div class="nav-wrap" aria-label="관리자 페이지">' + "".join(rendered_groups) + "</div>"
 
 
 def _admin_auth_gate_script(active_path: str) -> str:
@@ -2436,10 +2503,7 @@ def _page_task_guide_html(active_path: str) -> str:
 
 
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
-    nav = "".join(
-        f'<a class="{"active" if href == active_path else ""}" href="{href}">{label}</a>'
-        for href, label in ADMIN_PAGES
-    )
+    nav = _admin_nav_html(active_path)
     page_badge = (
         "로그인/회원가입"
         if active_path in {"/login", "/signup", "/logout"}
@@ -2452,7 +2516,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     body = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
-<body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a><nav class="nav" aria-label="관리자 페이지">{nav}</nav></div></header>
+<body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
 <main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
