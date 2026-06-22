@@ -1204,6 +1204,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("9620 서버가 떠 있는지 먼저 <code>/api/health</code>로 확인합니다.", db_guide)
         self.assertIn("프로젝트 루트로 이동한 뒤 아래 <code>sqlite3 -readonly</code> 명령만 실행합니다.", db_guide)
         self.assertIn("카메라 ID, 이벤트 상태, 시간 같은 운영 컬럼만 공유", db_guide)
+        self.assertIn("API 기반 안전 점검", db_guide)
+        self.assertIn("고급/API 페이지에는 raw JSON 링크가 있고, 이 매니저 안내 페이지에는 링크 대신 점검용 경로와 curl 예시만 둡니다.", db_guide)
+        self.assertIn("행 값 대신 테이블명, 행 수, 일반 확인용 컬럼, 읽기 전용 명령만 반환합니다.", db_guide)
+        self.assertIn("curl -fsS http://127.0.0.1:9620/api/db/inspection", db_guide)
+        self.assertIn("curl -fsS http://127.0.0.1:9620/api/health", db_guide)
+        self.assertNotIn('href="/api/db/inspection"', db_guide)
         self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', db_guide)
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
         self.assertIn(".headers on", db_guide)
@@ -1238,6 +1244,39 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("paste-session-token-here", developer)
         self.assertNotIn("ABC_PROJECT/project_file", developer)
         self.assertNotIn("ABC_PROJECT/project_file", db_guide)
+
+    def test_db_inspection_api_documents_manager_safe_check_flow(self):
+        inspection = self.get_json("/api/db/inspection")
+        raw = json.dumps(inspection, ensure_ascii=False)
+
+        self.assertTrue(inspection["db_exists"])
+        self.assertEqual(inspection["db_path"], "local_storage/abc_road_cctv.db")
+        self.assertIn("check_9620_health_first", inspection["manager_check_steps"])
+        self.assertIn("run_sqlite3_readonly_from_project_root", inspection["manager_check_steps"])
+        self.assertIn("inspect_tables_counts_and_operational_rows", inspection["manager_check_steps"])
+        self.assertIn("share_only_operational_columns", inspection["manager_check_steps"])
+        self.assertFalse(inspection["ui_visibility_policy"]["normal_operator_pages_show_db_commands"])
+        self.assertEqual(inspection["ui_visibility_policy"]["db_commands_visible_on"], "/db-guide")
+        self.assertEqual(inspection["ui_visibility_policy"]["raw_json_links_visible_on"], "/developer")
+        self.assertFalse(inspection["ui_visibility_policy"]["render_row_values_in_ui"])
+        self.assertEqual(
+            inspection["recommended_operational_columns"]["events"],
+            ["id", "camera_id", "label", "risk", "status", "created_at"],
+        )
+        self.assertIn(
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
+            inspection["safe_read_only_commands"],
+        )
+        self.assertTrue(inspection["policy"]["read_only"])
+        self.assertFalse(inspection["policy"]["row_values_returned"])
+        self.assertTrue(inspection["policy"]["sensitive_columns_hidden"])
+        self.assertTrue(inspection["policy"]["secret_column_names_returned"] is False)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("password_salt", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("ABC_PROJECT/project_file", raw)
 
     def test_admin_page_policy_api_documents_operator_and_advanced_boundary(self):
         policy = self.get_json("/api/admin-page-policy")

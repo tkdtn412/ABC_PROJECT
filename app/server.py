@@ -696,6 +696,17 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
             "db_path": relative_db_path,
             "tables": [],
             "table_count": 0,
+            "manager_check_steps": [
+                "check_9620_health_first",
+                "run_sqlite3_readonly_from_project_root",
+                "share_only_operational_columns",
+            ],
+            "ui_visibility_policy": {
+                "normal_operator_pages_show_db_commands": False,
+                "db_commands_visible_on": "/db-guide",
+                "raw_json_links_visible_on": "/developer",
+                "render_row_values_in_ui": False,
+            },
             "policy": {
                 "read_only": True,
                 "row_values_returned": False,
@@ -737,6 +748,25 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
         ],
+        "manager_check_steps": [
+            "check_9620_health_first",
+            "run_sqlite3_readonly_from_project_root",
+            "inspect_tables_counts_and_operational_rows",
+            "share_only_operational_columns",
+        ],
+        "ui_visibility_policy": {
+            "normal_operator_pages_show_db_commands": False,
+            "db_commands_visible_on": "/db-guide",
+            "raw_json_links_visible_on": "/developer",
+            "render_row_values_in_ui": False,
+        },
+        "recommended_operational_columns": {
+            "cameras": ["camera_id", "name", "status", "last_seen_at", "heartbeat_interval_seconds"],
+            "events": ["id", "camera_id", "label", "risk", "status", "created_at"],
+            "event_status_history": ["event_id", "from_status", "to_status", "actor_user_id", "created_at"],
+            "sessions": ["id", "user_id", "created_at", "expires_at", "revoked_at"],
+            "camera_heartbeats": ["id", "camera_id", "status", "available", "source", "created_at"],
+        },
         "policy": {
             "read_only": True,
             "row_values_returned": False,
@@ -2371,6 +2401,8 @@ def _db_guide_content(db_path: Path) -> str:
 <div class="grid"><section class="card"><div class="label">DB 파일 상태</div><div class="metric">{db_exists_text}</div><p class="small"><code>{db_path_text}</code></p></section><section class="card"><div class="label">테이블 수</div><div class="metric">{table_count_text}</div><p class="small">SQLite schema에서 확인한 일반 테이블 수</p></section><section class="card ok"><div class="label">행 값 표시</div><div class="metric">안 함</div><p class="small">테이블명, 행 수, 공개 컬럼 메타데이터만 표시</p></section></div>
 {table_summary}
 <section class="card ok"><h2>DB 빠른 확인 절차</h2><ol><li>9620 서버가 떠 있는지 먼저 <code>/api/health</code>로 확인합니다.</li><li>터미널에서 프로젝트 루트로 이동한 뒤 아래 <code>sqlite3 -readonly</code> 명령만 실행합니다.</li><li>결과를 공유할 때는 카메라 ID, 이벤트 상태, 시간 같은 운영 컬럼만 공유하고 인증 검증값이나 로컬 파일 경로는 제외합니다.</li></ol></section>
+<section class="card"><h2>API 기반 안전 점검</h2><p class="small">고급/API 페이지에는 raw JSON 링크가 있고, 이 매니저 안내 페이지에는 링크 대신 점검용 경로와 curl 예시만 둡니다. 응답은 행 값 대신 테이블명, 행 수, 일반 확인용 컬럼, 읽기 전용 명령만 반환합니다.</p><pre>curl -fsS http://127.0.0.1:9620/api/db/inspection
+curl -fsS http://127.0.0.1:9620/api/health</pre></section>
 <section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"
 sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in ('table','index') order by type,name;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
