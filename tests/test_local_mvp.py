@@ -987,6 +987,30 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered_by_route["/db-guide"])
         self.assertIn("dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다.", rendered_by_route["/work-status"])
 
+    def test_db_guide_explains_manager_only_boundary_without_secret_columns(self):
+        rendered = self.html("/db-guide")
+        guide = self.get_json("/api/db/guide")
+        normal_operator_routes = ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings")
+
+        self.assertIn("일반 운영 화면과의 분리", rendered)
+        self.assertIn("DB 확인은 매니저가 필요할 때 이 <code>/db-guide</code> 화면에서만 진행", rendered)
+        self.assertIn("raw JSON 링크는 <code>/developer</code> 고급/API 화면에서만 확인", rendered)
+        self.assertIn("<td>일반 운영 페이지</td><td>상태와 처리 버튼만 표시, DB 명령과 raw API 링크 숨김</td>", rendered)
+        self.assertIn("SQLite 위치, 읽기 전용 명령, 안전 조회 원칙만 표시", rendered)
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
+        self.assertFalse(guide["policy"]["normal_operator_pages_show_link"])
+        self.assertTrue(guide["policy"]["operator_pages_hide_db_commands"])
+        self.assertTrue(guide["policy"]["manager_page_explains_route_boundary"])
+        self.assertEqual(guide["policy"]["db_commands_visible_on"], "/db-guide")
+
+        for route in normal_operator_routes:
+            body = self.html(route)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+            self.assertNotIn("일반 운영 화면과의 분리", body)
+            self.assertNotIn('href="/api/db/inspection"', body)
+
     def test_dashboard_shows_operator_home_summary_without_raw_api_links(self):
         rendered = self.html("/dashboard")
 
