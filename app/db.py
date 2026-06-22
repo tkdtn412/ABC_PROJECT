@@ -454,6 +454,7 @@ def list_events(
     camera_id: str | None = None,
     status: str | None = None,
     unresolved_only: bool = False,
+    created_before: str | None = None,
 ) -> list[dict[str, Any]]:
     filters: list[str] = []
     values: list[Any] = []
@@ -465,6 +466,9 @@ def list_events(
         values.append(status)
     if unresolved_only:
         filters.append("status!='resolved'")
+    if created_before:
+        filters.append("created_at<?")
+        values.append(created_before)
     where = f" where {' and '.join(filters)}" if filters else ""
     values.append(int(limit))
     with connect(db_path) as conn:

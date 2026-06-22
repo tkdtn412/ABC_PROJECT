@@ -3107,6 +3107,72 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("must-not-leak", raw)
 
+    def test_event_overdue_filter_is_available_in_api_and_operator_page(self):
+        old_event = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "overdue-workflow-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {"private_path": "/home/jjy_laptop/private/old.jpg", "token_hash": "must-not-leak"},
+            },
+        )
+        recent_event = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "overdue-workflow-cam",
+                "label": "road_obstacle",
+                "confidence": 0.72,
+                "risk": "medium",
+                "status": "acknowledged",
+                "details": {"stream_url": "http://127.0.0.1:9621/private"},
+            },
+        )
+        resolved_event = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "overdue-workflow-cam",
+                "label": "road_obstacle",
+                "confidence": 0.62,
+                "risk": "medium",
+                "status": "resolved",
+            },
+        )
+        old_created_at = (datetime.now(timezone.utc) - timedelta(hours=1, minutes=20)).isoformat()
+        recent_created_at = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update events set created_at=? where id=?", (old_created_at, old_event["event"]["id"]))
+            conn.execute("update events set created_at=? where id=?", (recent_created_at, recent_event["event"]["id"]))
+            conn.execute("update events set created_at=? where id=?", (old_created_at, resolved_event["event"]["id"]))
+            conn.commit()
+
+        workflow = self.get_json("/api/events/workflow")
+        overdue = self.get_json("/api/events?overdue=1&limit=20")
+        events_html = self.html("/events")
+        overdue_html = self.html("/events?overdue=1")
+        raw = json.dumps({"workflow": workflow, "overdue": overdue}, ensure_ascii=False)
+
+        self.assertEqual(workflow["overdue_unresolved_count"], 1)
+        self.assertEqual(workflow["overdue_unresolved_events"][0]["id"], old_event["event"]["id"])
+        self.assertEqual(workflow["sla_attention_seconds"], 3600)
+        self.assertEqual(overdue["filters"]["overdue"], True)
+        self.assertEqual(overdue["filters"]["unresolved_only"], True)
+        self.assertEqual([event["id"] for event in overdue["events"]], [old_event["event"]["id"]])
+        self.assertEqual(overdue["workflow_summary"]["overdue_unresolved_count"], 1)
+        self.assertIn("SLA 초과 미해결", events_html)
+        self.assertIn('href="/events?overdue=1"', events_html)
+        self.assertIn("현재 필터: SLA 초과 미해결", overdue_html)
+        self.assertIn(f'<td>{old_event["event"]["id"]}</td><td>overdue-workflow-cam</td>', overdue_html)
+        self.assertNotIn(f'<td>{recent_event["event"]["id"]}</td><td>overdue-workflow-cam</td>', overdue_html)
+        self.assertNotIn(f'<td>{resolved_event["event"]["id"]}</td><td>overdue-workflow-cam</td>', overdue_html)
+        self.assertNotIn('href="/api/events"', events_html)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
     def test_event_create_api_sanitizes_details_and_rejects_invalid_status(self):
         created = self.post_json(
             "/api/events",

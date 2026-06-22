@@ -5,7 +5,7 @@ import html
 import json
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -56,6 +56,7 @@ HAZARD_LABELS = ["pothole", "crack", "road_obstacle", "road_facility_damage", "w
 ALLOWED_EVENT_STATUSES = {"new", "acknowledged", "resolved"}
 ALLOWED_CAMERA_STATUSES = {"online", "offline", "unknown", "maintenance"}
 ALLOWED_EXTERNAL_CAMERA_SETTINGS = {"fps", "confidence_threshold", "event_cooldown_seconds", "roi"}
+EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
     "password_hash",
     "password_salt",
@@ -543,6 +544,13 @@ def event_workflow_summary(db_path: Path) -> dict[str, Any]:
         if oldest_unresolved_dt is not None
         else None
     )
+    sla_cutoff = (now - timedelta(seconds=EVENT_SLA_ATTENTION_SECONDS)).isoformat()
+    overdue_unresolved_events = list_events(
+        db_path,
+        unresolved_only=True,
+        created_before=sla_cutoff,
+        limit=200,
+    )
     latest_history = public_event_status_history(db_path, limit=1)
     latest_event = summary.get("latest_event")
     return {
@@ -559,11 +567,14 @@ def event_workflow_summary(db_path: Path) -> dict[str, Any]:
         "oldest_unresolved_age_minutes": (
             oldest_unresolved_age_seconds // 60 if oldest_unresolved_age_seconds is not None else None
         ),
+        "sla_attention_seconds": EVENT_SLA_ATTENTION_SECONDS,
+        "overdue_unresolved_count": len(overdue_unresolved_events),
+        "overdue_unresolved_events": [public_event(event) for event in overdue_unresolved_events[:10]],
         "unresolved_sla_status": (
             "none"
             if unresolved_count == 0
             else "attention"
-            if (oldest_unresolved_age_seconds or 0) >= 3600
+            if (oldest_unresolved_age_seconds or 0) >= EVENT_SLA_ATTENTION_SECONDS
             else "watch"
         ),
         "latest_status_change": latest_history["records"][0] if latest_history["records"] else None,
@@ -3222,16 +3233,23 @@ setInterval(refreshOverviewCards, 30000);
             status_filter = ""
         unresolved_param = str(params.get("unresolved_only", [""])[0] or "").strip().lower()
         unresolved_only = unresolved_param in {"1", "true", "yes", "on"}
+        overdue_param = str(params.get("overdue", [""])[0] or "").strip().lower()
+        overdue_only = overdue_param in {"1", "true", "yes", "on"}
+        created_before = None
+        if overdue_only:
+            unresolved_only = True
+            created_before = (datetime.now(timezone.utc) - timedelta(seconds=EVENT_SLA_ATTENTION_SECONDS)).isoformat()
         filtered_events = list_events(
             db_path,
             limit=20,
             status=status_filter or None,
             unresolved_only=unresolved_only,
+            created_before=created_before,
         )
-        current_filter = "미해결" if unresolved_only else status_filter or "전체"
+        current_filter = "SLA 초과 미해결" if overdue_only else "미해결" if unresolved_only else status_filter or "전체"
         content = f"""<section class="hero"><h1>이벤트/처리 workflow</h1><p class="lead">도로 위험 이벤트를 new → acknowledged → resolved 순서로 처리합니다.</p></section>
-<div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section><section class="card"><div class="label">미해결 경과</div><div class="metric">{html.escape(str(workflow.get('oldest_unresolved_age_minutes') if workflow.get('oldest_unresolved_age_minutes') is not None else '없음'))}</div><p class="small">가장 오래된 미해결 이벤트 기준, 상태 {html.escape(str(workflow.get('unresolved_sla_status') or 'none'))}</p></section></div>
-<section class="card"><h2>이벤트 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. API 원문이 아니라 운영 화면 안에서 상태별 이벤트만 빠르게 봅니다.</p><p><a class="button" href="/events">전체</a> <a class="button" href="/events?status=new">신규</a> <a class="button" href="/events?status=acknowledged">확인됨</a> <a class="button" href="/events?status=resolved">해결됨</a> <a class="button" href="/events?unresolved_only=1">미해결</a></p></section>
+<div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section><section class="card"><div class="label">SLA 초과 미해결</div><div class="metric">{workflow.get('overdue_unresolved_count', 0)}</div><p class="small">기준 {int(EVENT_SLA_ATTENTION_SECONDS / 60)}분 이상 미처리</p></section><section class="card"><div class="label">미해결 경과</div><div class="metric">{html.escape(str(workflow.get('oldest_unresolved_age_minutes') if workflow.get('oldest_unresolved_age_minutes') is not None else '없음'))}</div><p class="small">가장 오래된 미해결 이벤트 기준, 상태 {html.escape(str(workflow.get('unresolved_sla_status') or 'none'))}</p></section></div>
+<section class="card"><h2>이벤트 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. API 원문이 아니라 운영 화면 안에서 상태별 이벤트만 빠르게 봅니다.</p><p><a class="button" href="/events">전체</a> <a class="button" href="/events?status=new">신규</a> <a class="button" href="/events?status=acknowledged">확인됨</a> <a class="button" href="/events?status=resolved">해결됨</a> <a class="button" href="/events?unresolved_only=1">미해결</a> <a class="button" href="/events?overdue=1">SLA 초과</a></p></section>
 <section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(filtered_events)}</section>
 <script>
 function eventActionToken() {{
@@ -3786,6 +3804,12 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             camera_filter = str(params.get("camera_id", [""])[0] or "").strip()
             unresolved_param = str(params.get("unresolved_only", [""])[0] or "").strip().lower()
             unresolved_only = unresolved_param in {"1", "true", "yes", "on"}
+            overdue_param = str(params.get("overdue", [""])[0] or "").strip().lower()
+            overdue_only = overdue_param in {"1", "true", "yes", "on"}
+            created_before = None
+            if overdue_only:
+                unresolved_only = True
+                created_before = (datetime.now(timezone.utc) - timedelta(seconds=EVENT_SLA_ATTENTION_SECONDS)).isoformat()
             try:
                 limit = max(1, min(200, int(params.get("limit", ["50"])[0] or 50)))
             except ValueError:
@@ -3800,15 +3824,20 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 camera_id=camera_filter or None,
                 status=status_filter or None,
                 unresolved_only=unresolved_only,
+                created_before=created_before,
             )
             summary = public_summary(self.db_path)
             status_counts = summary.get("event_status_counts", {})
+            workflow = event_workflow_summary(self.db_path)
             filters = {
                 "camera_id": camera_filter or None,
                 "status": status_filter or None,
                 "limit": limit,
             }
             if unresolved_param:
+                filters["unresolved_only"] = unresolved_only
+            if overdue_param:
+                filters["overdue"] = overdue_only
                 filters["unresolved_only"] = unresolved_only
             self.send_json(
                 {
@@ -3819,6 +3848,9 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                         "acknowledged": int(status_counts.get("acknowledged", 0) or 0),
                         "resolved": int(status_counts.get("resolved", 0) or 0),
                         "unresolved": int(status_counts.get("new", 0) or 0) + int(status_counts.get("acknowledged", 0) or 0),
+                        "overdue_unresolved_count": workflow.get("overdue_unresolved_count", 0),
+                        "unresolved_sla_status": workflow.get("unresolved_sla_status", "none"),
+                        "sla_attention_seconds": workflow.get("sla_attention_seconds", EVENT_SLA_ATTENTION_SECONDS),
                     },
                     "privacy": {
                         "contains_private_details": False,
