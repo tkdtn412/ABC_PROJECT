@@ -1,5 +1,6 @@
 import json
 import io
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -780,6 +781,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(status["detector"]["real_model_inference_active"])
         self.assertFalse(status["detector"]["real_model_ready"])
         self.assertEqual(status["detector"]["inference_activation"], "disabled_until_real_model_loader_is_added")
+        self.assertFalse(status["detector"]["can_attempt_real_inference"])
+        self.assertEqual(status["detector"]["readiness_warning"], "model_path_not_configured")
+        self.assertEqual(status["detector"]["next_step"], "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file")
         self.assertEqual(status["detector"]["contract"]["version"], "metadata-fallback-v1")
         self.assertEqual(status["detector"]["contract"]["accepted_input"], "metadata_json_only")
         self.assertIn("bbox", status["detector"]["contract"]["accepted_metadata_fields"])
@@ -795,6 +799,50 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(status["detector"]["privacy"], "metadata_only_no_frame_storage")
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_model_status_endpoint_reports_missing_configured_file_without_path_leak(self):
+        missing_model = str(Path(self.tmp.name) / "missing-yolo.pt")
+
+        with patch.dict(os.environ, {"ABC_DETECTOR_MODEL_PATH": missing_model}, clear=False):
+            status = self.get_json("/api/model/status")
+            readiness = self.get_json("/api/readiness")
+            state = self.get_json("/api/dashboard-state")
+        raw = json.dumps({"status": status, "readiness": readiness, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(status["detector"]["model_status"], "missing")
+        self.assertEqual(status["detector"]["yolo_status"], "skipped_model_file_missing")
+        self.assertTrue(status["detector"]["model_path_configured"])
+        self.assertFalse(status["detector"]["model_file_present"])
+        self.assertFalse(status["detector"]["can_attempt_real_inference"])
+        self.assertEqual(status["detector"]["readiness_warning"], "configured_model_file_missing")
+        self.assertEqual(status["detector"]["next_step"], "place_model_file_at_configured_path_or_update_config")
+        self.assertEqual(readiness["checks"]["detector_contract"]["readiness_warning"], "configured_model_file_missing")
+        self.assertIn("configured_model_file_missing", readiness["warnings"])
+        self.assertIn("real_yolo_inference_not_active", readiness["warnings"])
+        self.assertEqual(state["detector"]["readiness_warning"], "configured_model_file_missing")
+        self.assertNotIn(missing_model, raw)
+        self.assertNotIn(str(Path(missing_model).parent), raw)
+        self.assertNotIn('"stream_url"', raw)
+
+    def test_model_status_endpoint_reports_present_file_but_loader_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model_path = Path(tmp) / "tiny-placeholder.pt"
+            model_path.write_bytes(b"placeholder")
+            with patch.dict(os.environ, {"ABC_DETECTOR_MODEL_PATH": str(model_path)}, clear=False):
+                status = self.get_json("/api/model/status")
+                readiness = self.get_json("/api/readiness")
+        raw = json.dumps({"status": status, "readiness": readiness}, ensure_ascii=False)
+
+        self.assertEqual(status["detector"]["model_status"], "present_not_enabled")
+        self.assertTrue(status["detector"]["model_file_present"])
+        self.assertEqual(status["detector"]["configured_model_name"], "tiny-placeholder.pt")
+        self.assertFalse(status["detector"]["can_attempt_real_inference"])
+        self.assertEqual(status["detector"]["readiness_warning"], "real_model_loader_not_enabled")
+        self.assertEqual(status["detector"]["next_step"], "implement_and_enable_cpu_safe_real_model_loader")
+        self.assertEqual(readiness["checks"]["detector_contract"]["next_step"], "implement_and_enable_cpu_safe_real_model_loader")
+        self.assertIn("real_model_loader_not_enabled", readiness["warnings"])
+        self.assertNotIn(str(model_path), raw)
+        self.assertNotIn(str(model_path.parent), raw)
 
     def test_dashboard_state_is_privacy_safe_for_polling(self):
         self.post_json(
@@ -902,6 +950,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(readiness["checks"]["auth_local_mock"]["ok"])
         self.assertTrue(readiness["checks"]["detector_contract"]["ok"])
         self.assertFalse(readiness["checks"]["detector_contract"]["real_model_inference_active"])
+        self.assertFalse(readiness["checks"]["detector_contract"]["can_attempt_real_inference"])
+        self.assertIn(
+            readiness["checks"]["detector_contract"]["readiness_warning"],
+            {"model_path_not_configured", "configured_model_file_missing", "real_model_loader_not_enabled"},
+        )
         self.assertEqual(readiness["checks"]["event_workflow"]["event_count"], 1)
         self.assertEqual(readiness["checks"]["event_workflow"]["new_event_count"], 1)
         self.assertEqual(readiness["smoke_urls"]["readiness"], "/api/readiness")
@@ -3130,6 +3183,9 @@ class PlaceholderDetectorTests(unittest.TestCase):
         self.assertEqual(detector.status()["mode"], "mock_metadata_fallback")
         self.assertEqual(detector.status()["yolo_status"], "skipped_model_file_missing")
         self.assertEqual(detector.status()["inference_activation"], "disabled_until_real_model_loader_is_added")
+        self.assertFalse(detector.status()["can_attempt_real_inference"])
+        self.assertEqual(detector.status()["readiness_warning"], "configured_model_file_missing")
+        self.assertEqual(detector.status()["next_step"], "place_model_file_at_configured_path_or_update_config")
         self.assertTrue(detector.status()["safe_to_publish"])
         self.assertNotIn("stream_url", json.dumps(detector.status()))
         self.assertNotIn(missing_model, json.dumps(detector.status()))
@@ -3154,6 +3210,9 @@ class PlaceholderDetectorTests(unittest.TestCase):
         self.assertFalse(status["real_model_inference_active"])
         self.assertFalse(status["real_model_ready"])
         self.assertEqual(status["inference_activation"], "disabled_until_real_model_loader_is_added")
+        self.assertFalse(status["can_attempt_real_inference"])
+        self.assertEqual(status["readiness_warning"], "real_model_loader_not_enabled")
+        self.assertEqual(status["next_step"], "implement_and_enable_cpu_safe_real_model_loader")
         self.assertEqual(status["config_source"], "env")
         self.assertTrue(status["safe_to_publish"])
         self.assertTrue(status["model_path_redacted"])
@@ -3186,6 +3245,37 @@ class PlaceholderDetectorTests(unittest.TestCase):
         self.assertNotIn(str(Path(private_model).parent), raw)
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("token_hash", raw)
+
+    def test_model_readiness_summary_returns_operator_next_steps(self):
+        from app.detector import model_readiness_summary
+
+        not_configured = model_readiness_summary(
+            model_path_configured=False,
+            model_file_present=False,
+            real_model_loader_enabled=False,
+        )
+        missing = model_readiness_summary(
+            model_path_configured=True,
+            model_file_present=False,
+            real_model_loader_enabled=False,
+        )
+        present_disabled = model_readiness_summary(
+            model_path_configured=True,
+            model_file_present=True,
+            real_model_loader_enabled=False,
+        )
+        ready = model_readiness_summary(
+            model_path_configured=True,
+            model_file_present=True,
+            real_model_loader_enabled=True,
+        )
+
+        self.assertEqual(not_configured["readiness_warning"], "model_path_not_configured")
+        self.assertEqual(missing["readiness_warning"], "configured_model_file_missing")
+        self.assertEqual(present_disabled["readiness_warning"], "real_model_loader_not_enabled")
+        self.assertFalse(present_disabled["can_attempt_real_inference"])
+        self.assertTrue(ready["can_attempt_real_inference"])
+        self.assertIsNone(ready["readiness_warning"])
 
     def test_detector_config_sanitizes_invalid_threshold_and_fps(self):
         from app.detector import DetectorConfig

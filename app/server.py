@@ -384,6 +384,9 @@ def public_detector_summary() -> dict[str, Any]:
         "real_model_inference_active": status.get("real_model_inference_active"),
         "real_model_ready": status.get("real_model_ready"),
         "inference_activation": status.get("inference_activation"),
+        "can_attempt_real_inference": status.get("can_attempt_real_inference"),
+        "readiness_warning": status.get("readiness_warning"),
+        "next_step": status.get("next_step"),
         "contract": {
             "version": contract.get("version"),
             "accepted_input": contract.get("accepted_input"),
@@ -728,6 +731,9 @@ def readiness_status(db_path: Path) -> dict[str, Any]:
             "status": detector["model_status"] or "unknown",
             "backend_type": detector["backend_type"],
             "real_model_inference_active": detector["real_model_inference_active"],
+            "can_attempt_real_inference": detector["can_attempt_real_inference"],
+            "readiness_warning": detector["readiness_warning"],
+            "next_step": detector["next_step"],
         },
         "event_workflow": {
             "ok": True,
@@ -757,6 +763,8 @@ def readiness_status(db_path: Path) -> dict[str, Any]:
         warnings.append("stale_camera_present")
     if health_counts.get("offline", 0) > 0:
         warnings.append("offline_camera_present")
+    if detector["readiness_warning"]:
+        warnings.append(str(detector["readiness_warning"]))
     if not detector["real_model_inference_active"]:
         warnings.append("real_yolo_inference_not_active")
     overall_status = "blocked" if blockers else "ready_with_warnings" if warnings else "ready"
@@ -780,7 +788,7 @@ def readiness_status(db_path: Path) -> dict[str, Any]:
         "next_safe_actions": [
             "create_local_admin_user" if auth["user_count"] == 0 else "keep_local_sessions_reviewed",
             "run_camera_sender_probe_report" if health_counts.get("online", 0) == 0 else "keep_camera_heartbeat_running",
-            "configure_local_model_path_when_ready" if detector["model_status"] == "not_configured" else "review_real_model_loader_plan",
+            detector["next_step"] or "review_real_model_loader_plan",
         ],
         "privacy": checks["privacy"],
     }

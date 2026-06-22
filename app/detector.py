@@ -63,6 +63,11 @@ class MetadataFallbackDetector:
             model_status = "present_not_enabled" if model_file_present else "missing"
             yolo_status = "model_present_yolo_loader_not_enabled" if model_file_present else "skipped_model_file_missing"
             configured_model_name = path.name
+        readiness = model_readiness_summary(
+            model_path_configured=bool(model_path),
+            model_file_present=model_file_present,
+            real_model_loader_enabled=False,
+        )
         return {
             "mode": "mock_metadata_fallback",
             "current_mode": "mock_metadata_fallback",
@@ -77,6 +82,9 @@ class MetadataFallbackDetector:
             "real_model_inference_active": False,
             "real_model_ready": False,
             "inference_activation": "disabled_until_real_model_loader_is_added",
+            "can_attempt_real_inference": readiness["can_attempt_real_inference"],
+            "readiness_warning": readiness["readiness_warning"],
+            "next_step": readiness["next_step"],
             "contract": self.contract_status(model_status=model_status, model_file_present=model_file_present),
             "config_source": "env",
             "safe_to_publish": True,
@@ -137,6 +145,38 @@ class MetadataFallbackDetector:
 
 def build_detector_from_env(env: Mapping[str, str] | None = None) -> MetadataFallbackDetector:
     return MetadataFallbackDetector(DetectorConfig.from_env(env))
+
+
+def model_readiness_summary(
+    *,
+    model_path_configured: bool,
+    model_file_present: bool,
+    real_model_loader_enabled: bool,
+) -> dict[str, Any]:
+    """Return safe operator guidance for the current model activation state."""
+    if not model_path_configured:
+        return {
+            "can_attempt_real_inference": False,
+            "readiness_warning": "model_path_not_configured",
+            "next_step": "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file",
+        }
+    if not model_file_present:
+        return {
+            "can_attempt_real_inference": False,
+            "readiness_warning": "configured_model_file_missing",
+            "next_step": "place_model_file_at_configured_path_or_update_config",
+        }
+    if not real_model_loader_enabled:
+        return {
+            "can_attempt_real_inference": False,
+            "readiness_warning": "real_model_loader_not_enabled",
+            "next_step": "implement_and_enable_cpu_safe_real_model_loader",
+        }
+    return {
+        "can_attempt_real_inference": True,
+        "readiness_warning": None,
+        "next_step": "run_cpu_smoke_inference",
+    }
 
 
 def _number(value: Any, default: float = 0.0) -> float:
