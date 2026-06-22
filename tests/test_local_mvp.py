@@ -723,6 +723,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("event-status-update-result", html)
         self.assertIn("/api/events/status", html)
         self.assertIn("/api/events/status-history", html)
+        self.assertIn("/api/events/workflow", html)
+        self.assertIn("workflow-unresolved-count", html)
+        self.assertIn("workflow-next-action", html)
         self.assertIn("auth-form", html)
         self.assertIn("auth-login-button", html)
         self.assertIn("auth-sessions-button", html)
@@ -1115,6 +1118,70 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(unresolved["workflow_summary"]["resolved"], 1)
         self.assertEqual(unresolved["workflow_summary"]["unresolved"], 2)
         self.assertFalse(unresolved["privacy"]["contains_private_details"])
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("http://127.0.0.1:9621/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
+    def test_event_workflow_endpoint_matches_summary_and_dashboard_state(self):
+        created_new = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "workflow-summary-cam",
+                "label": "road_obstacle",
+                "confidence": 0.92,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "private_path": "/home/jjy_laptop/private/new.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+        created_ack = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "workflow-summary-cam",
+                "label": "road_obstacle",
+                "confidence": 0.82,
+                "risk": "medium",
+                "status": "acknowledged",
+                "details": {"private_path": "/home/jjy_laptop/private/ack.jpg"},
+            },
+        )
+        created_resolved = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "workflow-summary-cam",
+                "label": "road_obstacle",
+                "confidence": 0.71,
+                "risk": "medium",
+                "status": "resolved",
+                "details": {"stream_url": "http://127.0.0.1:9621/private"},
+            },
+        )
+
+        workflow = self.get_json("/api/events/workflow")
+        summary = self.get_json("/api/summary")
+        state = self.get_json("/api/dashboard-state")
+        raw = json.dumps({"workflow": workflow, "summary": summary, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(workflow["new"], 1)
+        self.assertEqual(workflow["acknowledged"], 1)
+        self.assertEqual(workflow["resolved"], 1)
+        self.assertEqual(workflow["unresolved"], 2)
+        self.assertEqual(workflow["total"], 3)
+        self.assertEqual(workflow["operator_next_action"], "review_new_events")
+        self.assertEqual(workflow["latest_event"]["id"], created_resolved["event"]["id"])
+        self.assertEqual(summary["event_workflow"]["unresolved"], workflow["unresolved"])
+        self.assertEqual(state["event_workflow"]["acknowledged"], workflow["acknowledged"])
+        self.assertFalse(workflow["privacy"]["contains_private_details"])
+        self.assertFalse(workflow["privacy"]["contains_stream_urls"])
+        self.assertEqual(created_new["event"]["status"], "new")
+        self.assertEqual(created_ack["event"]["status"], "acknowledged")
+        self.assertNotIn("details", workflow["latest_event"])
         self.assertNotIn("/home/jjy_laptop/private", raw)
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("http://127.0.0.1:9621/private", raw)

@@ -500,6 +500,37 @@ def public_camera_heartbeat_history(db_path: Path, *, camera_id: str | None = No
     }
 
 
+def event_workflow_summary(db_path: Path) -> dict[str, Any]:
+    """Return compact event workflow counts for operator dashboards."""
+    summary = get_summary(db_path)
+    status_counts = summary.get("event_status_counts", {})
+    new_count = int(status_counts.get("new", 0) or 0)
+    acknowledged_count = int(status_counts.get("acknowledged", 0) or 0)
+    resolved_count = int(status_counts.get("resolved", 0) or 0)
+    unknown_count = int(status_counts.get("unknown", 0) or 0)
+    unresolved_count = new_count + acknowledged_count + unknown_count
+    latest_history = public_event_status_history(db_path, limit=1)
+    latest_event = summary.get("latest_event")
+    return {
+        "new": new_count,
+        "acknowledged": acknowledged_count,
+        "resolved": resolved_count,
+        "unknown": unknown_count,
+        "unresolved": unresolved_count,
+        "total": int(summary.get("event_count", 0) or 0),
+        "latest_event": public_event(latest_event) if isinstance(latest_event, dict) else None,
+        "latest_status_change": latest_history["records"][0] if latest_history["records"] else None,
+        "operator_next_action": "review_new_events" if new_count else "resolve_acknowledged_events" if acknowledged_count else "monitor",
+        "privacy": {
+            "contains_private_details": False,
+            "contains_stream_urls": False,
+            "contains_private_paths": False,
+            "contains_auth_hashes": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def _privacy_findings(value: Any) -> set[str]:
     """Find private data categories in public payloads without echoing values."""
     private_keys = {
@@ -544,6 +575,7 @@ def privacy_self_check(db_path: Path) -> dict[str, Any]:
         "public_status": public_status(db_path),
         "camera_health": public_camera_health_status(db_path),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=20),
+        "event_workflow": event_workflow_summary(db_path),
         "event_status_history": public_event_status_history(db_path, limit=20),
         "captures_recent": list_local_capture_records(limit=10),
         "readiness": readiness_status(db_path),
@@ -596,6 +628,7 @@ def public_summary(db_path: Path) -> dict[str, Any]:
     if isinstance(latest_heartbeat, dict):
         heartbeat_summary["latest"] = public_heartbeat_record(latest_heartbeat)
     summary["camera_heartbeat_summary"] = heartbeat_summary
+    summary["event_workflow"] = event_workflow_summary(db_path)
     return summary
 
 
@@ -813,6 +846,7 @@ def dashboard_state(db_path: Path) -> dict[str, Any]:
         "detector": public_detector_summary(),
         "captures": list_local_capture_records(limit=5),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
+        "event_workflow": event_workflow_summary(db_path),
         "event_status_history": public_event_status_history(db_path, limit=10),
         "risk_counts": risk_counts,
         "status_counts": status_counts,
@@ -933,6 +967,7 @@ select,input{{background:#111827;border:1px solid #334155}}
 <div class="grid">
  <div class="card"><h2>카메라</h2><p><span class="badge">online <span id="online-camera-count">{summary['online_camera_count']}</span></span></p><p>총 <span id="camera-count">{summary['camera_count']}</span>대</p></div>
  <div class="card"><h2>이벤트</h2><p><span class="badge">new <span id="new-event-count">{summary['new_event_count']}</span></span></p><p>총 <span id="event-count">{summary['event_count']}</span>건</p><p class="small">마지막 갱신: <span id="dashboard-state-generated">초기 HTML</span></p></div>
+ <div class="card"><h2>처리 워크플로</h2><p><span class="badge">unresolved <span id="workflow-unresolved-count">0</span></span></p><p class="small">ack <span id="workflow-ack-count">0</span> / resolved <span id="workflow-resolved-count">0</span></p><p class="small">다음: <span id="workflow-next-action">monitor</span></p></div>
  <div class="card"><h2>테스트 이벤트</h2><p class="small">실카메라/YOLO 연결 전 UI 확인용</p><p><a href="/api/simulate-detection?camera_id=laptop-cam-1">생성하기</a></p></div>
  <div class="card"><h2>detect-metadata 테스트</h2><p class="small">영상/프레임 없이 synthetic metadata만 POST하여 detector 계약과 이벤트 생성을 검증합니다.</p><p><button id="detect-metadata-test-button" type="button">metadata 검증 실행</button></p><p class="small">마지막 검증: <span id="detect-metadata-result">아직 실행 안 함</span></p></div>
  <div class="card"><h2>위험도 요약</h2><p><span class="badge risk-high">high <span id="risk-high-count">{risk_counts['high']}</span></span> <span class="badge risk-medium">medium <span id="risk-medium-count">{risk_counts['medium']}</span></span></p><p><span class="badge risk-low">low <span id="risk-low-count">{risk_counts['low']}</span></span> <span class="badge risk-none">none <span id="risk-none-count">{risk_counts['none']}</span></span></p></div>
@@ -957,7 +992,7 @@ curl -s http://127.0.0.1:9620/api/auth/me \\
 <div class="card"><h2>카메라 목록</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>probe/capture</th><th>last_seen</th><th>heartbeat(초)</th></tr></thead><tbody id="camera-rows">{camera_rows}</tbody></table></div>
 <div class="card"><h2>카메라 설정</h2><p class="small">stream_url은 화면에 표시하지 않고 DB에 보존합니다. ROI/threshold/FPS/cooldown만 metadata 정책으로 갱신합니다.</p><form id="camera-settings-form"><p><label>카메라 ID <input id="settings-camera-id" value="laptop-cam-1"></label> <label>FPS <input id="settings-fps" type="number" min="1" max="30" value="2"></label> <label>threshold <input id="settings-threshold" type="number" min="0" max="1" step="0.01" value="0.55"></label> <label>cooldown(초) <input id="settings-cooldown" type="number" min="0" value="30"></label> <label>heartbeat(초) <input id="settings-heartbeat" type="number" min="1" value="30"></label></p><p><button type="submit">설정 저장</button> <span class="small" id="settings-update-result">아직 저장 안 함</span></p></form></div>
 <div class="card"><h2>이벤트 목록</h2><p class="small">필터: <select id="risk-filter"><option value="all">모든 위험도</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="none">none</option><option value="unknown">unknown</option></select> <select id="status-filter"><option value="all">모든 상태</option><option value="new">new</option><option value="acknowledged">acknowledged</option><option value="resolved">resolved</option></select> <span id="visible-event-count">{len(events)}</span>건 표시 / 상태 변경: <span id="event-status-update-result">대기</span></p><table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody id="event-rows">{event_rows}</tbody></table></div>
- <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/privacy/self-check">privacy-self-check</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/cameras/heartbeats">camera-heartbeats</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/events?unresolved_only=1">unresolved-events</a> <a href="/api/events/status-history">event-status-history</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">GET /api/events?unresolved_only=1: new/acknowledged 운영 대기 이벤트만 조회합니다.</p><p class="small">GET /api/events/status-history: 이벤트 상태 변경 감사 이력을 이메일/토큰/해시 없이 조회합니다.</p><p class="small">GET /api/privacy/self-check: 공개 API bundle에 경로/stream/auth secret category가 섞였는지 값 노출 없이 점검합니다.</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
+ <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/privacy/self-check">privacy-self-check</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/cameras/heartbeats">camera-heartbeats</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/events?unresolved_only=1">unresolved-events</a> <a href="/api/events/workflow">event-workflow</a> <a href="/api/events/status-history">event-status-history</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">GET /api/events?unresolved_only=1: new/acknowledged 운영 대기 이벤트만 조회합니다.</p><p class="small">GET /api/events/workflow: 운영 대기/확인/해결 카운트와 다음 처리 액션을 민감 정보 없이 제공합니다.</p><p class="small">GET /api/events/status-history: 이벤트 상태 변경 감사 이력을 이메일/토큰/해시 없이 조회합니다.</p><p class="small">GET /api/privacy/self-check: 공개 API bundle에 경로/stream/auth secret category가 섞였는지 값 노출 없이 점검합니다.</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
 <script>
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]));
 function cameraProbeSummary(c) {{
@@ -978,6 +1013,10 @@ async function refreshDashboardState() {{
   document.getElementById('event-count').textContent = data.summary.event_count;
   document.getElementById('new-event-count').textContent = data.summary.new_event_count;
   document.getElementById('dashboard-state-generated').textContent = data.generated_at;
+  document.getElementById('workflow-unresolved-count').textContent = data.event_workflow?.unresolved || 0;
+  document.getElementById('workflow-ack-count').textContent = data.event_workflow?.acknowledged || 0;
+  document.getElementById('workflow-resolved-count').textContent = data.event_workflow?.resolved || 0;
+  document.getElementById('workflow-next-action').textContent = data.event_workflow?.operator_next_action || 'monitor';
   document.getElementById('risk-high-count').textContent = data.risk_counts.high || 0;
   document.getElementById('risk-medium-count').textContent = data.risk_counts.medium || 0;
   document.getElementById('risk-low-count').textContent = data.risk_counts.low || 0;
@@ -1374,6 +1413,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     },
                 }
             )
+        elif path == "/api/events/workflow":
+            self.send_json(event_workflow_summary(self.db_path))
         elif path == "/api/events/status-history":
             event_id_param = str(params.get("event_id", [""])[0] or "").strip()
             try:
