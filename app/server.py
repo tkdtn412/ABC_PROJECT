@@ -1115,6 +1115,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/",
         "/login",
         "/dashboard",
+        "/overview",
         "/cameras",
         "/events",
         "/auth",
@@ -1248,6 +1249,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         {"path": "/", "expected_title": "로그인 / 회원가입", "purpose": "first_screen_auth_landing"},
         {"path": "/login", "expected_title": "로그인 / 회원가입", "purpose": "login_signup_landing"},
         {"path": "/dashboard", "expected_title": "관리자 개요", "purpose": "operator_overview"},
+        {"path": "/overview", "expected_title": "관리자 개요", "purpose": "operator_overview_alias"},
         {"path": "/cameras", "expected_title": "카메라 관리", "purpose": "camera_operations"},
         {"path": "/events", "expected_title": "이벤트/처리 workflow", "purpose": "event_workflow"},
         {"path": "/auth", "expected_title": "인증/세션 관리", "purpose": "local_mock_auth"},
@@ -2161,6 +2163,7 @@ refreshCurrentSession();
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
 <section class="card"><h2>멀티페이지 구성 진단</h2><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>
+<tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>
 <tr><td>필수 route 수</td><td>{html.escape(str(diagnostics['required_route_count']))}</td></tr>
 <tr><td>smoke 대상 수</td><td>{html.escape(str(diagnostics['required_smoke_count']))}</td></tr>
 <tr><td>일반 운영 페이지 수</td><td>{html.escape(str(diagnostics['operator_page_count']))}</td></tr>
