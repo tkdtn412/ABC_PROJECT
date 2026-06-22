@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: 일반 운영 페이지(`/dashboard`, `/cameras`, `/events`, `/auth`, `/model`, `/settings`)가 `/api/summary`, `/api/status` raw JSON 링크를 직접 노출하지 않고, 해당 링크가 `/developer` 고급/API 화면에만 남는다는 회귀 테스트를 추가했다. Priority 0 다중 페이지 UI의 raw API 분리 경계를 유지한다.
 - 2026-06-22 current tick: `/api/dashboard-state`에 운영자용 `admin_ui` 전환 요약을 추가하고 `/dashboard` 개요 카드가 로그인-first/별도 페이지/raw API 분리/DB 안내 상태를 자동 갱신해 보여주도록 했다. 일반 운영 화면에는 raw API 링크를 추가하지 않았고, `py_compile` 및 전체 unittest 138개 통과.
 - 2026-06-22 current tick: `/api/auth/session-check`를 추가해 브라우저 로컬 mock 세션이 없거나 폐기된 경우도 200 응답으로 "로그인 필요"를 안전하게 판단할 수 있게 했다. `/session` 현재 세션 페이지는 이 진단을 먼저 표시하고, `/developer` 고급/API에만 raw 확인 링크/curl 예시를 노출한다. `py_compile`, 전체 unittest 137개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/developer` 고급/API 페이지와 `/api/admin-completion-status`에 `필수 페이지 제목 매트릭스`를 추가해 로그인-first 필수 페이지의 경로/제목/그룹/raw JSON 노출 여부를 한 표로 검증하게 했다. 일반 운영 페이지에는 이 raw 진단 표를 노출하지 않는다. `py_compile`, 전체 unittest 136개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.

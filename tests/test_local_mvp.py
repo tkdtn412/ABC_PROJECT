@@ -947,7 +947,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         for route in normal_operator_routes:
             self.assertNotIn('href="/api/dashboard-state"', rendered[route])
             self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered[route])
+        for route in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"):
+            self.assertNotIn('href="/api/summary"', rendered[route])
+            self.assertNotIn('href="/api/status"', rendered[route])
         self.assertIn('href="/api/dashboard-state"', rendered["/developer"])
+        self.assertIn('href="/api/summary"', rendered["/developer"])
+        self.assertIn('href="/api/status"', rendered["/developer"])
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered["/db-guide"])
 
     def test_admin_top_navigation_uses_routes_not_hash_anchors(self):
