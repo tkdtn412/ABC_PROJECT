@@ -837,7 +837,7 @@ curl -s http://127.0.0.1:9620/api/auth/me \\
 <div class="card"><h2>카메라 목록</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>probe/capture</th><th>last_seen</th><th>heartbeat(초)</th></tr></thead><tbody id="camera-rows">{camera_rows}</tbody></table></div>
 <div class="card"><h2>카메라 설정</h2><p class="small">stream_url은 화면에 표시하지 않고 DB에 보존합니다. ROI/threshold/FPS/cooldown만 metadata 정책으로 갱신합니다.</p><form id="camera-settings-form"><p><label>카메라 ID <input id="settings-camera-id" value="laptop-cam-1"></label> <label>FPS <input id="settings-fps" type="number" min="1" max="30" value="2"></label> <label>threshold <input id="settings-threshold" type="number" min="0" max="1" step="0.01" value="0.55"></label> <label>cooldown(초) <input id="settings-cooldown" type="number" min="0" value="30"></label> <label>heartbeat(초) <input id="settings-heartbeat" type="number" min="1" value="30"></label></p><p><button type="submit">설정 저장</button> <span class="small" id="settings-update-result">아직 저장 안 함</span></p></form></div>
 <div class="card"><h2>이벤트 목록</h2><p class="small">필터: <select id="risk-filter"><option value="all">모든 위험도</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="none">none</option><option value="unknown">unknown</option></select> <select id="status-filter"><option value="all">모든 상태</option><option value="new">new</option><option value="acknowledged">acknowledged</option><option value="resolved">resolved</option></select> <span id="visible-event-count">{len(events)}</span>건 표시 / 상태 변경: <span id="event-status-update-result">대기</span></p><table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody id="event-rows">{event_rows}</tbody></table></div>
- <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/cameras/heartbeats">camera-heartbeats</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
+ <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/readiness">readiness</a> <a href="/api/cameras/health">cameras-health</a> <a href="/api/cameras/heartbeats">camera-heartbeats</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/events?unresolved_only=1">unresolved-events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">GET /api/events?unresolved_only=1: new/acknowledged 운영 대기 이벤트만 조회합니다.</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
 <script>
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]));
 function cameraProbeSummary(c) {{
@@ -1208,6 +1208,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/events":
             status_filter = str(params.get("status", [""])[0] or "").strip().lower()
             camera_filter = str(params.get("camera_id", [""])[0] or "").strip()
+            unresolved_param = str(params.get("unresolved_only", [""])[0] or "").strip().lower()
+            unresolved_only = unresolved_param in {"1", "true", "yes", "on"}
             try:
                 limit = max(1, min(200, int(params.get("limit", ["50"])[0] or 50)))
             except ValueError:
@@ -1221,14 +1223,26 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 limit=limit,
                 camera_id=camera_filter or None,
                 status=status_filter or None,
+                unresolved_only=unresolved_only,
             )
+            summary = public_summary(self.db_path)
+            status_counts = summary.get("event_status_counts", {})
+            filters = {
+                "camera_id": camera_filter or None,
+                "status": status_filter or None,
+                "limit": limit,
+            }
+            if unresolved_param:
+                filters["unresolved_only"] = unresolved_only
             self.send_json(
                 {
                     "events": [public_event(event) for event in events],
-                    "filters": {
-                        "camera_id": camera_filter or None,
-                        "status": status_filter or None,
-                        "limit": limit,
+                    "filters": filters,
+                    "workflow_summary": {
+                        "new": int(status_counts.get("new", 0) or 0),
+                        "acknowledged": int(status_counts.get("acknowledged", 0) or 0),
+                        "resolved": int(status_counts.get("resolved", 0) or 0),
+                        "unresolved": int(status_counts.get("new", 0) or 0) + int(status_counts.get("acknowledged", 0) or 0),
                     },
                     "privacy": {
                         "contains_private_details": False,

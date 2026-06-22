@@ -384,6 +384,41 @@ class LocalMvpDbTests(unittest.TestCase):
         self.assertEqual(len(only_b), 1)
         self.assertEqual(only_b[0]["camera_id"], "filter-cam-b")
 
+    def test_list_events_can_filter_unresolved_workflow_items(self):
+        upsert_camera(self.db_path, camera_id="workflow-cam", name="워크플로 테스트", location="local")
+        new_event = create_event(
+            self.db_path,
+            camera_id="workflow-cam",
+            label="road_obstacle",
+            confidence=0.91,
+            risk="high",
+            status="new",
+            details={"privacy": "metadata_only_no_frame_storage"},
+        )
+        acknowledged = create_event(
+            self.db_path,
+            camera_id="workflow-cam",
+            label="road_obstacle",
+            confidence=0.82,
+            risk="medium",
+            status="acknowledged",
+            details={"privacy": "metadata_only_no_frame_storage"},
+        )
+        create_event(
+            self.db_path,
+            camera_id="workflow-cam",
+            label="road_obstacle",
+            confidence=0.75,
+            risk="medium",
+            status="resolved",
+            details={"privacy": "metadata_only_no_frame_storage"},
+        )
+
+        unresolved = list_events(self.db_path, camera_id="workflow-cam", unresolved_only=True)
+
+        self.assertEqual([event["id"] for event in unresolved], [acknowledged["id"], new_event["id"]])
+        self.assertTrue(all(event["status"] != "resolved" for event in unresolved))
+
     def test_public_status_marks_stale_camera_without_private_fields(self):
         from app.server import public_status
 
@@ -640,6 +675,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/auth/sessions/revoke", html)
         self.assertIn("/api/auth/login", html)
         self.assertIn("/api/auth/logout-all", html)
+        self.assertIn("/api/events?unresolved_only=1", html)
         self.assertIn("abcRoadCctvSessionToken", html)
         self.assertIn("auth-curl-examples", html)
         self.assertIn("curl -s http://127.0.0.1:9620/api/auth/signup", html)
@@ -905,6 +941,63 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/jjy_laptop/private", raw)
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("http://127.0.0.1:9621/private", raw)
+
+    def test_public_event_list_unresolved_filter_and_workflow_summary(self):
+        created_new = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "workflow-api-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "private_path": "/home/jjy_laptop/private/new.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+        created_ack = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "workflow-api-cam",
+                "label": "road_obstacle",
+                "confidence": 0.81,
+                "risk": "medium",
+                "status": "acknowledged",
+                "details": {"private_path": "/home/jjy_laptop/private/ack.jpg"},
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "workflow-api-cam",
+                "label": "road_obstacle",
+                "confidence": 0.75,
+                "risk": "medium",
+                "status": "resolved",
+                "details": {"stream_url": "http://127.0.0.1:9621/private"},
+            },
+        )
+
+        unresolved = self.get_json("/api/events?camera_id=workflow-api-cam&unresolved_only=1&limit=10")
+        raw = json.dumps(unresolved, ensure_ascii=False)
+
+        self.assertEqual(unresolved["filters"]["camera_id"], "workflow-api-cam")
+        self.assertTrue(unresolved["filters"]["unresolved_only"])
+        self.assertEqual([event["id"] for event in unresolved["events"]], [created_ack["event"]["id"], created_new["event"]["id"]])
+        self.assertEqual({event["status"] for event in unresolved["events"]}, {"new", "acknowledged"})
+        self.assertEqual(unresolved["workflow_summary"]["new"], 1)
+        self.assertEqual(unresolved["workflow_summary"]["acknowledged"], 1)
+        self.assertEqual(unresolved["workflow_summary"]["resolved"], 1)
+        self.assertEqual(unresolved["workflow_summary"]["unresolved"], 2)
+        self.assertFalse(unresolved["privacy"]["contains_private_details"])
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("http://127.0.0.1:9621/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
 
     def test_event_create_api_sanitizes_details_and_rejects_invalid_status(self):
         created = self.post_json(
