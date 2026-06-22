@@ -1204,6 +1204,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn("sqlite3 -readonly", rendered)
             self.assertNotIn("PRAGMA query_only=ON", rendered)
             self.assertNotIn("file:local_storage/abc_road_cctv.db?mode=ro", rendered)
+            self.assertNotIn("python3 - &lt;&lt;'PY'", rendered)
             if route == "/dashboard":
                 self.assertIn("DB 확인 안내", rendered)
                 self.assertIn('href="/db-guide"', rendered)
@@ -1270,6 +1271,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', developer)
         self.assertNotIn("PRAGMA query_only=ON", developer)
         self.assertNotIn("file:local_storage/abc_road_cctv.db?mode=ro", developer)
+        self.assertNotIn("python3 - &lt;&lt;'PY'", developer)
         self.assertIn("DB 확인 안내", db_guide)
         self.assertIn("SQLite DB 파일", db_guide)
         self.assertIn("DB 파일 상태", db_guide)
@@ -1320,6 +1322,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("file:local_storage/abc_road_cctv.db?mode=ro", db_guide)
         self.assertIn("select count(*) as camera_count from cameras", db_guide)
         self.assertIn("select status,count(*) as count from events group by status", db_guide)
+        self.assertIn("sqlite3 CLI가 없을 때", db_guide)
+        self.assertIn("Python 표준 라이브러리로 같은 DB를 읽기 전용으로 열 수 있습니다.", db_guide)
+        self.assertIn("python3 - &lt;&lt;'PY'", db_guide)
+        self.assertIn("sqlite3.connect('file:local_storage/abc_road_cctv.db?mode=ro', uri=True)", db_guide)
+        self.assertIn("conn.execute('PRAGMA query_only=ON')", db_guide)
+        self.assertIn("select name from sqlite_master where type='table'", db_guide)
         self.assertIn("조회 금지 체크리스트", db_guide)
         self.assertIn("비밀번호 검증값, 세션 검증값, 실제 세션 문자열", db_guide)
         self.assertIn("원본 stream 참조, 사설 네트워크 주소, 장치별 비공개 연결값", db_guide)
@@ -1952,6 +1960,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(len(manifest["db_guide"]["write_block_command_examples"]), 2)
         self.assertTrue(all("file:local_storage/abc_road_cctv.db?mode=ro" in command for command in manifest["db_guide"]["write_block_command_examples"]))
         self.assertTrue(all("PRAGMA query_only=ON" in command for command in manifest["db_guide"]["write_block_command_examples"]))
+        self.assertEqual(
+            manifest["db_guide"]["python_fallback_examples"],
+            ["python3 stdlib sqlite3 + file:local_storage/abc_road_cctv.db?mode=ro + PRAGMA query_only=ON"],
+        )
         self.assertIn("/", manifest["required_route_paths"])
         self.assertIn("/login", manifest["required_route_paths"])
         self.assertIn("/operator-checklist", manifest["required_route_paths"])
@@ -2189,6 +2201,12 @@ class LocalMvpHttpTests(unittest.TestCase):
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
             inspected["safe_read_only_commands"],
         )
+        self.assertEqual(len(inspected["python_read_only_fallback_commands"]), 2)
+        self.assertTrue(
+            all("file:local_storage/abc_road_cctv.db?mode=ro" in command for command in inspected["python_read_only_fallback_commands"])
+        )
+        self.assertTrue(all("PRAGMA query_only=ON" in command for command in inspected["python_read_only_fallback_commands"]))
+        self.assertIn("use_python_stdlib_fallback_if_sqlite3_cli_is_missing", inspected["manager_check_steps"])
         self.assertNotIn("admin@example.local", raw)
         self.assertNotIn("local-test-password", raw)
         self.assertNotIn("password_hash", raw)

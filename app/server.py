@@ -748,9 +748,26 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
         ],
+        "python_read_only_fallback_commands": [
+            "python3 - <<'PY'\n"
+            "import sqlite3\n"
+            "conn = sqlite3.connect('file:local_storage/abc_road_cctv.db?mode=ro', uri=True)\n"
+            "conn.execute('PRAGMA query_only=ON')\n"
+            "for row in conn.execute(\"select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name\"):\n"
+            "    print(row[0])\n"
+            "PY",
+            "python3 - <<'PY'\n"
+            "import sqlite3\n"
+            "conn = sqlite3.connect('file:local_storage/abc_road_cctv.db?mode=ro', uri=True)\n"
+            "conn.execute('PRAGMA query_only=ON')\n"
+            "for row in conn.execute('select id,camera_id,label,risk,status,created_at from events order by id desc limit 20'):\n"
+            "    print(row)\n"
+            "PY",
+        ],
         "manager_check_steps": [
             "check_9620_health_first",
             "run_sqlite3_readonly_from_project_root",
+            "use_python_stdlib_fallback_if_sqlite3_cli_is_missing",
             "inspect_tables_counts_and_operational_rows",
             "share_only_operational_columns",
         ],
@@ -1374,6 +1391,9 @@ def admin_pages_manifest() -> dict[str, Any]:
             "write_block_command_examples": [
                 'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as camera_count from cameras;"',
                 'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select status,count(*) as count from events group by status;"',
+            ],
+            "python_fallback_examples": [
+                "python3 stdlib sqlite3 + file:local_storage/abc_road_cctv.db?mode=ro + PRAGMA query_only=ON",
             ],
         },
         "required_route_paths": required_route_paths,
@@ -2852,6 +2872,21 @@ sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,e
 <section class="card"><h2>테이블별 빠른 읽기 명령</h2><p class="small">아래 명령은 매니저가 자주 확인하는 운영 컬럼만 선택합니다. 비밀번호/토큰 검증값, 원본 stream 참조, 로컬 프레임 경로 컬럼은 조회하지 않습니다.</p><table><thead><tr><th>확인 목적</th><th>읽기 전용 명령</th></tr></thead><tbody>{quick_command_rows}</tbody></table></section>
 <section class="card"><h2>쓰기 차단 확인</h2><p class="small">실수로 DB를 수정하지 않도록 URI read-only 모드와 <code>PRAGMA query_only=ON</code>을 함께 사용할 수 있습니다.</p><pre>sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as camera_count from cameras;"
 sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select status,count(*) as count from events group by status;"</pre></section>
+<section class="card"><h2>sqlite3 CLI가 없을 때</h2><p class="small">서버에 <code>sqlite3</code> 실행 파일이 없으면 Python 표준 라이브러리로 같은 DB를 읽기 전용으로 열 수 있습니다. 아래 예시는 행 값을 UI에 노출하지 않고 터미널에서만 확인합니다.</p><pre>python3 - &lt;&lt;'PY'
+import sqlite3
+conn = sqlite3.connect('file:local_storage/abc_road_cctv.db?mode=ro', uri=True)
+conn.execute('PRAGMA query_only=ON')
+for row in conn.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name"):
+    print(row[0])
+PY
+
+python3 - &lt;&lt;'PY'
+import sqlite3
+conn = sqlite3.connect('file:local_storage/abc_road_cctv.db?mode=ro', uri=True)
+conn.execute('PRAGMA query_only=ON')
+for row in conn.execute('select id,camera_id,label,risk,status,created_at from events order by id desc limit 20'):
+    print(row)
+PY</pre></section>
 <section class="card warning"><h2>조회 금지 체크리스트</h2><p class="small">아래 항목은 존재 여부를 추측하거나 값을 확인하지 않습니다. 운영 확인에는 위 읽기 전용 명령처럼 카메라, 이벤트, 시간, 상태 컬럼만 사용합니다.</p><table><thead><tr><th>구분</th><th>일반 UI/공유 금지 내용</th></tr></thead><tbody><tr><td>인증</td><td>비밀번호 검증값, 세션 검증값, 실제 세션 문자열</td></tr><tr><td>카메라</td><td>원본 stream 참조, 사설 네트워크 주소, 장치별 비공개 연결값</td></tr><tr><td>캡처</td><td>로컬 프레임/영상 절대경로, 원본 이미지/영상 데이터</td></tr><tr><td>운영 로그</td><td>토큰, 자격 증명, 개인 로컬 경로가 섞일 수 있는 로그 원문</td></tr></tbody></table></section>
 <section class="card"><h2>조회 제외 정책</h2><p class="small">인증 검증값, 실제 세션 토큰, 원본 stream 참조, 프레임/영상 파일 경로는 일반 확인과 공유 대상에서 제외합니다. 위 예시처럼 필요한 일반 운영 컬럼만 선택해서 조회합니다.</p></section>"""
 
