@@ -4534,6 +4534,14 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">마지막 갱신 시각</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">서버 생성 시각 기준, 이후 30초마다 자동 갱신</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
+<section class="card ok"><h2>첫 사용 완료 체크</h2>
+<p class="small">처음 들어온 운영자가 로그인/회원가입 후 이 개요 화면에서 바로 확인할 최소 업무입니다. 버튼은 모두 별도 관리자 페이지로 이동하며 raw API나 DB 직접 조회 명령을 열지 않습니다.</p>
+<table><thead><tr><th>완료 기준</th><th>확인 화면</th><th>운영자 판단</th></tr></thead><tbody>
+<tr><td>카메라 연결 상태 확인</td><td><a class="button" href="/cameras">카메라 관리</a></td><td>online, stale, offline 중 현재 상태를 확인</td></tr>
+<tr><td>새 이벤트 처리 시작</td><td><a class="button" href="/events?unresolved_only=1">미해결 이벤트</a></td><td>new 이벤트를 acknowledged 후 resolved로 처리</td></tr>
+<tr><td>현재 로그인 세션 확인</td><td><a class="button" href="/session">현재 세션</a></td><td>브라우저 세션이 유효한지 확인하고 필요 시 폐기</td></tr>
+<tr><td>모델 준비 상태 확인</td><td><a class="button" href="/model">모델/YOLO</a></td><td>fallback 또는 실제 모델 준비 상태를 확인</td></tr>
+</tbody></table></section>
 <section class="card"><h2>로그인 이후 추천 이동</h2>
 <p class="small">처음 접속한 사용자가 로그인/회원가입 뒤 길게 스크롤하지 않고 업무별 페이지로 바로 이동하도록 안내합니다.</p>
 <table><thead><tr><th>상황</th><th>먼저 열 페이지</th><th>확인할 내용</th></tr></thead><tbody>
