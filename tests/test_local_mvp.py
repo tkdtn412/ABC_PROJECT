@@ -1793,6 +1793,33 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/api/admin-page-cards"', self.html("/developer"))
         self.assertNotIn('href="/api/admin-page-cards"', self.html("/dashboard"))
 
+    def test_admin_page_summary_api_compacts_route_split_for_developer_only(self):
+        summary = self.get_json("/api/admin-page-summary")
+        raw = json.dumps(summary, ensure_ascii=False)
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+
+        self.assertTrue(summary["ok"])
+        self.assertEqual(summary["scope"], "admin_page_summary")
+        self.assertEqual(summary["first_screen"]["route"], "/")
+        self.assertEqual(summary["first_screen"]["renders_route"], "/login")
+        self.assertFalse(summary["first_screen"]["full_dashboard_first"])
+        self.assertGreaterEqual(summary["route_counts"]["operator"], 7)
+        self.assertEqual(summary["route_counts"]["developer_advanced"], 2)
+        self.assertEqual(summary["boundaries"]["raw_json_links_allowed_only_on"], "/developer")
+        self.assertEqual(summary["boundaries"]["db_commands_visible_only_on"], "/db-guide")
+        self.assertFalse(summary["boundaries"]["normal_operator_pages_show_raw_json"])
+        self.assertIn("/dashboard", summary["operator_next_routes"])
+        self.assertIn("/cameras", summary["operator_next_routes"])
+        self.assertIn("/events", summary["operator_next_routes"])
+        self.assertIn('href="/api/admin-page-summary"', developer)
+        self.assertNotIn('href="/api/admin-page-summary"', dashboard)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+
     def test_db_inspection_api_documents_manager_safe_check_flow(self):
         inspection = self.get_json("/api/db/inspection")
         raw = json.dumps(inspection, ensure_ascii=False)
