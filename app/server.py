@@ -1279,6 +1279,20 @@ def admin_smoke_plan() -> dict[str, Any]:
         "local_base_url": LOCAL_ADMIN_URL,
         "wifi_base_url": WIFI_ADMIN_URL,
         "wifi_health_url": f"{WIFI_ADMIN_URL}api/health",
+        "live_smoke_urls": {
+            "local": {
+                "landing": LOCAL_ADMIN_URL,
+                "health": f"{LOCAL_ADMIN_URL}api/health",
+                "dashboard_state": f"{LOCAL_ADMIN_URL}api/dashboard-state",
+                "status": f"{LOCAL_ADMIN_URL}api/status",
+            },
+            "wifi": {
+                "landing": WIFI_ADMIN_URL,
+                "health": f"{WIFI_ADMIN_URL}api/health",
+                "dashboard_state": f"{WIFI_ADMIN_URL}api/dashboard-state",
+                "status": f"{WIFI_ADMIN_URL}api/status",
+            },
+        },
         "operator_visibility_policy": {
             "first_screen_login_signup": True,
             "normal_pages_hide_raw_json_links": True,
@@ -2159,8 +2173,15 @@ refreshCurrentSession();
     if page == "/developer":
         manifest = admin_pages_manifest()
         diagnostics = manifest["route_diagnostics"]
+        smoke = admin_smoke_plan()["live_smoke_urls"]
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
+<section class="card"><h2>라이브 smoke URL 표</h2><table><thead><tr><th>대상</th><th>로컬</th><th>Wi-Fi</th></tr></thead><tbody>
+<tr><td>첫 화면</td><td><a href="{html.escape(smoke['local']['landing'])}">{html.escape(smoke['local']['landing'])}</a></td><td><a href="{html.escape(smoke['wifi']['landing'])}">{html.escape(smoke['wifi']['landing'])}</a></td></tr>
+<tr><td>health</td><td><a href="{html.escape(smoke['local']['health'])}">{html.escape(smoke['local']['health'])}</a></td><td><a href="{html.escape(smoke['wifi']['health'])}">{html.escape(smoke['wifi']['health'])}</a></td></tr>
+<tr><td>dashboard-state</td><td><a href="{html.escape(smoke['local']['dashboard_state'])}">{html.escape(smoke['local']['dashboard_state'])}</a></td><td><a href="{html.escape(smoke['wifi']['dashboard_state'])}">{html.escape(smoke['wifi']['dashboard_state'])}</a></td></tr>
+<tr><td>status</td><td><a href="{html.escape(smoke['local']['status'])}">{html.escape(smoke['local']['status'])}</a></td><td><a href="{html.escape(smoke['wifi']['status'])}">{html.escape(smoke['wifi']['status'])}</a></td></tr>
+</tbody></table><p class="small">이 표는 고급/API 전용이며, 일반 운영 페이지에는 raw JSON/API smoke 링크를 표시하지 않습니다.</p></section>
 <section class="card"><h2>멀티페이지 구성 진단</h2><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>
 <tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>
