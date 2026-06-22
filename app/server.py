@@ -4042,6 +4042,36 @@ def _page_role_summary_html(active_path: str) -> str:
     )
 
 
+def _page_operator_handoff_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    handoffs = {
+        "/login": ("로그인 또는 회원가입", "/dashboard", "관리자 개요에서 전체 상태 확인"),
+        "/signup": ("로컬 mock 계정 생성", "/dashboard", "관리자 개요에서 전체 상태 확인"),
+        "/dashboard": ("상태 요약 확인", "/cameras", "카메라 online/stale/offline 확인"),
+        "/cameras": ("카메라 연결 상태 확인", "/events?unresolved_only=1", "미해결 이벤트 처리"),
+        "/events": ("new/acknowledged/resolved 처리", "/session", "현재 브라우저 세션 확인"),
+        "/operator-checklist": ("운영 체크리스트 확인", "/events?unresolved_only=1", "미해결 이벤트 처리"),
+        "/auth": ("로그인/회원가입 상태 확인", "/session", "현재 세션 확인"),
+        "/session": ("현재 세션 확인 또는 폐기", "/model", "모델/YOLO 상태 확인"),
+        "/model": ("모델 준비 상태 확인", "/settings", "운영 설정 확인"),
+        "/settings": ("운영 설정 기준 확인", "/dashboard", "관리자 개요로 복귀"),
+        "/developer": ("고급/API smoke 확인", "/dashboard", "운영 화면으로 복귀"),
+        "/db-guide": ("SQLite 읽기 전용 절차 확인", "/dashboard", "운영 화면으로 복귀"),
+        "/work-status": ("9520 작업 현황 확인", "/dashboard", "제품 관리자 화면으로 복귀"),
+        "/logout": ("브라우저/서버 세션 폐기", "/login", "로그인 화면으로 복귀"),
+    }
+    action, next_path, next_label = handoffs.get(canonical_path, handoffs["/dashboard"])
+    return (
+        '<section class="page-guide operator-handoff" aria-label="운영자 handoff">'
+        '<div><span>운영자 handoff</span>'
+        f"<strong>{html.escape(action)}</strong>"
+        f"<p class=\"small\">이 route에서 끝내지 말고 다음 업무 화면으로 이어갑니다: "
+        f"<code>{html.escape(next_path)}</code></p></div>"
+        f"<a href=\"{html.escape(next_path)}\">다음 업무: {html.escape(next_label)}</a>"
+        "</section>"
+    )
+
+
 def _admin_surface_notice_html(active_path: str) -> str:
     canonical_path = canonical_admin_page(active_path)
     if canonical_path in {"/login", "/signup"}:
@@ -4076,7 +4106,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 

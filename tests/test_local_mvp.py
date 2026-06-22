@@ -1122,6 +1122,24 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="#events"', rendered)
         self.assertNotIn('href="#api-tests"', rendered)
 
+    def test_admin_pages_show_operator_handoff_between_separate_routes(self):
+        route_expectations = {
+            "/": ("운영자 handoff", "로그인 또는 회원가입", 'href="/dashboard"'),
+            "/dashboard": ("운영자 handoff", "상태 요약 확인", 'href="/cameras"'),
+            "/cameras": ("운영자 handoff", "카메라 연결 상태 확인", 'href="/events?unresolved_only=1"'),
+            "/events": ("운영자 handoff", "new/acknowledged/resolved 처리", 'href="/session"'),
+            "/developer": ("운영자 handoff", "고급/API smoke 확인", 'href="/dashboard"'),
+            "/db-guide": ("운영자 handoff", "SQLite 읽기 전용 절차 확인", 'href="/dashboard"'),
+            "/work-status": ("운영자 handoff", "9520 작업 현황 확인", 'href="/dashboard"'),
+        }
+
+        for route, expected_parts in route_expectations.items():
+            rendered = self.html(route)
+            self.assertIn('aria-label="운영자 handoff"', rendered)
+            for expected in expected_parts:
+                self.assertIn(expected, rendered)
+            self.assertIn("이 route에서 끝내지 말고 다음 업무 화면으로 이어갑니다", rendered)
+
     def test_admin_ui_uses_separate_pages_not_anchor_sections(self):
         required_pages = {
             "/dashboard": "관리자 개요",
