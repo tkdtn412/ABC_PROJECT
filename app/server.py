@@ -1086,6 +1086,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/auth",
             "/model",
             "/developer",
+            "/work-status",
             "/api/health",
             "/api/summary",
             "/api/dashboard-state",
@@ -1309,7 +1310,34 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
     if page == "/events":
         content = f"""<section class="hero"><h1>이벤트/처리 workflow</h1><p class="lead">도로 위험 이벤트를 new → acknowledged → resolved 순서로 처리합니다.</p></section>
 <div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section></div>
-<section class="card"><h2>최근 이벤트</h2>{_event_table(events)}</section>"""
+<section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(events)}</section>
+<script>
+function eventActionToken() {{
+  return localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
+}}
+async function updateEventStatus(eventId, nextStatus) {{
+  const result = document.getElementById('event-action-result');
+  result.textContent = '처리 중';
+  const headers = {{'Content-Type': 'application/json'}};
+  const token = eventActionToken();
+  if (token) headers.Authorization = `Bearer ${{token}}`;
+  const response = await fetch('/api/events/status', {{
+    method: 'POST',
+    headers,
+    body: JSON.stringify({{event_id: Number(eventId), status: nextStatus, note: 'admin_events_page'}}),
+  }});
+  const data = await response.json();
+  if (!response.ok) {{
+    result.textContent = data.error || '처리 실패';
+    return;
+  }}
+  result.textContent = `이벤트 #${{data.event.id}} 상태: ${{data.event.status}}`;
+  setTimeout(() => window.location.reload(), 450);
+}}
+document.querySelectorAll('[data-event-id][data-next-status]').forEach((button) => {{
+  button.addEventListener('click', () => updateEventStatus(button.dataset.eventId, button.dataset.nextStatus));
+}});
+</script>"""
         return _admin_layout("이벤트/처리", "/events", content)
 
     if page == "/auth":

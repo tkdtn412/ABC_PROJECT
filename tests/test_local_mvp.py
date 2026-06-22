@@ -959,6 +959,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api-tools", manifest["required_route_paths"])
         self.assertIn("/api/health", manifest["required_smoke_paths"])
         self.assertIn("/api/dashboard-state", manifest["required_smoke_paths"])
+        self.assertIn("/work-status", manifest["required_smoke_paths"])
         self.assertEqual(manifest["live_urls"]["local_admin"], "http://127.0.0.1:9620/")
         self.assertEqual(manifest["live_urls"]["wifi_admin"], "http://32.192.196.129:9620/")
         self.assertEqual(manifest["live_urls"]["wifi_health"], "http://32.192.196.129:9620/api/health")
@@ -978,6 +979,41 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_events_page_has_operator_workflow_buttons_without_raw_api_links(self):
+        created = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "events-page-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+
+        rendered = self.html("/events")
+
+        self.assertIn("이벤트/처리 workflow", rendered)
+        self.assertIn(f'data-event-id="{created["event"]["id"]}"', rendered)
+        self.assertIn('data-next-status="acknowledged"', rendered)
+        self.assertIn("function updateEventStatus(eventId, nextStatus)", rendered)
+        self.assertIn("fetch('/api/events/status'", rendered)
+        self.assertIn("Authorization = `Bearer ${token}`", rendered)
+        self.assertIn("event-action-result", rendered)
+        self.assertIn("admin_events_page", rendered)
+        self.assertNotIn('href="/api/events/status"', rendered)
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
+        self.assertNotIn("must-not-leak", rendered)
+        self.assertNotIn("/home/jjy_laptop/private", rendered)
+        self.assertNotIn("http://127.0.0.1:9621/private", rendered)
 
     def test_db_inspection_api_lists_tables_counts_without_secret_columns_or_rows(self):
         self.post_json(
