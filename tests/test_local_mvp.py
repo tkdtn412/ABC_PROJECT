@@ -21,6 +21,7 @@ from app.db import (
     get_user_by_session,
     init_db,
     list_camera_heartbeats,
+    list_event_status_history,
     list_user_sessions,
     list_events,
     record_camera_heartbeat,
@@ -299,6 +300,7 @@ class LocalMvpDbTests(unittest.TestCase):
             session_columns = {row[1] for row in conn.execute("pragma table_info(sessions)").fetchall()}
             event_indexes = {row[1] for row in conn.execute("pragma index_list(events)").fetchall()}
             session_indexes = {row[1] for row in conn.execute("pragma index_list(sessions)").fetchall()}
+            status_history_indexes = {row[1] for row in conn.execute("pragma index_list(event_status_history)").fetchall()}
 
         self.assertEqual(summary["event_count"], 1)
         self.assertEqual(migrated_event["status"], "new")
@@ -316,6 +318,7 @@ class LocalMvpDbTests(unittest.TestCase):
         self.assertIn("revoked_at", session_columns)
         self.assertIn("idx_events_status_created_at", event_indexes)
         self.assertIn("idx_sessions_user_active", session_indexes)
+        self.assertIn("idx_event_status_history_event_created_at", status_history_indexes)
 
     def test_update_event_status_allows_acknowledge_and_resolve_only(self):
         upsert_camera(self.db_path, camera_id="status-cam", name="상태 테스트", location="local")
@@ -364,6 +367,35 @@ class LocalMvpDbTests(unittest.TestCase):
         self.assertEqual(acknowledged["status"], "acknowledged")
         self.assertEqual(resolved["status"], "resolved")
         self.assertIsNone(reopened)
+
+    def test_event_status_history_records_forward_transitions_without_private_details(self):
+        upsert_camera(self.db_path, camera_id="audit-cam", name="감사 테스트", location="local")
+        event = create_event(
+            self.db_path,
+            camera_id="audit-cam",
+            label="road_obstacle",
+            confidence=0.88,
+            risk="high",
+            status="new",
+            details={
+                "privacy": "metadata_only_no_frame_storage",
+                "private_path": "/home/jjy_laptop/private/frame.jpg",
+                "token_hash": "must-not-leak",
+            },
+        )
+
+        update_event_status(self.db_path, event_id=event["id"], status="acknowledged", actor_user_id=7, note="현장 확인")
+        update_event_status(self.db_path, event_id=event["id"], status="resolved", actor_user_id=7, note="조치 완료")
+        history = list_event_status_history(self.db_path, event_id=event["id"])
+        raw = json.dumps(history, ensure_ascii=False)
+
+        self.assertEqual([record["to_status"] for record in history], ["resolved", "acknowledged"])
+        self.assertEqual(history[0]["from_status"], "acknowledged")
+        self.assertEqual(history[0]["actor_user_id"], 7)
+        self.assertEqual(history[0]["note"], "조치 완료")
+        self.assertNotIn("private_path", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
 
     def test_list_events_filters_by_camera_and_status(self):
         upsert_camera(self.db_path, camera_id="filter-cam-a", name="필터 A", location="local")
@@ -690,6 +722,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/public-status", html)
         self.assertIn("event-status-update-result", html)
         self.assertIn("/api/events/status", html)
+        self.assertIn("/api/events/status-history", html)
         self.assertIn("auth-form", html)
         self.assertIn("auth-login-button", html)
         self.assertIn("auth-sessions-button", html)
@@ -2062,14 +2095,21 @@ class LocalMvpHttpTests(unittest.TestCase):
         )
         acknowledged = self.post_json(
             "/api/events/status",
-            {"event_id": created["event"]["id"], "status": "acknowledged"},
+            {"event_id": created["event"]["id"], "status": "acknowledged", "note": "운영자 확인"},
         )
+        history = self.get_json(f"/api/events/status-history?event_id={created['event']['id']}")
         state = self.get_json("/api/dashboard-state")
-        raw = json.dumps({"acknowledged": acknowledged, "state": state}, ensure_ascii=False)
+        raw = json.dumps({"acknowledged": acknowledged, "history": history, "state": state}, ensure_ascii=False)
 
         self.assertEqual(acknowledged["event"]["status"], "acknowledged")
         self.assertIsNotNone(acknowledged["event"]["status_updated_at"])
         self.assertIsNone(acknowledged["event"]["status_updated_by_user_id"])
+        self.assertEqual(acknowledged["status_history"]["record_count"], 1)
+        self.assertEqual(acknowledged["status_history"]["records"][0]["from_status"], "new")
+        self.assertEqual(acknowledged["status_history"]["records"][0]["to_status"], "acknowledged")
+        self.assertEqual(acknowledged["status_history"]["records"][0]["note"], "운영자 확인")
+        self.assertEqual(history["records"][0]["event_id"], created["event"]["id"])
+        self.assertEqual(state["event_status_history"]["record_count"], 1)
         self.assertEqual(state["summary"]["new_event_count"], 0)
         self.assertEqual(state["summary"]["event_status_counts"]["new"], 0)
         self.assertEqual(state["summary"]["event_status_counts"]["acknowledged"], 1)
@@ -2148,15 +2188,23 @@ class LocalMvpHttpTests(unittest.TestCase):
             {"event_id": created["event"]["id"], "status": "acknowledged"},
             headers=headers,
         )
+        history = self.get_json(f"/api/events/status-history?event_id={created['event']['id']}&limit=5")
+        missing_history = self.get_json_error("/api/events/status-history?event_id=999999", expected_status=404)
         state = self.get_json("/api/dashboard-state")
         listed = next(event for event in state["events"] if event["id"] == created["event"]["id"])
-        raw = json.dumps({"acknowledged": acknowledged, "state": state}, ensure_ascii=False)
+        raw = json.dumps({"acknowledged": acknowledged, "history": history, "missing": missing_history, "state": state}, ensure_ascii=False)
 
         self.assertEqual(acknowledged["event"]["status"], "acknowledged")
         self.assertEqual(acknowledged["event"]["status_updated_by_user_id"], login["user"]["id"])
         self.assertIsNotNone(acknowledged["event"]["status_updated_at"])
         self.assertTrue(acknowledged["policy"]["actor_authenticated"])
         self.assertEqual(acknowledged["policy"]["actor_user_id"], login["user"]["id"])
+        self.assertEqual(history["records"][0]["actor_user_id"], login["user"]["id"])
+        self.assertEqual(history["records"][0]["from_status"], "new")
+        self.assertEqual(history["records"][0]["to_status"], "acknowledged")
+        self.assertFalse(history["privacy"]["contains_user_emails"])
+        self.assertFalse(history["privacy"]["contains_session_tokens"])
+        self.assertEqual(missing_history["error"], "event_not_found")
         self.assertEqual(listed["status_updated_by_user_id"], login["user"]["id"])
         self.assertIsNotNone(listed["status_updated_at"])
         self.assertNotIn("admin@example.local", raw)

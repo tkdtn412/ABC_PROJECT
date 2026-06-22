@@ -68,6 +68,18 @@ create table if not exists camera_heartbeats (
     created_at text not null,
     foreign key(camera_id) references cameras(camera_id)
 );
+
+create table if not exists event_status_history (
+    id integer primary key autoincrement,
+    event_id integer not null,
+    from_status text not null,
+    to_status text not null,
+    actor_user_id integer,
+    note text not null default '',
+    created_at text not null,
+    foreign key(event_id) references events(id),
+    foreign key(actor_user_id) references users(id)
+);
 """
 
 INDEX_SCHEMA = """
@@ -76,6 +88,8 @@ create index if not exists idx_events_status_created_at on events(status, create
 create index if not exists idx_sessions_token_hash on sessions(token_hash);
 create index if not exists idx_sessions_user_active on sessions(user_id, revoked_at, expires_at);
 create index if not exists idx_camera_heartbeats_camera_created_at on camera_heartbeats(camera_id, created_at);
+create index if not exists idx_event_status_history_event_created_at on event_status_history(event_id, created_at);
+create index if not exists idx_event_status_history_actor_created_at on event_status_history(actor_user_id, created_at);
 """
 
 
@@ -189,6 +203,21 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _add_missing_columns(conn, "sessions", {
         "revoked_at": "alter table sessions add column revoked_at text",
     })
+    conn.execute(
+        """
+        create table if not exists event_status_history (
+            id integer primary key autoincrement,
+            event_id integer not null,
+            from_status text not null,
+            to_status text not null,
+            actor_user_id integer,
+            note text not null default '',
+            created_at text not null,
+            foreign key(event_id) references events(id),
+            foreign key(actor_user_id) references users(id)
+        )
+        """
+    )
 
 
 def _camera_from_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -449,6 +478,7 @@ def update_event_status(
     event_id: int,
     status: str,
     actor_user_id: int | None = None,
+    note: str = "",
 ) -> dict[str, Any] | None:
     """Update an event workflow status using a small allow-list and forward-only transitions."""
     normalized_status = str(status or "").strip().lower()
@@ -471,10 +501,50 @@ def update_event_status(
             "update events set status=?, status_updated_at=?, status_updated_by_user_id=? where id=?",
             (normalized_status, ts, int(actor_user_id) if actor_user_id is not None else None, int(event_id)),
         )
+        conn.execute(
+            """
+            insert into event_status_history(event_id, from_status, to_status, actor_user_id, note, created_at)
+            values(?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(event_id),
+                current_status,
+                normalized_status,
+                int(actor_user_id) if actor_user_id is not None else None,
+                str(note or "")[:240],
+                ts,
+            ),
+        )
         conn.commit()
     if cur.rowcount == 0:
         return None
     return get_event(db_path, int(event_id))
+
+
+def list_event_status_history(
+    db_path: str | Path,
+    *,
+    event_id: int | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    filters: list[str] = []
+    values: list[Any] = []
+    if event_id is not None:
+        filters.append("event_id=?")
+        values.append(int(event_id))
+    where = f" where {' and '.join(filters)}" if filters else ""
+    values.append(max(1, min(200, int(limit))))
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            select id, event_id, from_status, to_status, actor_user_id, note, created_at
+            from event_status_history{where}
+            order by id desc
+            limit ?
+            """,
+            values,
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def get_summary(db_path: str | Path) -> dict[str, Any]:
