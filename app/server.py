@@ -3389,7 +3389,15 @@ def _admin_nav_html(active_path: str) -> str:
     def render_link(href: str, label: str) -> str:
         active = href == active_path
         current_attr = ' aria-current="page"' if active else ""
-        return f'<a class="{"active" if active else ""}" href="{href}"{current_attr}>{label}</a>'
+        full_titles = {
+            "/login": "로그인/회원가입",
+            "/signup": "로그인/회원가입",
+            "/events": "이벤트/처리 workflow",
+            "/model": "모델/YOLO 상태",
+            "/developer": "고급/API/테스트",
+        }
+        title_attr = f' title="{html.escape(full_titles[href])}"' if href in full_titles else ""
+        return f'<a class="{"active" if active else ""}" href="{href}"{title_attr}{current_attr}>{label}</a>'
 
     groups = [
         (
