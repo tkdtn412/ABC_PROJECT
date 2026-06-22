@@ -1399,10 +1399,25 @@ def admin_smoke_plan() -> dict[str, Any]:
     }
 
 
+def admin_operator_smoke_commands() -> list[dict[str, str]]:
+    """Return copyable smoke commands without triggering route render checks."""
+    return [
+        {"label": "첫 화면 로그인/회원가입", "command": "curl -fsS http://127.0.0.1:9620/ | head"},
+        {"label": "local health", "command": "curl -fsS http://127.0.0.1:9620/api/health"},
+        {"label": "local dashboard-state", "command": "curl -fsS http://127.0.0.1:9620/api/dashboard-state"},
+        {"label": "local status", "command": "curl -fsS http://127.0.0.1:9620/api/status"},
+        {
+            "label": "Wi-Fi health",
+            "command": "curl -fsS --max-time 5 http://32.192.196.129:9620/api/health",
+            "note": "host_network_may_timeout_even_when_local_9620_is_ok",
+        },
+    ]
+
+
 def admin_live_check(db_path: Path) -> dict[str, Any]:
     """Return a compact live verification target list for the route-based admin UI."""
     plan = admin_smoke_plan()
-    render_check = admin_render_check(db_path)
+    render_check = admin_render_check(db_path, include_developer_page=False)
     required_html_paths = [route["path"] for route in plan["html_routes"]]
     required_api_paths = [
         "/api/health",
@@ -1423,6 +1438,7 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
         "wifi_health_url": f"{WIFI_ADMIN_URL}api/health",
         "html_paths": required_html_paths,
         "api_paths": required_api_paths,
+        "operator_smoke_commands": admin_operator_smoke_commands(),
         "browser_sequence": [
             {"step": 1, "path": "/", "expected": "로그인/회원가입 첫 화면"},
             {"step": 2, "path": "/dashboard", "expected": "관리자 개요"},
@@ -2935,6 +2951,14 @@ refreshCurrentSession();
             "</tr>"
             for page in site_map["pages"]
         )
+        live_command_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(command.get('label', '')))}</td>"
+            f"<td><code>{html.escape(str(command.get('command', '')))}</code></td>"
+            f"<td>{html.escape(str(command.get('note') or ''))}</td>"
+            "</tr>"
+            for command in admin_operator_smoke_commands()
+        )
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
 <section class="card ok"><h2>완료 기준 체크리스트</h2><p class="small">Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다. 일반 운영 화면에는 raw API 진단을 섞지 않습니다.</p><table><thead><tr><th>항목</th><th>route</th><th>상태</th><th>증거</th></tr></thead><tbody>{done_rows}</tbody></table></section>
@@ -2950,6 +2974,7 @@ refreshCurrentSession();
 <tr><td>dashboard-state</td><td><a href="{html.escape(smoke['local']['dashboard_state'])}">{html.escape(smoke['local']['dashboard_state'])}</a></td><td><a href="{html.escape(smoke['wifi']['dashboard_state'])}">{html.escape(smoke['wifi']['dashboard_state'])}</a></td></tr>
 <tr><td>status</td><td><a href="{html.escape(smoke['local']['status'])}">{html.escape(smoke['local']['status'])}</a></td><td><a href="{html.escape(smoke['wifi']['status'])}">{html.escape(smoke['wifi']['status'])}</a></td></tr>
 </tbody></table><p class="small">이 표는 고급/API 전용이며, 일반 운영 페이지에는 raw JSON/API smoke 링크를 표시하지 않습니다.</p></section>
+<section class="card"><h2>라이브 smoke 명령</h2><p class="small">서버 반영 직후 운영자가 그대로 실행할 수 있는 최소 확인 명령입니다. Wi-Fi health는 이 호스트의 네트워크 경로 때문에 timeout일 수 있으므로 local 9620 결과와 분리해 판단합니다.</p><table><thead><tr><th>확인</th><th>명령</th><th>비고</th></tr></thead><tbody>{live_command_rows}</tbody></table></section>
 <section class="card"><h2>관리자 사이트맵</h2><p class="small">로그인/회원가입 첫 화면부터 운영, 매니저 확인, 고급/API까지 route별 역할을 한 표로 봅니다. 이 사이트맵 진단은 고급/API 페이지에만 표시합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th><th>용도</th></tr></thead><tbody>{site_map_rows}</tbody></table><p><a class="button" href="/api/admin-site-map">/api/admin-site-map 열기</a></p></section>
 <section class="card"><h2>멀티페이지 구성 진단</h2><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>

@@ -1160,6 +1160,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<tr><td>DB 안내 별칭 수</td><td>3</td></tr>", developer)
         self.assertIn("<tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>", developer)
         self.assertIn("라이브 smoke URL 표", developer)
+        self.assertIn("라이브 smoke 명령", developer)
+        self.assertIn("curl -fsS http://127.0.0.1:9620/api/health", developer)
+        self.assertIn("curl -fsS --max-time 5 http://32.192.196.129:9620/api/health", developer)
+        self.assertIn("host_network_may_timeout_even_when_local_9620_is_ok", developer)
         self.assertIn("http://127.0.0.1:9620/api/dashboard-state", developer)
         self.assertIn("http://32.192.196.129:9620/api/dashboard-state", developer)
         self.assertIn("http://32.192.196.129:9620/api/status", developer)
@@ -1625,11 +1629,23 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn(path, live_check["html_paths"])
         for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status", "/api/admin-render-check", "/api/db/inspection"):
             self.assertIn(path, live_check["api_paths"])
+        command_by_label = {command["label"]: command for command in live_check["operator_smoke_commands"]}
+        self.assertEqual(command_by_label["local health"]["command"], "curl -fsS http://127.0.0.1:9620/api/health")
+        self.assertEqual(command_by_label["local dashboard-state"]["command"], "curl -fsS http://127.0.0.1:9620/api/dashboard-state")
+        self.assertEqual(command_by_label["local status"]["command"], "curl -fsS http://127.0.0.1:9620/api/status")
+        self.assertEqual(
+            command_by_label["Wi-Fi health"]["command"],
+            "curl -fsS --max-time 5 http://32.192.196.129:9620/api/health",
+        )
+        self.assertEqual(command_by_label["Wi-Fi health"]["note"], "host_network_may_timeout_even_when_local_9620_is_ok")
         self.assertEqual(live_check["browser_sequence"][0]["path"], "/")
         self.assertIn("로그인/회원가입 첫 화면", live_check["browser_sequence"][0]["expected"])
         self.assertIn("SQLite 읽기 전용 DB 확인 안내", live_check["browser_sequence"][-1]["expected"])
         self.assertIn('href="/api/admin-live-check"', developer_html)
+        self.assertIn("라이브 smoke 명령", developer_html)
+        self.assertIn("host_network_may_timeout_even_when_local_9620_is_ok", developer_html)
         self.assertNotIn('href="/api/admin-live-check"', dashboard_html)
+        self.assertNotIn("라이브 smoke 명령", dashboard_html)
         self.assertFalse(live_check["privacy"]["contains_auth_hashes"])
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("token_hash", raw)
