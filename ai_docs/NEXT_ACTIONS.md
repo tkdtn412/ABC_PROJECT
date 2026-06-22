@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: 고급/API 전용 `/api/admin-user-journey`를 추가해 일반 운영자/카메라 담당/이벤트 담당/계정 담당/매니저가 로그인 후 어느 별도 관리자 페이지를 먼저 열어야 하는지 JSON으로 확인할 수 있게 했다. raw 링크는 `/developer`에만 노출하고 `/dashboard`와 로그인 랜딩에는 노출하지 않도록 테스트를 추가했다. `py_compile`, 전체 unittest 129개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: Priority 0 9620 다중 페이지 관리자 UI를 전체 재검증했다. `/`와 `/login`은 로그인/회원가입 첫 화면을 유지하고, `/dashboard`, `/cameras`, `/events`, `/auth`, `/session`, `/model`, `/settings`, `/developer`/`/api-tools`, `/db-guide`, `/work-status`는 별도 한국어 페이지로 렌더링된다. `py_compile` 및 전체 unittest 128개가 통과했으며, 라이브 9620 재시작 후 로컬 route/API smoke를 다시 수행한다.
 - 2026-06-22 current tick: 모든 9620 관리자 페이지 상단 메뉴의 현재 route 링크에 `aria-current="page"`를 추가해 다중 페이지 앱에서 사용자가 어느 화면에 있는지 더 명확히 표시한다. 렌더링 테스트가 `/login`, `/dashboard`, `/cameras`, `/events`, `/auth`, `/session`, `/model`, `/settings`, `/developer`, `/db-guide`, `/work-status` 등의 현재 메뉴 표시를 검증하도록 보강했다. `py_compile`, 128 unittest, local 9620 route/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: 매니저용 `/api/db/guide`를 추가해 SQLite DB 위치, `sqlite3 -readonly` 명령, 조회 금지 항목을 행 값/비밀 컬럼명 없이 JSON으로 확인할 수 있게 했다. raw JSON 링크는 `/developer` 고급/API 화면에만 노출하고 일반 운영 페이지와 `/db-guide`에는 링크를 두지 않도록 테스트를 추가했다. `py_compile`, 127 unittest, local 9620 HTML/API smoke 통과. Wi-Fi health는 timeout.
