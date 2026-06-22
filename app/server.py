@@ -527,6 +527,22 @@ def event_workflow_summary(db_path: Path) -> dict[str, Any]:
     resolved_count = int(status_counts.get("resolved", 0) or 0)
     unknown_count = int(status_counts.get("unknown", 0) or 0)
     unresolved_count = new_count + acknowledged_count + unknown_count
+    unresolved_events = list_events(db_path, unresolved_only=True, limit=200)
+    now = datetime.now(timezone.utc)
+    oldest_unresolved_event = None
+    oldest_unresolved_dt = None
+    for event in unresolved_events:
+        created_at = _parse_utc(event.get("created_at"))
+        if created_at is None:
+            continue
+        if oldest_unresolved_dt is None or created_at < oldest_unresolved_dt:
+            oldest_unresolved_dt = created_at
+            oldest_unresolved_event = event
+    oldest_unresolved_age_seconds = (
+        max(0, int((now - oldest_unresolved_dt).total_seconds()))
+        if oldest_unresolved_dt is not None
+        else None
+    )
     latest_history = public_event_status_history(db_path, limit=1)
     latest_event = summary.get("latest_event")
     return {
@@ -537,6 +553,19 @@ def event_workflow_summary(db_path: Path) -> dict[str, Any]:
         "unresolved": unresolved_count,
         "total": int(summary.get("event_count", 0) or 0),
         "latest_event": public_event(latest_event) if isinstance(latest_event, dict) else None,
+        "oldest_unresolved_event": public_event(oldest_unresolved_event) if isinstance(oldest_unresolved_event, dict) else None,
+        "oldest_unresolved_created_at": oldest_unresolved_dt.isoformat() if oldest_unresolved_dt else None,
+        "oldest_unresolved_age_seconds": oldest_unresolved_age_seconds,
+        "oldest_unresolved_age_minutes": (
+            oldest_unresolved_age_seconds // 60 if oldest_unresolved_age_seconds is not None else None
+        ),
+        "unresolved_sla_status": (
+            "none"
+            if unresolved_count == 0
+            else "attention"
+            if (oldest_unresolved_age_seconds or 0) >= 3600
+            else "watch"
+        ),
         "latest_status_change": latest_history["records"][0] if latest_history["records"] else None,
         "operator_next_action": "review_new_events" if new_count else "resolve_acknowledged_events" if acknowledged_count else "monitor",
         "privacy": {
@@ -3017,6 +3046,7 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
 <div class="grid">
  <section class="card"><div class="label">카메라 수/온라인</div><div class="metric" id="overview-camera-count">{summary['online_camera_count']} / {summary['camera_count']}</div><p class="small">세부 관리는 카메라 관리 페이지에서 확인</p></section>
  <section class="card"><div class="label">이벤트 수/신규/미해결</div><div class="metric" id="overview-event-count">{summary['event_count']} / {summary['new_event_count']} / {workflow.get('unresolved', 0)}</div><p class="small">new → acknowledged → resolved workflow</p></section>
+ <section class="card"><div class="label">가장 오래된 미해결</div><div class="metric" id="overview-oldest-unresolved">{html.escape(str(workflow.get('oldest_unresolved_age_minutes') if workflow.get('oldest_unresolved_age_minutes') is not None else '없음'))}</div><p class="small">분 단위 경과 / 상태 {html.escape(str(workflow.get('unresolved_sla_status') or 'none'))}</p></section>
  <section class="card"><div class="label">인증/세션 상태</div><div class="metric" id="overview-auth-count">{auth_summary['user_count']} / {auth_summary['active_session_count']}</div><p class="small">로컬 사용자 / 활성 세션, 인증 내부값 비공개</p></section>
  <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric" id="overview-model-status">{html.escape(str(detector.get('model_status')))}</div><p class="small" id="overview-model-detail">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
  <section class="card"><div class="label">마지막 새로고침</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">페이지 로드 시점 기준</p></section>
@@ -3086,6 +3116,7 @@ async function refreshOverviewCards() {
     const detector = data.detector || {};
     document.getElementById('overview-camera-count').textContent = `${summary.online_camera_count || 0} / ${summary.camera_count || 0}`;
     document.getElementById('overview-event-count').textContent = `${summary.event_count || 0} / ${summary.new_event_count || 0} / ${workflow.unresolved || 0}`;
+    document.getElementById('overview-oldest-unresolved').textContent = workflow.oldest_unresolved_age_minutes ?? '없음';
     document.getElementById('overview-auth-count').textContent = `${auth.user_count || 0} / ${auth.active_session_count || 0}`;
     document.getElementById('overview-model-status').textContent = detector.model_status || 'unknown';
     document.getElementById('overview-model-detail').textContent = `backend ${detector.backend_type || 'unknown'} / real inference ${Boolean(detector.real_model_inference_active)}`;
@@ -3131,7 +3162,7 @@ setInterval(refreshOverviewCards, 30000);
         )
         current_filter = "미해결" if unresolved_only else status_filter or "전체"
         content = f"""<section class="hero"><h1>이벤트/처리 workflow</h1><p class="lead">도로 위험 이벤트를 new → acknowledged → resolved 순서로 처리합니다.</p></section>
-<div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section></div>
+<div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section><section class="card"><div class="label">미해결 경과</div><div class="metric">{html.escape(str(workflow.get('oldest_unresolved_age_minutes') if workflow.get('oldest_unresolved_age_minutes') is not None else '없음'))}</div><p class="small">가장 오래된 미해결 이벤트 기준, 상태 {html.escape(str(workflow.get('unresolved_sla_status') or 'none'))}</p></section></div>
 <section class="card"><h2>이벤트 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. API 원문이 아니라 운영 화면 안에서 상태별 이벤트만 빠르게 봅니다.</p><p><a class="button" href="/events">전체</a> <a class="button" href="/events?status=new">신규</a> <a class="button" href="/events?status=acknowledged">확인됨</a> <a class="button" href="/events?status=resolved">해결됨</a> <a class="button" href="/events?unresolved_only=1">미해결</a></p></section>
 <section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(filtered_events)}</section>
 <script>

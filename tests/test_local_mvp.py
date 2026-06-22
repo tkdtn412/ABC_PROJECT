@@ -3029,10 +3029,16 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "details": {"stream_url": "http://127.0.0.1:9621/private"},
             },
         )
+        old_created_at = (datetime.now(timezone.utc) - timedelta(hours=2, minutes=5)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update events set created_at=? where id=?", (old_created_at, created_new["event"]["id"]))
+            conn.commit()
 
         workflow = self.get_json("/api/events/workflow")
         summary = self.get_json("/api/summary")
         state = self.get_json("/api/dashboard-state")
+        dashboard_html = self.html("/dashboard")
+        events_html = self.html("/events")
         raw = json.dumps({"workflow": workflow, "summary": summary, "state": state}, ensure_ascii=False)
 
         self.assertEqual(workflow["new"], 1)
@@ -3042,6 +3048,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(workflow["total"], 3)
         self.assertEqual(workflow["operator_next_action"], "review_new_events")
         self.assertEqual(workflow["latest_event"]["id"], created_resolved["event"]["id"])
+        self.assertEqual(workflow["oldest_unresolved_event"]["id"], created_new["event"]["id"])
+        self.assertEqual(workflow["oldest_unresolved_event"]["status"], "new")
+        self.assertGreaterEqual(workflow["oldest_unresolved_age_minutes"], 120)
+        self.assertEqual(workflow["unresolved_sla_status"], "attention")
+        self.assertEqual(summary["event_workflow"]["oldest_unresolved_event"]["id"], created_new["event"]["id"])
+        self.assertEqual(state["event_workflow"]["unresolved_sla_status"], "attention")
         self.assertEqual(summary["event_workflow"]["unresolved"], workflow["unresolved"])
         self.assertEqual(state["event_workflow"]["acknowledged"], workflow["acknowledged"])
         self.assertFalse(workflow["privacy"]["contains_private_details"])
@@ -3049,6 +3061,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(created_new["event"]["status"], "new")
         self.assertEqual(created_ack["event"]["status"], "acknowledged")
         self.assertNotIn("details", workflow["latest_event"])
+        self.assertNotIn("details", workflow["oldest_unresolved_event"])
+        self.assertIn("가장 오래된 미해결", dashboard_html)
+        self.assertIn('id="overview-oldest-unresolved"', dashboard_html)
+        self.assertIn("workflow.oldest_unresolved_age_minutes", dashboard_html)
+        self.assertIn("미해결 경과", events_html)
+        self.assertIn("가장 오래된 미해결 이벤트 기준", events_html)
         self.assertNotIn("/home/jjy_laptop/private", raw)
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("http://127.0.0.1:9621/private", raw)
