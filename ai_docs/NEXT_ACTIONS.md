@@ -7,6 +7,7 @@
 - 다음 기능 개발은 Priority 0 회귀 검증을 유지하면서 인증 세션 UX, 카메라 연결 상태, 이벤트 처리 workflow, 모델 상태 순서로 계속 진행한다.
 - 2026-06-22 current tick: 로그인/회원가입 랜딩에 `사용자별 첫 이동` 안내 표를 추가해 운영 매니저/카메라 담당/이벤트 담당/계정 담당/매니저·개발자가 어느 별도 페이지를 먼저 열어야 하는지 바로 보이게 했다. `py_compile`, 122 unittest, local 9620 HTML/API smoke 통과. Wi-Fi health는 이 호스트에서 timeout.
 - 2026-06-22 current tick: 이벤트 workflow에 `SLA 초과 미해결` 운영 필터를 추가했다. `/events`에 SLA 초과 카드와 `/events?overdue=1` 필터를 표시하고, `/api/events?overdue=1` 및 `/api/events/workflow`가 60분 이상 미처리 미해결 이벤트 수/목록을 privacy-safe public event 형태로 반환한다. `py_compile`, 122 unittest, local 9620 route/API smoke 통과. Wi-Fi health는 이 호스트에서 timeout.
+- 2026-06-22 current tick: 매니저 DB 확인 안내 별칭에 `/database-guide`를 추가해 `/db-guide`, `/db`, `/database`, `/database-guide`가 모두 같은 읽기 전용 DB 안내로 연결된다. route manifest/render check/test를 갱신했고 `py_compile`, 122 unittest 통과.
 
 ## Safe completed setup
 
