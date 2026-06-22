@@ -1914,7 +1914,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(live_check["wifi_health_url"], "http://32.192.196.129:9620/api/health")
         for path in ("/", "/login", "/signup", "/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/db-guide", "/work-status"):
             self.assertIn(path, live_check["html_paths"])
-        for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status", "/api/admin-render-check", "/api/db/inspection"):
+        for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status", "/api/network/health-links", "/api/admin-render-check", "/api/db/inspection"):
             self.assertIn(path, live_check["api_paths"])
         command_by_label = {command["label"]: command for command in live_check["operator_smoke_commands"]}
         self.assertEqual(command_by_label["local health"]["command"], "curl -fsS http://127.0.0.1:9620/api/health")
@@ -1936,6 +1936,26 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="/api/admin-live-check"', dashboard_html)
         self.assertNotIn("라이브 smoke 명령", dashboard_html)
         self.assertFalse(live_check["privacy"]["contains_auth_hashes"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_network_health_links_are_developer_only_and_privacy_safe(self):
+        links = self.get_json("/api/network/health-links")
+        raw = json.dumps(links, ensure_ascii=False)
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+
+        self.assertEqual(links["scope"], "admin_network_health_links")
+        self.assertEqual(links["local"]["health_url"], "http://127.0.0.1:9620/api/health")
+        self.assertEqual(links["wifi"]["health_url"], "http://32.192.196.129:9620/api/health")
+        self.assertEqual(links["wifi"]["command"], "curl -fsS --max-time 5 http://32.192.196.129:9620/api/health")
+        self.assertTrue(links["policy"]["does_not_probe_network"])
+        self.assertFalse(links["policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertIn('href="/api/network/health-links"', developer_html)
+        self.assertNotIn('href="/api/network/health-links"', dashboard_html)
+        self.assertFalse(links["privacy"]["contains_auth_hashes"])
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("stream_url", raw)
