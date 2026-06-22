@@ -4779,6 +4779,11 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <section class="card"><h2>상태 출처</h2><p class="small">표시는 runtime JSON의 allowlist 필드만 사용합니다. 로그, DB 파일, 프레임/영상, 세션/토큰/해시는 이 화면에 렌더링하지 않습니다. 마지막 갱신: {html.escape(str(work_summary['updated_at']))}</p></section>
 <div class="grid"><section class="card"><h2>9620 관리자 화면</h2><p class="small">제품 관리자 UI는 로그인/회원가입 첫 화면에서 시작합니다.</p><p><a class="button" href="http://127.0.0.1:9620/">로컬 9620 열기</a> <a class="button" href="http://32.192.196.129:9620/">Wi-Fi 9620 열기</a></p></section><section class="card"><h2>9620 health 확인</h2><p class="small">서버/API 생존 확인만 필요할 때 사용합니다. Wi-Fi health는 호스트 네트워크 상태에 따라 타임아웃될 수 있으므로 로컬 health와 함께 판정합니다.</p><p><a class="button" href="http://127.0.0.1:9620/api/health">로컬 health</a> <a class="button" href="http://32.192.196.129:9620/api/health">Wi-Fi health</a></p></section></div>
 <div class="grid"><section class="card"><h2>로컬 작업 현황</h2><p><a class="button" href="http://127.0.0.1:9520/">http://127.0.0.1:9520/</a></p></section><section class="card"><h2>Wi-Fi 작업 현황</h2><p><a class="button" href="http://32.192.196.129:9520/">http://32.192.196.129:9520/</a></p></section></div>
+<section class="card ok"><h2>9620/9520 역할 분리 확인</h2><p class="small">운영자는 제품 기능을 9620에서 사용하고, 매니저는 장기 작업/비용/검증 상태를 9520 또는 이 요약 화면에서 확인합니다. worker 이름만 보고 미작업으로 판단하지 않습니다.</p><table><thead><tr><th>대상</th><th>역할</th><th>확인 화면</th></tr></thead><tbody>
+<tr><td>9620 관리자 UI</td><td>로그인/회원가입, 카메라, 이벤트, 인증, 모델, DB 안내의 제품 화면</td><td><a href="http://127.0.0.1:9620/">로컬 9620</a> / <a href="http://32.192.196.129:9620/">Wi-Fi 9620</a></td></tr>
+<tr><td>9520 작업 현황</td><td>작업자, 비용, Codex 사용량, 장기 실행 상태 확인</td><td><a href="http://127.0.0.1:9520/">로컬 9520</a> / <a href="http://32.192.196.129:9520/">Wi-Fi 9520</a></td></tr>
+<tr><td>dashboardworker/qaworker</td><td>통합 작업에 포함/자동 검증 단계에 포함될 수 있음</td><td><code>/work-status</code> 요약과 9520 작업 현황</td></tr>
+</tbody></table></section>
 <section class="card ok"><h2>작업자 설명</h2><p class="small">dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다. backendworker가 UI 반영과 테스트를 함께 수행한 경우에도 이를 단순 미작업으로 해석하지 않습니다.</p></section>"""
         return _admin_layout("작업 현황", "/work-status", content)
 
