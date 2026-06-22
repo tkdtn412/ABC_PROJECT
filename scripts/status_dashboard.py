@@ -208,6 +208,12 @@ def ko_text(value: Any) -> str:
         "verified_live_on_local_9620_external_wifi_health_timeout": "로컬 9620 검증 완료, 외부 Wi‑Fi 접속은 시간초과",
         "local-mvp-camera-sender-ready": "로컬 MVP 카메라 송신 준비 단계",
         "local_laptop_only_isolated": "로컬 노트북 전용 격리 모드",
+        "PRIORITY 0: convert 9620 admin dashboard to true multi-page UI, not one long same-page anchor dashboard": "최우선: 9620 관리자 화면을 한 화면 긴 목록이 아니라 여러 페이지 앱으로 분리",
+        "first screen must be 로그인/회원가입; after login/local mock route to admin overview": "첫 화면은 로그인/회원가입, 로그인 후 관리자 개요로 이동",
+        "separate pages/routes: overview, cameras, events/workflow, auth/sessions, model/YOLO, settings, developer/API tools, work-status": "개요·카메라·이벤트 처리·인증/세션·모델/YOLO·설정·고급 API·작업 현황을 별도 페이지로 구성",
+        "add DB viewing guide/page with SQLite path and safe read-only table/query commands": "DB 확인 안내 페이지와 안전한 읽기 전용 SQLite 명령 제공",
+        "raw API/JSON links only under 고급/API, not mixed into normal operator pages": "원문 API/JSON 링크는 일반 운영 화면이 아니라 고급/API 메뉴에만 배치",
+        "login_landing_local_auth_flow": "로그인/회원가입 시작 화면과 로컬 인증 흐름",
     }
     if text in exact:
         return exact[text]
@@ -464,8 +470,21 @@ def progress_bar(percent: Any, label: str = "") -> str:
     )
 
 
+def checklist_marker(status: str, checked: bool, label: str) -> str:
+    """Render different visual marks; only completed items are real checked boxes."""
+    if checked or status == "완료":
+        return f'<input class="check-box" type="checkbox" disabled checked aria-label="{html.escape(label)} 완료">'
+    if "막힘" in status or "확인 필요" in status:
+        return '<span class="state-mark state-blocked" aria-label="막힘/확인 필요">!</span>'
+    if "진행" in status:
+        return '<span class="state-mark state-working" aria-label="진행 중">▶</span>'
+    if "대기" in status:
+        return '<span class="state-mark state-waiting" aria-label="대기">○</span>'
+    return '<span class="state-mark state-open" aria-label="미완료">–</span>'
+
+
 def checklist_html(items: list[dict[str, Any]], *, compact: bool = False) -> str:
-    """Render disabled checklist rows instead of fuzzy progress percentages."""
+    """Render checklist rows: completed=checked, active/waiting/blocked=different non-check marks."""
     if not items:
         return '<div class="empty">체크할 작업 항목이 없습니다.</div>'
     klass = "checklist checklist-compact" if compact else "checklist"
@@ -478,7 +497,7 @@ def checklist_html(items: list[dict[str, Any]], *, compact: bool = False) -> str
         tone_name = str(item.get("tone") or ("done" if checked else "neutral"))
         rows.append(
             f'<li class="check-item check-{html.escape(tone_name)}">'
-            f'<input type="checkbox" disabled {"checked" if checked else ""} aria-label="{html.escape(label)}">'
+            f'{checklist_marker(status, checked, label)}'
             f'<span><b>{html.escape(label)}</b>'
             f'<em>{html.escape(status)}</em>'
             f'{f"<small>{html.escape(detail)}</small>" if detail else ""}'
@@ -492,7 +511,7 @@ def project_checklist_items(project: dict[str, Any], feature_worker: dict[str, A
     for achievement in project.get("last_3h_achievements") or []:
         label = achievement.get("message") if isinstance(achievement, dict) else achievement
         items.append({"label": label, "checked": True, "status": "완료", "tone": "done"})
-    current = feature_worker.get("message") or (project.get("latest_iteration") or {}).get("feature") or project.get("phase")
+    current = current_work_title(project, feature_worker)
     if current:
         items.append({"label": current, "checked": False, "status": "진행 중", "tone": "good", "detail": "현재 주 작업"})
     for action in project.get("next_actions") or []:
@@ -535,6 +554,78 @@ def timeline_html(items: list[dict[str, Any]]) -> str:
         f'</li>'
         for item in items
     )
+
+
+def suspicion_for_elapsed(seconds: Any, state: Any, *, expected_minutes: int = 45) -> dict[str, str]:
+    """Return a plain-Korean watch label when work is unusually long."""
+    state_text = str(state or "unknown").lower()
+    if state_text in {"completed", "success", "stopped", "idle", "offline"}:
+        return {"label": "정상", "tone": "neutral", "detail": "현재 장시간 진행 의심 없음"}
+    if seconds is None:
+        return {"label": "확인 필요", "tone": "warn", "detail": "시작/경과 기준 시간이 부족합니다"}
+    if seconds >= expected_minutes * 60 * 2:
+        return {"label": "의심", "tone": "bad", "detail": f"예상 {expected_minutes}분의 2배 이상 진행 중"}
+    if seconds >= expected_minutes * 60:
+        return {"label": "주의", "tone": "warn", "detail": f"예상 {expected_minutes}분을 넘겨 진행 중"}
+    return {"label": "정상", "tone": "good", "detail": f"예상 {expected_minutes}분 안에서 진행 중"}
+
+
+def dashboard_duration_summary(data: dict[str, Any]) -> dict[str, Any]:
+    """Pick the most useful start/elapsed baseline for the top dashboard summary."""
+    processes = data.get("process_details") or []
+    worker_cards_data = data.get("worker_cards") or []
+    candidates = []
+    for proc in processes:
+        if proc.get("elapsed_seconds") is not None:
+            candidates.append({
+                "name": proc.get("name") or "프로세스",
+                "state": proc.get("state"),
+                "started_at_display": proc.get("started_at_display"),
+                "elapsed_seconds": proc.get("elapsed_seconds"),
+                "elapsed_display": proc.get("elapsed_display"),
+                "ended_at_display": "진행 중",
+            })
+    for card in worker_cards_data:
+        if card.get("elapsed_seconds") is not None:
+            candidates.append({
+                "name": card.get("name") or "작업자",
+                "state": card.get("state"),
+                "started_at_display": card.get("started_at_display"),
+                "elapsed_seconds": card.get("elapsed_seconds"),
+                "elapsed_display": card.get("elapsed_display"),
+                "ended_at_display": "완료 전" if str(card.get("state")).lower() in {"working", "running"} else "해당 없음",
+            })
+    if not candidates:
+        return {"name": "기준 없음", "state": "unknown", "started_at_display": "시작 기록 없음", "elapsed_seconds": None, "elapsed_display": "알 수 없음", "ended_at_display": "알 수 없음", "watch": suspicion_for_elapsed(None, "unknown")}
+    chosen = max(candidates, key=lambda item: int(item.get("elapsed_seconds") or 0))
+    chosen["watch"] = suspicion_for_elapsed(chosen.get("elapsed_seconds"), chosen.get("state"))
+    return chosen
+
+
+def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], workers: dict[str, Any]) -> str:
+    active = project.get("active_autonomous_worker") if isinstance(project.get("active_autonomous_worker"), dict) else {}
+    priority = active.get("priority") if isinstance(active.get("priority"), list) else []
+    feature_message = ko_text(feature_worker.get("message") or "")
+    latest = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
+    if priority:
+        core = " / ".join(ko_text(str(item)) for item in priority[:3])
+    elif latest.get("feature"):
+        core = ko_text(latest.get("feature"))
+    elif feature_message:
+        core = feature_message
+    else:
+        active_workers = [f"{name}: {ko_text(info.get('task') or info.get('state'))}" for name, info in workers.items() if str(info.get("state")).lower() in {"working", "running"}]
+        core = " / ".join(active_workers[:3]) or "작업 내용 확인 중"
+    return core
+
+
+def current_work_title(project: dict[str, Any], feature_worker: dict[str, Any]) -> str:
+    active = project.get("active_autonomous_worker") if isinstance(project.get("active_autonomous_worker"), dict) else {}
+    priority = active.get("priority") if isinstance(active.get("priority"), list) and active.get("priority") else []
+    if priority:
+        return ko_text(str(priority[0]))
+    latest = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
+    return ko_text(latest.get("feature") or feature_worker.get("message") or project.get("phase") or "현재 작업 확인 중")
 
 
 def elapsed_dd(seconds: Any, display: Any) -> str:
@@ -618,6 +709,10 @@ def render_html(data: dict[str, Any]) -> bytes:
     latest_iteration = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
     feature_worker = data.get("feature_worker") if isinstance(data.get("feature_worker"), dict) else {}
     project_checks = project_checklist_items(project, feature_worker)
+    duration_summary = dashboard_duration_summary(data)
+    watch = duration_summary.get("watch", {})
+    work_title = current_work_title(project, feature_worker)
+    work_summary = background_summary(project, feature_worker, data.get("workers") or {})
 
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -634,7 +729,7 @@ h1{{font-size:clamp(30px,5vw,56px);line-height:1;letter-spacing:-1.05px;margin:0
 .badge{{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:590;border:1px solid var(--border)}} .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}} .badge-good{{color:var(--good);background:rgba(39,166,68,.12)}} .badge-done{{color:var(--done);background:rgba(16,185,129,.12)}} .badge-warn{{color:var(--warn);background:rgba(217,154,39,.12)}} .badge-bad{{color:var(--bad);background:rgba(239,68,68,.12)}} .badge-neutral{{color:#a8b3c5;background:rgba(255,255,255,.04)}}
 .kpi{{display:flex;flex-direction:column;gap:8px;min-height:145px}} .kpi-value{{font-size:34px;font-weight:590;letter-spacing:-.7px}} .task{{min-height:48px;color:#d0d6e0}} .percent{{text-align:right;margin:.45rem 0 0;color:#d0d6e0;font-size:13px}}
 .progress{{height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.06)}} .progress span{{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),#8bd3ff)}}
-.checklist{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px;max-height:520px;overflow:auto}} .checklist-compact{{max-height:none}} .check-item{{display:grid;grid-template-columns:22px 1fr;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:10px;background:rgba(255,255,255,.025)}} .check-item input{{width:18px;height:18px;margin-top:1px;accent-color:var(--done)}} .check-item span{{display:grid;gap:4px}} .check-item b{{font-size:14px;font-weight:560;color:#eef2f8}} .check-item em{{font-style:normal;font-size:12px;color:#a8b3c5}} .check-item small{{font-size:12px;color:var(--muted)}} .check-done{{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.06)}} .check-good{{border-color:rgba(39,166,68,.35)}} .check-warn{{border-color:rgba(217,154,39,.45);background:rgba(217,154,39,.06)}} .check-bad{{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.06)}}
+.checklist{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px;max-height:520px;overflow:auto}} .checklist-compact{{max-height:none}} .check-item{{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:10px;background:rgba(255,255,255,.025)}} .check-box{{width:19px;height:19px;margin-top:1px;accent-color:var(--done)}} .state-mark{{display:inline-grid!important;place-items:center;width:21px;height:21px;margin-top:0;border-radius:7px;font-size:12px;font-weight:800;border:1px solid var(--border)}} .state-working{{color:var(--good);background:rgba(39,166,68,.13)}} .state-waiting{{color:#a8b3c5;background:rgba(255,255,255,.05)}} .state-blocked{{color:var(--bad);background:rgba(239,68,68,.13)}} .state-open{{color:#a8b3c5;background:rgba(255,255,255,.04)}} .check-item span:not(.state-mark){{display:grid;gap:4px}} .check-item b{{font-size:14px;font-weight:560;color:#eef2f8}} .check-item em{{font-style:normal;font-size:12px;color:#a8b3c5}} .check-item small{{font-size:12px;color:var(--muted)}} .check-done{{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.06)}} .check-good{{border-color:rgba(39,166,68,.35)}} .check-warn{{border-color:rgba(217,154,39,.45);background:rgba(217,154,39,.06)}} .check-bad{{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.06)}} .summary-card{{grid-column:span 2}} .work-title{{font-size:18px;font-weight:650;margin:6px 0 10px;color:#fff}} .summary-text{{color:#d0d6e0;margin:0}} .watch-good{{color:var(--good)}} .watch-warn{{color:var(--warn)}} .watch-bad{{color:var(--bad)}} .watch-neutral{{color:#a8b3c5}}
 .meta-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}} dt{{color:var(--muted2);font-size:11px;margin-bottom:4px}} dd{{margin:0;font-size:13px;color:#d0d6e0;word-break:break-word}}
 .timeline{{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-height:680px;overflow:auto}} .timeline-item{{position:relative;padding:12px 12px 12px 42px;border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025)}} .timeline-item::before{{content:"";position:absolute;left:16px;top:18px;width:10px;height:10px;border-radius:50%;background:#8a8f98;box-shadow:0 0 0 5px rgba(255,255,255,.04)}} .timeline-good::before{{background:var(--good)}} .timeline-done::before{{background:var(--done)}} .timeline-warn::before{{background:var(--warn)}} .timeline-bad::before{{background:var(--bad)}} .timeline time{{display:block;color:#d0d6e0;font-family:ui-monospace,monospace;font-size:12px;margin-bottom:4px}} .timeline p{{margin:4px 0 0;color:#a8b3c5;font-size:14px}}
 table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-bottom:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}} th{{color:#d0d6e0;font-weight:510;font-size:12px}} .table-wrap{{overflow:auto}} pre{{background:#050607;color:#d0d6e0;padding:14px;border-radius:12px;border:1px solid var(--border);overflow:auto;font-size:12px}} details{{margin-top:10px}} summary{{cursor:pointer;color:#d0d6e0;font-size:13px}} details code{{display:block;margin-top:8px;color:#a8b3c5;word-break:break-all}}
@@ -647,13 +742,12 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
   <div class="hero-actions"><span class="pill">자동 새로고침 15초</span><span class="pill">표시 시각 KST {html.escape(str(data.get('generated_at_display')))}</span><span class="pill">ROOT {html.escape(str(data.get('root')))}</span></div>
 </section>
 <section class="grid">
-  <article class="card kpi"><h2>전체 상태</h2><div>{badge(overall)}</div><p class="muted">단계: {html.escape(ko_text(project.get('phase','unknown')))} · 모드: {html.escape(str(active_mode))}</p><p><strong>진행도 %는 숨기고 아래 작업 체크리스트 기준으로 표시합니다.</strong></p></article>
-  <article class="card kpi"><h2>현재 주 작업</h2><div>{badge(feature_worker.get('state') or overall)}</div><p>{html.escape(ko_text(feature_worker.get('message') or latest_iteration.get('feature') or project.get('phase') or '작업 정보 확인 중'))}</p><p class="muted">최근 반복: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
+  <article class="card kpi summary-card"><h2>백그라운드 전체가 하는 일</h2><div>{badge(feature_worker.get('state') or overall)}</div><p class="work-title">{html.escape(work_title)}</p><p class="summary-text">{html.escape(work_summary)}</p><p class="muted">최근 반복/검증: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
+  <article class="card kpi"><h2>작업 시간 감시</h2><div class="watch-{html.escape(str(watch.get('tone','neutral')))}"><strong>{html.escape(str(watch.get('label','확인 중')))}</strong> · {html.escape(str(watch.get('detail','')))}</div><dl class="meta-grid"><div><dt>기준 작업</dt><dd>{html.escape(str(duration_summary.get('name')))}</dd></div><div><dt>시작</dt><dd>{html.escape(str(duration_summary.get('started_at_display')))}</dd></div><div><dt>경과</dt>{elapsed_dd(duration_summary.get('elapsed_seconds'), duration_summary.get('elapsed_display'))}</div><div><dt>종료</dt><dd>{html.escape(str(duration_summary.get('ended_at_display')))}</dd></div></dl></article>
   <article class="card kpi"><h2>Codex 사용량</h2><p>5시간 기준 <strong>{html.escape(str(codex.get('codex_5h_remaining','unknown')))}</strong></p><p>주간 기준 <strong>{html.escape(str(codex.get('codex_weekly_remaining','unknown')))}</strong></p><p class="muted">모르면 unknown으로 표시합니다. 추정값을 지어내지 않습니다.</p></article>
 </section>
-<section class="card {'warning' if isolation else ''}"><h2>프로젝트 격리 상태</h2><p>이 화면은 <b>{PROJECT_NAME}</b>의 runtime JSON, 로그, 현재 하네스 프로세스만 표시합니다.</p><ul>{list_items(isolation) if isolation else '<li>기존 ABC_PROJECT 프로세스 영향 없음</li>'}</ul></section>
 <section class="wide-grid">
-  <article class="card"><h2>작업 체크리스트</h2><p class="muted">완료된 항목은 체크, 진행 중·대기·막힘 항목은 미체크로 표시합니다.</p>{checklist_html(project_checks)}</article>
+  <article class="card"><h2>작업 체크리스트</h2><p class="muted">완료만 체크(✓)하고, 진행 중은 ▶, 대기는 ○, 막힘/확인 필요는 !로 구분합니다.</p>{checklist_html(project_checks)}</article>
   <article class="card"><h2>시간별 작업 기록</h2><p class="muted">예: 2026/06/22 12:13:23 로그인 UI 완성 형식으로, 완료/로그/시작/작업자 heartbeat를 최신순 표시합니다.</p><ol class="timeline">{timeline_html(data.get('timeline') or [])}</ol></article>
 </section>
 <section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>

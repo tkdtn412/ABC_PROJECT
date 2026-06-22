@@ -730,6 +730,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("runLandingAuth('/api/auth/login'", html)
         self.assertIn("runLandingAuth('/api/auth/signup'", html)
         self.assertIn("localStorage.setItem('abcRoadSessionToken'", html)
+        self.assertIn("localStorage.setItem('abcRoadCctvSessionToken'", html)
         self.assertIn("window.location.href = '/dashboard'", html)
         self.assertIn('href="/login"', html)
         self.assertIn('href="/signup"', html)
@@ -787,6 +788,7 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("로그아웃", rendered)
         self.assertIn("localStorage.removeItem('abcRoadSessionToken')", rendered)
+        self.assertIn("localStorage.removeItem('abcRoadCctvSessionToken')", rendered)
         self.assertIn('href="/login"', rendered)
         self.assertIn('href="/dashboard"', rendered)
         self.assertIn("Bearer logout API", rendered)
@@ -794,6 +796,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("session_token", rendered)
         self.assertNotIn("token_hash", rendered)
         self.assertNotIn("password_hash", rendered)
+
+    def test_admin_auth_js_accepts_landing_session_storage_key(self):
+        rendered = self.html("/auth")
+
+        self.assertIn("localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken')", rendered)
+        self.assertIn("localStorage.setItem('abcRoadCctvSessionToken', token)", rendered)
+        self.assertIn("localStorage.setItem('abcRoadSessionToken', token)", rendered)
+        self.assertIn("localStorage.removeItem('abcRoadCctvSessionToken')", rendered)
+        self.assertIn("localStorage.removeItem('abcRoadSessionToken')", rendered)
 
     def test_raw_api_links_and_db_guide_are_developer_page_only(self):
         normal_pages = ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"]
@@ -973,11 +984,19 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("작업 체크리스트", html)
         self.assertIn("진행도 % 대신 작업 체크리스트", html)
+        self.assertIn("백그라운드 전체가 하는 일", html)
+        self.assertIn("작업 시간 감시", html)
+        self.assertIn("완료만 체크", html)
         self.assertIn('type="checkbox" disabled checked', html)
+        self.assertIn('state-working', html)
+        self.assertIn('state-waiting', html)
+        self.assertIn('state-blocked', html)
         self.assertIn("로그인 UI 완성", html)
         self.assertIn("카메라 연결 확인", html)
         self.assertIn("GPU 승인 대기", html)
         self.assertIn("확인 방식</dt><dd>체크리스트", html)
+        self.assertNotIn("<h2>전체 상태</h2>", html)
+        self.assertNotIn("프로젝트 격리 상태", html)
         self.assertNotIn('role="progressbar"', html)
         self.assertNotIn(">85%</div>", html)
 

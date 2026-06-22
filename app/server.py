@@ -1237,11 +1237,16 @@ async function saveCameraSettings(event) {{
   }}
 }}
 function authToken() {{
-  return localStorage.getItem('abcRoadCctvSessionToken') || '';
+  return localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
 }}
 function setAuthToken(token) {{
-  if (token) localStorage.setItem('abcRoadCctvSessionToken', token);
-  else localStorage.removeItem('abcRoadCctvSessionToken');
+  if (token) {{
+    localStorage.setItem('abcRoadCctvSessionToken', token);
+    localStorage.setItem('abcRoadSessionToken', token);
+  }} else {{
+    localStorage.removeItem('abcRoadCctvSessionToken');
+    localStorage.removeItem('abcRoadSessionToken');
+  }}
   document.getElementById('auth-status').textContent = token ? '토큰 저장됨' : '로그인 안 됨';
 }}
 function authPayload() {{
@@ -1426,7 +1431,10 @@ async function runLandingAuth(path, payload) {
     return;
   }
   const token = data.session && data.session['session_' + 'token'];
-  if (token) localStorage.setItem('abcRoadSessionToken', token);
+  if (token) {
+    localStorage.setItem('abcRoadSessionToken', token);
+    localStorage.setItem('abcRoadCctvSessionToken', token);
+  }
   landingAuthResult.textContent = '성공 - 관리자 개요로 이동';
   window.location.href = '/dashboard';
 }
@@ -1452,8 +1460,8 @@ document.getElementById('landing-signup-form').addEventListener('submit', (event
 def render_logout_page() -> bytes:
     content = """<section class="hero"><h1>로그아웃</h1>
 <p class="lead">이 브라우저에 저장된 로컬 mock 세션 토큰을 제거했습니다. 서버 세션 폐기는 고급/API 페이지의 Bearer logout API로 확인할 수 있습니다.</p></section>
-<section class="card ok"><h2>로컬 화면 상태</h2><p class="small">브라우저 localStorage의 abcRoadSessionToken 값을 삭제합니다. 비밀번호, 토큰 원문, token hash, password hash는 화면에 표시하지 않습니다.</p><p><a class="button" href="/login">로그인 화면으로 이동</a> <a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>
-<script>localStorage.removeItem('abcRoadSessionToken');</script>"""
+<section class="card ok"><h2>로컬 화면 상태</h2><p class="small">브라우저 localStorage의 abcRoadSessionToken/abcRoadCctvSessionToken 값을 삭제합니다. 비밀번호, 토큰 원문, token hash, password hash는 화면에 표시하지 않습니다.</p><p><a class="button" href="/login">로그인 화면으로 이동</a> <a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>
+<script>localStorage.removeItem('abcRoadSessionToken');localStorage.removeItem('abcRoadCctvSessionToken');</script>"""
     return _admin_layout("로그아웃", "/logout", content)
 
 
@@ -1538,7 +1546,24 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
     if page == "/auth":
         content = f"""<section class="hero"><h1>인증/세션 관리</h1><p class="lead">로컬 mock 인증 상태와 세션 수를 확인합니다. 토큰 원문, token hash, password hash는 노출하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">폐기 세션</div><div class="metric">{auth_summary['revoked_session_count']}</div></section><section class="card"><div class="label">만료 세션</div><div class="metric">{auth_summary['expired_session_count']}</div></section></div>
-<section class="card"><h2>운영 안내</h2><p class="small">세션 폐기, Bearer 인증 확인, curl 예시는 고급/API 페이지에서 수행합니다. 정상 운영 화면은 민감한 인증 필드 이름과 값을 표시하지 않습니다.</p></section>"""
+<section class="card"><h2>브라우저 로컬 세션 상태</h2><p class="small">로그인/회원가입 랜딩과 관리자 인증 화면은 동일한 로컬 mock 세션을 인식합니다. 토큰 원문은 표시하지 않고 저장 여부만 보여줍니다.</p><p class="small">상태: <span id="auth-browser-session-status">확인 중</span></p></section>
+<section class="card"><h2>운영 안내</h2><p class="small">세션 폐기, Bearer 인증 확인, curl 예시는 고급/API 페이지에서 수행합니다. 정상 운영 화면은 민감한 인증 필드 이름과 값을 표시하지 않습니다.</p></section>
+<script>
+function authToken() {{
+  return localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
+}}
+function setAuthToken(token) {{
+  if (token) {{
+    localStorage.setItem('abcRoadCctvSessionToken', token);
+    localStorage.setItem('abcRoadSessionToken', token);
+  }} else {{
+    localStorage.removeItem('abcRoadCctvSessionToken');
+    localStorage.removeItem('abcRoadSessionToken');
+  }}
+  document.getElementById('auth-browser-session-status').textContent = token ? '저장됨' : '없음';
+}}
+setAuthToken(authToken());
+</script>"""
         return _admin_layout("인증/세션 관리", "/auth", content)
 
     if page == "/model":
