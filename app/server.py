@@ -1159,6 +1159,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "visible_done_checklist": {
             "login_signup_landing_first": True,
             "separate_operator_routes": True,
+            "operator_priority_queue_visible": True,
             "raw_json_links_developer_only": True,
             "db_read_only_guide_visible": True,
             "work_status_9520_link_visible": True,
@@ -1177,6 +1178,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "advanced_route": "/developer",
             "db_route": "/db-guide",
             "work_status_route": "/work-status",
+            "operator_priority_queue_route": "/operator-checklist",
             "normal_pages_hide_raw_api_links": True,
             "normal_pages_hide_secret_fields": True,
         },
@@ -1748,8 +1750,30 @@ document.querySelectorAll('[data-event-id][data-next-status]').forEach((button) 
             if unresolved
             else "세션과 모델 상태를 주기적으로 점검"
         )
+        priority_tasks = []
+        if online == 0:
+            priority_tasks.append(("1", "카메라", "카메라 관리에서 heartbeat/probe 상태 확인", "/cameras"))
+        if stale or offline:
+            priority_tasks.append(("2", "카메라", "지연 또는 오프라인 카메라 원인 확인", "/cameras"))
+        if unresolved:
+            priority_tasks.append(("3", "이벤트", "미해결 이벤트를 확인 또는 해결 상태로 처리", "/events?unresolved_only=1"))
+        if not auth_ready:
+            priority_tasks.append(("4", "인증", "로컬 mock 로그인 후 현재 세션 확인", "/auth"))
+        if not model_ready:
+            priority_tasks.append(("5", "모델", "모델/YOLO 상태에서 fallback 또는 설정 상태 확인", "/model"))
+        priority_tasks.append(("6", "DB", "매니저 필요 시 읽기 전용 DB 확인 절차 사용", "/db-guide"))
+        priority_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(priority)}</td>"
+            f"<td>{html.escape(area)}</td>"
+            f"<td>{html.escape(task)}</td>"
+            f'<td><a class="button" href="{html.escape(link)}">열기</a></td>'
+            "</tr>"
+            for priority, area, task, link in priority_tasks
+        )
         content = f"""<section class="hero"><h1>운영 체크리스트</h1><p class="lead">비전문 운영자가 9620에서 순서대로 확인할 항목입니다. raw API 링크 없이 정상/확인 필요 상태만 보여줍니다.</p></section>
 <section class="card"><h2>오늘 확인할 항목</h2><table><thead><tr><th>항목</th><th>상태</th><th>근거</th></tr></thead><tbody>{rows}</tbody></table></section>
+<section class="card"><h2>우선순위 작업 큐</h2><p class="small">현재 상태에서 먼저 열어볼 운영 페이지를 순서대로 제안합니다. API 원문 대신 각 관리자 페이지로 이동합니다.</p><table><thead><tr><th>순서</th><th>영역</th><th>작업</th><th>이동</th></tr></thead><tbody>{priority_rows}</tbody></table></section>
 <section class="card ok"><h2>다음 운영 행동</h2><p class="small">{html.escape(next_action)}</p><p><a class="button" href="/cameras">카메라 확인</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/session">현재 세션 확인</a></p></section>"""
         return _admin_layout("운영 체크리스트", "/operator-checklist", content)
 

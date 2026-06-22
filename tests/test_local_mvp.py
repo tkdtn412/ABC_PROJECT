@@ -1177,6 +1177,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(manifest["normal_operator_pages_expose_raw_json_links"])
         self.assertTrue(manifest["visible_done_checklist"]["login_signup_landing_first"])
         self.assertTrue(manifest["visible_done_checklist"]["separate_operator_routes"])
+        self.assertTrue(manifest["visible_done_checklist"]["operator_priority_queue_visible"])
         self.assertTrue(manifest["visible_done_checklist"]["raw_json_links_developer_only"])
         self.assertTrue(manifest["visible_done_checklist"]["db_read_only_guide_visible"])
         self.assertTrue(manifest["visible_done_checklist"]["work_status_9520_link_visible"])
@@ -1194,6 +1195,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(manifest["operator_completion_check"]["advanced_route"], "/developer")
         self.assertEqual(manifest["operator_completion_check"]["db_route"], "/db-guide")
         self.assertEqual(manifest["operator_completion_check"]["work_status_route"], "/work-status")
+        self.assertEqual(manifest["operator_completion_check"]["operator_priority_queue_route"], "/operator-checklist")
         self.assertTrue(manifest["operator_completion_check"]["normal_pages_hide_raw_api_links"])
         self.assertTrue(manifest["operator_completion_check"]["normal_pages_hide_secret_fields"])
         self.assertEqual(manifest["page_groups"]["auth_first"], ["/", "/login", "/signup", "/logout"])
@@ -1256,6 +1258,17 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/jjy_laptop", raw)
 
     def test_operator_checklist_page_is_normal_ui_without_raw_api_links(self):
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "operator-checklist-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {"private_path": "/home/jjy_laptop/private/frame.jpg"},
+            },
+        )
         rendered = self.html("/operator-checklist")
 
         self.assertIn("운영 체크리스트", rendered)
@@ -1265,6 +1278,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("관리자 세션", rendered)
         self.assertIn("모델 준비", rendered)
         self.assertIn("DB 확인", rendered)
+        self.assertIn("우선순위 작업 큐", rendered)
+        self.assertIn("현재 상태에서 먼저 열어볼 운영 페이지를 순서대로 제안합니다", rendered)
+        self.assertIn("<th>순서</th><th>영역</th><th>작업</th><th>이동</th>", rendered)
+        self.assertIn("카메라 관리에서 heartbeat/probe 상태 확인", rendered)
+        self.assertIn("미해결 이벤트를 확인 또는 해결 상태로 처리", rendered)
+        self.assertIn("로컬 mock 로그인 후 현재 세션 확인", rendered)
+        self.assertIn("매니저 필요 시 읽기 전용 DB 확인 절차 사용", rendered)
+        self.assertIn('href="/events?unresolved_only=1"', rendered)
+        self.assertIn('href="/db-guide"', rendered)
         self.assertIn("다음 운영 행동", rendered)
         self.assertIn("페이지 구분: 일반 운영 화면", rendered)
         self.assertIn('href="/cameras"', rendered)
