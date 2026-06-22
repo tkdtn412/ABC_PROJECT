@@ -1302,6 +1302,7 @@ ADMIN_PAGES = [
     ("/developer", "고급/API"),
     ("/db-guide", "DB 확인"),
     ("/work-status", "작업 현황"),
+    ("/logout", "로그아웃"),
 ]
 
 
@@ -1343,6 +1344,14 @@ def render_login_page(active_path: str = "/login") -> bytes:
 </div>
 <section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 비밀번호 해시, salt, token hash는 일반 UI에 표시하지 않습니다.</p><p><a class="button" href="/dashboard">mock 성공으로 관리자 개요 열기</a></p></section>"""
     return _admin_layout("로그인", active_path, content)
+
+
+def render_logout_page() -> bytes:
+    content = """<section class="hero"><h1>로그아웃</h1>
+<p class="lead">이 브라우저에 저장된 로컬 mock 세션 토큰을 제거했습니다. 서버 세션 폐기는 고급/API 페이지의 Bearer logout API로 확인할 수 있습니다.</p></section>
+<section class="card ok"><h2>로컬 화면 상태</h2><p class="small">브라우저 localStorage의 abcRoadSessionToken 값을 삭제합니다. 비밀번호, 토큰 원문, token hash, password hash는 화면에 표시하지 않습니다.</p><p><a class="button" href="/login">로그인 화면으로 이동</a> <a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>
+<script>localStorage.removeItem('abcRoadSessionToken');</script>"""
+    return _admin_layout("로그아웃", "/logout", content)
 
 
 def _camera_table(cameras: list[dict[str, Any]]) -> str:
@@ -1438,6 +1447,9 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <section class="card ok"><h2>작업자 설명</h2><p class="small">dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다. backendworker가 UI 반영과 테스트를 함께 수행한 경우에도 이를 단순 미작업으로 해석하지 않습니다.</p></section>"""
         return _admin_layout("작업 현황", "/work-status", content)
 
+    if page == "/logout":
+        return render_logout_page()
+
     return _admin_layout("페이지 없음", "/dashboard", '<section class="hero"><h1>페이지를 찾을 수 없습니다</h1><p><a class="button" href="/dashboard">관리자 개요로 이동</a></p></section>')
 
 
@@ -1488,7 +1500,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
-        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/project"}:
+        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
             self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
         elif path == "/api/health":
             self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": RUNTIME_MODE})

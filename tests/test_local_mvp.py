@@ -749,6 +749,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/signup": "로그인 / 회원가입",
             "/db-guide": "DB 확인 안내",
             "/work-status": "작업 현황",
+            "/logout": "로그아웃",
         }
         dashboard_html = self.html("/dashboard")
 
@@ -763,6 +764,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn('href="/developer"', rendered)
             self.assertIn('href="/db-guide"', rendered)
             self.assertIn('href="/work-status"', rendered)
+            self.assertIn('href="/logout"', rendered)
             self.assertNotIn('href="#overview"', rendered)
             self.assertNotIn('href="#cameras"', rendered)
             self.assertNotIn('href="#api-tests"', rendered)
@@ -773,6 +775,19 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("탐지기/모델 준비", dashboard_html)
         self.assertIn("마지막 새로고침", dashboard_html)
         self.assertIn("일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고", dashboard_html)
+
+    def test_logout_page_clears_local_mock_token_without_exposing_secrets(self):
+        rendered = self.html("/logout")
+
+        self.assertIn("로그아웃", rendered)
+        self.assertIn("localStorage.removeItem('abcRoadSessionToken')", rendered)
+        self.assertIn('href="/login"', rendered)
+        self.assertIn('href="/dashboard"', rendered)
+        self.assertIn("Bearer logout API", rendered)
+        self.assertNotIn("/api/dashboard-state", rendered)
+        self.assertNotIn("session_token", rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
 
     def test_raw_api_links_and_db_guide_are_developer_page_only(self):
         normal_pages = ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"]
