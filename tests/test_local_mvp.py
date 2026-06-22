@@ -679,6 +679,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/cameras/health", html)
         self.assertIn("/api/cameras/heartbeats", html)
         self.assertIn("/api/readiness", html)
+        self.assertIn("/api/privacy/self-check", html)
         self.assertIn("모델 상태", html)
         self.assertIn("준비 상태", html)
         self.assertIn("카메라 이력", html)
@@ -855,6 +856,71 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("must-not-leak", raw)
         self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-video", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+
+    def test_privacy_self_check_verifies_public_payloads_without_echoing_values(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "privacy-check-cam",
+                "name": "공개 점검 카메라",
+                "location": "Windows laptop",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/private-video",
+                "settings": {
+                    "fps": 2,
+                    "confidence_threshold": 0.7,
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "privacy-check-cam",
+                "label": "road_obstacle",
+                "confidence": 0.9,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "private_path": "/home/jjy_laptop/private/frame.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private-video",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+        self.post_json(
+            "/api/cameras/heartbeat",
+            {
+                "camera_id": "privacy-check-cam",
+                "status": "online",
+                "metadata": {
+                    "available": True,
+                    "frame_path": "/home/jjy_laptop/private/frame.jpg",
+                    "stream_url": "http://127.0.0.1:9621/private-video",
+                    "token_hash": "must-not-leak",
+                    "privacy": "metadata_only_no_frame_storage",
+                },
+            },
+        )
+
+        privacy = self.get_json("/api/privacy/self-check")
+        readiness = self.get_json("/api/readiness")
+        raw = json.dumps({"privacy": privacy, "readiness": readiness}, ensure_ascii=False)
+
+        self.assertTrue(privacy["ok"])
+        self.assertEqual(privacy["project"], "ABC_ROAD_CCTV_PROJECT")
+        self.assertGreaterEqual(privacy["checked_count"], 8)
+        self.assertEqual(privacy["failed_categories"], [])
+        self.assertTrue(all(check["ok"] for check in privacy["checks"]))
+        self.assertEqual(readiness["smoke_urls"]["privacy_self_check"], "/api/privacy/self-check")
+        self.assertTrue(privacy["policy"]["does_not_echo_sensitive_values"])
+        self.assertNotIn('"private_path"', raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
         self.assertNotIn("private-video", raw)
         self.assertNotIn("/home/jjy_laptop/private", raw)
 
