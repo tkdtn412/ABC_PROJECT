@@ -1287,7 +1287,8 @@ sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,e
 <section class="card"><h2>조회 제외 정책</h2><p class="small">인증 검증값, 실제 세션 토큰, 원본 stream 참조, 프레임/영상 파일 경로는 일반 확인과 공유 대상에서 제외합니다. 위 예시처럼 필요한 일반 운영 컬럼만 선택해서 조회합니다.</p></section>"""
 
 
-def render_admin_page(db_path: Path, page: str) -> bytes:
+def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | None = None) -> bytes:
+    params = params or {}
     summary = public_summary(db_path)
     auth_summary = get_auth_summary(db_path)
     detector = public_detector_summary()
@@ -1318,9 +1319,22 @@ def render_admin_page(db_path: Path, page: str) -> bytes:
         return _admin_layout("카메라 관리", "/cameras", content)
 
     if page == "/events":
+        status_filter = str(params.get("status", [""])[0] or "").strip().lower()
+        if status_filter not in {"", "new", "acknowledged", "resolved"}:
+            status_filter = ""
+        unresolved_param = str(params.get("unresolved_only", [""])[0] or "").strip().lower()
+        unresolved_only = unresolved_param in {"1", "true", "yes", "on"}
+        filtered_events = list_events(
+            db_path,
+            limit=20,
+            status=status_filter or None,
+            unresolved_only=unresolved_only,
+        )
+        current_filter = "미해결" if unresolved_only else status_filter or "전체"
         content = f"""<section class="hero"><h1>이벤트/처리 workflow</h1><p class="lead">도로 위험 이벤트를 new → acknowledged → resolved 순서로 처리합니다.</p></section>
 <div class="grid"><section class="card"><div class="label">신규</div><div class="metric">{workflow.get('new', 0)}</div></section><section class="card"><div class="label">확인됨</div><div class="metric">{workflow.get('acknowledged', 0)}</div></section><section class="card"><div class="label">해결됨</div><div class="metric">{workflow.get('resolved', 0)}</div></section><section class="card"><div class="label">미해결</div><div class="metric">{workflow.get('unresolved', 0)}</div></section></div>
-<section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(events)}</section>
+<section class="card"><h2>이벤트 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. API 원문이 아니라 운영 화면 안에서 상태별 이벤트만 빠르게 봅니다.</p><p><a class="button" href="/events">전체</a> <a class="button" href="/events?status=new">신규</a> <a class="button" href="/events?status=acknowledged">확인됨</a> <a class="button" href="/events?status=resolved">해결됨</a> <a class="button" href="/events?unresolved_only=1">미해결</a></p></section>
+<section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(filtered_events)}</section>
 <script>
 function eventActionToken() {{
   return localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
@@ -1569,7 +1583,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
         elif path in {"/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/work-status", "/logout", "/project"}:
-            self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path))
+            self.send_html(render_admin_page(self.db_path, "/developer" if path == "/api-tools" else "/dashboard" if path == "/project" else path, params))
         elif path == "/api/admin-pages":
             self.send_json(admin_pages_manifest())
         elif path == "/api/health":

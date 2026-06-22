@@ -1062,6 +1062,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         rendered = self.html("/events")
 
         self.assertIn("이벤트/처리 workflow", rendered)
+        self.assertIn("이벤트 필터", rendered)
+        self.assertIn("현재 필터: 전체", rendered)
+        self.assertIn('href="/events?status=new"', rendered)
+        self.assertIn('href="/events?status=acknowledged"', rendered)
+        self.assertIn('href="/events?status=resolved"', rendered)
+        self.assertIn('href="/events?unresolved_only=1"', rendered)
         self.assertIn(f'data-event-id="{created["event"]["id"]}"', rendered)
         self.assertIn('data-next-status="acknowledged"', rendered)
         self.assertIn("function updateEventStatus(eventId, nextStatus)", rendered)
@@ -1076,6 +1082,48 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("must-not-leak", rendered)
         self.assertNotIn("/home/jjy_laptop/private", rendered)
         self.assertNotIn("http://127.0.0.1:9621/private", rendered)
+
+    def test_events_page_filters_rendered_rows_without_raw_api_links(self):
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "events-filter-cam",
+                "label": "filter_new_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+        self.post_json(
+            "/api/events",
+            {
+                "camera_id": "events-filter-cam",
+                "label": "filter_resolved_obstacle",
+                "confidence": 0.83,
+                "risk": "medium",
+                "status": "resolved",
+                "details": {"privacy": "metadata_only_no_frame_storage"},
+            },
+        )
+
+        new_html = self.html("/events?status=new")
+        resolved_html = self.html("/events?status=resolved")
+        unresolved_html = self.html("/events?unresolved_only=1")
+
+        self.assertIn("현재 필터: new", new_html)
+        self.assertIn("filter_new_obstacle", new_html)
+        self.assertNotIn("filter_resolved_obstacle", new_html)
+        self.assertIn("현재 필터: resolved", resolved_html)
+        self.assertIn("filter_resolved_obstacle", resolved_html)
+        self.assertNotIn("filter_new_obstacle", resolved_html)
+        self.assertIn("현재 필터: 미해결", unresolved_html)
+        self.assertIn("filter_new_obstacle", unresolved_html)
+        self.assertNotIn("filter_resolved_obstacle", unresolved_html)
+        self.assertNotIn('href="/api/events"', new_html)
+        self.assertNotIn('href="/api/dashboard-state"', resolved_html)
+        self.assertNotIn("token_hash", unresolved_html)
+        self.assertNotIn("password_hash", unresolved_html)
 
     def test_db_inspection_api_lists_tables_counts_without_secret_columns_or_rows(self):
         self.post_json(
