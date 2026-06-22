@@ -784,6 +784,7 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
         "safe_read_only_commands": [
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select tbl_name,name,sql from sqlite_schema where type=\'index\' and sql is not null order by tbl_name,name;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
@@ -851,6 +852,7 @@ def public_db_guide() -> dict[str, Any]:
         ],
         "safe_read_only_commands": [
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
@@ -3425,6 +3427,10 @@ def _db_guide_content(db_path: Path) -> str:
     )
     quick_commands = [
         (
+            "스키마/인덱스",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select tbl_name,name,sql from sqlite_schema where type=\'index\' and sql is not null order by tbl_name,name;"',
+        ),
+        (
             "카메라 상태",
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at,heartbeat_interval_seconds from cameras order by camera_id limit 20;"',
         ),
@@ -3484,6 +3490,7 @@ def _db_guide_content(db_path: Path) -> str:
 curl -fsS http://127.0.0.1:9620/api/health</pre></section>
 <section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"
 sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in ('table','index') order by type,name;"
+sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select tbl_name,name,sql from sqlite_schema where type='index' and sql is not null order by tbl_name,name;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"

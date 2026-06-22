@@ -2,6 +2,7 @@
 
 ## Current Priority 0 status
 
+- 2026-06-22 current tick: `/db-guide` 매니저 DB 확인 안내에 스키마/인덱스 읽기 전용 조회 명령을 추가했다. `/api/db/inspection`과 `/api/db/guide`도 schema/index 확인 명령을 포함하고, 일반 운영 페이지에는 raw API/DB 직접 조회 명령을 계속 숨기도록 회귀 테스트를 보강했다. `py_compile`, 전체 unittest 136개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/auth` 인증/세션 관리 페이지에 `인증 화면 이동` 블록을 추가해 처음 온 운영자는 로그인/회원가입 랜딩으로 돌아가고, 로그인한 운영자는 `/session`에서 서버 세션 폐기/개별 세션 상태를 확인하도록 안내했다. 매니저 DB 절차와 raw API 점검은 각각 `/db-guide`, `/developer`로 분리해 일반 운영 화면에 raw API 링크나 DB 직접 조회 명령을 섞지 않는다. `py_compile`, 전체 unittest 136개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: `/auth` 인증/세션 관리 페이지에 `세션 집계 새로고침` 버튼을 추가했다. 일반 운영 화면에서 raw API 링크를 노출하지 않고 `/api/auth/status` 공개 집계만 내부 호출해 로컬 사용자/활성/폐기/만료 세션 수를 갱신한다. `py_compile`, 전체 unittest 134개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.
 - 2026-06-22 current tick: 고급/API 전용 `/api/admin-db-safety-check`를 추가해 DB 읽기 전용 명령, Python query-only fallback, `/db-guide`/`/developer` 노출 경계, row value/secret column 비노출 정책을 한 번에 점검할 수 있게 했다. 링크는 `/developer`에만 표시하고 `/dashboard`, `/db-guide`에는 노출하지 않도록 회귀 테스트를 추가했다. `py_compile`, 전체 unittest 134개, local 9620 HTML/API smoke 통과. Wi-Fi health `http://32.192.196.129:9620/api/health`는 timeout.

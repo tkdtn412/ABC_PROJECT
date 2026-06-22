@@ -1572,12 +1572,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn(".headers on", db_guide)
         self.assertIn(".mode column", db_guide)
         self.assertIn("select name,type from sqlite_schema where type in ('table','index')", db_guide)
+        self.assertIn("select tbl_name,name,sql from sqlite_schema", db_guide)
+        self.assertIn("sql is not null order by tbl_name,name", db_guide)
         self.assertIn("select camera_id,name,status,last_seen_at from cameras", db_guide)
         self.assertIn("select id,camera_id,label,risk,status,created_at from events", db_guide)
         self.assertIn("select id,user_id,created_at,expires_at,revoked_at from sessions", db_guide)
         self.assertIn("테이블별 빠른 읽기 명령", db_guide)
         self.assertIn("매니저가 자주 확인하는 운영 컬럼만 선택합니다", db_guide)
         self.assertIn("<th>확인 목적</th><th>읽기 전용 명령</th>", db_guide)
+        self.assertIn("<td>스키마/인덱스</td>", db_guide)
         self.assertIn("<td>카메라 상태</td>", db_guide)
         self.assertIn("select camera_id,name,status,last_seen_at,heartbeat_interval_seconds from cameras", db_guide)
         self.assertIn("<td>최근 이벤트</td>", db_guide)
@@ -1661,6 +1664,10 @@ class LocalMvpHttpTests(unittest.TestCase):
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
             inspection["safe_read_only_commands"],
         )
+        self.assertIn(
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select tbl_name,name,sql from sqlite_schema where type=\'index\' and sql is not null order by tbl_name,name;"',
+            inspection["safe_read_only_commands"],
+        )
         self.assertTrue(inspection["policy"]["read_only"])
         self.assertFalse(inspection["policy"]["row_values_returned"])
         self.assertTrue(inspection["policy"]["sensitive_columns_hidden"])
@@ -1686,6 +1693,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("check_9620_health_first", guide["steps"])
         self.assertIn("run_read_only_commands_from_project_root", guide["steps"])
         self.assertIn('sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"', guide["safe_read_only_commands"])
+        self.assertIn(
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
+            guide["safe_read_only_commands"],
+        )
         self.assertIn("auth_verifier_values", guide["do_not_query"])
         self.assertIn("local_capture_paths", guide["do_not_query"])
         self.assertTrue(guide["policy"]["read_only"])
