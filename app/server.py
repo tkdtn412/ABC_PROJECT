@@ -1659,6 +1659,27 @@ def admin_page_policy(db_path: Path) -> dict[str, Any]:
             "login_signup_first": manifest["login_signup_first"],
             "post_login_route": manifest["post_login_route"],
         },
+        "landing_entrypoint": {
+            "must_show_before_dashboard": ["로그인", "회원가입"],
+            "default_success_route": "/dashboard",
+            "allowed_success_routes": [
+                "/dashboard",
+                "/overview",
+                "/cameras",
+                "/events",
+                "/operator-checklist",
+                "/auth",
+                "/session",
+                "/model",
+                "/settings",
+                "/developer",
+                "/db-guide",
+                "/work-status",
+            ],
+            "blocks_api_return_to": True,
+            "normal_landing_hides_raw_json_links": True,
+            "normal_landing_hides_secret_fields": True,
+        },
         "page_boundaries": {
             "operator_paths": operator_paths,
             "advanced_paths": advanced_paths,
@@ -2557,6 +2578,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <tr><td>관리자 9620</td><td><a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a></td><td><a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></td></tr>
 <tr><td>작업 현황 9520</td><td><a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a></td><td><a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>첫 화면 확인 기준</h2><p class="small">이 랜딩 화면은 관리자 전체 대시보드가 아니라 인증 시작점입니다. 로그인/회원가입 성공 뒤 기본 이동은 <code>/dashboard</code>이며, <code>return_to</code>는 허용된 관리자 route만 받습니다.</p><table><thead><tr><th>확인 항목</th><th>정책</th></tr></thead><tbody><tr><td>먼저 보이는 선택</td><td>로그인, 회원가입</td></tr><tr><td>기본 성공 이동</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>허용 이동</td><td><code>/dashboard</code>, <code>/cameras</code>, <code>/events</code>, <code>/session</code>, <code>/db-guide</code></td></tr><tr><td>차단 이동</td><td><code>/api</code> 경로, 외부 URL, 미등록 route</td></tr><tr><td>일반 화면 숨김</td><td>raw JSON 링크, 세션 원문, 인증 검증값</td></tr></tbody></table></section>
 <section class="card"><h2>페이지 찾기</h2><p class="small">로그인 후 열 관리자 화면을 미리 고를 수 있습니다. 운영 화면과 고급/API 화면은 각각 별도 경로로 이동합니다.</p>""" + _page_jump_control("landing-page-jump") + """</section>
 <section class="card"><h2>로그인 후 이동할 화면</h2><table><thead><tr><th>화면</th><th>경로</th><th>용도</th></tr></thead><tbody>
 <tr><td>관리자 개요</td><td><code>/dashboard</code></td><td>카메라/이벤트/인증/모델 상태를 한눈에 확인</td></tr>
