@@ -1,46 +1,55 @@
-# Local Laptop Mode
+# Server-first Runtime Mode
 
 ## Purpose
 
-For the current phase, do not use AWS/GPU/cloud servers. Continue with the user's laptop as the main development, dashboard, and test machine.
+The default operating mode is now server-first. Unless the user explicitly requests laptop/local mode, Hermes gateway, cron/watchdog jobs, dashboards/APIs, and autonomous workers should run on an always-on server, not on the user's notebook/WSL session.
 
 ## Current decision
 
 ```text
-CLOUD_SERVERS: do not use for now
-GPU_WORKER: not used; still pending/not ready
-PRIMARY_MACHINE: current laptop / WSL + Windows camera path
-CAMERA_COUNT_NOW: 1 laptop camera
+DEFAULT_RUNTIME: always-on server
+LAPTOP_RUNTIME: only when explicitly requested by the user
+GPU_WORKER: not used unless separately approved
+CAMERA_COUNT_NOW: 1 laptop camera only for user-approved local camera tests
 FINAL_MULTI_CAMERA: later phase
 ```
 
-## What runs on the laptop now
+## Laptop exception rule
+
+Laptop/WSL may be used only for:
+
+- direct camera hardware testing that requires the user's Windows laptop;
+- emergency diagnostics while the server is unreachable;
+- explicitly requested local-only development.
+
+When laptop mode is used, reports must label it as `LAPTOP_EXCEPTION` and must not imply that Slack gateway/background work survives laptop power-off.
+
+## What should run on the server by default
 
 | Component | Location | Notes |
 |---|---|---|
-| Hermes/dev work | WSL | code, docs, git, status files |
-| Progress dashboard | WSL local web server | `http://127.0.0.1:9520` |
-| Background processor | WSL local process | updates `runtime/*.json` |
-| Camera capture | Windows preferred | C920/Windows camera access is more stable than WSL USB/IP |
-| AI inference | CPU fallback first | GPU server is not used now |
+| Hermes manager gateway | always-on server | Slack must keep working when notebook is off |
+| Cron/report/watchdog | always-on server | 3h report and worker watchdog belong to server manager profile |
+| Progress/admin dashboards | always-on server | expose through approved secure access only |
+| Autonomous feature worker | always-on server | tmux/Codex loop should not depend on laptop power |
+| Camera capture | laptop exception | Windows camera path only when user asks for real laptop camera testing |
 
 ## Safe next implementation path
 
-1. Keep the progress dashboard local.
-2. Build the project API/DB skeleton locally first.
-3. Build one-camera sender path for the current laptop.
-4. Use CPU YOLO or placeholder detector until GPU is ready.
-5. Add ROI/event flow with SQLite.
-6. Only later move to AWS/GPU or multi-camera external access after approval.
+1. Verify the server is reachable and identify current public IP/SSH access.
+2. Run the Slack manager gateway on the server and verify Slack send/receive.
+3. Run server cron/watchdog and the feature worker on the server.
+4. Run dashboards/APIs on the server, with secure access controls before public exposure.
+5. Use laptop only for approved camera hardware tests, then push metadata/results back to the server workflow.
 
 ## What not to do now
 
-- Do not start `abc-hermes-server` work.
+- Do not start paid GPU work without approval.
 - Do not start or create `abc-yolo-gpu-worker` work.
 - Do not assume multi-camera hardware is available.
 - Do not publish a public dashboard URL.
 - Do not store real video by default.
-- Do not require AWS for the local MVP.
+- Do not let routine Slack gateway/cron/worker operation depend on notebook power unless the user explicitly asks for laptop mode.
 - Do not treat the older `/home/jjy_laptop/hrd/ABC_PROJECT/project_file` processes, ports, tunnels, or dashboard as part of this harness.
 - Do not use legacy ports `9510`/`9511` as health evidence unless this repo explicitly starts and owns them.
 
@@ -65,19 +74,19 @@ Current harness rules:
 - The operations dashboard should show only current harness processes and `runtime/*.json` from this repo.
 - Legacy browser servers, `mock_api.server`, Windows TCP proxy, and Cloudflare tunnels from the older project must be stopped or ignored before reporting current status.
 
-## Local-only dashboard link
+## Laptop exception dashboard link
 
 ```text
 http://127.0.0.1:9520
 ```
 
-This is for the current laptop. Other devices/Wi-Fi links are not the priority in this mode.
+This link is valid only during a user-approved laptop exception. It is not evidence of always-on server operation.
 
 ## Reporting text
 
 ```text
 [ABC_PROJECT 진행 모드 변경]
-현재는 AWS/GPU 서버를 사용하지 않고 노트북 기준으로 진행합니다.
-진행상황 대시보드는 로컬에서 확인합니다: http://127.0.0.1:9520
-카메라는 현재 노트북 1대 기준으로 진행하고, GPU/다중 카메라는 나중 단계에서 다시 연결합니다.
+기본 운영은 서버 기준입니다. Slack gateway/cron/worker/dashboard는 노트북 전원에 의존하지 않도록 서버에서 실행해야 합니다.
+현재 노트북에서 실행 중인 프로세스는 서버 장애 대응 또는 카메라 테스트용 예외로만 보고합니다.
+서버 접속이 막히면 AWS/서버 IP·SSH·보안그룹 상태를 사용자 확인 항목으로 표시합니다.
 ```

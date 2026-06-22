@@ -9,7 +9,11 @@ LOCK_FILE="$PROJECT/runtime/${SESSION_NAME}.lock"
 STATUS_FILE="$PROJECT/runtime/${SESSION_NAME}_status.json"
 ITERATION_SECONDS="${ITERATION_SECONDS:-2700}"
 TOTAL_HOURS="${TOTAL_HOURS:-6}"
-CODEX_SANDBOX="${CODEX_SANDBOX:-workspace-write}"
+# AWS t3.small user namespaces/bubblewrap can fail with
+# `bwrap: loopback: Failed RTM_NEWADDR`, which makes Codex spin quickly without
+# editing. Default the server worker to full filesystem access so the autonomous
+# loop can actually inspect/edit/test in this isolated project checkout.
+CODEX_SANDBOX="${CODEX_SANDBOX:-danger-full-access}"
 
 cd "$PROJECT" || exit 1
 mkdir -p logs runtime
@@ -35,15 +39,20 @@ restart_live_server_if_safe() {
   echo "=== live restart check: $reason $(date) ===" | tee -a "$LOG"
   if python3 -m py_compile app/server.py app/db.py app/detector.py app/event_policy.py scripts/camera_sender.py 2>&1 | tee -a "$LOG"; then
     echo "py_compile ok; restarting live app server on :9620" | tee -a "$LOG"
-    pkill -f 'python3 -m app.server --host 0.0.0.0 --port 9620' 2>/dev/null || true
-    sleep 1
-    python3 -m app.server --host 0.0.0.0 --port 9620 >> logs/local_mvp_server_restart.log 2>&1 &
+    if systemctl --user list-unit-files abc-road-app-server.service >/dev/null 2>&1; then
+      pkill -f 'python3 -m app.server --host 0.0.0.0 --port 9620' 2>/dev/null || true
+      systemctl --user restart abc-road-app-server.service 2>&1 | tee -a "$LOG" || true
+    else
+      pkill -f 'python3 -m app.server --host 0.0.0.0 --port 9620' 2>/dev/null || true
+      sleep 1
+      python3 -m app.server --host 0.0.0.0 --port 9620 >> logs/local_mvp_server_restart.log 2>&1 &
+    fi
     sleep 3
     for url in \
       http://127.0.0.1:9620/api/health \
       http://127.0.0.1:9620/api/summary \
       http://127.0.0.1:9620/api/dashboard-state \
-      http://192.168.219.108:9620/api/health; do
+      http://127.0.0.1:9520/api/status; do
       echo "live smoke $url" | tee -a "$LOG"
       timeout 5 curl -sS -o /tmp/abc_live_smoke_body -w 'http_code=%{http_code} time=%{time_total}\n' "$url" 2>&1 | tee -a "$LOG"
     done

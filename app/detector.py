@@ -67,6 +67,7 @@ class MetadataFallbackDetector:
             "mode": "mock_metadata_fallback",
             "current_mode": "mock_metadata_fallback",
             "backend_type": "metadata_fallback",
+            "fallback_detector_active": True,
             "yolo_status": yolo_status,
             "model_status": model_status,
             "model_path_configured": bool(model_path),
@@ -74,12 +75,50 @@ class MetadataFallbackDetector:
             "yolo_model_file_exists": model_file_present,
             "configured_model_name": configured_model_name,
             "real_model_inference_active": False,
+            "real_model_ready": False,
             "inference_activation": "disabled_until_real_model_loader_is_added",
+            "contract": self.contract_status(model_status=model_status, model_file_present=model_file_present),
             "config_source": "env",
             "safe_to_publish": True,
             "model_path_redacted": True,
             "confidence_threshold": self.config.confidence_threshold,
             "target_fps": self.config.target_fps,
+            "privacy": "metadata_only_no_frame_storage",
+        }
+
+    def contract_status(self, *, model_status: str | None = None, model_file_present: bool | None = None) -> dict[str, Any]:
+        """Return a stable detector contract for API/UI clients.
+
+        The contract is intentionally metadata-only so it can be published on the
+        dashboard without exposing model paths, frame paths, stream URLs, or any
+        credential material.
+        """
+        if model_file_present is None:
+            model_file_present = bool(self.config.model_path and Path(self.config.model_path).is_file())
+        status = model_status or ("present_not_enabled" if model_file_present else "not_configured")
+        return {
+            "version": "metadata-fallback-v1",
+            "accepted_input": "metadata_json_only",
+            "accepted_metadata_fields": [
+                "motion_score",
+                "obstruction_score",
+                "camera_available",
+                "bbox",
+                "sender_settings",
+            ],
+            "emitted_labels": ["road_obstacle", "camera_unavailable", "no_hazard"],
+            "frame_bytes_allowed": False,
+            "frame_paths_allowed": False,
+            "camera_streams_allowed": False,
+            "fallback_detector_active": True,
+            "real_model_ready": False,
+            "model_status": status,
+            "real_model_enablement_requirements": [
+                "local_model_file_configured_and_present",
+                "real_yolo_loader_implemented",
+                "cpu_or_user_approved_gpu_runtime_selected",
+                "privacy_review_for_frame_handling_completed",
+            ],
             "privacy": "metadata_only_no_frame_storage",
         }
 

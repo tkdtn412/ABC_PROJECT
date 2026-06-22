@@ -31,6 +31,8 @@ runnable project dashboard code: not found in this root yet
 
 ## Recommended operating mode
 
+Server-first rule: unless the user explicitly requests laptop/local mode, the Slack-facing `manager` gateway, cron jobs, watchdogs, dashboards/APIs, and autonomous workers must run on an always-on server. Laptop/WSL runs are only temporary exceptions for direct camera hardware tests or emergency diagnostics, and reports must label them as laptop-dependent.
+
 1. Manager reads `AGENTS.md` and `ai_docs/00_README_FOR_HERMES.md`.
 2. Manager picks one small task.
 3. If coding is needed, manager assigns one worker role only.
@@ -46,6 +48,21 @@ runnable project dashboard code: not found in this root yet
 - Deleting local data/model/runs/logs.
 - Reading or printing secrets.
 - Opening public dashboard URL without login/HTTPS/access control.
+
+## Server migration gate
+
+Before claiming background work survives notebook power-off, verify all of the following on the server itself:
+
+```text
+ssh server succeeds
+hermes --profile manager gateway status => active/running
+Slack auth.test and chat.postMessage succeed from the server profile
+hermes --profile manager cron list shows report/watchdog jobs on the server
+tmux has the feature worker session on the server
+dashboard/API health endpoints respond from the server process
+```
+
+If SSH to the server times out or the server IP is unknown, mark server mode as `BLOCKED` and do not silently fall back to laptop runtime unless the user asks for a laptop exception.
 
 ## Suggested future Cron jobs, not created yet
 

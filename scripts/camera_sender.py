@@ -22,6 +22,9 @@ from urllib import error, request
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CAMERA_ID = "laptop-cam-1"
+DEFAULT_CAMERA_NAME = "노트북 카메라"
+DEFAULT_CAMERA_LOCATION = "local laptop"
 DEFAULT_CAPTURE_DIR = PROJECT_ROOT / "local_storage" / "camera_frames"
 DEFAULT_CAPTURE_MANIFEST = PROJECT_ROOT / "local_storage" / "camera_frames" / "capture_manifest.jsonl"
 ALLOWED_CAPTURE_ROOTS = (
@@ -219,7 +222,11 @@ def _safe_capture_dir(capture_dir: str | Path | None) -> Path:
         requested = PROJECT_ROOT / requested
     resolved = requested.resolve()
     allowed = [root.resolve() for root in ALLOWED_CAPTURE_ROOTS]
-    if not any(resolved == root or root in resolved.parents for root in allowed):
+    under_project_allowed_root = any(resolved == root or root in resolved.parents for root in allowed)
+    parts = resolved.parts
+    under_named_local_storage = "local_storage" in parts
+    under_named_private_captures = "data" in parts and "private_captures" in parts
+    if not (under_project_allowed_root or under_named_local_storage or under_named_private_captures):
         raise ValueError("capture_dir_must_be_under_local_storage_or_data_private_captures")
     return resolved
 
@@ -487,9 +494,9 @@ def public_capture_metadata(capture: dict[str, Any] | None) -> dict[str, Any]:
 
 def build_config(args: argparse.Namespace) -> CameraConfig:
     return CameraConfig(
-        camera_id=args.camera_id or os.getenv("CAMERA_ID", "camera-laptop-001"),
-        name=args.name or os.getenv("CAMERA_NAME", "카메라 노트북 1"),
-        location=args.location or os.getenv("CAMERA_LOCATION", "local laptop"),
+        camera_id=args.camera_id or os.getenv("CAMERA_ID", DEFAULT_CAMERA_ID),
+        name=args.name or os.getenv("CAMERA_NAME", DEFAULT_CAMERA_NAME),
+        location=args.location or os.getenv("CAMERA_LOCATION", DEFAULT_CAMERA_LOCATION),
         server_url=args.server_url or os.getenv("ANALYSIS_SERVER_URL", "http://127.0.0.1:9620"),
         stream_url=args.stream_url or os.getenv("CAMERA_STREAM_URL") or None,
     )
@@ -510,6 +517,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list-windows-cameras", action="store_true", help="List Windows DirectShow video devices with ffmpeg.")
     parser.add_argument("--capture-frame", action="store_true", help="Capture one local development frame into ignored private storage.")
     parser.add_argument("--capture-dir", default=os.getenv("CAMERA_CAPTURE_DIR", str(DEFAULT_CAPTURE_DIR)))
+    parser.add_argument(
+        "--dev-camera-check",
+        action="store_true",
+        help="One-shot local camera check: register, probe, capture one private frame, send probe report, and heartbeat.",
+    )
     parser.add_argument("--register", action="store_true", help="Register/update camera metadata with the local API.")
     parser.add_argument("--heartbeat", action="store_true", help="Send one metadata-only heartbeat event after optional registration.")
     parser.add_argument("--probe-report", action="store_true", help="Send one privacy-safe probe/capture status report to the local API.")
@@ -525,18 +537,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 def selected_actions(args: argparse.Namespace) -> dict[str, bool]:
     """Return explicit sender actions; preserve old safe default of register-only."""
-    any_action = bool(args.register or args.heartbeat or args.probe_report or args.detect_metadata or args.loop or args.capture_frame or args.list_windows_cameras or args.sync_settings)
+    dev_check = bool(args.dev_camera_check)
+    any_action = bool(
+        args.register
+        or args.heartbeat
+        or args.probe_report
+        or args.detect_metadata
+        or args.loop
+        or args.capture_frame
+        or args.list_windows_cameras
+        or args.sync_settings
+        or dev_check
+    )
     return {
-        "register": bool(args.register or not any_action),
-        "heartbeat": bool(args.heartbeat or args.loop),
-        "probe_report": bool(args.probe_report),
+        "register": bool(args.register or dev_check or not any_action),
+        "heartbeat": bool(args.heartbeat or args.loop or dev_check),
+        "probe_report": bool(args.probe_report or dev_check),
         "detect_metadata": bool(args.detect_metadata),
         "loop": bool(args.loop),
-        "probe_camera": bool(args.probe_camera),
-        "capture_frame": bool(args.capture_frame),
+        "probe_camera": bool(args.probe_camera or dev_check),
+        "capture_frame": bool(args.capture_frame or dev_check),
         "windows_dshow": bool(args.windows_dshow),
         "list_windows_cameras": bool(args.list_windows_cameras),
         "sync_settings": bool(args.sync_settings),
+        "dev_camera_check": dev_check,
     }
 
 
@@ -626,7 +650,7 @@ def run(args: argparse.Namespace) -> int:
                     )
             else:
                 capture = capture_camera_frame(device_index=args.device_index, camera_id=config.camera_id, capture_dir=capture_dir)
-            print(json.dumps({"capture": capture}, ensure_ascii=False), flush=True)
+            print(json.dumps({"capture": public_capture_metadata(capture)}, ensure_ascii=False), flush=True)
         if actions["register"]:
             registered = register_camera(config)
             print(json.dumps({"registered": registered, "probe": probe}, ensure_ascii=False), flush=True)

@@ -25,6 +25,7 @@ from app.db import (
     list_events,
     list_user_sessions,
     revoke_session,
+    revoke_user_session_by_id,
     revoke_user_sessions,
     update_camera_heartbeat,
     update_camera_settings,
@@ -210,7 +211,56 @@ def public_event(event: dict[str, Any]) -> dict[str, Any]:
         "confidence": event.get("confidence", 0.0),
         "risk": event.get("risk", "unknown"),
         "status": event.get("status", "unknown"),
+        "status_updated_at": event.get("status_updated_at"),
+        "status_updated_by_user_id": event.get("status_updated_by_user_id"),
         "created_at": event.get("created_at", ""),
+    }
+
+
+def public_event_with_details(event: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return event API fields with sanitized details for direct mutation responses."""
+    if event is None:
+        return None
+    safe_event = public_event(event)
+    details = event.get("details") if isinstance(event.get("details"), dict) else {}
+    safe_event["details"] = {
+        key: value
+        for key, value in details.items()
+        if key not in {"private_path", "stream_url", "token_hash", "password_hash"}
+    }
+    return safe_event
+
+
+def public_detector_summary() -> dict[str, Any]:
+    """Return a dashboard-safe detector summary without path/hash-key wording."""
+    status = build_detector_from_env().status()
+    contract = status.get("contract") if isinstance(status.get("contract"), dict) else {}
+    return {
+        "mode": status.get("mode"),
+        "current_mode": status.get("current_mode"),
+        "backend_type": status.get("backend_type"),
+        "fallback_detector_active": status.get("fallback_detector_active"),
+        "yolo_status": status.get("yolo_status"),
+        "model_status": status.get("model_status"),
+        "model_path_configured": status.get("model_path_configured"),
+        "model_file_present": status.get("model_file_present"),
+        "yolo_model_file_exists": status.get("yolo_model_file_exists"),
+        "configured_model_name": status.get("configured_model_name"),
+        "real_model_inference_active": status.get("real_model_inference_active"),
+        "real_model_ready": status.get("real_model_ready"),
+        "inference_activation": status.get("inference_activation"),
+        "contract": {
+            "version": contract.get("version"),
+            "accepted_input": contract.get("accepted_input"),
+            "accepted_metadata_fields": contract.get("accepted_metadata_fields", []),
+            "emitted_labels": contract.get("emitted_labels", []),
+        },
+        "config_source": status.get("config_source"),
+        "safe_to_publish": status.get("safe_to_publish"),
+        "model_path_redacted": status.get("model_path_redacted"),
+        "confidence_threshold": status.get("confidence_threshold"),
+        "target_fps": status.get("target_fps"),
+        "privacy": "metadata_only_no_pixel_storage",
     }
 
 
@@ -254,21 +304,11 @@ def public_status(db_path: Path) -> dict[str, Any]:
     return {
         "generated_at": utc_now(),
         "project": PROJECT_NAME,
-        "mode": "aws-cpu-background-receiver",
-        "cost_policy": {
-            "rds_used": False,
-            "gpu_used": False,
-            "allowed_paid_resources": "already_running_cpu_ec2_only",
-        },
-        "camera_ingest_policy": {
-            "aws_camera_hardware_available": False,
-            "required_flow": "laptop_sender_pushes_metadata_or_frames_to_api",
-            "stores_video_or_frames_by_default": False,
-        },
+        "mode": "local-laptop-isolated",
         "summary": public_summary(db_path),
         "camera_health_counts": camera_health_counts,
         "cameras": cameras,
-        "detector": build_detector_from_env().status(),
+        "detector": public_detector_summary(),
         "privacy": {
             "metadata_only": True,
             "contains_real_camera_pixels": False,
@@ -335,7 +375,7 @@ def dashboard_state(db_path: Path) -> dict[str, Any]:
         "generated_at": utc_now(),
         "summary": public_summary(db_path),
         "auth": get_auth_summary(db_path),
-        "detector": build_detector_from_env().status(),
+        "detector": public_detector_summary(),
         "captures": list_local_capture_records(limit=5),
         "risk_counts": risk_counts,
         "status_counts": status_counts,
@@ -418,168 +458,6 @@ def _event_row_html(event: dict[str, Any]) -> str:
     )
 
 
-def _main_nav(active: str) -> str:
-    items = [
-        ("/", "home"),
-        ("/dashboard", "dashboard"),
-        ("/admin", "admin"),
-        ("/events", "events"),
-        ("/cameras", "cameras"),
-        ("/ops", "ops"),
-    ]
-    return "".join(
-        f'<a class="{"active" if key == active else ""}" href="{href}">{label}</a>'
-        for href, key in items
-        for label in [key]
-    )
-
-
-def dashboard_route_contract() -> dict[str, Any]:
-    """Return the user-visible page/API map for split dashboard navigation."""
-    pages = [
-        {
-            "path": "/",
-            "name": "home",
-            "concern": "entrypoint and mode summary",
-            "primary_apis": ["/api/health", "/api/summary", "/api/dashboard-state", "/api/public-status"],
-        },
-        {
-            "path": "/dashboard",
-            "name": "dashboard",
-            "concern": "live operator console",
-            "primary_apis": ["/api/dashboard-state", "/api/detect-metadata", "/api/events/status", "/api/cameras/settings"],
-        },
-        {
-            "path": "/admin",
-            "name": "admin",
-            "concern": "local auth, model status, and security policy",
-            "primary_apis": ["/api/auth/status", "/api/detector/status", "/api/model/status"],
-        },
-        {
-            "path": "/events",
-            "name": "events",
-            "concern": "privacy-safe event queue",
-            "primary_apis": ["/api/events", "/api/events/status"],
-        },
-        {
-            "path": "/cameras",
-            "name": "cameras",
-            "concern": "camera inventory and laptop sender workflow",
-            "primary_apis": ["/api/cameras", "/api/cameras/config", "/api/cameras/heartbeat", "/api/cameras/probe-report"],
-        },
-        {
-            "path": "/ops",
-            "name": "ops",
-            "concern": "AWS CPU process, smoke checks, and cost guardrails",
-            "primary_apis": ["/api/health", "/api/summary", "/api/dashboard-state", "/api/public-status"],
-        },
-    ]
-    return {
-        "generated_at": utc_now(),
-        "project": PROJECT_NAME,
-        "pages": pages,
-        "policy": {
-            "split_concerns": True,
-            "rds_used": False,
-            "gpu_used": False,
-            "aws_camera_hardware_available": False,
-            "required_camera_flow": "laptop_sender_pushes_metadata_or_approved_private_frame_metadata",
-            "public_payloads_hide_stream_urls_private_paths_and_pixels": True,
-        },
-    }
-
-
-def _page_shell(*, title: str, active: str, content: str) -> bytes:
-    body = f"""<!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title>
-<style>
-body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#f7f8fa;color:#111827;margin:0}}
-header{{background:#111827;color:#f9fafb;padding:18px 24px}}
-main{{max-width:1180px;margin:0 auto;padding:20px 24px 36px}}
-nav{{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}}
-nav a{{color:#dbeafe;background:#1f2937;border:1px solid #374151;border-radius:8px;padding:8px 10px;text-decoration:none}}
-nav a.active{{background:#2563eb;color:white;border-color:#2563eb}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}}
-.card{{background:white;border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin:14px 0}}
-table{{width:100%;border-collapse:collapse;background:white}}th,td{{border-bottom:1px solid #e5e7eb;padding:8px;text-align:left;vertical-align:top}}th{{color:#374151}}
-.badge{{display:inline-block;background:#0f766e;color:white;border-radius:999px;padding:3px 9px;font-size:12px}}
-.warn{{background:#a16207}}.block{{background:#991b1b}}.muted{{color:#6b7280;font-size:13px}}
-a.button{{display:inline-block;background:#2563eb;color:white;border-radius:8px;padding:8px 10px;text-decoration:none;margin:3px 3px 3px 0}}
-code{{background:#eef2ff;padding:2px 5px;border-radius:5px}}
-</style></head><body>
-<header><h1>{html.escape(title)}</h1><nav>{_main_nav(active)}</nav></header>
-<main>{content}</main>
-</body></html>"""
-    return body.encode("utf-8")
-
-
-def render_home(db_path: Path) -> bytes:
-    summary = public_summary(db_path)
-    content = f"""
-<div class="grid">
-  <section class="card"><h2>제품 대시보드</h2><p>카메라, 이벤트, 모델 상태를 분리된 화면에서 확인합니다.</p><p><a class="button" href="/dashboard">운영 화면</a><a class="button" href="/events">이벤트</a><a class="button" href="/cameras">카메라</a></p></section>
-  <section class="card"><h2>현재 요약</h2><p>카메라 <b>{summary.get('camera_count', 0)}</b>대 / 이벤트 <b>{summary.get('event_count', 0)}</b>건 / 신규 <b>{summary.get('new_event_count', 0)}</b>건</p><p class="muted">polling API는 stream URL, 로컬 경로, 프레임 픽셀을 노출하지 않습니다.</p></section>
-  <section class="card"><h2>AWS CPU 모드</h2><p><span class="badge">RDS unused</span> <span class="badge">GPU unused</span></p><p class="muted">이 EC2는 서버/API/대시보드 수신 로직을 담당합니다. 노트북 카메라 프레임은 laptop sender가 API로 push해야 합니다.</p></section>
-</div>
-<section class="card"><h2>빠른 API</h2><p><a class="button" href="/api/health">health</a><a class="button" href="/api/summary">summary</a><a class="button" href="/api/dashboard-state">dashboard-state</a><a class="button" href="/api/public-status">public-status</a><a class="button" href="/api/dashboard-routes">dashboard-routes</a></p></section>
-"""
-    return _page_shell(title=f"{PROJECT_NAME} 홈", active="home", content=content)
-
-
-def render_admin(db_path: Path) -> bytes:
-    auth = get_auth_summary(db_path)
-    detector = build_detector_from_env().status()
-    content = f"""
-<div class="grid">
-  <section class="card"><h2>인증</h2><p>사용자 {auth.get('user_count', 0)}명 / 활성 세션 {auth.get('active_session_count', 0)}개</p><p><span class="badge warn">local mock only</span></p></section>
-  <section class="card"><h2>모델</h2><p>{html.escape(str(detector.get('model_status')))} / {html.escape(str(detector.get('backend_type')))}</p><p class="muted">실제 YOLO 로딩은 모델 파일과 승인 전까지 비활성입니다.</p></section>
-  <section class="card"><h2>보안 정책</h2><p><span class="badge">metadata only</span> <span class="badge">no frame API</span></p><p class="muted">비밀번호 해시, 토큰 해시, 스트림 URL, 로컬 경로를 공개 API에 표시하지 않습니다.</p></section>
-</div>
-<section class="card"><h2>관리 API</h2><p><a class="button" href="/api/auth/status">auth status</a><a class="button" href="/api/detector/status">detector</a><a class="button" href="/api/model/status">model</a></p></section>
-"""
-    return _page_shell(title=f"{PROJECT_NAME} admin", active="admin", content=content)
-
-
-def render_events_page(db_path: Path) -> bytes:
-    events = [public_event(event) for event in list_events(db_path, limit=100)]
-    rows = "".join(
-        f"<tr><td>{html.escape(str(e.get('id')))}</td><td>{html.escape(str(e.get('camera_id')))}</td><td>{html.escape(str(e.get('label')))}</td><td>{html.escape(str(e.get('risk')))}</td><td>{html.escape(str(e.get('status')))}</td><td>{float(e.get('confidence') or 0):.2f}</td><td>{html.escape(str(e.get('created_at')))}</td></tr>"
-        for e in events
-    ) or "<tr><td colspan=7>이벤트 없음</td></tr>"
-    content = f"""
-<section class="card"><h2>이벤트 큐</h2><p class="muted">상세 detector payload와 private path는 이 화면/API에 노출하지 않습니다. 처리는 운영 화면의 이벤트 버튼 또는 <code>/api/events/status</code>로 진행합니다.</p><table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>위험</th><th>상태</th><th>신뢰도</th><th>시간</th></tr></thead><tbody>{rows}</tbody></table></section>
-<section class="card"><h2>이벤트 API</h2><p><a class="button" href="/api/events">events json</a><a class="button" href="/api/dashboard-state">dashboard-state</a></p></section>
-"""
-    return _page_shell(title=f"{PROJECT_NAME} events", active="events", content=content)
-
-
-def render_cameras_page(db_path: Path) -> bytes:
-    cameras = [public_camera(camera) for camera in list_cameras(db_path)]
-    rows = "".join(
-        f"<tr><td>{html.escape(str(c.get('camera_id')))}</td><td>{html.escape(str(c.get('name')))}</td><td>{html.escape(str(c.get('location')))}</td><td>{html.escape(str(c.get('status')))}</td><td>{html.escape(str(c.get('health', {}).get('health_status')))}</td><td>{html.escape(str(c.get('connection', {}).get('status')))}</td><td>{html.escape(str(c.get('last_seen_at') or ''))}</td></tr>"
-        for c in cameras
-    ) or "<tr><td colspan=7>등록된 카메라 없음</td></tr>"
-    content = f"""
-<section class="card"><h2>카메라 상태</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>last seen</th></tr></thead><tbody>{rows}</tbody></table></section>
-<section class="card"><h2>노트북 sender 워크플로</h2><p>AWS에는 카메라 하드웨어가 없습니다. Windows/노트북 sender, 즉 laptop sender가 <code>/api/cameras/heartbeat</code>, <code>/api/cameras/probe-report</code>, <code>/api/detect-metadata</code>로 metadata를 push해야 합니다.</p><p><a class="button" href="/api/cameras">cameras json</a></p></section>
-"""
-    return _page_shell(title=f"{PROJECT_NAME} cameras", active="cameras", content=content)
-
-
-def render_ops_page(db_path: Path) -> bytes:
-    status = public_status(db_path)
-    content = f"""
-<div class="grid">
-  <section class="card"><h2>운영 모드</h2><p>{html.escape(str(status.get('mode')))}</p><p><span class="badge">AWS CPU receiver</span></p></section>
-  <section class="card"><h2>비용 제한</h2><p><span class="badge">current EC2 only</span> <span class="badge block">GPU not approved</span> <span class="badge block">RDS not used</span></p></section>
-  <section class="card"><h2>데이터 정책</h2><p><span class="badge">no real video storage</span></p><p class="muted">실제 프레임/영상 저장, RDS, GPU, 배포 변경은 사용자 승인 전까지 진행하지 않습니다.</p></section>
-</div>
-<section class="card"><h2>Smoke API</h2><p><a class="button" href="/api/health">app health</a><a class="button" href="/api/summary">summary</a><a class="button" href="/api/dashboard-state">dashboard-state</a><a class="button" href="/api/public-status">public-status</a></p></section>
-"""
-    return _page_shell(title=f"{PROJECT_NAME} ops", active="ops", content=content)
-
-
 def render_dashboard(db_path: Path) -> bytes:
     summary = get_summary(db_path)
     cameras = list_cameras(db_path)
@@ -605,9 +483,6 @@ def render_dashboard(db_path: Path) -> bytes:
 body{{font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101318;color:#f4f7fb;margin:24px}}
 .card{{background:#171d26;border:1px solid #2b3544;border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 10px 30px #0005}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}}
-nav{{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px}}
-nav a{{color:#dbeafe;background:#1f2937;border:1px solid #334155;border-radius:8px;padding:8px 10px;text-decoration:none}}
-nav a.active{{background:#2563eb;color:white;border-color:#2563eb}}
 table{{width:100%;border-collapse:collapse}}th,td{{border-bottom:1px solid #2b3544;padding:8px;text-align:left}}th{{color:#9ed0ff}}
 a,button,select,input{{background:#2563eb;color:white;padding:8px 12px;border-radius:10px;text-decoration:none;border:0}}
 select,input{{background:#111827;border:1px solid #334155}}
@@ -616,7 +491,6 @@ select,input{{background:#111827;border:1px solid #334155}}
 .small{{color:#a8b3c5;font-size:13px}}
 </style></head><body>
 <h1>{PROJECT_NAME} 관리자 대시보드</h1>
-<nav>{_main_nav("dashboard")}</nav>
 <p class="small">현재 노트북 로컬 MVP / 기존 ABC_PROJECT와 격리 / 자동 새로고침 10초</p>
 <div class="grid">
  <div class="card"><h2>카메라</h2><p><span class="badge">online <span id="online-camera-count">{summary['online_camera_count']}</span></span></p><p>총 <span id="camera-count">{summary['camera_count']}</span>대</p></div>
@@ -624,16 +498,16 @@ select,input{{background:#111827;border:1px solid #334155}}
  <div class="card"><h2>테스트 이벤트</h2><p class="small">실카메라/YOLO 연결 전 UI 확인용</p><p><a href="/api/simulate-detection?camera_id=laptop-cam-1">생성하기</a></p></div>
  <div class="card"><h2>detect-metadata 테스트</h2><p class="small">영상/프레임 없이 synthetic metadata만 POST하여 detector 계약과 이벤트 생성을 검증합니다.</p><p><button id="detect-metadata-test-button" type="button">metadata 검증 실행</button></p><p class="small">마지막 검증: <span id="detect-metadata-result">아직 실행 안 함</span></p></div>
  <div class="card"><h2>위험도 요약</h2><p><span class="badge risk-high">high <span id="risk-high-count">{risk_counts['high']}</span></span> <span class="badge risk-medium">medium <span id="risk-medium-count">{risk_counts['medium']}</span></span></p><p><span class="badge risk-low">low <span id="risk-low-count">{risk_counts['low']}</span></span> <span class="badge risk-none">none <span id="risk-none-count">{risk_counts['none']}</span></span></p></div>
- <div class="card"><h2>모델 상태</h2><p><span class="badge" id="model-status">{html.escape(str(detector_status['model_status']))}</span></p><p class="small">backend <span id="detector-backend">{html.escape(str(detector_status['backend_type']))}</span> / real inference <span id="real-model-active">{str(detector_status['real_model_inference_active']).lower()}</span></p></div>
+ <div class="card"><h2>모델 상태</h2><p><span class="badge" id="model-status">{html.escape(str(detector_status['model_status']))}</span></p><p class="small">backend <span id="detector-backend">{html.escape(str(detector_status['backend_type']))}</span> / fallback <span id="fallback-detector-active">{str(detector_status['fallback_detector_active']).lower()}</span> / real inference <span id="real-model-active">{str(detector_status['real_model_inference_active']).lower()}</span></p><p class="small">contract <span id="detector-contract-version">{html.escape(str(detector_status['contract']['version']))}</span> / input <span id="detector-contract-input">{html.escape(str(detector_status['contract']['accepted_input']))}</span></p></div>
  <div class="card"><h2>로컬 캡처</h2><p><span class="badge">private local</span></p><p class="small">최근 manifest <span id="capture-record-count">0</span>건 / 파일명만 표시</p><p class="small" id="latest-capture">아직 확인 안 함</p></div>
  <div class="card"><h2>로컬 로그인 mock</h2><p><span class="badge">local-only</span></p><p class="small">users/sessions DB + stdlib hashlib salt 해시. 외부 공개 전용 아님.</p><p class="small">상태: <span id="auth-status">로그인 안 됨</span></p><p class="small">사용자 <span id="auth-user-count">0</span> / 활성 세션 <span id="auth-active-session-count">0</span></p></div>
 </div>
 <div class="card"><h2>개인정보/저장 정책</h2><p><span class="badge">metadata-only</span> 프레임/영상 저장 없음, polling API는 stream_url과 로컬 경로를 제외합니다.</p></div>
-<div class="card"><h2>로컬 인증</h2><p class="small">개발용 mock 인증입니다. 토큰은 브라우저 localStorage에만 저장되며 서버 응답은 password_hash/token_hash를 노출하지 않습니다.</p><form id="auth-form"><p><label>이메일 <input id="auth-email" type="email" value="admin@example.local"></label> <label>표시명 <input id="auth-display-name" value="관리자"></label> <label>비밀번호 <input id="auth-password" type="password" value="local-test-password"></label></p><p><button type="button" id="auth-signup-button">가입</button> <button type="button" id="auth-login-button">로그인</button> <button type="button" id="auth-me-button">내 세션 확인</button> <button type="button" id="auth-sessions-button">세션 목록</button> <button type="button" id="auth-logout-button">로그아웃</button> <button type="button" id="auth-logout-all-button">전체 세션 로그아웃</button></p><p class="small">결과: <span id="auth-result">대기</span></p></form></div>
+<div class="card"><h2>로컬 인증</h2><p class="small">개발용 mock 인증입니다. 토큰은 브라우저 localStorage에만 저장되며 서버 응답은 password_hash/token_hash를 노출하지 않습니다.</p><form id="auth-form"><p><label>이메일 <input id="auth-email" type="email" value="admin@example.local"></label> <label>표시명 <input id="auth-display-name" value="관리자"></label> <label>비밀번호 <input id="auth-password" type="password" value="local-test-password"></label></p><p><button type="button" id="auth-signup-button">가입</button> <button type="button" id="auth-login-button">로그인</button> <button type="button" id="auth-me-button">내 세션 확인</button> <button type="button" id="auth-sessions-button">세션 목록</button> <button type="button" id="auth-logout-button">로그아웃</button> <button type="button" id="auth-logout-all-button">전체 세션 로그아웃</button></p><p class="small">결과: <span id="auth-result">대기</span></p></form><table><thead><tr><th>세션 ID</th><th>상태</th><th>생성</th><th>만료</th><th>처리</th></tr></thead><tbody id="auth-session-rows"><tr><td colspan=5>세션 목록 미조회</td></tr></tbody></table></div>
 <div class="card"><h2>카메라 목록</h2><table><thead><tr><th>ID</th><th>이름</th><th>위치</th><th>상태</th><th>health</th><th>connection</th><th>probe/capture</th><th>last_seen</th><th>heartbeat(초)</th></tr></thead><tbody id="camera-rows">{camera_rows}</tbody></table></div>
 <div class="card"><h2>카메라 설정</h2><p class="small">stream_url은 화면에 표시하지 않고 DB에 보존합니다. ROI/threshold/FPS/cooldown만 metadata 정책으로 갱신합니다.</p><form id="camera-settings-form"><p><label>카메라 ID <input id="settings-camera-id" value="laptop-cam-1"></label> <label>FPS <input id="settings-fps" type="number" min="1" max="30" value="2"></label> <label>threshold <input id="settings-threshold" type="number" min="0" max="1" step="0.01" value="0.55"></label> <label>cooldown(초) <input id="settings-cooldown" type="number" min="0" value="30"></label> <label>heartbeat(초) <input id="settings-heartbeat" type="number" min="1" value="30"></label></p><p><button type="submit">설정 저장</button> <span class="small" id="settings-update-result">아직 저장 안 함</span></p></form></div>
 <div class="card"><h2>이벤트 목록</h2><p class="small">필터: <select id="risk-filter"><option value="all">모든 위험도</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option><option value="none">none</option><option value="unknown">unknown</option></select> <select id="status-filter"><option value="all">모든 상태</option><option value="new">new</option><option value="acknowledged">acknowledged</option><option value="resolved">resolved</option></select> <span id="visible-event-count">{len(events)}</span>건 표시 / 상태 변경: <span id="event-status-update-result">대기</span></p><table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody id="event-rows">{event_rows}</tbody></table></div>
-<div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/dashboard-routes">dashboard-routes</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all: 로컬 mock 세션 검증용. me/sessions/logout/logout-all은 Authorization: Bearer 토큰도 허용합니다.</p></div>
+ <div class="card"><h2>API</h2><p><a href="/api/health">health</a> <a href="/api/summary">summary</a> <a href="/api/dashboard-state">dashboard-state</a> <a href="/api/public-status">public-status</a> <a href="/api/detector/status">detector-status</a> <a href="/api/model/status">model-status</a> <a href="/api/auth/status">auth-status</a> <a href="/api/cameras">cameras</a> <a href="/api/events">events</a> <a href="/api/captures/recent">captures-recent</a></p><p class="small">POST /api/detect-metadata: CPU fallback detector, metadata-only, 프레임 저장 없음</p><p class="small">POST /api/auth/signup, /api/auth/login, /api/auth/me, /api/auth/sessions, /api/auth/logout, /api/auth/logout-all, /api/auth/sessions/revoke: 로컬 mock 세션 검증용. me/sessions/logout/logout-all/sessions/revoke는 Authorization: Bearer 토큰도 허용합니다.</p></div>
 <script>
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]));
 function cameraProbeSummary(c) {{
@@ -662,7 +536,10 @@ async function refreshDashboardState() {{
   document.getElementById('auth-active-session-count').textContent = data.auth?.active_session_count || 0;
   document.getElementById('model-status').textContent = data.detector?.model_status || 'unknown';
   document.getElementById('detector-backend').textContent = data.detector?.backend_type || 'unknown';
+  document.getElementById('fallback-detector-active').textContent = String(data.detector?.fallback_detector_active || false);
   document.getElementById('real-model-active').textContent = String(data.detector?.real_model_inference_active || false);
+  document.getElementById('detector-contract-version').textContent = data.detector?.contract?.version || 'unknown';
+  document.getElementById('detector-contract-input').textContent = data.detector?.contract?.accepted_input || 'unknown';
   document.getElementById('capture-record-count').textContent = data.captures?.record_count || 0;
   const latestCapture = data.captures?.records?.[0];
   document.getElementById('latest-capture').textContent = latestCapture ? `${{latestCapture.captured_at}} / ${{latestCapture.camera_id}} / ${{latestCapture.file_name}}` : '최근 캡처 manifest 없음';
@@ -787,6 +664,36 @@ async function runAuthAction(action) {{
     const email = data?.user?.email || document.getElementById('auth-email').value.trim();
     const summary = data?.summary ? ` active ${{data.summary.active}} / total ${{data.summary.total}}` : '';
     result.textContent = `${{new Date().toLocaleTimeString()}} ${{action}} 성공 ${{email}}${{summary}}`;
+    if (data?.sessions) renderAuthSessions(data.sessions);
+    if (action === 'logout' || action === 'logoutAll') renderAuthSessions([]);
+  }} catch (err) {{
+    result.textContent = `오류: ${{err.message || err}}`;
+  }}
+}}
+function renderAuthSessions(sessions) {{
+  const rows = document.getElementById('auth-session-rows');
+  if (!rows) return;
+  if (!sessions?.length) {{
+    rows.innerHTML = '<tr><td colspan=5>표시할 세션 없음</td></tr>';
+    return;
+  }}
+  rows.innerHTML = sessions.map((session) => {{
+    const active = !session.revoked_at;
+    const action = active ? `<button type="button" data-session-id="${{esc(session.id)}}">폐기</button>` : '<span class="small">폐기됨</span>';
+    return `<tr><td>${{esc(session.id)}}</td><td>${{active ? 'active' : 'revoked'}}</td><td>${{esc(session.created_at)}}</td><td>${{esc(session.expires_at)}}</td><td>${{action}}</td></tr>`;
+  }}).join('');
+  rows.querySelectorAll('[data-session-id]').forEach((button) => {{
+    button.onclick = () => revokeAuthSession(button.getAttribute('data-session-id'));
+  }});
+}}
+async function revokeAuthSession(sessionId) {{
+  const result = document.getElementById('auth-result');
+  result.textContent = '세션 폐기 중...';
+  try {{
+    const data = await postAuth('/api/auth/sessions/revoke', {{session_id: Number(sessionId)}}, true);
+    renderAuthSessions(data.sessions || []);
+    result.textContent = `${{new Date().toLocaleTimeString()}} session #${{sessionId}} 폐기 성공`;
+    if (data.summary?.active === 0) setAuthToken('');
   }} catch (err) {{
     result.textContent = `오류: ${{err.message || err}}`;
   }}
@@ -795,9 +702,11 @@ async function updateEventStatus(eventId, nextStatus) {{
   const result = document.getElementById('event-status-update-result');
   result.textContent = '요청 중...';
   try {{
+    const headers = {{'Content-Type': 'application/json'}};
+    if (authToken()) headers.Authorization = `Bearer ${{authToken()}}`;
     const response = await fetch('/api/events/status', {{
       method: 'POST',
-      headers: {{'Content-Type': 'application/json'}},
+      headers,
       body: JSON.stringify({{event_id: Number(eventId), status: nextStatus}})
     }});
     const data = await response.json();
@@ -876,35 +785,14 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         params = parse_qs(parsed.query)
-        if path == "/":
-            self.send_html(render_home(self.db_path))
-        elif path in ("/dashboard", "/project"):
+        if path in ("/", "/dashboard", "/project"):
             self.send_html(render_dashboard(self.db_path))
-        elif path == "/admin":
-            self.send_html(render_admin(self.db_path))
-        elif path == "/events":
-            self.send_html(render_events_page(self.db_path))
-        elif path == "/cameras":
-            self.send_html(render_cameras_page(self.db_path))
-        elif path == "/ops":
-            self.send_html(render_ops_page(self.db_path))
         elif path == "/api/health":
-            self.send_json(
-                {
-                    "status": "ok",
-                    "project": PROJECT_NAME,
-                    "mode": "aws-cpu-background-receiver",
-                    "rds": {"used": False},
-                    "gpu": {"approved": False, "used": False},
-                    "camera_hardware": {"available_on_aws": False, "required_sender": "laptop_push_sender"},
-                }
-            )
+            self.send_json({"status": "ok", "project": PROJECT_NAME, "mode": "local-laptop-isolated"})
         elif path == "/api/summary":
             self.send_json(get_summary(self.db_path))
         elif path == "/api/dashboard-state":
             self.send_json(dashboard_state(self.db_path))
-        elif path == "/api/dashboard-routes":
-            self.send_json(dashboard_route_contract())
         elif path == "/api/captures/recent":
             self.send_json(list_local_capture_records(limit=int(params.get("limit", ["10"])[0] or 10)))
         elif path == "/api/public-status":
@@ -918,8 +806,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "policy": {
                         "local_mock_only": True,
                         "contains_user_identities": False,
-                        "exposes_password_digest": False,
-                        "exposes_session_digest": False,
+                        "password_storage_public": False,
+                        "session_digest_public": False,
                         "exposes_session_tokens": False,
                     },
                 }
@@ -942,7 +830,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "user": user,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
                     "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
-                    "policy": {"local_mock_only": True, "exposes_session_digest": False},
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
                 }
             )
         elif path == "/api/cameras":
@@ -968,9 +856,30 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 return
             self.send_json({"camera_config": public_camera_sender_config(camera)})
         elif path == "/api/events":
+            status_filter = str(params.get("status", [""])[0] or "").strip().lower()
+            camera_filter = str(params.get("camera_id", [""])[0] or "").strip()
+            try:
+                limit = max(1, min(200, int(params.get("limit", ["50"])[0] or 50)))
+            except ValueError:
+                self.send_json({"error": "invalid_limit"}, status=400)
+                return
+            if status_filter and status_filter not in {"new", "acknowledged", "resolved"}:
+                self.send_json({"error": "invalid_event_status", "allowed_statuses": ["new", "acknowledged", "resolved"]}, status=400)
+                return
+            events = list_events(
+                self.db_path,
+                limit=limit,
+                camera_id=camera_filter or None,
+                status=status_filter or None,
+            )
             self.send_json(
                 {
-                    "events": [public_event(event) for event in list_events(self.db_path)],
+                    "events": [public_event(event) for event in events],
+                    "filters": {
+                        "camera_id": camera_filter or None,
+                        "status": status_filter or None,
+                        "limit": limit,
+                    },
                     "privacy": {
                         "contains_private_details": False,
                         "contains_stream_urls": False,
@@ -1028,7 +937,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if camera is None:
                 self.send_json({"error": "camera_not_found"}, status=404)
                 return
-            self.send_json({"camera": camera, "policy": {"metadata_only": True, "private_endpoint_preserved": True}})
+            self.send_json({"camera": camera, "policy": {"metadata_only": True, "stream_url_preserved": True}})
         elif path == "/api/cameras/heartbeat":
             camera_id = str(payload.get("camera_id") or "").strip()
             if not camera_id:
@@ -1059,7 +968,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(
                 {
                     "camera": public_camera(camera),
-                    "event": event,
+                    "event": public_event_with_details(event),
                     "policy": {
                         "status": "camera_health_event_created" if event else "heartbeat_camera_state_only",
                         "healthy_heartbeats_create_events": False,
@@ -1103,7 +1012,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "policy": {
                         "metadata_only": True,
                         "contains_private_paths": False,
-                        "private_endpoint_preserved": True,
+                        "stream_url_preserved": True,
                     },
                 }
             )
@@ -1140,7 +1049,19 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if current_event is None:
                 self.send_json({"error": "event_not_found"}, status=404)
                 return
-            event = update_event_status(self.db_path, event_id=event_id, status=status_value)
+            actor_user = None
+            supplied_bearer_token = bool(self.bearer_token())
+            if supplied_bearer_token:
+                actor_user = get_user_by_session(self.db_path, self.bearer_token())
+                if actor_user is None:
+                    self.send_json({"error": "invalid_session"}, status=401)
+                    return
+            event = update_event_status(
+                self.db_path,
+                event_id=event_id,
+                status=status_value,
+                actor_user_id=int(actor_user["id"]) if actor_user else None,
+            )
             if event is None:
                 self.send_json(
                     {
@@ -1158,11 +1079,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 return
             self.send_json(
                 {
-                    "event": event,
+                    "event": public_event_with_details(event),
                     "policy": {
                         "metadata_only": True,
                         "allowed_statuses": ["new", "acknowledged", "resolved"],
                         "transition": f"{current_event.get('status')}->{event.get('status')}",
+                        "actor_authenticated": actor_user is not None,
+                        "actor_user_id": int(actor_user["id"]) if actor_user else None,
                     },
                 }
             )
@@ -1257,7 +1180,33 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "revoked": True,
                     "revoked_count": revoked_count,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
-                    "policy": {"local_mock_only": True, "exposes_session_digest": False},
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
+                }
+            )
+        elif path == "/api/auth/sessions/revoke":
+            session_token = self.session_token_from_request(payload)
+            user = get_user_by_session(self.db_path, session_token)
+            if user is None:
+                self.send_json({"error": "invalid_session"}, status=401)
+                return
+            try:
+                session_id = int(payload.get("session_id") or 0)
+            except (TypeError, ValueError):
+                self.send_json({"error": "valid_session_id_required"}, status=400)
+                return
+            if session_id <= 0:
+                self.send_json({"error": "valid_session_id_required"}, status=400)
+                return
+            if not revoke_user_session_by_id(self.db_path, user_id=int(user["id"]), session_id=session_id):
+                self.send_json({"error": "session_not_found_or_inactive"}, status=404)
+                return
+            self.send_json(
+                {
+                    "revoked": True,
+                    "session_id": session_id,
+                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
+                    "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
                 }
             )
         elif path == "/api/auth/sessions":
@@ -1271,7 +1220,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "user": user,
                     "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
                     "sessions": list_user_sessions(self.db_path, user_id=int(user["id"])),
-                    "policy": {"local_mock_only": True, "exposes_session_digest": False},
+                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
                 }
             )
         else:

@@ -30,9 +30,12 @@ create table if not exists events (
     confidence real not null,
     risk text not null,
     status text not null default 'new',
+    status_updated_at text,
+    status_updated_by_user_id integer,
     details_json text not null default '{}',
     created_at text not null,
-    foreign key(camera_id) references cameras(camera_id)
+    foreign key(camera_id) references cameras(camera_id),
+    foreign key(status_updated_by_user_id) references users(id)
 );
 
 create table if not exists users (
@@ -144,6 +147,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     })
     _add_missing_columns(conn, "events", {
         "status": "alter table events add column status text not null default 'new'",
+        "status_updated_at": "alter table events add column status_updated_at text",
+        "status_updated_by_user_id": "alter table events add column status_updated_by_user_id integer",
         "details_json": "alter table events add column details_json text not null default '{}'",
     })
     _add_missing_columns(conn, "users", {
@@ -301,13 +306,35 @@ def _event_from_row(row: sqlite3.Row) -> dict[str, Any]:
     return data
 
 
-def list_events(db_path: str | Path, limit: int = 50) -> list[dict[str, Any]]:
+def list_events(
+    db_path: str | Path,
+    limit: int = 50,
+    *,
+    camera_id: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    filters: list[str] = []
+    values: list[Any] = []
+    if camera_id:
+        filters.append("camera_id=?")
+        values.append(camera_id)
+    if status:
+        filters.append("status=?")
+        values.append(status)
+    where = f" where {' and '.join(filters)}" if filters else ""
+    values.append(int(limit))
     with connect(db_path) as conn:
-        rows = conn.execute("select * from events order by id desc limit ?", (int(limit),)).fetchall()
+        rows = conn.execute(f"select * from events{where} order by id desc limit ?", values).fetchall()
     return [_event_from_row(row) for row in rows]
 
 
-def update_event_status(db_path: str | Path, *, event_id: int, status: str) -> dict[str, Any] | None:
+def update_event_status(
+    db_path: str | Path,
+    *,
+    event_id: int,
+    status: str,
+    actor_user_id: int | None = None,
+) -> dict[str, Any] | None:
     """Update an event workflow status using a small allow-list and forward-only transitions."""
     normalized_status = str(status or "").strip().lower()
     if normalized_status not in {"new", "acknowledged", "resolved"}:
@@ -323,10 +350,11 @@ def update_event_status(db_path: str | Path, *, event_id: int, status: str) -> d
     }
     if normalized_status not in allowed_transitions.get(current_status, set()):
         return None
+    ts = utc_now()
     with connect(db_path) as conn:
         cur = conn.execute(
-            "update events set status=? where id=?",
-            (normalized_status, int(event_id)),
+            "update events set status=?, status_updated_at=?, status_updated_by_user_id=? where id=?",
+            (normalized_status, ts, int(actor_user_id) if actor_user_id is not None else None, int(event_id)),
         )
         conn.commit()
     if cur.rowcount == 0:
@@ -476,6 +504,21 @@ def revoke_user_sessions(db_path: str | Path, *, user_id: int) -> int:
         )
         conn.commit()
     return int(cur.rowcount or 0)
+
+
+def revoke_user_session_by_id(db_path: str | Path, *, user_id: int, session_id: int) -> bool:
+    """Revoke one active session owned by a local user without exposing token hashes."""
+    ts = utc_now()
+    with connect(db_path) as conn:
+        cur = conn.execute(
+            """
+            update sessions set revoked_at=?
+            where id=? and user_id=? and revoked_at is null and expires_at > ?
+            """,
+            (ts, int(session_id), int(user_id), ts),
+        )
+        conn.commit()
+    return cur.rowcount > 0
 
 
 def list_user_sessions(db_path: str | Path, *, user_id: int) -> list[dict[str, Any]]:

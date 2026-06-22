@@ -10,7 +10,6 @@ Purpose: make Hermes understand the ABC Road CCTV project quickly with minimal t
 | Automation / manager / Slack | `HERMES_HARNESS.md`, `SLACK_REPORTING.md`, `STATUS_SCHEMA.md` |
 | Dashboard | `DASHBOARD_REQUIREMENTS.md`, `STATUS_SCHEMA.md`, `PROJECT_BRIEF.md` |
 | Current local-only work | `LOCAL_LAPTOP_MODE.md`, `PROJECT_BRIEF.md`, `NEXT_ACTIONS.md` |
-| AWS CPU background work | `AWS_CPU_BACKGROUND_MODE.md`, `PROJECT_BRIEF.md`, `NEXT_ACTIONS.md` |
 | Camera / YOLO / ROI | `PROJECT_BRIEF.md`, `WORKER_ROLES.md`, then `하네스계획.MD` sections 6-10 |
 | AWS / GPU / cost | `PROJECT_BRIEF.md`, `HERMES_HARNESS.md`, `SLACK_REPORTING.md` |
 | User-facing explanation | `사용자용_하네스_요약본.md`, `하네스_요약.md` |

@@ -11,6 +11,7 @@ param(
     [string]$WindowsDeviceName = $env:CAMERA_WINDOWS_DEVICE_NAME,
     [string]$FfmpegCmd = $env:FFMPEG_CMD,
     [switch]$ListWindowsCameras,
+    [switch]$DevCameraCheck,
     [switch]$Heartbeat,
     [switch]$DetectMetadata,
     [double]$MotionScore = 0.0,
@@ -19,8 +20,8 @@ param(
 )
 
 if (-not $ServerUrl) { $ServerUrl = "http://127.0.0.1:9620" }
-if (-not $CameraId) { $CameraId = "camera-laptop-001" }
-if (-not $CameraName) { $CameraName = "카메라 노트북 1" }
+if (-not $CameraId) { $CameraId = "laptop-cam-1" }
+if (-not $CameraName) { $CameraName = "노트북 카메라" }
 if (-not $CameraLocation) { $CameraLocation = "Windows laptop" }
 if (-not $FfmpegCmd) { $FfmpegCmd = "ffmpeg" }
 
@@ -42,6 +43,7 @@ if ($WindowsDshow) { $ArgsList += "--windows-dshow" }
 if ($WindowsDeviceName) { $ArgsList += @("--windows-device-name", $WindowsDeviceName) }
 if ($FfmpegCmd) { $ArgsList += @("--ffmpeg-cmd", $FfmpegCmd) }
 if ($ListWindowsCameras) { $ArgsList += "--list-windows-cameras" }
+if ($DevCameraCheck) { $ArgsList += "--dev-camera-check" }
 if ($CaptureFrame) {
     $ArgsList += "--capture-frame"
     if ($CaptureDir) { $ArgsList += @("--capture-dir", $CaptureDir) }
