@@ -5,6 +5,7 @@
 - 2026-06-22: `9620` 관리자 UI는 로그인/회원가입 첫 화면과 다중 페이지 관리자 route로 전환된 상태다. 일반 운영 화면은 `/dashboard`, `/cameras`, `/events`, `/auth`, `/session`, `/model`, `/settings`, `/work-status`로 분리하고, raw JSON/API 링크는 `/developer`/`/api-tools` 고급 화면에만 둔다.
 - DB 직접 확인 안내는 `/db-guide`에서만 제공한다. SQLite 위치는 `local_storage/abc_road_cctv.db`이며, 화면과 API 예시는 `sqlite3 -readonly` 또는 `file:...mode=ro` + `PRAGMA query_only=ON` 방식만 안내한다.
 - 다음 기능 개발은 Priority 0 회귀 검증을 유지하면서 인증 세션 UX, 카메라 연결 상태, 이벤트 처리 workflow, 모델 상태 순서로 계속 진행한다.
+- 2026-06-22 current tick: 로그인/회원가입 랜딩에 `사용자별 첫 이동` 안내 표를 추가해 운영 매니저/카메라 담당/이벤트 담당/계정 담당/매니저·개발자가 어느 별도 페이지를 먼저 열어야 하는지 바로 보이게 했다. `py_compile`, 122 unittest, local 9620 HTML/API smoke 통과. Wi-Fi health는 이 호스트에서 timeout.
 - 2026-06-22 current tick: 이벤트 workflow에 `SLA 초과 미해결` 운영 필터를 추가했다. `/events`에 SLA 초과 카드와 `/events?overdue=1` 필터를 표시하고, `/api/events?overdue=1` 및 `/api/events/workflow`가 60분 이상 미처리 미해결 이벤트 수/목록을 privacy-safe public event 형태로 반환한다. `py_compile`, 122 unittest, local 9620 route/API smoke 통과. Wi-Fi health는 이 호스트에서 timeout.
 
 ## Safe completed setup
