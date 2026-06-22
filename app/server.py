@@ -1907,6 +1907,36 @@ def admin_first_screen_contract() -> dict[str, Any]:
     }
 
 
+def admin_page_title_matrix() -> list[dict[str, Any]]:
+    """Return required admin page titles without triggering render diagnostics."""
+    manifest = admin_pages_manifest()
+    required_paths = {
+        "/login",
+        "/signup",
+        "/dashboard",
+        "/cameras",
+        "/events",
+        "/auth",
+        "/session",
+        "/model",
+        "/settings",
+        "/developer",
+        "/db-guide",
+        "/work-status",
+    }
+    return [
+        {
+            "path": page["path"],
+            "title": page["title"],
+            "group": page["category"],
+            "normal_operator_page": page["normal_operator_page"],
+            "raw_json_links_allowed": page["raw_json_links_allowed"],
+        }
+        for page in manifest["pages"]
+        if page["path"] in required_paths
+    ]
+
+
 def admin_smoke_plan() -> dict[str, Any]:
     """Return an advanced-only manual smoke checklist for the multi-page admin UI."""
     html_routes = [
@@ -2241,6 +2271,7 @@ def admin_completion_status(db_path: Path) -> dict[str, Any]:
     render_check = admin_render_check(db_path)
     live_check = admin_live_check(db_path)
     done_items = admin_smoke_plan()["definition_of_done_checks"]
+    page_title_matrix = admin_page_title_matrix()
     visible_outcomes = [
         {
             "name": "첫 화면 로그인/회원가입",
@@ -2293,6 +2324,7 @@ def admin_completion_status(db_path: Path) -> dict[str, Any]:
             "page_policy_ok": admin_page_policy(db_path)["ok"],
         },
         "visible_outcomes": visible_outcomes,
+        "page_title_matrix": page_title_matrix,
         "definition_of_done_checks": done_items,
         "operator_policy": {
             "landing_is_login_signup": True,
@@ -4100,9 +4132,19 @@ refreshCurrentSession();
             "</tr>"
             for command in admin_operator_smoke_commands()
         )
+        page_title_rows = "".join(
+            "<tr>"
+            f"<td><code>{html.escape(str(row.get('path', '')))}</code></td>"
+            f"<td>{html.escape(str(row.get('title', '')))}</td>"
+            f"<td>{html.escape(str(row.get('group', '')))}</td>"
+            f"<td>{html.escape('허용' if row.get('raw_json_links_allowed') else '숨김')}</td>"
+            "</tr>"
+            for row in admin_page_title_matrix()
+        )
         content = f"""<section class="hero"><h1>고급/API/테스트</h1><p class="lead">개발자와 매니저가 API smoke, curl 예시, DB 확인 안내를 보는 페이지입니다. 일반 운영 페이지와 분리했습니다.</p></section>
 <section class="card ok"><h2>라이브 확인 URL</h2><p class="small">로컬 관리자: <a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a> / Wi-Fi 관리자: <a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></p><p class="small">Wi-Fi health 확인: <a href="{WIFI_ADMIN_URL}api/health">{WIFI_ADMIN_URL}api/health</a></p><p class="small">작업 현황은 9520 전용입니다: <a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a> / <a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></p></section>
 <section class="card ok"><h2>완료 기준 체크리스트</h2><p class="small">Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다. 일반 운영 화면에는 raw API 진단을 섞지 않습니다.</p><table><thead><tr><th>항목</th><th>route</th><th>상태</th><th>증거</th></tr></thead><tbody>{done_rows}</tbody></table></section>
+<section class="card"><h2>필수 페이지 제목 매트릭스</h2><p class="small">로그인-first 관리자 UI의 필수 화면 제목과 raw JSON 노출 경계를 고급/API에서만 점검합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th></tr></thead><tbody>{page_title_rows}</tbody></table><p><a class="button" href="/api/admin-completion-status">/api/admin-completion-status 열기</a></p></section>
 <section class="card ok"><h2>렌더링 self-check 요약</h2><p class="small">서버가 로그인/회원가입 첫 화면, 별도 관리자 route, raw JSON 격리, DB 안내 노출을 HTML 렌더링 기준으로 점검한 결과입니다. 이 요약은 고급/API 화면에만 표시합니다.</p><table><tbody>
 <tr><td>점검 상태</td><td>{html.escape('통과' if render_check['ok'] else '확인 필요')}</td></tr>
 <tr><td>점검 route 수</td><td>{html.escape(str(render_summary['checked_route_count']))}</td></tr>
