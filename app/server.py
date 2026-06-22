@@ -1061,7 +1061,7 @@ ADMIN_PAGES = [
     ("/cameras", "카메라 관리"),
     ("/events", "이벤트/처리"),
     ("/operator-checklist", "운영 체크리스트"),
-    ("/auth", "인증/세션"),
+    ("/auth", "인증/세션 관리"),
     ("/session", "현재 세션"),
     ("/model", "모델/YOLO"),
     ("/settings", "운영 설정"),

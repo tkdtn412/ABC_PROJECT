@@ -848,6 +848,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn('href="/events"', rendered)
             self.assertIn('href="/operator-checklist"', rendered)
             self.assertIn('href="/auth"', rendered)
+            self.assertIn('href="/auth">인증/세션 관리</a>', rendered)
             self.assertIn('href="/session"', rendered)
             self.assertIn('href="/model"', rendered)
             self.assertIn('href="/developer"', rendered)
