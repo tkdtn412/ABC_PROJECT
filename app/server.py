@@ -913,6 +913,126 @@ def public_auth_session_check(db_path: Path, session_token: str) -> dict[str, An
     }
 
 
+def admin_operator_checklist(db_path: Path) -> dict[str, Any]:
+    """Return operator-first checklist data without raw API links or sensitive values."""
+    camera_health = public_camera_health_status(db_path)
+    camera_counts = camera_health["camera_health_counts"]
+    online = int(camera_counts.get("online", 0) or 0)
+    stale = int(camera_counts.get("stale", 0) or 0)
+    offline = int(camera_counts.get("offline", 0) or 0)
+    workflow = event_workflow_summary(db_path)
+    auth_summary = get_auth_summary(db_path)
+    detector = public_detector_summary()
+    model_ready = detector.get("real_model_inference_active") is True
+    auth_ready = int(auth_summary.get("active_session_count", 0) or 0) > 0
+    unresolved = int(workflow.get("unresolved", 0) or 0)
+    overdue = int(workflow.get("overdue_unresolved_count", 0) or 0)
+    db_exists = bool(public_db_inspection(db_path).get("db_exists"))
+    items = [
+        {
+            "name": "카메라 연결",
+            "ok": online > 0 and stale == 0 and offline == 0,
+            "detail": f"online {online} / stale {stale} / offline {offline}",
+            "route": "/cameras",
+        },
+        {
+            "name": "이벤트 처리 대기",
+            "ok": unresolved == 0,
+            "detail": f"미해결 {unresolved}건 / SLA 초과 {overdue}건",
+            "route": "/events?unresolved_only=1",
+        },
+        {
+            "name": "관리자 세션",
+            "ok": auth_ready,
+            "detail": f"활성 세션 {auth_summary['active_session_count']}건",
+            "route": "/session",
+        },
+        {
+            "name": "모델 준비",
+            "ok": model_ready,
+            "detail": "실제 YOLO 추론 활성" if model_ready else "fallback/설정 확인 필요",
+            "route": "/model",
+        },
+        {
+            "name": "DB 확인",
+            "ok": db_exists,
+            "detail": "local_storage SQLite 확인 가능" if db_exists else "DB 파일 생성 전",
+            "route": "/db-guide",
+        },
+    ]
+    priority_tasks = []
+    if online == 0:
+        priority_tasks.append(
+            {"priority": 1, "area": "카메라", "task": "카메라 관리에서 heartbeat/probe 상태 확인", "route": "/cameras"}
+        )
+    if stale or offline:
+        priority_tasks.append(
+            {"priority": 2, "area": "카메라", "task": "지연 또는 오프라인 카메라 원인 확인", "route": "/cameras"}
+        )
+    if unresolved:
+        priority_tasks.append(
+            {
+                "priority": 3,
+                "area": "이벤트",
+                "task": "미해결 이벤트를 확인 또는 해결 상태로 처리",
+                "route": "/events?unresolved_only=1",
+            }
+        )
+    if overdue:
+        priority_tasks.append(
+            {
+                "priority": 4,
+                "area": "이벤트",
+                "task": "SLA 초과 미해결 이벤트를 먼저 처리",
+                "route": "/events?overdue=1",
+            }
+        )
+    if not auth_ready:
+        priority_tasks.append(
+            {"priority": 5, "area": "인증", "task": "로컬 mock 로그인 후 현재 세션 확인", "route": "/auth"}
+        )
+    if not model_ready:
+        priority_tasks.append(
+            {"priority": 6, "area": "모델", "task": "모델/YOLO 상태에서 fallback 또는 설정 상태 확인", "route": "/model"}
+        )
+    priority_tasks.append(
+        {"priority": 7, "area": "DB", "task": "매니저 필요 시 읽기 전용 DB 확인 절차 사용", "route": "/db-guide"}
+    )
+    next_action = (
+        "카메라 heartbeat 또는 probe-report를 먼저 확인"
+        if online == 0
+        else "SLA 초과 미해결 이벤트를 먼저 처리"
+        if overdue
+        else "신규/확인됨 이벤트를 처리"
+        if unresolved
+        else "세션과 모델 상태를 주기적으로 점검"
+    )
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_operator_checklist",
+        "ok": all(item["ok"] for item in items),
+        "items": items,
+        "priority_tasks": priority_tasks,
+        "next_action": next_action,
+        "visible_page": "/operator-checklist",
+        "raw_json_link_visible_only_on": "/developer",
+        "policy": {
+            "normal_operator_payload": True,
+            "raw_json_links_rendered": False,
+            "db_commands_rendered": False,
+            "routes_are_admin_pages": True,
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def admin_db_safety_check(db_path: Path) -> dict[str, Any]:
     """Return a developer-only DB safety boundary check without row values or secret column names."""
     inspection = public_db_inspection(db_path)
@@ -1674,6 +1794,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/api/admin-required-routes",
         "/api/admin-user-journey",
         "/api/cameras/event-summary",
+        "/api/admin-operator-checklist",
         "/api/admin-db-safety-check",
     ]
     page_groups = {
@@ -2005,6 +2126,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-page-policy",
         "/api/admin-completion-status",
         "/api/admin-operator-readiness",
+        "/api/admin-operator-checklist",
         "/api/admin-db-safety-check",
         "/api/db/inspection",
     ]
@@ -2085,6 +2207,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-live-reflection",
             "curl -fsS http://127.0.0.1:9620/api/admin-completion-status",
             "curl -fsS http://127.0.0.1:9620/api/admin-operator-readiness",
+            "curl -fsS http://127.0.0.1:9620/api/admin-operator-checklist",
             "curl -fsS http://127.0.0.1:9620/api/admin-db-safety-check",
         ],
         "privacy": {
@@ -2130,6 +2253,7 @@ def admin_live_check(db_path: Path) -> dict[str, Any]:
         "/api/admin-live-reflection",
         "/api/admin-page-policy",
         "/api/db/inspection",
+        "/api/admin-operator-checklist",
         "/api/admin-db-safety-check",
     ]
     return {
@@ -3854,60 +3978,28 @@ document.querySelectorAll('[data-event-id][data-next-status]').forEach((button) 
         return _admin_layout("이벤트/처리", "/events", content)
 
     if page == "/operator-checklist":
-        camera_health = public_camera_health_status(db_path)
-        online = camera_health["camera_health_counts"].get("online", 0)
-        stale = camera_health["camera_health_counts"].get("stale", 0)
-        offline = camera_health["camera_health_counts"].get("offline", 0)
-        model_ready = detector.get("real_model_inference_active") is True
-        auth_ready = auth_summary["active_session_count"] > 0
-        unresolved = int(workflow.get("unresolved", 0) or 0)
-        checklist_items = [
-            ("카메라 연결", online > 0 and stale == 0 and offline == 0, f"online {online} / stale {stale} / offline {offline}"),
-            ("이벤트 처리 대기", unresolved == 0, f"미해결 {unresolved}건"),
-            ("관리자 세션", auth_ready, f"활성 세션 {auth_summary['active_session_count']}건"),
-            ("모델 준비", model_ready, "실제 YOLO 추론 활성" if model_ready else "fallback/설정 확인 필요"),
-            ("DB 확인", bool(public_db_inspection(db_path).get("db_exists")), "local_storage SQLite 확인 가능"),
-        ]
+        checklist = admin_operator_checklist(db_path)
         rows = "".join(
             "<tr>"
-            f"<td>{html.escape(name)}</td>"
-            f"<td>{'정상' if ok else '확인 필요'}</td>"
-            f"<td>{html.escape(detail)}</td>"
+            f"<td>{html.escape(str(item['name']))}</td>"
+            f"<td>{'정상' if item['ok'] else '확인 필요'}</td>"
+            f"<td>{html.escape(str(item['detail']))}</td>"
             "</tr>"
-            for name, ok, detail in checklist_items
+            for item in checklist["items"]
         )
-        next_action = (
-            "카메라 heartbeat 또는 probe-report를 먼저 확인"
-            if online == 0
-            else "신규/확인됨 이벤트를 처리"
-            if unresolved
-            else "세션과 모델 상태를 주기적으로 점검"
-        )
-        priority_tasks = []
-        if online == 0:
-            priority_tasks.append(("1", "카메라", "카메라 관리에서 heartbeat/probe 상태 확인", "/cameras"))
-        if stale or offline:
-            priority_tasks.append(("2", "카메라", "지연 또는 오프라인 카메라 원인 확인", "/cameras"))
-        if unresolved:
-            priority_tasks.append(("3", "이벤트", "미해결 이벤트를 확인 또는 해결 상태로 처리", "/events?unresolved_only=1"))
-        if not auth_ready:
-            priority_tasks.append(("4", "인증", "로컬 mock 로그인 후 현재 세션 확인", "/auth"))
-        if not model_ready:
-            priority_tasks.append(("5", "모델", "모델/YOLO 상태에서 fallback 또는 설정 상태 확인", "/model"))
-        priority_tasks.append(("6", "DB", "매니저 필요 시 읽기 전용 DB 확인 절차 사용", "/db-guide"))
         priority_rows = "".join(
             "<tr>"
-            f"<td>{html.escape(priority)}</td>"
-            f"<td>{html.escape(area)}</td>"
-            f"<td>{html.escape(task)}</td>"
-            f'<td><a class="button" href="{html.escape(link)}">열기</a></td>'
+            f"<td>{html.escape(str(task['priority']))}</td>"
+            f"<td>{html.escape(str(task['area']))}</td>"
+            f"<td>{html.escape(str(task['task']))}</td>"
+            f'<td><a class="button" href="{html.escape(str(task["route"]))}">열기</a></td>'
             "</tr>"
-            for priority, area, task, link in priority_tasks
+            for task in checklist["priority_tasks"]
         )
         content = f"""<section class="hero"><h1>운영 체크리스트</h1><p class="lead">비전문 운영자가 9620에서 순서대로 확인할 항목입니다. raw API 링크 없이 정상/확인 필요 상태만 보여줍니다.</p></section>
 <section class="card"><h2>오늘 확인할 항목</h2><table><thead><tr><th>항목</th><th>상태</th><th>근거</th></tr></thead><tbody>{rows}</tbody></table></section>
 <section class="card"><h2>우선순위 작업 큐</h2><p class="small">현재 상태에서 먼저 열어볼 운영 페이지를 순서대로 제안합니다. API 원문 대신 각 관리자 페이지로 이동합니다.</p><table><thead><tr><th>순서</th><th>영역</th><th>작업</th><th>이동</th></tr></thead><tbody>{priority_rows}</tbody></table></section>
-<section class="card ok"><h2>다음 운영 행동</h2><p class="small">{html.escape(next_action)}</p><p><a class="button" href="/cameras">카메라 확인</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/session">현재 세션 확인</a></p></section>"""
+<section class="card ok"><h2>다음 운영 행동</h2><p class="small">{html.escape(str(checklist['next_action']))}</p><p><a class="button" href="/cameras">카메라 확인</a> <a class="button" href="/events">이벤트 처리</a> <a class="button" href="/session">현재 세션 확인</a></p></section>"""
         return _admin_layout("운영 체크리스트", "/operator-checklist", content)
 
     if page == "/auth":
@@ -4214,7 +4306,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -4345,6 +4437,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_completion_status(self.db_path))
         elif path == "/api/admin-operator-readiness":
             self.send_json(admin_operator_readiness(self.db_path))
+        elif path == "/api/admin-operator-checklist":
+            self.send_json(admin_operator_checklist(self.db_path))
         elif path == "/api/admin-db-safety-check":
             self.send_json(admin_db_safety_check(self.db_path))
         elif path == "/api/health":
