@@ -3734,6 +3734,39 @@ def _page_split_status_html(active_path: str) -> str:
     )
 
 
+def _page_role_summary_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    if canonical_path in {"/login", "/signup", "/logout"}:
+        group = "인증 시작"
+        primary_action = "로그인/회원가입을 먼저 선택"
+        separated_from = "관리자 개요와 raw API"
+    elif canonical_path == "/developer":
+        group = "고급/API"
+        primary_action = "raw JSON, curl, smoke 점검"
+        separated_from = "일반 운영 화면"
+    elif canonical_path == "/db-guide":
+        group = "매니저 DB 확인"
+        primary_action = "SQLite 읽기 전용 명령 확인"
+        separated_from = "행 값, 인증 검증값, raw 운영 API"
+    elif canonical_path == "/work-status":
+        group = "작업 현황"
+        primary_action = "9520 작업자/비용/Codex 상태 확인"
+        separated_from = "9620 제품 운영 화면"
+    else:
+        group = "일반 운영"
+        primary_action = "업무별 관리자 페이지에서 상태 확인"
+        separated_from = "raw JSON, DB 직접 조회 명령"
+    return (
+        '<section class="page-guide role-summary" aria-label="페이지 역할 요약">'
+        '<div><span>페이지 역할 요약</span>'
+        f"<strong>{html.escape(group)} 화면</strong>"
+        "<table><thead><tr><th>현재 그룹</th><th>주요 동작</th><th>분리된 항목</th></tr></thead><tbody>"
+        f"<tr><td>{html.escape(group)}</td><td>{html.escape(primary_action)}</td><td>{html.escape(separated_from)}</td></tr>"
+        "</tbody></table></div>"
+        "</section>"
+    )
+
+
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     nav = _admin_nav_html(active_path)
     page_badge = (
@@ -3749,7 +3782,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 

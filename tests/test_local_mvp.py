@@ -2494,6 +2494,25 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("dashboardworker와 qaworker는", work_status_html)
         self.assertIn("통합 작업에 포함/자동 검증 단계에 포함", work_status_html)
 
+    def test_admin_pages_show_role_summary_for_page_split(self):
+        landing_html = self.html("/")
+        overview_html = self.html("/dashboard")
+        db_guide_html = self.html("/db-guide")
+        developer_html = self.html("/developer")
+        work_status_html = self.html("/work-status")
+
+        for rendered in (landing_html, overview_html, db_guide_html, developer_html, work_status_html):
+            self.assertIn("페이지 역할 요약", rendered)
+            self.assertIn("<th>현재 그룹</th><th>주요 동작</th><th>분리된 항목</th>", rendered)
+
+        self.assertIn("<td>인증 시작</td><td>로그인/회원가입을 먼저 선택</td><td>관리자 개요와 raw API</td>", landing_html)
+        self.assertIn("<td>일반 운영</td><td>업무별 관리자 페이지에서 상태 확인</td><td>raw JSON, DB 직접 조회 명령</td>", overview_html)
+        self.assertIn("<td>매니저 DB 확인</td><td>SQLite 읽기 전용 명령 확인</td><td>행 값, 인증 검증값, raw 운영 API</td>", db_guide_html)
+        self.assertIn("<td>고급/API</td><td>raw JSON, curl, smoke 점검</td><td>일반 운영 화면</td>", developer_html)
+        self.assertIn("<td>작업 현황</td><td>9520 작업자/비용/Codex 상태 확인</td><td>9620 제품 운영 화면</td>", work_status_html)
+        self.assertNotIn('href="/api/dashboard-state"', overview_html)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", overview_html)
+
     def test_operator_overview_shows_priority_zero_readiness_without_api_buttons(self):
         completion = self.get_json("/api/admin-completion-status")
         readiness = self.get_json("/api/admin-operator-readiness")
