@@ -863,6 +863,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>운영 매니저</td><td><code>/dashboard</code></td><td>카메라 수, 미해결 이벤트, 인증/세션, 모델 준비 상태</td>", html)
         self.assertIn("<td>카메라 담당</td><td><code>/cameras</code></td><td>online/stale/offline, heartbeat, probe/capture 요약</td>", html)
         self.assertIn("<td>이벤트 담당</td><td><code>/events</code></td><td>new → acknowledged → resolved 처리 workflow</td>", html)
+        self.assertIn("<td>비전/모델 담당</td><td><code>/model</code></td><td>YOLO 설정 여부, fallback detector, 실제 추론 준비 상태</td>", html)
         self.assertIn("<td>계정 담당</td><td><code>/auth</code>, <code>/session</code></td><td>로컬 mock 로그인과 현재 서버 세션 폐기</td>", html)
         self.assertIn("<td>매니저/개발자</td><td><code>/db-guide</code>, <code>/developer</code></td><td>DB 읽기 전용 확인과 고급/API smoke 점검</td>", html)
         self.assertIn("운영 화면 빠른 안내", html)
