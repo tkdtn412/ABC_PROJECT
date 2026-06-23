@@ -1129,6 +1129,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/db": ("DB 확인 안내", 'data-page-route="/db-guide"'),
             "/database": ("DB 확인 안내", 'data-page-route="/db-guide"'),
             "/database-guide": ("DB 확인 안내", 'data-page-route="/db-guide"'),
+            "/manager-db": ("DB 확인 안내", 'data-page-route="/db-guide"'),
         }
 
         for path, (title, active_route) in aliases.items():
@@ -1142,7 +1143,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn('href="#api-tests"', body)
 
     def test_db_guide_aliases_render_safe_read_only_page_without_api_buttons(self):
-        for path in ("/db", "/database", "/database-guide"):
+        for path in ("/db", "/database", "/database-guide", "/manager-db"):
             body = self.html(path)
 
             self.assertIn("DB 확인 안내", body)
@@ -1357,6 +1358,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/db": "DB 확인 안내",
             "/database": "DB 확인 안내",
             "/database-guide": "DB 확인 안내",
+            "/manager-db": "DB 확인 안내",
         }
 
         rendered_by_route = {route: self.html(route) for route in required_pages}
@@ -1407,9 +1409,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(routes["aliases"]["/db"], "/db-guide")
         self.assertEqual(routes["aliases"]["/database"], "/db-guide")
         self.assertEqual(routes["aliases"]["/database-guide"], "/db-guide")
+        self.assertEqual(routes["aliases"]["/manager-db"], "/db-guide")
         self.assertEqual(routes["route_counts"]["auth_first_html"], 3)
         self.assertGreaterEqual(routes["route_counts"]["operator_html"], 8)
-        self.assertEqual(routes["route_counts"]["manager_html"], 5)
+        self.assertEqual(routes["route_counts"]["manager_html"], 6)
         self.assertEqual(routes["route_counts"]["developer_advanced_html"], 2)
         self.assertTrue(routes["policy"]["route_groups_visible_for_manager_review"])
         self.assertNotIn("token_hash", raw)
@@ -1769,7 +1772,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "/developer"
                 if route == "/api-tools"
                 else "/db-guide"
-                if route in {"/db", "/database", "/database-guide"}
+                if route in {"/db", "/database", "/database-guide", "/manager-db"}
                 else "/dashboard"
                 if route == "/overview"
                 else route
@@ -2450,11 +2453,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td><code>/developer</code></td><td>고급/API</td><td>developer_advanced</td><td>허용</td>", developer)
         self.assertIn("<tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>", developer)
         self.assertIn("<tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>", developer)
-        self.assertIn("<tr><td>필수 route 수</td><td>21</td></tr>", developer)
-        self.assertIn("<tr><td>smoke 대상 수</td><td>29</td></tr>", developer)
+        self.assertIn("<tr><td>필수 route 수</td><td>22</td></tr>", developer)
+        self.assertIn("<tr><td>smoke 대상 수</td><td>30</td></tr>", developer)
         self.assertIn("<tr><td>일반 운영 페이지 수</td><td>9</td></tr>", developer)
         self.assertIn("<tr><td>고급/API 전용 페이지</td><td>/developer, /api-tools</td></tr>", developer)
-        self.assertIn("<tr><td>DB 안내 별칭 수</td><td>4</td></tr>", developer)
+        self.assertIn("<tr><td>DB 안내 별칭 수</td><td>5</td></tr>", developer)
         self.assertIn("<tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>", developer)
         self.assertIn("라이브 smoke URL 표", developer)
         self.assertIn("라이브 smoke 명령", developer)
@@ -2510,7 +2513,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<div class=\"metric\">안 함</div>", db_guide)
         self.assertIn("테이블명, 행 수, 공개 컬럼 메타데이터만 표시", db_guide)
         self.assertIn("현재 DB 안전 요약", db_guide)
-        self.assertIn("안내 별칭: <code>/db</code>, <code>/database</code>, <code>/database-guide</code>도 이 페이지로 연결됩니다.", db_guide)
+        self.assertIn("안내 별칭: <code>/db</code>, <code>/database</code>, <code>/database-guide</code>, <code>/manager-db</code>도 이 페이지로 연결됩니다.", db_guide)
         self.assertIn("테이블", db_guide)
         self.assertIn("행 수", db_guide)
         self.assertIn("일반 확인용 컬럼", db_guide)
@@ -2808,7 +2811,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(audit["summary"]["raw_json_links_page"], "/developer")
         self.assertEqual(audit["summary"]["operator_route_count"], 7)
         self.assertEqual(audit["summary"]["developer_route_count"], 2)
-        self.assertEqual(audit["summary"]["db_guide_route_count"], 4)
+        self.assertEqual(audit["summary"]["db_guide_route_count"], 5)
         self.assertEqual(audit["summary"]["db_read_only_command_count"], 4)
         self.assertEqual(audit["summary"]["db_write_block_command_count"], 2)
         self.assertIn('href="/api/admin-route-audit"', developer)
@@ -3637,7 +3640,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/events", manifest["page_groups"]["operator"])
         self.assertIn("/developer", manifest["page_groups"]["developer_advanced"])
         self.assertIn("/api-tools", manifest["page_groups"]["developer_advanced"])
-        self.assertEqual(manifest["page_groups"]["manager_db_guide"], ["/db-guide", "/db", "/database", "/database-guide"])
+        self.assertEqual(manifest["page_groups"]["manager_db_guide"], ["/db-guide", "/db", "/database", "/database-guide", "/manager-db"])
         self.assertEqual(manifest["page_groups"]["work_status"], ["/work-status"])
         self.assertEqual(manifest["db_guide"]["route"], "/db-guide")
         self.assertEqual(manifest["db_guide"]["db_path"], "local_storage/abc_road_cctv.db")
@@ -3667,6 +3670,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/db", manifest["required_route_paths"])
         self.assertIn("/database", manifest["required_route_paths"])
         self.assertIn("/database-guide", manifest["required_route_paths"])
+        self.assertIn("/manager-db", manifest["required_route_paths"])
         self.assertIn("/api/health", manifest["required_smoke_paths"])
         self.assertIn("/api/dashboard-state", manifest["required_smoke_paths"])
         self.assertIn("/api/admin-route-flow", manifest["required_smoke_paths"])
@@ -3679,13 +3683,14 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/db", manifest["required_smoke_paths"])
         self.assertIn("/database", manifest["required_smoke_paths"])
         self.assertIn("/database-guide", manifest["required_smoke_paths"])
+        self.assertIn("/manager-db", manifest["required_smoke_paths"])
         self.assertIn("/work-status", manifest["required_smoke_paths"])
-        self.assertEqual(manifest["route_diagnostics"]["required_route_count"], 21)
-        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 29)
+        self.assertEqual(manifest["route_diagnostics"]["required_route_count"], 22)
+        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 30)
         self.assertIn("/signup", manifest["required_smoke_paths"])
         self.assertEqual(manifest["route_diagnostics"]["operator_page_count"], 9)
         self.assertEqual(manifest["route_diagnostics"]["advanced_page_count"], 2)
-        self.assertEqual(manifest["route_diagnostics"]["manager_db_alias_count"], 4)
+        self.assertEqual(manifest["route_diagnostics"]["manager_db_alias_count"], 5)
         self.assertTrue(manifest["route_diagnostics"]["route_flow_navigation_visible"])
         self.assertFalse(manifest["route_diagnostics"]["normal_operator_pages_have_raw_api_links"])
         self.assertFalse(manifest["route_diagnostics"]["landing_is_dashboard"])
@@ -3707,6 +3712,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(manifest["aliases"]["/db"], "/db-guide")
         self.assertEqual(manifest["aliases"]["/database"], "/db-guide")
         self.assertEqual(manifest["aliases"]["/database-guide"], "/db-guide")
+        self.assertEqual(manifest["aliases"]["/manager-db"], "/db-guide")
         self.assertFalse(manifest["privacy"]["contains_auth_hashes"])
         self.assertFalse(manifest["privacy"]["contains_stream_references"])
         self.assertNotIn("password_hash", raw)

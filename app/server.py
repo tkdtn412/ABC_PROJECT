@@ -3041,7 +3041,7 @@ def canonical_admin_page(path: str) -> str:
         return "/dashboard"
     if path == "/api-tools":
         return "/developer"
-    if path in {"/db", "/database", "/database-guide"}:
+    if path in {"/db", "/database", "/database-guide", "/manager-db"}:
         return "/db-guide"
     return path if path in ADMIN_PAGE_GUIDES else "/dashboard"
 
@@ -3075,6 +3075,7 @@ def admin_page_guide_map() -> dict[str, Any]:
             "/db": "/db-guide",
             "/database": "/db-guide",
             "/database-guide": "/db-guide",
+            "/manager-db": "/db-guide",
         },
         "privacy": {
             "contains_session_values": False,
@@ -3440,6 +3441,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/db",
         "/database",
         "/database-guide",
+        "/manager-db",
         "/work-status",
         "/logout",
     ]
@@ -3462,6 +3464,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/db",
         "/database",
         "/database-guide",
+        "/manager-db",
         "/work-status",
         "/api/health",
         "/api/summary",
@@ -3478,7 +3481,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "auth_first": ["/", "/login", "/signup", "/logout"],
         "operator": ["/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"],
         "developer_advanced": ["/developer", "/api-tools"],
-        "manager_db_guide": ["/db-guide", "/db", "/database", "/database-guide"],
+        "manager_db_guide": ["/db-guide", "/db", "/database", "/database-guide", "/manager-db"],
         "work_status": ["/work-status"],
     }
     return {
@@ -3586,6 +3589,7 @@ def admin_pages_manifest() -> dict[str, Any]:
             "/db": "/db-guide",
             "/database": "/db-guide",
             "/database-guide": "/db-guide",
+            "/manager-db": "/db-guide",
             "/project": "/dashboard",
         },
         "privacy": {
@@ -3949,6 +3953,7 @@ def admin_login_flow_contract() -> dict[str, Any]:
         "/db",
         "/database",
         "/database-guide",
+        "/manager-db",
         "/work-status",
     ]
     return {
@@ -4984,7 +4989,7 @@ def admin_route_audit() -> dict[str, Any]:
         and all(str(command).startswith("sqlite3 -readonly local_storage/abc_road_cctv.db") for command in db_commands),
         "db_write_block_commands_documented": bool(db_write_block_commands)
         and all("file:local_storage/abc_road_cctv.db?mode=ro" in str(command) and "PRAGMA query_only=ON" in str(command) for command in db_write_block_commands),
-        "db_guide_aliases_are_manager_only": db_routes == {"/db-guide", "/db", "/database", "/database-guide"},
+        "db_guide_aliases_are_manager_only": db_routes == {"/db-guide", "/db", "/database", "/database-guide", "/manager-db"},
         "work_status_registered": "/work-status" in required,
         "route_flow_navigation_visible": manifest["operator_completion_check"]["route_flow_navigation"] is True,
         "raw_json_links_developer_only": manifest["raw_json_links_page"] == "/developer"
@@ -5044,7 +5049,7 @@ def admin_navigation_map() -> dict[str, Any]:
             "title": "매니저 DB 확인",
             "routes": [
                 {"path": path, "label": label_by_path.get(path, "DB 확인 안내")}
-                for path in ("/db-guide", "/db", "/database", "/database-guide")
+                for path in ("/db-guide", "/db", "/database", "/database-guide", "/manager-db")
             ],
         },
         {
@@ -5301,6 +5306,7 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
         { "path": "/db", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
         { "path": "/database", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
         { "path": "/database-guide", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
+        { "path": "/manager-db", "render_path": "/db-guide", "title": "DB 확인 안내", "group": "manager_db_guide" },
         { "path": "/work-status", "render_path": "/work-status", "title": "작업 현황", "group": "operations_link" },
         { "path": "/logout", "render_path": "/logout", "title": "로그아웃", "group": "auth_first" },
     ]
@@ -6030,7 +6036,7 @@ const landingAuthResult = document.getElementById('landing-auth-result');
 function safeLandingReturnTo() {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get('return_to') || '/dashboard';
-  const allowed = new Set(['/dashboard', '/overview', '/cameras', '/cctv-live', '/events', '/operator-checklist', '/auth', '/session', '/model', '/settings', '/developer', '/api-tools', '/db-guide', '/db', '/database', '/database-guide', '/work-status']);
+  const allowed = new Set(['/dashboard', '/overview', '/cameras', '/cctv-live', '/events', '/operator-checklist', '/auth', '/session', '/model', '/settings', '/developer', '/api-tools', '/db-guide', '/db', '/database', '/database-guide', '/manager-db', '/work-status']);
   if (!requested.startsWith('/') || requested.startsWith('//') || requested.startsWith('/api')) return '/dashboard';
   const route = requested.split('?')[0];
   return allowed.has(route) ? requested : '/dashboard';
@@ -6444,7 +6450,7 @@ def _db_guide_content(db_path: Path) -> str:
             '<p class="small">아직 DB 파일이 없습니다. 앱이 초기화되거나 API가 호출되면 local_storage 아래에 생성됩니다.</p></section>'
         )
     return f"""<section class="hero"><h1>DB 확인 안내</h1><p class="lead">매니저가 SQLite DB 테이블과 최근 행을 직접 확인할 때 쓰는 읽기 전용 안내입니다. DB 파일은 local_storage 아래 ignored/local 전용입니다.</p></section>
-<section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p><p class="small">안내 별칭: <code>/db</code>, <code>/database</code>, <code>/database-guide</code>도 이 페이지로 연결됩니다.</p></section>
+<section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p><p class="small">안내 별칭: <code>/db</code>, <code>/database</code>, <code>/database-guide</code>, <code>/manager-db</code>도 이 페이지로 연결됩니다.</p></section>
 <div class="grid"><section class="card"><div class="label">DB 파일 상태</div><div class="metric">{db_exists_text}</div><p class="small"><code>{db_path_text}</code></p></section><section class="card"><div class="label">테이블 수</div><div class="metric">{table_count_text}</div><p class="small">SQLite schema에서 확인한 일반 테이블 수</p></section><section class="card ok"><div class="label">매니저 확인 상태</div><div class="metric">안전</div><p class="small">{html.escape(manager_status_text)} / {html.escape(manager_next_step_text)}</p></section><section class="card ok"><div class="label">행 값 표시</div><div class="metric">안 함</div><p class="small">테이블명, 행 수, 공개 컬럼 메타데이터만 표시</p></section></div>
 {table_summary}
 <section class="card ok"><h2>DB 빠른 확인 절차</h2><ol><li>9620 서버가 떠 있는지 먼저 <code>/api/health</code>로 확인합니다.</li><li>터미널에서 프로젝트 루트로 이동한 뒤 아래 <code>sqlite3 -readonly</code> 명령만 실행합니다.</li><li>결과를 공유할 때는 카메라 ID, 이벤트 상태, 시간 같은 운영 컬럼만 공유하고 인증 검증값이나 로컬 파일 경로는 제외합니다.</li></ol></section>
@@ -7474,12 +7480,12 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
-        elif path in {"/dashboard", "/overview", "/cameras", "/cctv-live", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/db", "/database", "/database-guide", "/work-status", "/logout", "/project"}:
+        elif path in {"/dashboard", "/overview", "/cameras", "/cctv-live", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/db", "/database", "/database-guide", "/manager-db", "/work-status", "/logout", "/project"}:
             page = (
                 "/developer"
                 if path == "/api-tools"
                 else "/db-guide"
-                if path in {"/db", "/database", "/database-guide"}
+                if path in {"/db", "/database", "/database-guide", "/manager-db"}
                 else "/dashboard"
                 if path == "/project"
                 else path
