@@ -5869,6 +5869,13 @@ def render_admin_page(
  <section class="card"><div class="label">관리자 UI 전환</div><div class="metric" id="overview-admin-ui-status">점검 중</div><p class="small" id="overview-admin-ui-detail">로그인-first / 별도 페이지 / 고급 API 분리</p></section>
  <section class="card"><div class="label">마지막 갱신 시각</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">서버 생성 시각 기준, 이후 30초마다 자동 갱신</p></section>
 </div>
+<section class="card ok"><h2>한눈에 보기 라벨 계약</h2><p class="small">관리자 개요는 아래 다섯 지표를 첫 화면에서 바로 보여줍니다. 운영자는 이 표를 기준으로 세부 페이지를 열고, raw JSON이나 DB 명령은 고급/API와 DB 확인 안내에서만 봅니다.</p><table><thead><tr><th>라벨</th><th>현재 값</th><th>세부 화면</th></tr></thead><tbody>
+<tr><td>카메라 count/online</td><td>{summary['camera_count']} / {summary['online_camera_count']}</td><td><a class="button" href="/cameras">카메라 관리</a></td></tr>
+<tr><td>이벤트 count/new/unresolved</td><td>{summary['event_count']} / {summary['new_event_count']} / {workflow.get('unresolved', 0)}</td><td><a class="button" href="/events?unresolved_only=1">이벤트/처리</a></td></tr>
+<tr><td>auth/session status</td><td>사용자 {auth_summary['user_count']} / 활성 세션 {auth_summary['active_session_count']}</td><td><a class="button" href="/session">현재 세션</a></td></tr>
+<tr><td>detector/model readiness</td><td>{html.escape(str(detector.get('model_status')))} / {html.escape(str(detector.get('backend_type')))}</td><td><a class="button" href="/model">모델/YOLO</a></td></tr>
+<tr><td>last refresh</td><td>{html.escape(last_refresh)}</td><td><a class="button" href="/dashboard">개요 새로고침</a></td></tr>
+</tbody></table></section>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
 <section class="card ok"><h2>접속 주소 안내</h2>
 <p class="small">운영자는 제품 관리자 화면을 9620에서 사용합니다. 같은 화면은 로컬 주소와 Wi-Fi 주소로 열 수 있으며, 작업자/비용/Codex 상태는 별도 작업 현황 화면에서 확인합니다.</p>
