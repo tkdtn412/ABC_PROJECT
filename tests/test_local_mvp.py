@@ -1717,6 +1717,35 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)
 
+    def test_nontechnical_acceptance_proof_uses_rendered_html_and_developer_only_link(self):
+        proof = self.get_json("/api/admin-nontechnical-acceptance-proof")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        db_guide = self.html("/db-guide")
+        raw = json.dumps(proof, ensure_ascii=False)
+        checks = {check["key"]: check for check in proof["checks"]}
+
+        self.assertEqual(proof["scope"], "admin_non_technical_acceptance_proof")
+        self.assertTrue(proof["ok"])
+        self.assertEqual(proof["summary"]["source"], "rendered_html_no_response_body_included")
+        self.assertIn("first_screen_login_signup", checks)
+        self.assertIn("separate_operator_pages", checks)
+        self.assertIn("overview_at_a_glance", checks)
+        self.assertIn("raw_api_developer_only", checks)
+        self.assertIn("db_guide_manager_only", checks)
+        self.assertIn("work_status_integrated_worker_wording", checks)
+        self.assertTrue(all(check["ok"] for check in proof["checks"]))
+        self.assertFalse(proof["policy"]["contains_rendered_html"])
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+
+        self.assertIn('href="/api/admin-nontechnical-acceptance-proof"', developer)
+        self.assertNotIn('href="/api/admin-nontechnical-acceptance-proof"', dashboard)
+        self.assertNotIn('href="/api/admin-nontechnical-acceptance-proof"', cameras)
+        self.assertNotIn('href="/api/admin-nontechnical-acceptance-proof"', db_guide)
+
     def test_db_guide_explains_manager_only_boundary_without_secret_columns(self):
         rendered = self.html("/db-guide")
         guide = self.get_json("/api/db/guide")
