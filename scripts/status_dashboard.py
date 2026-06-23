@@ -15,6 +15,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,13 +24,25 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.detector import build_detector_from_env, manager_quality_loop_summary
+
 RUNTIME = ROOT / "runtime"
 LOGS = ROOT / "logs"
 DEFAULT_PORT = 9520
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 OLD_PROJECT_PATH = "/home/jjy_laptop/hrd/ABC_PROJECT/project_file"
 KST = ZoneInfo("Asia/Seoul")
-PROCESS_PATTERN = "status_dashboard.py|background_processor.py|python3 -m app.server|app/server.py"
+PROCESS_PATTERN = "status_dashboard.py|background_processor.py|manager_orchestration_monitor.py|python3 -m app.server|app/server.py"
+ESSENTIAL_PROCESS_REASONS = {
+    "상태 대시보드": "9520 작업 현황 화면 제공",
+    "관리자 앱 서버": "9620 CCTV/관리자 사용자 화면 제공",
+    "카메라 게이트 관제": "실제 /cctv-live 1920×1080·30fps·지연 게이트 측정 및 sender 지시",
+    "백그라운드 처리기": "비용·Codex·작업 상태 heartbeat 갱신",
+}
+LOW_SIGNAL_WORKER_STATES = {"standby", "idle", "offline", "not_started", "stopped"}
 
 
 STATUS_LABELS = {
@@ -303,21 +316,22 @@ def process_lines(pattern: str) -> list[str]:
 def current_project_processes() -> str:
     records = process_details()
     if not records:
-        return "no current-project harness processes found"
+        return "no current-project essential harness processes found"
     return "\n".join(f"{p['pid']} {p['state']} {p['command']}" for p in records)
 
 
 def process_details(*, now: datetime | None = None) -> list[dict[str, Any]]:
     """Return process-level status with start time and elapsed time.
 
-    Only current project dashboard/app/background processes are included. Legacy ABC_PROJECT
-    processes are intentionally ignored by the caller's isolation rules.
+    Only current project essential dashboard/app/manager processes are included.
+    Legacy ABC_PROJECT processes and temporary test/shell commands are intentionally
+    ignored so the dashboard does not encourage broad process hunting.
     """
     now = now or datetime.now(timezone.utc)
     records: list[dict[str, Any]] = []
     seen: set[str] = set()
     for line in process_lines(PROCESS_PATTERN):
-        if not any(token in line for token in ("ABC_ROAD_CCTV_PROJECT", "scripts/status_dashboard.py", "scripts/background_processor.py", "app.server", "app/server.py")):
+        if not any(token in line for token in ("ABC_ROAD_CCTV_PROJECT", "scripts/status_dashboard.py", "scripts/background_processor.py", "scripts/manager_orchestration_monitor.py", "app.server", "app/server.py")):
             continue
         pid = line.split(maxsplit=1)[0]
         if pid in seen or not pid.isdigit():
@@ -334,7 +348,14 @@ def process_details(*, now: datetime | None = None) -> list[dict[str, Any]]:
             elapsed_seconds = None
             command = line.split(maxsplit=1)[1] if " " in line else line
         start_dt = now.replace(microsecond=0) if elapsed_seconds is None else datetime.fromtimestamp(now.timestamp() - elapsed_seconds, tz=timezone.utc)
-        name = "상태 대시보드" if "status_dashboard.py" in command else "백그라운드 처리기" if "background_processor.py" in command else "관리자 앱 서버"
+        if "status_dashboard.py" in command:
+            name = "상태 대시보드"
+        elif "manager_orchestration_monitor.py" in command:
+            name = "카메라 게이트 관제"
+        elif "background_processor.py" in command:
+            name = "백그라운드 처리기"
+        else:
+            name = "관리자 앱 서버"
         state = "running" if stat != "?" else "unknown"
         records.append(
             {
@@ -347,6 +368,7 @@ def process_details(*, now: datetime | None = None) -> list[dict[str, Any]]:
                 "elapsed_seconds": elapsed_seconds,
                 "elapsed_display": human_duration(elapsed_seconds),
                 "progress_percent": 65 if state == "running" else 0,
+                "reason": ESSENTIAL_PROCESS_REASONS.get(name, "현재 프로젝트 핵심 기능에 필요"),
                 "command": command,
             }
         )
@@ -448,11 +470,14 @@ def timeline_items(project: dict[str, Any], workers: dict[str, Any], processes: 
     return deduped
 
 
-def worker_cards(workers: dict[str, Any], *, now: datetime | None = None) -> list[dict[str, Any]]:
+def worker_cards(workers: dict[str, Any], *, now: datetime | None = None, include_low_signal: bool = True) -> list[dict[str, Any]]:
     now = now or datetime.now(timezone.utc)
     cards: list[dict[str, Any]] = []
     for name, info in workers.items():
         state = str(info.get("state") or "unknown")
+        task_raw = str(info.get("task") or "")
+        if not include_low_signal and state.lower() in LOW_SIGNAL_WORKER_STATES and "별도" in task_raw and "없" in task_raw:
+            continue
         start_dt = parse_dt(info.get("started_at") or info.get("last_started_at") or info.get("last_heartbeat"))
         elapsed = seconds_since(start_dt, now=now)
         progress = state_percent(state, info.get("progress_percent"))
@@ -482,6 +507,7 @@ def status_snapshot() -> dict[str, Any]:
     codex = read_json(RUNTIME / "codex_usage_status.json", {})
     feature_worker = read_json(RUNTIME / "abc_road_feature_dev_status.json", {})
     gate = camera_gate_status()
+    model = model_work_status()
     processes = process_details(now=now)
     ports = {str(p): port_state(p) for p in configured_ports()}
     return {
@@ -490,9 +516,10 @@ def status_snapshot() -> dict[str, Any]:
         "root": str(ROOT),
         "project": project,
         "workers": workers,
-        "worker_cards": worker_cards(workers, now=now),
+        "worker_cards": worker_cards(workers, now=now, include_low_signal=False),
         "feature_worker": feature_worker,
         "camera_gate": gate,
+        "model": model,
         "cost": cost,
         "codex": codex,
         "ports": ports,
@@ -502,6 +529,28 @@ def status_snapshot() -> dict[str, Any]:
         "isolation_warnings": isolation_warnings(),
         "latest_processor_log_tail": newest_log_tail(),
         "timeline": timeline_items(project, workers, processes),
+    }
+
+
+def model_work_status() -> dict[str, Any]:
+    """Return a public YOLO/model work summary for the 9520 operations dashboard."""
+    detector_status = build_detector_from_env().status()
+    assignment = read_json(RUNTIME / "yolo_assignment.json", {})
+    assignment_status = assignment.get("status") if isinstance(assignment, dict) else None
+    return {
+        "scope": "yolo_model_safe_cpu_fallback",
+        "assignment_status": assignment_status or "not_recorded",
+        "model_path_configured": bool(detector_status.get("model_path_configured")),
+        "model_file_present": bool(detector_status.get("model_file_present")),
+        "dependency_status": detector_status.get("model_status") or detector_status.get("yolo_status"),
+        "public_state": detector_status.get("public_state"),
+        "fallback_detector_active": bool(detector_status.get("fallback_detector_active")),
+        "real_inference_active": bool(detector_status.get("real_inference_active")),
+        "camera_gate_passed": bool(detector_status.get("camera_gate_passed")),
+        "operator_status_ko": detector_status.get("operator_status_ko"),
+        "operator_next_step_ko": detector_status.get("operator_next_step_ko"),
+        "quality_loop": manager_quality_loop_summary(),
+        "privacy": "no_model_absolute_path_no_pixels_no_tokens",
     }
 
 
@@ -593,6 +642,7 @@ def process_checklist(proc: dict[str, Any]) -> list[dict[str, Any]]:
     has_elapsed = proc.get("elapsed_seconds") is not None
     return [
         {"label": f"{proc.get('name')} 프로세스 감지", "checked": running, "status": "실행 중" if running else "미확인", "tone": tone(proc.get("state"))},
+        {"label": "필요성 확인", "checked": True, "status": "핵심 유지", "detail": proc.get("reason") or "현재 프로젝트 핵심 기능에 필요", "tone": "done"},
         {"label": "시작 시각 확인", "checked": has_start, "status": proc.get("started_at_display") or "시간 정보 없음", "tone": "done" if has_start else "neutral"},
         {"label": "경과 시간 자동 갱신", "checked": has_elapsed, "status": proc.get("elapsed_display") or "알 수 없음", "tone": "done" if has_elapsed else "neutral"},
     ]
@@ -749,6 +799,16 @@ def gate_card_html(review: dict[str, Any]) -> str:
 </article>"""
 
 
+def model_card_html(model: dict[str, Any]) -> str:
+    state = "ready" if model.get("real_inference_active") else "ready_with_warnings"
+    return f"""<article class="card kpi model-card"><h2>YOLO/모델 사전작업</h2>
+  <div>{badge(state)}</div>
+  <p class="work-title">{html.escape(str(model.get('operator_status_ko') or '모델 상태 확인 중'))}</p>
+  <p class="summary-text">경로 설정 {html.escape('예' if model.get('model_path_configured') else '아니오')} · 파일 존재 {html.escape('예' if model.get('model_file_present') else '아니오')} · fallback {html.escape('활성' if model.get('fallback_detector_active') else '비활성')} · 실제 추론 {html.escape('활성' if model.get('real_inference_active') else '비활성')}</p>
+  <p class="small">다음 조치: {html.escape(str(model.get('operator_next_step_ko') or '모델 경로와 카메라 게이트를 확인합니다.'))} · 카메라 게이트: {html.escape('통과' if model.get('camera_gate_passed') else '미통과')}</p>
+</article>"""
+
+
 def concise_worker_task(name: str, task: Any) -> str:
     text = str(task or "작업 내용 없음")
     if name == "dashboardworker" and "dashboardworker는" in text:
@@ -766,13 +826,16 @@ def concise_worker_task(name: str, task: Any) -> str:
 
 def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], workers: dict[str, Any], camera_gate: dict[str, Any] | None = None) -> str:
     gate = camera_gate or {}
+    assigned_work = ko_text(project.get("current_work_ko") or "")
     if gate:
         reasons = gate.get("blocking_reasons") if isinstance(gate.get("blocking_reasons"), list) else []
+        yolo_note = " · 병행 사전작업: YOLO CPU/fallback 검출 파이프라인 할당" if "YOLO" in assigned_work else ""
         return (
             "실제 CCTV 대시보드 화면 기준 카메라 게이트 검증 중 · "
             f"수신 {gate.get('ingress_fps', '측정 중')}fps / 표시 {gate.get('display_fps', '측정 중')}fps / "
             f"중복 {gate.get('duplicate_count', '측정 중')} / 순서역전 {gate.get('out_of_order_count', '측정 중')} / "
             f"지연최대 {gate.get('max_latency_ms', '측정 중')}ms"
+            + yolo_note
             + (" · 막힘: " + ", ".join(str(item) for item in reasons[:3]) if reasons else "")
         )
     active = project.get("active_autonomous_worker") if isinstance(project.get("active_autonomous_worker"), dict) else {}
@@ -792,6 +855,9 @@ def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], 
 
 
 def current_work_title(project: dict[str, Any], feature_worker: dict[str, Any], camera_gate: dict[str, Any] | None = None) -> str:
+    assigned_work = ko_text(project.get("current_work_ko") or "")
+    if "YOLO" in assigned_work:
+        return assigned_work
     gate = camera_gate or {}
     if gate:
         return "실제 대시보드 화면 기준 카메라 프레임/FPS/지연 게이트 검증"
@@ -814,7 +880,7 @@ def elapsed_dd(seconds: Any, display: Any) -> str:
 
 def process_cards_html(processes: list[dict[str, Any]]) -> str:
     if not processes:
-        return '<div class="empty">현재 이 프로젝트에서 감지된 대시보드/앱/백그라운드 프로세스가 없습니다.</div>'
+        return '<div class="empty">현재 이 프로젝트에서 감지된 핵심 대시보드/앱/관제 프로세스가 없습니다. 임시 테스트/쉘 프로세스는 표시 대상에서 제외합니다.</div>'
     cards = []
     for proc in processes:
         cards.append(
@@ -913,6 +979,7 @@ def render_html(data: dict[str, Any]) -> bytes:
     work_title = current_work_title(project, feature_worker, camera_gate)
     work_summary = background_summary(project, feature_worker, data.get("workers") or {}, camera_gate)
     review = operations_review(data)
+    model = data.get("model") if isinstance(data.get("model"), dict) else {}
 
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -944,6 +1011,7 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
 <section class="top-grid">
   <article class="card kpi summary-card"><h2>지금 실제로 하는 일</h2><div>{badge(feature_worker.get('state') or overall)}</div><p class="work-title">{html.escape(work_title)}</p><p class="summary-text">{html.escape(work_summary)}</p><p class="muted">최근 반복/검증: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
   {gate_card_html(review)}
+  {model_card_html(model)}
   {review_card_html(review)}
   <article class="card kpi"><h2>작업 시간 감시</h2><div class="watch-{html.escape(str(watch.get('tone','neutral')))}"><strong>{html.escape(str(watch.get('label','확인 중')))}</strong> · {html.escape(str(watch.get('detail','')))}</div><dl class="meta-grid"><div><dt>기준 작업</dt><dd>{html.escape(str(duration_summary.get('name')))}</dd></div><div><dt>시작</dt><dd>{html.escape(str(duration_summary.get('started_at_display')))}</dd></div><div><dt>경과</dt>{elapsed_dd(duration_summary.get('elapsed_seconds'), duration_summary.get('elapsed_display'))}</div><div><dt>종료</dt><dd>{html.escape(str(duration_summary.get('ended_at_display')))}</dd></div></dl></article>
   {codex_usage_html(codex)}
@@ -953,7 +1021,7 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
   <article class="card"><h2>시간별 작업 기록</h2><p class="muted">최근 실제 로그·완료·작업자 heartbeat만 최신순으로 요약합니다.</p><ol class="timeline">{timeline_html((data.get('timeline') or [])[:12])}</ol></article>
 </section>
 <section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>
-<section class="card"><h2>프로세스별 실시간 상태</h2><p class="muted">실제 OS 프로세스를 읽어 시작 시각과 경과 시간을 표시합니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>
+<section class="card"><h2>핵심 프로세스 상태</h2><p class="muted">불필요한 전체 프로세스 탐색은 하지 않고, 9520 대시보드·9620 앱·카메라 게이트 관제·상태 heartbeat처럼 현재 운영에 필요한 항목만 표시합니다. 대기/별도 없음 worker는 화면에서 제거했습니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>
 <section class="grid">
   <article class="card"><h2>서버별 비용/상태</h2><div class="table-wrap"><table><tr><th>서버</th><th>상태</th><th>예상 비용</th><th>확인 시각</th></tr>{cost_rows_html(cost)}</table></div></article>
   <article class="card"><h2>포트 상태</h2><div class="table-wrap"><table><tr><th>포트</th><th>상태</th></tr>{port_rows}</table></div></article>

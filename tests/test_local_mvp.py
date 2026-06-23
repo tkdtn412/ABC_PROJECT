@@ -5132,6 +5132,43 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('role="progressbar"', html)
         self.assertNotIn(">85%</div>", html)
 
+    def test_status_dashboard_shows_yolo_model_work_status_without_real_inference_claim(self):
+        from scripts.status_dashboard import model_work_status, render_html
+
+        with patch.dict(os.environ, {"ABC_DETECTOR_MODEL_PATH": "", "ABC_YOLO11_MODEL": ""}, clear=False):
+            status = model_work_status()
+        html = render_html(
+            {
+                "generated_at_display": "2026/06/24 01:10:00",
+                "root": "/tmp/project",
+                "project": {"overall_status": "working", "phase": "yolo-safe-fallback", "current_work_ko": "YOLO CPU/fallback 검출 파이프라인 사전작업"},
+                "feature_worker": {"state": "running", "message": "YOLO safe fallback"},
+                "model": status,
+                "codex": {},
+                "cost": {},
+                "ports": {},
+                "process_details": [],
+                "worker_cards": [],
+                "timeline": [],
+            }
+        ).decode("utf-8")
+        raw = json.dumps(status, ensure_ascii=False)
+
+        self.assertIn("YOLO/모델 사전작업", html)
+        self.assertIn("경로 설정", html)
+        self.assertIn("파일 존재", html)
+        self.assertIn("fallback", html)
+        self.assertIn("실제 추론", html)
+        self.assertIn("다음 조치:", html)
+        self.assertIn("카메라 게이트: 미통과", html)
+        self.assertFalse(status["real_inference_active"])
+        self.assertFalse(status["camera_gate_passed"])
+        self.assertTrue(status["fallback_detector_active"])
+        self.assertEqual(status["privacy"], "no_model_absolute_path_no_pixels_no_tokens")
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
+
     def test_status_dashboard_prefers_real_camera_gate_and_integrated_processor_status(self):
         from scripts.status_dashboard import render_html, worker_cards
 
