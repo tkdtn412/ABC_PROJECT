@@ -5733,6 +5733,44 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("fake-local-frame", raw_recent)
         self.assertNotIn(frame_path.name, raw_public)
 
+    def test_recent_capture_manifest_reads_large_manifest_tail_only(self):
+        from app import server
+
+        capture_dir = Path(self.tmp.name) / "local_storage" / "camera_frames"
+        capture_dir.mkdir(parents=True, exist_ok=True)
+        manifest = capture_dir / "capture_manifest.jsonl"
+        old_line = {
+            "camera_id": "old-cam",
+            "captured_at": "2026-06-22T00:00:00+00:00",
+            "file_name": "/tmp/old-cam.jpg",
+            "size_bytes": 10,
+            "content_type": "image/jpeg",
+        }
+        recent_lines = [
+            {
+                "camera_id": f"recent-cam-{index}",
+                "captured_at": f"2026-06-22T00:00:{index:02d}+00:00",
+                "file_name": f"/private/recent-cam-{index}.jpg",
+                "size_bytes": 20 + index,
+                "content_type": "image/jpeg",
+            }
+            for index in range(4)
+        ]
+        with manifest.open("w", encoding="utf-8") as handle:
+            handle.write(json.dumps(old_line) + "\n")
+            handle.write((" " * 200 + "\n") * 6000)
+            for line in recent_lines:
+                handle.write(json.dumps(line) + "\n")
+
+        recent = server.list_local_capture_records(capture_dir, limit=3)
+        raw = json.dumps(recent, ensure_ascii=False)
+
+        self.assertEqual(recent["record_count"], 3)
+        self.assertEqual([record["camera_id"] for record in recent["records"]], ["recent-cam-3", "recent-cam-2", "recent-cam-1"])
+        self.assertNotIn("old-cam", raw)
+        self.assertNotIn("/private/", raw)
+        self.assertFalse(recent["privacy"]["contains_private_paths"])
+
     def test_camera_registration_and_event_post_api(self):
         camera = self.post_json(
             "/api/cameras",

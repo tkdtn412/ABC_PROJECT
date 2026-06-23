@@ -2357,7 +2357,24 @@ def list_local_capture_records(capture_dir: str | Path | None = None, *, limit: 
     manifest_path = Path(capture_dir or CAPTURE_DIR) / "capture_manifest.jsonl"
     records: list[dict[str, Any]] = []
     if manifest_path.exists():
-        lines = manifest_path.read_text(encoding="utf-8").splitlines()
+        bounded_limit = max(1, int(limit))
+        lines: list[str] = []
+        try:
+            file_size = manifest_path.stat().st_size
+            chunk_size = max(8192, bounded_limit * 4096)
+            with manifest_path.open("rb") as handle:
+                while True:
+                    offset = max(0, file_size - chunk_size)
+                    handle.seek(offset)
+                    chunk = handle.read(file_size - offset).decode("utf-8", "ignore")
+                    lines = chunk.splitlines()
+                    if offset > 0 and lines:
+                        lines = lines[1:]
+                    if len(lines) >= bounded_limit or offset == 0 or chunk_size >= 1024 * 1024:
+                        break
+                    chunk_size *= 2
+        except OSError:
+            lines = []
         for line in reversed(lines):
             if not line.strip():
                 continue
@@ -2379,7 +2396,7 @@ def list_local_capture_records(capture_dir: str | Path | None = None, *, limit: 
             }
             record["frame_quality"] = frame_quality_summary(record)
             records.append(record)
-            if len(records) >= max(1, int(limit)):
+            if len(records) >= bounded_limit:
                 break
     return {
         "capture_enabled": True,
