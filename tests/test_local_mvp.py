@@ -2248,6 +2248,40 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/jjy_laptop", raw)
         self.assertNotIn("ABC_PROJECT/project_file", raw)
 
+    def test_db_read_only_checklist_api_is_safe_and_developer_link_only(self):
+        checklist = self.get_json("/api/db/read-only-checklist")
+        raw = json.dumps(checklist, ensure_ascii=False)
+        developer = self.html("/developer")
+        db_guide = self.html("/db-guide")
+        normal_operator_routes = ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings")
+
+        self.assertEqual(checklist["scope"], "manager_db_read_only_checklist")
+        self.assertEqual(checklist["visible_page"], "/db-guide")
+        self.assertEqual(checklist["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(checklist["db_path"], "local_storage/abc_road_cctv.db")
+        self.assertTrue(checklist["policy"]["read_only"])
+        self.assertFalse(checklist["policy"]["row_values_returned"])
+        self.assertFalse(checklist["policy"]["secret_column_names_returned"])
+        self.assertFalse(checklist["policy"]["normal_operator_pages_show_link"])
+        by_name = {item["name"]: item for item in checklist["checks"]}
+        self.assertIn("9620 health 먼저 확인", by_name)
+        self.assertIn("SQLite DB 파일 존재", by_name)
+        self.assertIn("읽기 전용 연결 사용", by_name)
+        self.assertIn("운영 컬럼만 선택", by_name)
+        self.assertIn("결과 공유 범위 제한", by_name)
+        self.assertIn("읽기 전용 실행 전 점검", db_guide)
+        self.assertIn("점검 API 경로: <code>/api/db/read-only-checklist</code>", db_guide)
+        self.assertIn('href="/api/db/read-only-checklist"', developer)
+        self.assertNotIn('href="/api/db/read-only-checklist"', db_guide)
+        for route in normal_operator_routes:
+            self.assertNotIn('href="/api/db/read-only-checklist"', self.html(route))
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("password_salt", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("ABC_PROJECT/project_file", raw)
+
     def test_admin_page_policy_api_documents_operator_and_advanced_boundary(self):
         policy = self.get_json("/api/admin-page-policy")
         completion = self.get_json("/api/admin-completion-status")

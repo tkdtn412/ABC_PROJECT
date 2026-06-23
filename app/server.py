@@ -1068,6 +1068,77 @@ def public_db_guide() -> dict[str, Any]:
     }
 
 
+def public_db_read_only_checklist(db_path: Path) -> dict[str, Any]:
+    """Return a manager checklist for DB inspection without row values or secret columns."""
+    inspection = public_db_inspection(db_path)
+    db_exists = bool(inspection.get("db_exists"))
+    table_count = int(inspection.get("table_count", 0) or 0)
+    checks = [
+        {
+            "name": "9620 health 먼저 확인",
+            "ok": True,
+            "required_action": "curl -fsS http://127.0.0.1:9620/api/health",
+            "success_criteria": "status ok 응답 확인 후 DB 조회 진행",
+        },
+        {
+            "name": "SQLite DB 파일 존재",
+            "ok": db_exists,
+            "required_action": "local_storage/abc_road_cctv.db 위치 확인",
+            "success_criteria": "DB 파일이 있고 앱이 초기화된 상태",
+        },
+        {
+            "name": "읽기 전용 연결 사용",
+            "ok": True,
+            "required_action": "sqlite3 -readonly 또는 file:...mode=ro 사용",
+            "success_criteria": "쓰기/삭제/마이그레이션 SQL을 실행하지 않음",
+        },
+        {
+            "name": "운영 컬럼만 선택",
+            "ok": True,
+            "required_action": "예시처럼 필요한 컬럼명을 직접 지정",
+            "success_criteria": "전체 컬럼 조회와 인증/연결/파일 원문 출력 없음",
+        },
+        {
+            "name": "결과 공유 범위 제한",
+            "ok": True,
+            "required_action": "행 수, 카메라 상태, 이벤트 상태, 시간만 공유",
+            "success_criteria": "세션 원문, 인증 검증값, stream 참조, 로컬 파일 경로 제외",
+        },
+    ]
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "manager_db_read_only_checklist",
+        "visible_page": "/db-guide",
+        "raw_json_link_visible_only_on": "/developer",
+        "db_path": inspection.get("db_path", "local_storage/abc_road_cctv.db"),
+        "db_exists": db_exists,
+        "table_count": table_count,
+        "checks": checks,
+        "all_required_checks_passed": all(bool(check["ok"]) for check in checks),
+        "safe_pages": {
+            "normal_operator_pages": ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"],
+            "manager_db_page": "/db-guide",
+            "advanced_api_page": "/developer",
+        },
+        "policy": {
+            "read_only": True,
+            "row_values_returned": False,
+            "secret_column_names_returned": False,
+            "normal_operator_pages_show_link": False,
+            "db_commands_visible_on": "/db-guide",
+            "raw_json_links_visible_only_on": "/developer",
+        },
+        "privacy": {
+            "contains_auth_hashes": False,
+            "contains_session_values": False,
+            "contains_stream_references": False,
+            "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def public_auth_session_check(db_path: Path, session_token: str) -> dict[str, Any]:
     """Return a 200-safe browser session diagnostic without exposing verifier values."""
     token_present = bool(str(session_token or "").strip())
@@ -5227,6 +5298,7 @@ def _operator_next_actions_table(db_path: Path, *, only_event: bool = False) -> 
 
 def _db_guide_content(db_path: Path) -> str:
     inspection = public_db_inspection(db_path)
+    checklist = public_db_read_only_checklist(db_path)
     db_path_text = html.escape(str(inspection.get("db_path") or DEFAULT_DB_PATH.relative_to(ROOT)))
     db_exists_text = "있음" if inspection.get("db_exists") else "없음"
     table_count_text = html.escape(str(inspection.get("table_count", 0)))
@@ -5277,6 +5349,15 @@ def _db_guide_content(db_path: Path) -> str:
         "</tr>"
         for label, command in quick_commands
     )
+    checklist_rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(item.get('name', '')))}</td>"
+        f"<td>{html.escape('통과' if item.get('ok') else '확인 필요')}</td>"
+        f"<td>{html.escape(str(item.get('required_action', '')))}</td>"
+        f"<td>{html.escape(str(item.get('success_criteria', '')))}</td>"
+        "</tr>"
+        for item in checklist["checks"]
+    )
     if inspection.get("db_exists"):
         table_rows = "".join(
             "<tr>"
@@ -5301,6 +5382,7 @@ def _db_guide_content(db_path: Path) -> str:
 <div class="grid"><section class="card"><div class="label">DB 파일 상태</div><div class="metric">{db_exists_text}</div><p class="small"><code>{db_path_text}</code></p></section><section class="card"><div class="label">테이블 수</div><div class="metric">{table_count_text}</div><p class="small">SQLite schema에서 확인한 일반 테이블 수</p></section><section class="card ok"><div class="label">매니저 확인 상태</div><div class="metric">안전</div><p class="small">{html.escape(manager_status_text)} / {html.escape(manager_next_step_text)}</p></section><section class="card ok"><div class="label">행 값 표시</div><div class="metric">안 함</div><p class="small">테이블명, 행 수, 공개 컬럼 메타데이터만 표시</p></section></div>
 {table_summary}
 <section class="card ok"><h2>DB 빠른 확인 절차</h2><ol><li>9620 서버가 떠 있는지 먼저 <code>/api/health</code>로 확인합니다.</li><li>터미널에서 프로젝트 루트로 이동한 뒤 아래 <code>sqlite3 -readonly</code> 명령만 실행합니다.</li><li>결과를 공유할 때는 카메라 ID, 이벤트 상태, 시간 같은 운영 컬럼만 공유하고 인증 검증값이나 로컬 파일 경로는 제외합니다.</li></ol></section>
+<section class="card ok"><h2>읽기 전용 실행 전 점검</h2><p class="small">아래 표는 매니저가 DB 명령을 실행하기 전 확인할 체크리스트입니다. 이 페이지에는 점검용 경로만 표시하고 raw JSON 링크는 고급/API에만 둡니다.</p><table><thead><tr><th>확인</th><th>상태</th><th>수행</th><th>통과 기준</th></tr></thead><tbody>{checklist_rows}</tbody></table><p class="small">점검 API 경로: <code>/api/db/read-only-checklist</code></p></section>
 <section class="card ok"><h2>매니저 DB 확인 체크리스트</h2><p class="small">DB를 직접 확인해야 할 때 이 네 가지 기준을 통과한 경우에만 결과를 공유합니다. 일반 운영자는 이 절차 대신 카메라/이벤트/인증/모델 페이지를 사용합니다.</p><table><thead><tr><th>확인</th><th>기준</th><th>통과 조건</th></tr></thead><tbody><tr><td>서버 생존</td><td><code>/api/health</code>가 응답</td><td>9620 앱 서버가 정상 응답</td></tr><tr><td>읽기 전용</td><td><code>-readonly</code> 또는 <code>mode=ro</code> 사용</td><td>쓰기/마이그레이션 명령을 실행하지 않음</td></tr><tr><td>컬럼 allowlist</td><td>예시 명령처럼 필요한 컬럼명만 선택</td><td><code>select *</code>를 사용하지 않음</td></tr><tr><td>공유 범위</td><td>카메라, 이벤트, 상태, 시간만 공유</td><td>인증 검증값, 세션 값, stream 참조, 로컬 파일 경로 제외</td></tr></tbody></table></section>
 <section class="card ok"><h2>일반 운영 화면과의 분리</h2><p class="small">카메라 관리, 이벤트 처리, 인증/세션, 모델/YOLO, 운영 설정 화면에는 DB 직접 조회 명령을 표시하지 않습니다. DB 확인은 매니저가 필요할 때 이 <code>/db-guide</code> 화면에서만 진행하고, raw JSON 링크는 <code>/developer</code> 고급/API 화면에서만 확인합니다.</p><table><thead><tr><th>화면</th><th>표시 정책</th></tr></thead><tbody><tr><td>일반 운영 페이지</td><td>상태와 처리 버튼만 표시, DB 명령과 raw API 링크 숨김</td></tr><tr><td>DB 확인 안내</td><td>SQLite 위치, 읽기 전용 명령, 안전 조회 원칙만 표시</td></tr><tr><td>고급/API</td><td>개발자/매니저용 raw JSON, curl, smoke 링크 표시</td></tr></tbody></table></section>
 <section class="card"><h2>API 기반 안전 점검</h2><p class="small">고급/API 페이지에는 raw JSON 링크가 있고, 이 매니저 안내 페이지에는 링크 대신 점검용 경로와 curl 예시만 둡니다. 응답은 행 값 대신 테이블명, 행 수, 일반 확인용 컬럼, 읽기 전용 명령만 반환합니다.</p><pre>curl -fsS http://127.0.0.1:9620/api/db/inspection
@@ -6046,7 +6128,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -6245,6 +6327,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(public_db_guide())
         elif path == "/api/db/inspection":
             self.send_json(public_db_inspection(self.db_path))
+        elif path == "/api/db/read-only-checklist":
+            self.send_json(public_db_read_only_checklist(self.db_path))
         elif path == "/api/cctv/live-state":
             state = cctv_live_state(self.db_path, self.capture_dir)
             state["generated_at"] = utc_now()
