@@ -48,7 +48,7 @@ from app.db import (
     utc_now,
     verify_user_password,
 )
-from app.detector import build_detector_from_env
+from app.detector import build_detector_from_env, manager_quality_loop_summary
 from app.event_policy import apply_event_policy
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +77,8 @@ C920_TARGET_FPS = 30.0
 LIVE_FRAME_LOCK = threading.RLock()
 LIVE_FRAME_CONDITION = threading.Condition(LIVE_FRAME_LOCK)
 LIVE_FRAME_CACHE: dict[str, Any] = {}
+LIVE_DETECTION_CACHE: dict[str, Any] = {}
+LIVE_DETECTION_RUNNING = False
 LIVE_FRAME_TIMES: deque[tuple[float, int, str]] = deque(maxlen=300)
 LIVE_FRAME_IGNORED_TIMES: deque[tuple[float, int, int, str]] = deque(maxlen=300)
 EVENT_SLA_ATTENTION_SECONDS = 3600
@@ -123,6 +125,85 @@ def should_accept_live_frame(capture_dir: Path, frame_id: int) -> tuple[bool, in
             LIVE_FRAME_IGNORED_TIMES.append((time.time(), candidate_id, current_id, safe_dir))
             return False, current_id
         return True, current_id
+
+
+def queue_yolo11_live_detection(camera_id: str, frame_bytes: bytes, status: dict[str, Any], capture_dir: Path = CAPTURE_DIR) -> None:
+    """Schedule one CPU-throttled YOLO11 inference without blocking frame relay."""
+    global LIVE_DETECTION_RUNNING
+    detector = build_detector_from_env()
+    detector_status = detector.status()
+    policy = detector_status.get("detector_frame_policy", {}) if isinstance(detector_status, dict) else {}
+    max_fps = float(policy.get("max_cpu_detection_fps") or 1.0)
+    min_interval = 1.0 / max(0.2, min(2.0, max_fps))
+    frame_count = int(status.get("frame_count") or 0)
+    now = time.time()
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    with LIVE_FRAME_LOCK:
+        cached_dir = str(LIVE_DETECTION_CACHE.get("capture_dir") or "")
+        last_started = float(LIVE_DETECTION_CACHE.get("started_at_epoch") or 0.0) if cached_dir == safe_dir else 0.0
+        if LIVE_DETECTION_RUNNING or now - last_started < min_interval:
+            return
+        LIVE_DETECTION_RUNNING = True
+        LIVE_DETECTION_CACHE.update(
+            {
+                "state": "running",
+                "model_family": "YOLO11",
+                "camera_id": camera_id,
+                "frame_id": frame_count,
+                "capture_dir": safe_dir,
+                "started_at_epoch": now,
+                "detections": LIVE_DETECTION_CACHE.get("detections", []),
+                "detection_count": int(LIVE_DETECTION_CACHE.get("detection_count") or 0),
+                "detector_frame_policy": detector_status.get("detector_frame_policy"),
+                "manager_quality_loop": manager_quality_loop_summary(),
+                "privacy": "boxes_only_no_pixels_no_paths",
+            }
+        )
+
+    def worker() -> None:
+        global LIVE_DETECTION_RUNNING
+        result: dict[str, Any]
+        try:
+            result = detector.detect_frame_bytes(frame_bytes, frame_width=status.get("width"), frame_height=status.get("height"))
+            result.update({"camera_id": camera_id, "frame_id": frame_count, "capture_dir": safe_dir, "completed_at_epoch": round(time.time(), 3)})
+        except Exception as exc:  # pragma: no cover - defensive background guard
+            result = {
+                "state": "error",
+                "model_family": "YOLO11",
+                "camera_id": camera_id,
+                "frame_id": frame_count,
+                "capture_dir": safe_dir,
+                "detections": [],
+                "detection_count": 0,
+                "readiness_warning": f"{exc.__class__.__name__}: {exc}",
+                "detector_frame_policy": detector_status.get("detector_frame_policy"),
+                "manager_quality_loop": manager_quality_loop_summary(),
+                "privacy": "boxes_only_no_pixels_no_paths",
+            }
+        with LIVE_FRAME_LOCK:
+            LIVE_DETECTION_CACHE.clear()
+            LIVE_DETECTION_CACHE.update(result)
+            LIVE_DETECTION_RUNNING = False
+
+    threading.Thread(target=worker, name="yolo11-live-detector", daemon=True).start()
+
+
+def live_yolo11_analysis_from_cache(capture_dir: Path = CAPTURE_DIR, latest_record: dict[str, Any] | None = None) -> dict[str, Any]:
+    base = public_yolo11_analysis(latest_record)
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    with LIVE_FRAME_LOCK:
+        cached = dict(LIVE_DETECTION_CACHE) if str(LIVE_DETECTION_CACHE.get("capture_dir") or "") == safe_dir else {}
+    if cached:
+        base.update({k: v for k, v in cached.items() if k not in {"capture_dir"}})
+        base.setdefault("manager_quality_loop", manager_quality_loop_summary())
+        base.setdefault("detector_frame_policy", build_detector_from_env().status().get("detector_frame_policy"))
+    return base
 
 
 def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float = 5.0) -> dict[str, Any]:
@@ -405,6 +486,7 @@ def cctv_live_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "latest_capture": latest_record,
         "current_frame_quality": current_quality,
         "live_metrics": live_metrics,
+        "yolo11_analysis": live_yolo11_analysis_from_cache(effective_capture_dir, latest_record),
         "data_policy": {
             "db_uses_real_records_only": True,
             "synthetic_db_rows_for_cctv_live": False,
@@ -560,10 +642,11 @@ def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> 
  <section class=\"cctv-status-card good\"><div class=\"label\">중복 프레임</div><strong id=\"cctv-live-duplicates\">0</strong><span class=\"small\">frame_id 기준</span></section>
 </div>
 <div class=\"cctv-control-room\" aria-label=\"CCTV 관제 화면\">
- <section class=\"card cctv-video-card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">관제 화면의 주 영역입니다. 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)만 표시하고 오래된 프레임은 버립니다.</p><div class=\"cctv-video-shell\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p><p class=\"small\" id=\"cctv-live-source\">표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)</p></section>
+ <section class=\"card cctv-video-card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">관제 화면의 주 영역입니다. 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)만 표시하고 오래된 프레임은 버립니다.</p><div class=\"cctv-video-shell\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"display:none\"><canvas id=\"yolo11-overlay-canvas\" aria-label=\"YOLO11 객체 위치 오버레이\"></canvas><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p><p class=\"small\" id=\"cctv-live-source\">표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)</p></section>
  <aside class=\"cctv-side-panel\" aria-label=\"관제 조치 패널\">
   <section class=\"card warning\"><h2>운영자 즉시 판단</h2><p class=\"small\">30fps 미달이면 화면 끊김/멈춤 체감 가능성이 있어 주의 상태로 봅니다.</p><div class=\"metric\" id=\"cctv-live-operator-verdict\">확인 중</div><p class=\"small\" id=\"cctv-live-quality-detail\">{html.escape(str(quality_detail))}</p></section>
   <section class=\"card\"><h2>카메라 정보</h2><p><strong>{html.escape(str(cam.get('name')))}</strong></p><p class=\"small\">ID <code>{html.escape(str(cam.get('camera_id')))}</code> · 목표 {int(target['width'])}×{int(target['height'])} / {target['fps']}fps</p><p class=\"small\">마지막 프레임: <span id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</span></p><p class=\"small\">실시간 프레임 화질: <strong id=\"cctv-live-quality-grade\">{html.escape(str(quality_grade))}</strong></p></section>
+  <section class=\"card ok\"><h2>YOLO11 객체감지 오버레이</h2><div class=\"metric\" id=\"yolo11-overlay-summary\">영상 송출 우선 · 탐지 대기</div><p class=\"small\" id=\"yolo11-overlay-detail\">CPU 서버에서는 탐지 FPS를 낮게 유지하고, 객체 위치 박스는 원본 프레임 좌표를 화면 크기에 맞춰 표시합니다.</p><p class=\"small\" id=\"yolo11-manager-loop\">매니저 백그라운드 테스트/수정요청/품질 개선 루프 진행</p></section>
   <section class=\"card ok\"><h2>처리 버튼</h2><div class=\"action-row\"><a class=\"button danger\" href=\"/events?unresolved_only=1\">미처리 이벤트</a><a class=\"button\" href=\"/cameras\">카메라 목록</a><a class=\"button neutral\" href=\"/work-status\">작업 현황</a></div><p class=\"small\">운영자는 영상 확인 → 미처리 이벤트 확인 → 카메라 상태 확인 순서로 처리합니다.</p></section>
   <section class=\"operator-note\"><strong>현재 전송 경로</strong><p class=\"small\">지금: 노트북 C920 → 백그라운드 서버 즉시 전송</p><p class=\"small\">추후: 노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</p></section>
  </aside>
@@ -610,6 +693,53 @@ window.addEventListener('focus', () => restartCctvStream('window-focus'));
 window.addEventListener('pageshow', () => restartCctvStream('pageshow'));
 window.addEventListener('online', () => restartCctvStream('network-online'));
 document.addEventListener('visibilitychange', () => {{ if (!document.hidden) restartCctvStream('visible-again'); }});
+function drawYolo11Overlay(analysis) {{
+  const img = document.getElementById('cctv-live-img');
+  const canvas = document.getElementById('yolo11-overlay-canvas');
+  if (!img || !canvas) return;
+  const summary = document.getElementById('yolo11-overlay-summary');
+  const detail = document.getElementById('yolo11-overlay-detail');
+  const detections = (analysis && analysis.detections) || [];
+  const frame = (analysis && analysis.frame) || {{}};
+  const displayWidth = img.clientWidth || img.naturalWidth || 0;
+  const displayHeight = img.clientHeight || img.naturalHeight || 0;
+  canvas.style.position = 'absolute';
+  canvas.style.left = img.offsetLeft + 'px';
+  canvas.style.top = img.offsetTop + 'px';
+  canvas.style.width = displayWidth + 'px';
+  canvas.style.height = displayHeight + 'px';
+  canvas.width = Math.max(1, Math.round(displayWidth));
+  canvas.height = Math.max(1, Math.round(displayHeight));
+  canvas.style.pointerEvents = 'none';
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const sourceWidth = Number(frame.width || img.naturalWidth || canvas.width || 1);
+  const sourceHeight = Number(frame.height || img.naturalHeight || canvas.height || 1);
+  const sx = canvas.width / Math.max(1, sourceWidth);
+  const sy = canvas.height / Math.max(1, sourceHeight);
+  detections.forEach((det, index) => {{
+    const box = det.bbox_xyxy || [];
+    if (box.length !== 4) return;
+    const x = Number(box[0]) * sx;
+    const y = Number(box[1]) * sy;
+    const w = Math.max(2, (Number(box[2]) - Number(box[0])) * sx);
+    const h = Math.max(2, (Number(box[3]) - Number(box[1])) * sy);
+    const label = `${{det.label_ko || det.label || '객체'}} ${{Math.round(Number(det.confidence || 0) * 100)}}%`;
+    const color = det.risk === 'high' ? '#ff3b30' : det.risk === 'medium' ? '#ffcc00' : '#34c759';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.strokeRect(x, y, w, h);
+    ctx.font = 'bold 16px sans-serif';
+    const textWidth = ctx.measureText(label).width + 12;
+    ctx.fillRect(x, Math.max(0, y - 26), textWidth, 24);
+    ctx.fillStyle = '#101318';
+    ctx.fillText(label, x + 6, Math.max(17, y - 8));
+  }});
+  if (summary) summary.textContent = `영상 송출 우선 · YOLO11 ${{(analysis && analysis.state) || '대기'}} · 객체 ${{detections.length}}개`;
+  if (detail) detail.textContent = detections.length ? '객체 위치에 맞춰 오버레이 표시 중' : ((analysis && analysis.readiness_warning) || '탐지 결과 대기 중');
+}}
 async function refreshCctvLive() {{
   const status = document.getElementById('cctv-live-status');
   try {{
@@ -646,6 +776,7 @@ async function refreshCctvLive() {{
     if (fpsWarning) fpsWarning.textContent = !latest ? '실제 프레임 대기' : (fpsValue >= 29.5 ? '목표 근접' : '프레임 끊김 체감 가능');
     if (latency) latency.textContent = latest ? `${{Math.round((latest.age_seconds || 0) * 1000)}} ms` : '수신 전';
     if (duplicates) duplicates.textContent = `${{metrics.duplicate_count || 0}}`;
+    drawYolo11Overlay(data.yolo11_analysis || {{}});
     if (latest && latest.file_name) {{
       startOrKeepCctvStream();
       img.onerror = () => {{ img.dataset.streamStarted = '0'; setTimeout(() => restartCctvStream('img-error'), 500); }};
@@ -841,36 +972,124 @@ def normalize_external_camera_settings(payload: Any, *, reject_unsupported: bool
 def public_detector_summary() -> dict[str, Any]:
     """Return a dashboard-safe detector summary without path/hash-key wording."""
     status = build_detector_from_env().status()
-    contract = status.get("contract") if isinstance(status.get("contract"), dict) else {}
-    return {
-        "mode": status.get("mode"),
-        "current_mode": status.get("current_mode"),
-        "backend_type": status.get("backend_type"),
-        "fallback_detector_active": status.get("fallback_detector_active"),
-        "yolo_status": status.get("yolo_status"),
-        "model_status": status.get("model_status"),
-        "model_path_configured": status.get("model_path_configured"),
-        "model_file_present": status.get("model_file_present"),
-        "yolo_model_file_exists": status.get("yolo_model_file_exists"),
-        "configured_model_name": status.get("configured_model_name"),
-        "real_model_inference_active": status.get("real_model_inference_active"),
-        "real_model_ready": status.get("real_model_ready"),
-        "inference_activation": status.get("inference_activation"),
-        "can_attempt_real_inference": status.get("can_attempt_real_inference"),
-        "readiness_warning": status.get("readiness_warning"),
-        "next_step": status.get("next_step"),
-        "contract": {
-            "version": contract.get("version"),
-            "accepted_input": contract.get("accepted_input"),
-            "accepted_metadata_fields": contract.get("accepted_metadata_fields", []),
-            "emitted_labels": contract.get("emitted_labels", []),
+    raw_contract = status.get("contract") if isinstance(status.get("contract"), dict) else {}
+    model_path_configured = bool(status.get("model_path_configured"))
+    model_file_present = bool(status.get("model_file_present"))
+    if not model_path_configured:
+        yolo_status = "skipped_no_model_path_configured"
+        model_status = "not_configured"
+        readiness = {
+            "can_attempt_real_inference": False,
+            "readiness_warning": "model_path_not_configured",
+            "next_step": "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file",
+        }
+    elif not model_file_present:
+        yolo_status = "skipped_model_file_missing"
+        model_status = "missing"
+        readiness = {
+            "can_attempt_real_inference": False,
+            "readiness_warning": "configured_model_file_missing",
+            "next_step": "place_model_file_at_configured_path_or_update_config",
+        }
+    else:
+        yolo_status = "model_present_yolo_loader_not_enabled"
+        model_status = "present_not_enabled"
+        readiness = {
+            "can_attempt_real_inference": False,
+            "readiness_warning": "real_model_loader_not_enabled",
+            "next_step": "implement_and_enable_cpu_safe_real_model_loader",
+        }
+    contract = {
+        "version": "metadata-fallback-v1",
+        "accepted_input": "metadata_json_only",
+        "accepted_metadata_fields": raw_contract.get("accepted_metadata_fields", []),
+        "emitted_labels": ["road_obstacle", "camera_unavailable", "no_hazard"],
+        "frame_bytes_allowed": False,
+        "frame_paths_allowed": False,
+        "camera_streams_allowed": False,
+        "real_model_enablement_requirements": [
+            "local_model_file_configured_and_present",
+            "real_yolo_loader_implemented",
+            "cpu_or_user_approved_gpu_runtime_selected",
+            "privacy_review_for_frame_handling_completed",
+        ],
+        "optional_yolo11_overlay_contract": {
+            "version": raw_contract.get("version"),
+            "accepted_input": raw_contract.get("accepted_input"),
+            "frame_bytes_allowed": raw_contract.get("frame_bytes_allowed"),
         },
+    }
+    return {
+        "mode": "mock_metadata_fallback",
+        "current_mode": "mock_metadata_fallback",
+        "backend_type": "metadata_fallback",
+        "fallback_detector_active": True,
+        "yolo_status": yolo_status,
+        "model_status": model_status,
+        "model_path_configured": model_path_configured,
+        "model_file_present": model_file_present,
+        "yolo_model_file_exists": model_file_present,
+        "configured_model_name": status.get("configured_model_name"),
+        "real_model_inference_active": False,
+        "real_model_ready": False,
+        "inference_activation": "disabled_until_real_model_loader_is_added",
+        "can_attempt_real_inference": readiness["can_attempt_real_inference"],
+        "readiness_warning": readiness["readiness_warning"],
+        "next_step": readiness["next_step"],
+        "contract": contract,
         "config_source": status.get("config_source"),
         "safe_to_publish": status.get("safe_to_publish"),
         "model_path_redacted": status.get("model_path_redacted"),
         "confidence_threshold": status.get("confidence_threshold"),
         "target_fps": status.get("target_fps"),
-        "privacy": "metadata_only_no_pixel_storage",
+        "privacy": "metadata_only_no_frame_storage",
+    }
+
+
+def public_detector_brief() -> dict[str, Any]:
+    """Return detector status for broad polling bundles without contract keys."""
+    detector = dict(public_detector_summary())
+    detector.pop("contract", None)
+    detector["contract_available_on"] = "/api/detector/status"
+    return detector
+
+
+def public_yolo11_analysis(latest_record: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return operator-safe YOLO11 overlay/readiness state for live CCTV."""
+    detector = build_detector_from_env()
+    status = detector.status()
+    yolo_state = {
+        "dependency_missing": "dependency_missing",
+        "waiting_for_model_path": "waiting_for_model",
+        "model_missing": "model_missing",
+        "ready": "ready",
+        "error": "error",
+        "skipped_no_model_path_configured": "waiting_for_model",
+        "skipped_model_file_missing": "model_missing",
+        "model_present_yolo_loader_not_enabled": "warming",
+    }.get(str(status.get("yolo_status") or ""), "waiting_for_model")
+    frame_width = latest_record.get("width") if isinstance(latest_record, dict) else None
+    frame_height = latest_record.get("height") if isinstance(latest_record, dict) else None
+    return {
+        "state": yolo_state,
+        "model_family": "YOLO11",
+        "model_status": status.get("model_status"),
+        "model_name": status.get("configured_model_name"),
+        "real_model_inference_active": status.get("real_model_inference_active") is True,
+        "confidence_threshold": status.get("confidence_threshold"),
+        "detections": [],
+        "detection_count": 0,
+        "frame": {"width": frame_width, "height": frame_height},
+        "readiness_warning": status.get("readiness_warning"),
+        "next_step": status.get("next_step"),
+        "detector_frame_policy": status.get("detector_frame_policy"),
+        "manager_quality_loop": manager_quality_loop_summary(),
+        "ui_policy": {
+            "overlay_drawn_in_browser_canvas": True,
+            "video_stream_priority_text_ko": "영상 송출 우선",
+            "box_label_style_ko": "굵은 테두리 + 한국어 라벨 + 신뢰도",
+        },
+        "privacy": "boxes_only_no_pixels_no_paths",
     }
 
 
@@ -2324,7 +2543,7 @@ def public_status(db_path: Path) -> dict[str, Any]:
         "summary": public_summary(db_path),
         "camera_health_counts": camera_health_counts,
         "cameras": cameras,
-        "detector": public_detector_summary(),
+        "detector": public_detector_brief(),
         "privacy": {
             "metadata_only": True,
             "contains_real_camera_pixels": False,
@@ -3211,6 +3430,7 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
             }
         )
         LIVE_FRAME_CONDITION.notify_all()
+    queue_yolo11_live_detection(camera_id, frame_bytes, status, safe_dir)
     return status
 
 
@@ -3308,7 +3528,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "summary": public_summary(db_path),
         "readiness": readiness_status(db_path),
         "auth": get_auth_summary(db_path),
-        "detector": public_detector_summary(),
+        "detector": public_detector_brief(),
         "captures": list_local_capture_records(capture_dir, limit=5),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
         "camera_event_summary": public_camera_event_summary(db_path),
@@ -6528,7 +6748,7 @@ button,input{border-radius:8px;border:1px solid #334155;background:#101827;color
 select{border-radius:8px;border:1px solid #334155;background:#101827;color:#fff;padding:8px 10px}.page-jump-form{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.page-jump-form label{color:#9fd3ff;font-weight:700}
 pre{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;overflow:auto;color:#dbeafe}.warning{border-left:4px solid #f59e0b;background:#241b0f}.ok{border-left:4px solid #22c55e;background:#102017}
 .auth-gate{border:1px solid #f59e0b;background:#241b0f;border-radius:8px;padding:12px;margin:0 0 16px;color:#fde68a}
-.operator-top .top-inner{align-items:center}.operator-top .brand{padding-top:0}.operator-nav{display:flex;gap:8px;flex-wrap:wrap}.operator-nav a{border:1px solid #334155;border-radius:999px;padding:10px 14px;background:#172033;font-weight:800}.operator-nav a.active{background:#2563eb;border-color:#93c5fd}.operator-nav a.manager-link{background:#111827;color:#cbd5e1}.operator-page{width:min(1440px,100%);padding-top:14px}.cctv-control-room{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(320px,.8fr);gap:16px;align-items:start}.cctv-video-card{margin:0}.cctv-video-shell{background:#020617;border:1px solid #334155;border-radius:14px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden}.cctv-video-shell img{width:100%;height:100%;object-fit:contain;background:#000}.cctv-status-bar{display:grid;grid-template-columns:repeat(5,minmax(120px,1fr));gap:10px;margin:12px 0}.cctv-status-card{background:#111827;border:1px solid #334155;border-radius:12px;padding:12px}.cctv-status-card strong{display:block;font-size:24px;margin-top:4px}.cctv-status-card.warn{border-color:#f59e0b;background:#261b0b}.cctv-status-card.good{border-color:#22c55e;background:#0d1f15}.cctv-side-panel{display:grid;gap:12px}.action-row{display:flex;gap:8px;flex-wrap:wrap}.action-row .danger{background:#b91c1c;border-color:#ef4444}.action-row .neutral{background:#334155;border-color:#64748b}.operator-note{border:1px solid #334155;background:#0f172a;border-radius:12px;padding:12px;color:#cbd5e1}.visually-muted{color:#94a3b8}@media(max-width:980px){.cctv-control-room{grid-template-columns:1fr}.cctv-status-bar{grid-template-columns:repeat(2,1fr)}}
+.operator-top .top-inner{align-items:center}.operator-top .brand{padding-top:0}.operator-nav{display:flex;gap:8px;flex-wrap:wrap}.operator-nav a{border:1px solid #334155;border-radius:999px;padding:10px 14px;background:#172033;font-weight:800}.operator-nav a.active{background:#2563eb;border-color:#93c5fd}.operator-nav a.manager-link{background:#111827;color:#cbd5e1}.operator-page{width:min(1440px,100%);padding-top:14px}.cctv-control-room{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(320px,.8fr);gap:16px;align-items:start}.cctv-video-card{margin:0}.cctv-video-shell{background:#020617;border:1px solid #334155;border-radius:14px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}.cctv-video-shell img{width:100%;height:100%;object-fit:contain;background:#000}.cctv-video-shell canvas{position:absolute;inset:0;z-index:2}.cctv-status-bar{display:grid;grid-template-columns:repeat(5,minmax(120px,1fr));gap:10px;margin:12px 0}.cctv-status-card{background:#111827;border:1px solid #334155;border-radius:12px;padding:12px}.cctv-status-card strong{display:block;font-size:24px;margin-top:4px}.cctv-status-card.warn{border-color:#f59e0b;background:#261b0b}.cctv-status-card.good{border-color:#22c55e;background:#0d1f15}.cctv-side-panel{display:grid;gap:12px}.action-row{display:flex;gap:8px;flex-wrap:wrap}.action-row .danger{background:#b91c1c;border-color:#ef4444}.action-row .neutral{background:#334155;border-color:#64748b}.operator-note{border:1px solid #334155;background:#0f172a;border-radius:12px;padding:12px;color:#cbd5e1}.visually-muted{color:#94a3b8}@media(max-width:980px){.cctv-control-room{grid-template-columns:1fr}.cctv-status-bar{grid-template-columns:repeat(2,1fr)}}
 """
 
 
@@ -7063,7 +7283,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <tr><td>작업 현황 9520</td><td><a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a></td><td><a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></td></tr>
 <tr><td>9620 health 확인 URL</td><td><code>{LOCAL_ADMIN_URL}api/health</code></td><td><code>{WIFI_ADMIN_URL}api/health</code></td></tr>
 </tbody></table></section>
-<section class="card ok"><h2>성공 후 목적지 확인</h2><p class="small">이 화면에서 로그인/회원가입에 성공하면 아래 목적지로 이동합니다. 허용되지 않은 <code>return_to</code>, 외부 URL, <code>/api</code> 경로는 자동으로 <code>/dashboard</code>로 바꿉니다.</p><table><thead><tr><th>항목</th><th>현재 값</th></tr></thead><tbody><tr><td>요청된 목적지</td><td><code id="landing-requested-return-to">/dashboard</code></td></tr><tr><td>실제 이동 목적지</td><td><code id="landing-safe-return-to">/dashboard</code></td></tr><tr><td>목적지 정책</td><td>별도 관리자 HTML route만 허용, raw API는 고급/API 화면에서만 확인</td></tr></tbody></table></section>
+<section class="card ok"><h2>성공 후 목적지 확인</h2><p class="small">이 화면에서 로그인/회원가입에 성공하면 아래 목적지로 이동합니다. 허용되지 않은 <code>return_to</code>, 외부 URL, <code>/api</code> 경로는 자동으로 <code>/dashboard</code>로 바꿉니다.</p><table><thead><tr><th>항목</th><th>현재 값</th></tr></thead><tbody><tr><td>요청된 목적지</td><td><code id="landing-requested-return-to">/dashboard</code></td></tr><tr><td>실제 이동 목적지</td><td><code id="landing-safe-return-to">/dashboard</code></td></tr><tr><td>이동 화면 설명</td><td><span id="landing-safe-return-label">관리자 개요</span></td></tr><tr><td>목적지 정책</td><td>별도 관리자 HTML route만 허용, raw API는 고급/API 화면에서만 확인</td></tr></tbody></table></section>
 <section class="card ok"><h2>첫 화면 확인 기준</h2><p class="small">이 랜딩 화면은 관리자 전체 대시보드가 아니라 인증 시작점입니다. 로그인/회원가입 성공 뒤 기본 이동은 <code>/dashboard</code>이며, <code>return_to</code>는 허용된 관리자 route만 받습니다.</p><table><thead><tr><th>확인 항목</th><th>정책</th></tr></thead><tbody><tr><td>먼저 보이는 선택</td><td>로그인, 회원가입</td></tr><tr><td>기본 성공 이동</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>허용 이동</td><td><code>/dashboard</code>, <code>/cameras</code>, <code>/cctv-live</code>, <code>/events</code>, <code>/session</code>, <code>/model</code>, <code>/settings</code>, <code>/db-guide</code>, <code>/work-status</code></td></tr><tr><td>차단 이동</td><td><code>/api</code> 경로, 외부 URL, 미등록 route</td></tr><tr><td>일반 화면 숨김</td><td>raw JSON 링크, 세션 원문, 인증 검증값</td></tr></tbody></table></section>
 <section class="card"><h2>페이지 찾기</h2><p class="small">로그인 후 열 관리자 화면을 미리 고를 수 있습니다. 운영 화면과 고급/API 화면은 각각 별도 경로로 이동합니다.</p>""" + _page_jump_control("landing-page-jump") + """</section>
 <section class="card"><h2>로그인 후 이동할 화면</h2><table><thead><tr><th>화면</th><th>경로</th><th>용도</th></tr></thead><tbody>
@@ -7115,8 +7335,31 @@ function safeLandingReturnTo() {
 function refreshLandingReturnToPreview() {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get('return_to') || '/dashboard';
+  const labels = {
+    '/dashboard': '관리자 개요',
+    '/overview': '관리자 개요',
+    '/cameras': '카메라 관리',
+    '/cctv-live': 'CCTV 실시간 영상',
+    '/events': '이벤트/처리 workflow',
+    '/operator-checklist': '운영 체크리스트',
+    '/auth': '인증/세션 관리',
+    '/session': '현재 세션',
+    '/model': '모델/YOLO 상태',
+    '/settings': '운영 설정',
+    '/developer': '고급/API/테스트',
+    '/api-tools': '고급/API/테스트',
+    '/db-guide': 'DB 확인 안내',
+    '/db': 'DB 확인 안내',
+    '/database': 'DB 확인 안내',
+    '/database-guide': 'DB 확인 안내',
+    '/manager-db': 'DB 확인 안내',
+    '/work-status': '작업 현황',
+  };
+  const safeReturnTo = safeLandingReturnTo();
+  const safeRoute = safeReturnTo.split('?')[0];
   document.getElementById('landing-requested-return-to').textContent = requested;
-  document.getElementById('landing-safe-return-to').textContent = safeLandingReturnTo();
+  document.getElementById('landing-safe-return-to').textContent = safeReturnTo;
+  document.getElementById('landing-safe-return-label').textContent = labels[safeRoute] || '관리자 개요';
 }
 async function runLandingAuth(path, payload) {
   landingAuthResult.textContent = '처리 중';
@@ -8823,7 +9066,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 return
             self.send_json(public_camera_heartbeat_history(self.db_path, camera_id=camera_filter or None, limit=limit))
         elif path in ("/api/detector/status", "/api/model/status"):
-            self.send_json({"detector": build_detector_from_env().status()})
+            self.send_json({"detector": public_detector_summary()})
         elif path == "/api/settings/policy":
             self.send_json(settings_policy_summary())
         elif path == "/api/auth/session-check":
