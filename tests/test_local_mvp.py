@@ -1232,6 +1232,24 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="/api/dashboard-state"', rendered)
         self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered)
 
+    def test_auth_page_separates_login_forms_from_current_session_workflow(self):
+        rendered = self.html("/auth")
+
+        self.assertIn("인증/세션 페이지 분리", rendered)
+        self.assertIn("이 화면은 로그인/회원가입 입력과 집계 확인만 담당합니다.", rendered)
+        self.assertIn("현재 브라우저 세션의 유효성, 개별 세션 폐기, 서버 세션 폐기는 <code>/session</code> 별도 화면에서 처리합니다.", rendered)
+        self.assertIn("<th>업무</th><th>사용 route</th><th>표시 범위</th>", rendered)
+        self.assertIn('<td>로그인/회원가입 입력</td><td><a class="button" href="/auth">/auth</a></td><td>폼, 사용자 수, 세션 집계만 표시</td>', rendered)
+        self.assertIn('<td>현재 세션 확인</td><td><a class="button" href="/session">/session</a></td><td>안전한 세션 ID/상태/시간과 폐기 버튼</td>', rendered)
+        self.assertIn('<td>첫 화면 복귀</td><td><a class="button" href="/login?return_to=/dashboard">/login</a></td><td>비기술 사용자용 로그인/회원가입 선택</td>', rendered)
+        self.assertIn('id="auth-login-form"', rendered)
+        self.assertIn('id="auth-signup-form"', rendered)
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
+        self.assertNotIn('href="/api/auth/status"', rendered)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered)
+        self.assertNotIn("token_hash", rendered)
+        self.assertNotIn("password_hash", rendered)
+
     def test_priority_zero_html_routes_are_live_pages_not_raw_api_shortcuts(self):
         required_routes = {
             "/": ("로그인 / 회원가입", 'data-page-route="/login"'),
