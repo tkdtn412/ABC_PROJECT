@@ -5484,6 +5484,34 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_model_dependency_status_endpoint_and_developer_link_are_advanced_only(self):
+        dependency = self.get_json("/api/model/dependency-status")["dependency_status"]
+        model_html = self.html("/model")
+        dashboard_html = self.html("/dashboard")
+        developer_html = self.html("/developer")
+        raw = json.dumps(dependency, ensure_ascii=False)
+
+        self.assertEqual(dependency["scope"], "model_dependency_status")
+        self.assertEqual(dependency["backend"], "python_optional_cpu")
+        self.assertIsInstance(dependency["packages"], list)
+        self.assertIn("fallback_detector_active", dependency)
+        self.assertIn("real_model_inference_active", dependency)
+        self.assertIn("operator_state_ko", dependency)
+        self.assertIn("next_step_ko", dependency)
+        self.assertEqual(dependency["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(dependency["normal_operator_page"], "/model")
+        self.assertFalse(dependency["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(dependency["privacy"]["contains_private_paths"])
+        self.assertFalse(dependency["privacy"]["contains_secret_values"])
+        self.assertFalse(dependency["privacy"]["contains_frame_pixels"])
+        self.assertNotIn('href="/api/model/dependency-status"', model_html)
+        self.assertNotIn('href="/api/model/dependency-status"', dashboard_html)
+        self.assertIn('href="/api/model/dependency-status"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_fallback_smoke_is_dry_run_and_developer_only_raw_link(self):
         before = self.get_json("/api/summary")["event_count"]
         smoke = self.get_json("/api/model/fallback-smoke")["smoke"]
