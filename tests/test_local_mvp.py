@@ -832,6 +832,38 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertNotIn('href="/api/dashboard-state"', body)
                 self.assertNotIn('sqlite3 -readonly', body)
 
+    def test_priority_zero_acceptance_endpoint_matches_visible_admin_surfaces(self):
+        acceptance = self.get_json("/api/admin-priority-zero-acceptance")
+        landing = self.html("/")
+        overview = self.html("/dashboard")
+        developer = self.html("/developer")
+        db_guide = self.html("/db-guide")
+        work_status = self.html("/work-status")
+        raw = json.dumps(acceptance, ensure_ascii=False)
+
+        self.assertTrue(acceptance["ok"])
+        by_item = {check["item"]: check for check in acceptance["checks"]}
+        self.assertTrue(by_item["첫 화면 로그인/회원가입"]["ok"])
+        self.assertTrue(by_item["관리자 기능 별도 페이지"]["ok"])
+        self.assertTrue(by_item["고급/API raw JSON 격리"]["ok"])
+        self.assertTrue(by_item["DB 확인 안내"]["ok"])
+        self.assertTrue(by_item["작업 현황 분리"]["ok"])
+        self.assertEqual(acceptance["visible_raw_link_page"], "/developer")
+        self.assertFalse(acceptance["normal_operator_pages_render_this_link"])
+
+        self.assertIn("로그인 / 회원가입", landing)
+        self.assertIn("로컬 mock 로그인", landing)
+        self.assertIn("로컬 mock 회원가입", landing)
+        self.assertNotIn("카메라 수/온라인", landing)
+        self.assertIn("카메라 수/온라인", overview)
+        self.assertIn('href="/api/dashboard-state"', developer)
+        self.assertNotIn('href="/api/dashboard-state"', overview)
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", overview)
+        self.assertIn("dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다.", work_status)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
 
     def test_cctv_live_route_and_api_use_real_camera_record_policy(self):
         html = self.html("/cctv-live")
