@@ -6483,7 +6483,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             frame_number = _bounded_int(params.get("frame", ["1"])[0], minimum=1, maximum=10_000_000) or 1
             stream_started_at = _bounded_float(params.get("started_at", [str(time.time())])[0], minimum=0.0, maximum=time.time() + 3600) or time.time()
             try:
-                live_status = save_live_cctv_frame(camera_id, frame_bytes, frame_count=frame_number, started_at=stream_started_at)
+                live_status = save_live_cctv_frame(
+                    camera_id,
+                    frame_bytes,
+                    frame_count=frame_number,
+                    started_at=stream_started_at,
+                    capture_dir=self.capture_dir,
+                )
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, status=400)
                 return
@@ -6543,7 +6549,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                         frame = bytes(buffer[start : end + 2])
                         del buffer[: end + 2]
                         frame_count += 1
-                        live_status = save_live_cctv_frame(camera_id, frame, frame_count=frame_count, started_at=started_at)
+                        live_status = save_live_cctv_frame(
+                            camera_id,
+                            frame,
+                            frame_count=frame_count,
+                            started_at=started_at,
+                            capture_dir=self.capture_dir,
+                        )
                         if frame_count == 1 or frame_count % 30 == 0:
                             heartbeat_record = record_camera_heartbeat(
                                 self.db_path,

@@ -939,6 +939,32 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/cctv/stream.mjpg?fps=30", cctv_html)
         self.assertNotIn("/api/cctv/latest-frame?file_name=", cctv_html)
 
+    def test_cctv_binary_frame_upload_updates_live_state_without_json_pixels(self):
+        jpeg_bytes = (
+            b"\xff\xd8"
+            b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            b"\xff\xc0\x00\x11\x08\x04\x38\x07\x80\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+            b"\xff\xd9"
+        )
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}/api/cctv/frame-binary?camera_id=c920-laptop-usb&frame=7&started_at=1",
+            data=jpeg_bytes,
+            method="POST",
+            headers={"Content-Type": "image/jpeg", "Content-Length": str(len(jpeg_bytes))},
+        )
+        with request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            uploaded = json.loads(resp.read().decode("utf-8"))
+        state = self.get_json("/api/cctv/live-state")
+
+        self.assertTrue(uploaded["uploaded"])
+        self.assertEqual(uploaded["frame"]["file_name"], "c920-laptop-usb_live.jpg")
+        self.assertEqual(uploaded["frame"]["frame_count"], 7)
+        self.assertTrue(uploaded["policy"]["latest_frame_only"])
+        self.assertEqual(state["latest_capture"]["file_name"], "c920-laptop-usb_live.jpg")
+        self.assertNotIn("image_base64", json.dumps(uploaded, ensure_ascii=False))
+        self.assertNotIn("frame_path", json.dumps(uploaded, ensure_ascii=False))
+
     def test_priority_zero_route_aliases_render_canonical_admin_pages_over_http(self):
         aliases = {
             "/overview": ("관리자 개요", 'data-page-route="/dashboard"'),
