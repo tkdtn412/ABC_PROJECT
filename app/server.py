@@ -55,7 +55,13 @@ WIFI_WORK_STATUS_URL = "http://32.192.196.129:9520/"
 HAZARD_LABELS = ["pothole", "crack", "road_obstacle", "road_facility_damage", "wildlife"]
 ALLOWED_EVENT_STATUSES = {"new", "acknowledged", "resolved"}
 ALLOWED_CAMERA_STATUSES = {"online", "offline", "unknown", "maintenance"}
-ALLOWED_EXTERNAL_CAMERA_SETTINGS = {"fps", "confidence_threshold", "event_cooldown_seconds", "roi"}
+ALLOWED_EXTERNAL_CAMERA_SETTINGS = {"fps", "width", "height", "camera_model", "connection_mode", "target_pipeline", "confidence_threshold", "event_cooldown_seconds", "roi"}
+C920_CAMERA_ID = os.getenv("ABC_C920_CAMERA_ID", "c920-laptop-usb")
+C920_CAMERA_NAME = os.getenv("ABC_C920_CAMERA_NAME", "Logitech C920 노트북 USB 카메라")
+C920_CAMERA_LOCATION = os.getenv("ABC_C920_CAMERA_LOCATION", "현재 노트북 USB")
+C920_TARGET_WIDTH = 1920
+C920_TARGET_HEIGHT = 1080
+C920_TARGET_FPS = 30.0
 EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
     "password_hash",
@@ -133,7 +139,7 @@ def camera_public_health(camera: dict[str, Any], *, now: datetime | None = None)
 def public_camera(camera: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
     safe_settings = {
         key: camera.get("settings", {}).get(key)
-        for key in ("fps", "roi", "confidence_threshold", "last_probe")
+        for key in ("fps", "width", "height", "camera_model", "connection_mode", "target_pipeline", "roi", "confidence_threshold", "last_probe")
         if key in camera.get("settings", {})
     }
     connection = camera_connection_status(camera)
@@ -156,7 +162,7 @@ def public_camera_sender_config(camera: dict[str, Any]) -> dict[str, Any]:
     settings = camera.get("settings", {}) if isinstance(camera.get("settings"), dict) else {}
     safe_settings = {
         key: settings.get(key)
-        for key in ("fps", "roi", "confidence_threshold", "event_cooldown_seconds")
+        for key in ("fps", "width", "height", "camera_model", "connection_mode", "target_pipeline", "roi", "confidence_threshold", "event_cooldown_seconds")
         if key in settings
     }
     return {
@@ -225,6 +231,111 @@ def camera_probe_summary_text(camera: dict[str, Any]) -> str:
         capture_text = f"{capture_text} / {file_name}"
     return f"probe {available} / {backend} / {capture_text}"
 
+
+
+def default_c920_settings() -> dict[str, Any]:
+    return {
+        "fps": C920_TARGET_FPS,
+        "width": C920_TARGET_WIDTH,
+        "height": C920_TARGET_HEIGHT,
+        "camera_model": "Logitech C920",
+        "connection_mode": "usb_hotplug_resilient",
+        "target_pipeline": "now:laptop_to_background_server_direct;future:laptop_to_gpu_server_to_overlay_to_background_server",
+    }
+
+
+def ensure_c920_camera(db_path: Path) -> dict[str, Any]:
+    """Ensure the temporary real C920 camera record exists as actual DB metadata."""
+    existing = {camera["camera_id"]: camera for camera in list_cameras(db_path)}.get(C920_CAMERA_ID)
+    merged_settings = default_c920_settings()
+    if existing and isinstance(existing.get("settings"), dict):
+        merged_settings.update({k: v for k, v in existing["settings"].items() if k not in {"private_path", "stream_url", "token_hash"}})
+        merged_settings.update(default_c920_settings())
+    return upsert_camera(
+        db_path,
+        camera_id=C920_CAMERA_ID,
+        name=C920_CAMERA_NAME,
+        location=C920_CAMERA_LOCATION,
+        status="online",
+        settings=merged_settings,
+        heartbeat_interval_seconds=2,
+    )
+
+
+def cctv_live_state(db_path: Path) -> dict[str, Any]:
+    camera = ensure_c920_camera(db_path)
+    public = public_camera(camera)
+    latest_capture_summary = list_local_capture_records(limit=1)
+    latest_capture = latest_capture_summary.get("records", []) if isinstance(latest_capture_summary, dict) else []
+    return {
+        "camera": public,
+        "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
+        "pipeline": {
+            "current": "노트북 C920 -> 백그라운드 서버 즉시 전송 테스트",
+            "future": "노트북 -> GPU 서버 -> 분석결과+오버레이+카메라 -> 백그라운드 서버",
+            "temporary_direct_test": True,
+        },
+        "hotplug_policy": {
+            "stable_camera_id": C920_CAMERA_ID,
+            "usb_disconnect_reconnect": "same camera_id is re-upserted by server/sender",
+            "server_ensures_record_on_start": True,
+        },
+        "latest_capture": latest_capture[0] if latest_capture else None,
+        "data_policy": {
+            "db_uses_real_records_only": True,
+            "synthetic_db_rows_for_cctv_live": False,
+            "contains_stream_urls": False,
+            "contains_private_paths": False,
+        },
+    }
+
+
+def _cctv_live_content(db_path: Path) -> str:
+    state = cctv_live_state(db_path)
+    cam = state["camera"]
+    target = state["target"]
+    latest = state.get("latest_capture") or {}
+    latest_text = latest.get("file_name") or "아직 수신된 프레임 없음"
+    return f"""<section class=\"hero\"><h1>CCTV 실시간 영상</h1><p class=\"lead\">현재는 임시 테스트 경로로 노트북 C920 영상을 백그라운드 서버에 즉시 연결합니다. 목표 보기 품질은 1920×1080, 30fps입니다.</p></section>
+<div class=\"grid\">
+ <section class=\"card\"><div class=\"label\">카메라</div><div class=\"metric\">{html.escape(str(cam.get('name')))}</div><p class=\"small\">고정 ID: <code>{html.escape(str(cam.get('camera_id')))}</code></p></section>
+ <section class=\"card\"><div class=\"label\">목표 해상도/FPS</div><div class=\"metric\">{int(target['width'])}×{int(target['height'])}</div><p class=\"small\">{target['fps']} fps</p></section>
+ <section class=\"card\"><div class=\"label\">연결 상태</div><div class=\"metric\" id=\"cctv-live-health\">{html.escape(str(cam.get('health', {}).get('health_status')))}</div><p class=\"small\" id=\"cctv-live-connection\">{html.escape(str(cam.get('connection', {}).get('status')))}</p></section>
+ <section class=\"card\"><div class=\"label\">마지막 프레임</div><div class=\"metric\" id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</div><p class=\"small\">DB/manifest에 있는 실제 수신 기록만 표시</p></section>
+</div>
+<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 서버가 받은 최신 프레임이 있을 때만 갱신됩니다. 프레임이 아직 없으면 빈 상태가 표시됩니다. 전체 로컬 경로와 stream URL은 화면에 표시하지 않습니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p></section>
+<section class=\"card ok\"><h2>현재/추후 전송 경로</h2><table><thead><tr><th>구분</th><th>경로</th><th>상태</th></tr></thead><tbody><tr><td>지금</td><td>노트북 C920 → 백그라운드 서버 즉시 전송</td><td>테스트용 직접 연결</td></tr><tr><td>추후</td><td>노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</td><td>파이프라인 확장 예정</td></tr></tbody></table></section>
+<section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다. 장치명이 다르면 <code>--windows-device-name</code>만 C920 실제 이름으로 바꾸면 됩니다.</p><pre>python3 scripts/camera_sender.py --server-url http://127.0.0.1:9620 --camera-id {html.escape(C920_CAMERA_ID)} --name "{html.escape(C920_CAMERA_NAME)}" --windows-dshow --windows-device-name "Logitech HD Pro Webcam C920" --probe-camera --capture-frame --probe-report --heartbeat --sync-settings</pre></section>
+<script>
+async function refreshCctvLive() {{
+  const status = document.getElementById('cctv-live-status');
+  try {{
+    const response = await fetch('/api/cctv/live-state', {{cache: 'no-store'}});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${{response.status}}`);
+    const camera = data.camera || {{}};
+    const latest = data.latest_capture || null;
+    document.getElementById('cctv-live-health').textContent = (camera.health || {{}}).health_status || 'unknown';
+    document.getElementById('cctv-live-connection').textContent = (camera.connection || {{}}).status || 'unknown';
+    document.getElementById('cctv-live-frame-name').textContent = latest ? latest.file_name : '아직 수신된 프레임 없음';
+    const img = document.getElementById('cctv-live-img');
+    const empty = document.getElementById('cctv-live-empty');
+    if (latest && latest.file_name) {{
+      img.src = `/api/cctv/latest-frame?file_name=${{encodeURIComponent(latest.file_name)}}&t=${{Date.now()}}`;
+      img.style.display = 'block';
+      empty.style.display = 'none';
+    }} else {{
+      img.style.display = 'none';
+      empty.style.display = 'inline';
+    }}
+    status.textContent = `실시간 갱신 완료: ${{data.generated_at || new Date().toISOString()}}`;
+  }} catch (err) {{
+    status.textContent = '실시간 갱신 오류';
+  }}
+}}
+refreshCctvLive();
+setInterval(refreshCctvLive, 1000);
+</script>"""
 
 def public_event(event: dict[str, Any]) -> dict[str, Any]:
     """Return event list fields without private detector/capture details."""
@@ -364,6 +475,22 @@ def normalize_external_camera_settings(payload: Any, *, reject_unsupported: bool
         if fps is None:
             return None, "invalid_fps"
         settings["fps"] = fps
+    if "width" in payload:
+        width = _bounded_int(payload.get("width"), minimum=1, maximum=7680)
+        if width is None:
+            return None, "invalid_width"
+        settings["width"] = width
+    if "height" in payload:
+        height = _bounded_int(payload.get("height"), minimum=1, maximum=4320)
+        if height is None:
+            return None, "invalid_height"
+        settings["height"] = height
+    if "camera_model" in payload:
+        settings["camera_model"] = str(payload.get("camera_model") or "")[:80]
+    if "connection_mode" in payload:
+        settings["connection_mode"] = str(payload.get("connection_mode") or "")[:80]
+    if "target_pipeline" in payload:
+        settings["target_pipeline"] = str(payload.get("target_pipeline") or "")[:160]
     if "confidence_threshold" in payload:
         threshold = _bounded_float(payload.get("confidence_threshold"), minimum=0.0, maximum=1.0)
         if threshold is None:
@@ -1578,6 +1705,7 @@ ADMIN_PAGES = [
     ("/signup", "회원가입"),
     ("/dashboard", "관리자 개요"),
     ("/cameras", "카메라 관리"),
+    ("/cctv-live", "CCTV 실시간 영상"),
     ("/events", "이벤트/처리"),
     ("/operator-checklist", "운영 체크리스트"),
     ("/auth", "인증/세션 관리"),
@@ -1613,6 +1741,12 @@ ADMIN_PAGE_GUIDES = {
     "/cameras": {
         "audience": "카메라 담당",
         "task": "카메라 online/stale/offline, heartbeat, probe/capture 상태를 확인합니다.",
+        "next_path": "/cctv-live",
+        "next_label": "CCTV 실시간 영상",
+    },
+    "/cctv-live": {
+        "audience": "카메라 담당",
+        "task": "C920 실시간 영상 1920×1080 30fps 목표와 USB 재연결 상태를 확인합니다.",
         "next_path": "/events",
         "next_label": "이벤트/처리",
     },
@@ -1797,6 +1931,7 @@ def _admin_route_flow_rows() -> list[dict[str, Any]]:
         ("/login", "로그인/회원가입", "auth_first"),
         ("/dashboard", "관리자 개요", "operator"),
         ("/cameras", "카메라 관리", "operator"),
+        ("/cctv-live", "CCTV 실시간 영상", "operator"),
         ("/events", "이벤트/처리", "operator"),
         ("/operator-checklist", "운영 체크리스트", "operator"),
         ("/auth", "인증/세션 관리", "operator"),
@@ -2002,6 +2137,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/signup": "auth_landing",
         "/dashboard": "operator",
         "/cameras": "operator",
+        "/cctv-live": "operator",
         "/events": "operator",
         "/operator-checklist": "operator",
         "/auth": "operator",
@@ -2020,6 +2156,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/dashboard",
         "/overview",
         "/cameras",
+        "/cctv-live",
         "/events",
         "/operator-checklist",
         "/auth",
@@ -2042,6 +2179,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "/dashboard",
         "/overview",
         "/cameras",
+        "/cctv-live",
         "/events",
         "/auth",
         "/operator-checklist",
@@ -2109,7 +2247,7 @@ def admin_pages_manifest() -> dict[str, Any]:
         "operator_completion_check": {
             "landing_route": "/",
             "overview_route": "/dashboard",
-            "operator_routes": ["/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+            "operator_routes": ["/cameras", "/cctv-live", "/events", "/auth", "/session", "/model", "/settings"],
             "advanced_route": "/developer",
             "db_route": "/db-guide",
             "work_status_route": "/work-status",
@@ -2236,6 +2374,7 @@ def admin_page_cards() -> dict[str, Any]:
     for path in (
         "/dashboard",
         "/cameras",
+        "/cctv-live",
         "/events",
         "/operator-checklist",
         "/auth",
@@ -2343,7 +2482,7 @@ def admin_priority_zero_acceptance(db_path: Path) -> dict[str, Any]:
     render_check = admin_render_check(db_path)
     completion = admin_completion_status(db_path)
     required_routes = set(manifest["required_route_paths"])
-    required_operator_routes = {"/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"}
+    required_operator_routes = {"/dashboard", "/cameras", "/cctv-live", "/events", "/auth", "/model", "/settings"}
     checks = [
         {
             "item": "첫 화면 로그인/회원가입",
@@ -2354,7 +2493,7 @@ def admin_priority_zero_acceptance(db_path: Path) -> dict[str, Any]:
         },
         {
             "item": "관리자 기능 별도 페이지",
-            "route": "/dashboard /cameras /events /auth /model /settings",
+            "route": "/dashboard /cameras /cctv-live /events /auth /model /settings",
             "ok": required_operator_routes.issubset(required_routes),
             "evidence": "operator pages are registered as independent routes",
         },
@@ -2428,7 +2567,7 @@ def admin_first_screen_contract() -> dict[str, Any]:
             "return_to_supported": True,
         },
         "route_boundary": {
-            "normal_operator_routes": ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+            "normal_operator_routes": ["/dashboard", "/cameras", "/cctv-live", "/events", "/auth", "/session", "/model", "/settings"],
             "manager_routes": ["/db-guide", "/work-status"],
             "developer_advanced_routes": ["/developer", "/api-tools"],
             "raw_json_links_allowed_only_on": "/developer",
@@ -2454,6 +2593,7 @@ def admin_login_flow_contract() -> dict[str, Any]:
         "/dashboard",
         "/overview",
         "/cameras",
+        "/cctv-live",
         "/events",
         "/operator-checklist",
         "/auth",
@@ -2584,6 +2724,7 @@ def admin_page_title_matrix() -> list[dict[str, Any]]:
         "/signup",
         "/dashboard",
         "/cameras",
+        "/cctv-live",
         "/events",
         "/auth",
         "/session",
@@ -2750,7 +2891,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             },
             {
                 "item": "관리자 기능 별도 페이지",
-                "route": "/dashboard /cameras /events /auth /model /settings",
+                "route": "/dashboard /cameras /cctv-live /events /auth /model /settings",
                 "evidence": "operator routes render independent Korean pages without same-page anchors",
                 "ok": True,
             },
@@ -2898,7 +3039,7 @@ def admin_live_reflection(db_path: Path) -> dict[str, Any]:
             "expected": "로그인/회원가입",
             "full_dashboard_first": False,
         },
-        "operator_pages": ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+        "operator_pages": ["/dashboard", "/cameras", "/cctv-live", "/events", "/auth", "/session", "/model", "/settings"],
         "advanced_pages": ["/developer", "/api-tools"],
         "manager_pages": ["/db-guide", "/work-status"],
         "live_urls": {
@@ -3096,7 +3237,7 @@ def admin_completion_status(db_path: Path) -> dict[str, Any]:
         },
         {
             "name": "관리자 기능 별도 페이지",
-            "route": "/dashboard /cameras /events /auth /model /settings",
+            "route": "/dashboard /cameras /cctv-live /events /auth /model /settings",
             "ok": manifest["separate_pages"] is True and audit["route_checks"]["operator_routes_registered"] is True,
         },
         {
@@ -3184,7 +3325,7 @@ def admin_operator_completion_summary() -> dict[str, Any]:
         },
         {
             "name": "관리자 기능 별도 페이지",
-            "route": "/dashboard, /cameras, /events, /auth, /model, /settings",
+            "route": "/dashboard, /cameras, /cctv-live, /events, /auth, /model, /settings",
             "ok": manifest["separate_pages"] is True and audit["route_checks"]["operator_routes_registered"] is True,
             "operator_text": "카메라, 이벤트, 인증, 모델, 설정이 긴 단일 페이지가 아닌 독립 화면입니다.",
         },
@@ -3235,6 +3376,7 @@ def admin_operator_readiness(db_path: Path) -> dict[str, Any]:
         "operator_routes": [
             {"path": "/dashboard", "title": "관리자 개요"},
             {"path": "/cameras", "title": "카메라 관리"},
+            {"path": "/cctv-live", "title": "CCTV 실시간 영상"},
             {"path": "/events", "title": "이벤트/처리 workflow"},
             {"path": "/operator-checklist", "title": "운영 체크리스트"},
             {"path": "/auth", "title": "인증/세션 관리"},
@@ -3258,7 +3400,7 @@ def admin_operator_readiness(db_path: Path) -> dict[str, Any]:
         "page_contract": {
             "first_screen": "로그인/회원가입",
             "post_login_route": "/dashboard",
-            "operator_pages": ["/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"],
+            "operator_pages": ["/dashboard", "/cameras", "/cctv-live", "/events", "/auth", "/session", "/model", "/settings"],
             "manager_pages": ["/db-guide", "/work-status"],
             "advanced_page": "/developer",
             "api_raw_json_visible_only_on": "/developer",
@@ -3423,6 +3565,7 @@ def admin_navigation_map() -> dict[str, Any]:
         "/login",
         "/dashboard",
         "/cameras",
+        "/cctv-live",
         "/events",
         "/operator-checklist",
         "/auth",
@@ -3818,6 +3961,7 @@ def _admin_nav_html(active_path: str) -> str:
             [
                 ("/dashboard", "관리자 개요"),
                 ("/cameras", "카메라 관리"),
+    ("/cctv-live", "CCTV 실시간 영상"),
                 ("/events", "이벤트/처리"),
                 ("/operator-checklist", "체크리스트"),
                 ("/auth", "인증/세션 관리"),
@@ -3872,6 +4016,7 @@ def _page_jump_control(control_id: str, *, default_path: str = "/dashboard") -> 
         ("/dashboard", "관리자 개요"),
         ("/overview", "관리자 개요 별칭"),
         ("/cameras", "카메라 관리"),
+    ("/cctv-live", "CCTV 실시간 영상"),
         ("/events", "이벤트/처리"),
         ("/operator-checklist", "운영 체크리스트"),
         ("/auth", "인증/세션 관리"),
@@ -3906,6 +4051,7 @@ def _route_flow_controls(active_path: str) -> str:
         ("/login", "로그인/회원가입"),
         ("/dashboard", "관리자 개요"),
         ("/cameras", "카메라 관리"),
+    ("/cctv-live", "CCTV 실시간 영상"),
         ("/events", "이벤트/처리"),
         ("/operator-checklist", "운영 체크리스트"),
         ("/auth", "인증/세션 관리"),
@@ -4755,6 +4901,9 @@ setInterval(refreshOverviewCards, 30000);
 </script>"""
         return _admin_layout("관리자 개요", "/dashboard", content)
 
+    if page == "/cctv-live":
+        return _admin_layout("CCTV 실시간 영상", "/cctv-live", _cctv_live_content(db_path))
+
     if page == "/cameras":
         camera_counts = _camera_counts(cameras)
         filtered_cameras, current_filter = _filter_cameras_for_page(cameras, params)
@@ -5329,7 +5478,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
-        elif path in {"/dashboard", "/overview", "/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/db", "/database", "/database-guide", "/work-status", "/logout", "/project"}:
+        elif path in {"/dashboard", "/overview", "/cameras", "/cctv-live", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/db", "/database", "/database-guide", "/work-status", "/logout", "/project"}:
             page = (
                 "/developer"
                 if path == "/api-tools"
@@ -5416,6 +5565,26 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(public_db_guide())
         elif path == "/api/db/inspection":
             self.send_json(public_db_inspection(self.db_path))
+        elif path == "/api/cctv/live-state":
+            state = cctv_live_state(self.db_path)
+            state["generated_at"] = utc_now()
+            self.send_json(state)
+        elif path == "/api/cctv/latest-frame":
+            file_name = Path(str(params.get("file_name", [""])[0] or "")).name
+            if not file_name.lower().endswith((".jpg", ".jpeg", ".png")):
+                self.send_json({"error": "invalid_file_name"}, status=400)
+                return
+            frame_path = (CAPTURE_DIR / file_name).resolve()
+            if CAPTURE_DIR.resolve() not in frame_path.parents or not frame_path.exists():
+                self.send_json({"error": "frame_not_found"}, status=404)
+                return
+            body = frame_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg" if file_name.lower().endswith((".jpg", ".jpeg")) else "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_common_security_headers()
+            self.end_headers()
+            self.wfile.write(body)
         elif path == "/api/cameras/health":
             self.send_json(public_camera_health_status(self.db_path))
         elif path == "/api/cameras/event-summary":
@@ -6094,6 +6263,7 @@ def create_server(host: str, port: int, db_path: str | Path) -> ThreadingHTTPSer
     db = Path(db_path)
     init_db(db)
     upsert_camera(db, camera_id="laptop-cam-1", name="노트북 카메라", location="현재 노트북", status="online")
+    ensure_c920_camera(db)
 
     class Handler(LocalMvpHandler):
         pass

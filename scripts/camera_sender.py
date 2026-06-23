@@ -87,7 +87,9 @@ def sender_runtime_settings(config_response: dict[str, Any] | None) -> dict[str,
     heartbeat_interval = _positive_number(camera_config.get("heartbeat_interval_seconds"), default=30.0)
     return {
         "heartbeat_interval_seconds": heartbeat_interval,
-        "fps": _positive_number(settings.get("fps"), default=2.0),
+        "fps": _positive_number(settings.get("fps"), default=30.0),
+        "width": int(_positive_number(settings.get("width"), default=1920.0)),
+        "height": int(_positive_number(settings.get("height"), default=1080.0)),
         "confidence_threshold": _bounded_number(settings.get("confidence_threshold"), default=0.55, minimum=0.0, maximum=1.0),
         "event_cooldown_seconds": max(0.0, _positive_number(settings.get("event_cooldown_seconds"), default=0.0)),
         "roi": settings.get("roi") if isinstance(settings.get("roi"), dict) else None,
@@ -433,7 +435,7 @@ def send_heartbeat_event(
                 "capture": public_capture_metadata(capture),
                 "sender_settings": {
                     key: settings[key]
-                    for key in ("fps", "confidence_threshold", "event_cooldown_seconds", "roi")
+                    for key in ("fps", "width", "height", "confidence_threshold", "event_cooldown_seconds", "roi")
                     if key in settings and settings[key] is not None
                 },
                 "available": (probe or {}).get("available", True),
@@ -597,7 +599,7 @@ def metadata_payload(args: argparse.Namespace, probe: dict[str, Any], runtime_se
         "camera_available": (probe or {}).get("available") is not False,
         "sender_settings": {
             key: settings[key]
-            for key in ("fps", "confidence_threshold", "event_cooldown_seconds", "roi")
+            for key in ("fps", "width", "height", "confidence_threshold", "event_cooldown_seconds", "roi")
             if key in settings and settings[key] is not None
         },
         "source": "camera_sender_cli_metadata_only",
