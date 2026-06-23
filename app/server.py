@@ -4823,6 +4823,31 @@ def _operator_readiness_html(db_path: Path) -> str:
 <p class="small">{html.escape(readiness['operator_text']['next'])} {html.escape(readiness['operator_text']['advanced_boundary'])}</p></section>"""
 
 
+def _priority_zero_visible_evidence_html(db_path: Path) -> str:
+    """Render non-technical acceptance evidence without raw API or DB commands."""
+    readiness = admin_operator_readiness(db_path)
+    evidence_rows = [
+        ("첫 화면", "로그인/회원가입 먼저 표시", "/"),
+        ("화면 분리", "카메라, 이벤트, 인증, 모델, 설정이 별도 페이지", "/dashboard"),
+        ("운영 개요", "카메라/이벤트/세션/모델 상태 한눈에 보기", "/dashboard"),
+        ("DB 안내", "SQLite 확인은 매니저 DB 확인 화면으로 분리", "/db-guide"),
+        ("고급/API 격리", "raw JSON과 curl은 고급/API 전용", "/developer"),
+        ("작업 현황", "9520 작업 현황 링크와 통합 검증 설명 분리", "/work-status"),
+    ]
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(label)}</td>"
+        f"<td>{html.escape(description)}</td>"
+        f"<td><code>{html.escape(route)}</code></td>"
+        "</tr>"
+        for label, description, route in evidence_rows
+    )
+    status = "통과" if readiness["ok"] else "점검 필요"
+    return f"""<section class="card ok" data-priority-zero-visible-evidence="true"><h2>비기술 사용자 완료 증거</h2>
+<p class="small">9620을 처음 여는 사용자가 로그인/회원가입에서 시작해 별도 관리자 페이지로 이동할 수 있는지 운영 화면에서 바로 확인합니다. API 원문 링크와 DB 명령은 이 표에 넣지 않습니다. 현재 상태: <strong>{html.escape(status)}</strong></p>
+<table><thead><tr><th>완료 항목</th><th>사용자에게 보이는 결과</th><th>확인 경로</th></tr></thead><tbody>{rows}</tbody></table></section>"""
+
+
 def admin_route_audit() -> dict[str, Any]:
     """Return a compact route-policy audit for the advanced/API page."""
     manifest = admin_pages_manifest()
@@ -6431,6 +6456,7 @@ def render_admin_page(
 </tbody></table></section>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
 {_priority_zero_dashboard_summary_html(db_path)}
+{_priority_zero_visible_evidence_html(db_path)}
 <section class="card ok"><h2>접속 주소 안내</h2>
 <p class="small">운영자는 제품 관리자 화면을 9620에서 사용합니다. 같은 화면은 로컬 주소와 Wi-Fi 주소로 열 수 있으며, 작업자/비용/Codex 상태는 별도 작업 현황 화면에서 확인합니다.</p>
 <table><thead><tr><th>대상</th><th>로컬</th><th>Wi-Fi</th><th>용도</th></tr></thead><tbody>

@@ -1351,6 +1351,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('aria-label="매니저·고급 메뉴"', rendered_by_route["/dashboard"])
         self.assertIn('data-nav-group="secondary"', rendered_by_route["/dashboard"])
         self.assertIn('href="/db-guide">DB 확인</a>', rendered_by_route["/dashboard"])
+        self.assertIn('data-priority-zero-visible-evidence="true"', rendered_by_route["/dashboard"])
+        self.assertIn("비기술 사용자 완료 증거", rendered_by_route["/dashboard"])
+        self.assertIn("<td>첫 화면</td><td>로그인/회원가입 먼저 표시</td><td><code>/</code></td>", rendered_by_route["/dashboard"])
+        self.assertIn("<td>고급/API 격리</td><td>raw JSON과 curl은 고급/API 전용</td><td><code>/developer</code></td>", rendered_by_route["/dashboard"])
         self.assertIn("dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다.", rendered_by_route["/work-status"])
 
     def test_required_routes_api_groups_auth_operator_manager_and_developer_pages(self):
