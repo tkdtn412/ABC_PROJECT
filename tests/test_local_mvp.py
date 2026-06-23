@@ -1358,6 +1358,40 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("인증 모드 안내", cameras)
         self.assertNotIn("로컬 mock 인증 모드", cameras)
 
+    def test_login_destination_checklist_is_landing_visible_and_developer_raw_only(self):
+        landing = self.html("/")
+        dashboard = self.html("/dashboard")
+        developer = self.html("/developer")
+        checklist = self.get_json("/api/admin-login-destination-checklist")
+        raw = json.dumps(checklist, ensure_ascii=False)
+        by_role = {row["role"]: row for row in checklist["destinations"]}
+
+        self.assertEqual(checklist["scope"], "admin_login_destination_checklist")
+        self.assertTrue(checklist["ok"])
+        self.assertEqual(checklist["first_screen"], "/")
+        self.assertEqual(checklist["post_login_default"], "/dashboard")
+        self.assertEqual(checklist["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(checklist["policy"]["api_routes_allowed"])
+        self.assertFalse(checklist["policy"]["external_urls_allowed"])
+        self.assertTrue(checklist["policy"]["all_destinations_are_html_routes"])
+        self.assertEqual(by_role["일반 운영자"]["return_to"], "/dashboard")
+        self.assertEqual(by_role["이벤트 담당"]["return_to"], "/events?unresolved_only=1")
+        self.assertEqual(by_role["이벤트 담당"]["canonical_page"], "/events")
+        self.assertTrue(all(row["allowed"] for row in checklist["destinations"]))
+
+        self.assertIn("로그인 목적지 점검표", landing)
+        self.assertIn("역할별 로그인 링크가 모두 허용된 관리자 HTML route로만 이동하는지", landing)
+        self.assertIn("<th>담당</th><th>로그인</th><th>성공 후 route</th><th>검증</th><th>확인 내용</th>", landing)
+        self.assertIn('<td>이벤트 담당</td><td><a class="button" href="/login?return_to=%2Fevents%3Funresolved_only%3D1">로그인 시작</a></td><td><code>/events?unresolved_only=1</code></td><td>허용됨</td>', landing)
+        self.assertIn('<td>작업 관리자</td><td><a class="button" href="/login?return_to=%2Fwork-status">로그인 시작</a></td><td><code>/work-status</code></td><td>허용됨</td>', landing)
+        self.assertNotIn('href="/api/admin-login-destination-checklist"', landing)
+        self.assertNotIn('href="/api/admin-login-destination-checklist"', dashboard)
+        self.assertIn("로그인 목적지 점검", developer)
+        self.assertIn('href="/api/admin-login-destination-checklist"', developer)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("session_token", raw)
+
     def test_manager_priority_zero_routes_match_required_multi_page_ui(self):
         required_pages = {
             "/": "로그인 / 회원가입",
