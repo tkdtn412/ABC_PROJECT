@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import html
 import json
 import os
@@ -1694,6 +1696,57 @@ def list_local_capture_records(capture_dir: str | Path | None = None, *, limit: 
             "contains_stream_urls": False,
         },
     }
+
+
+def _safe_uploaded_frame_name(camera_id: str, file_name: str | None, content_type: str) -> str:
+    extension = ".png" if content_type == "image/png" else ".jpg"
+    candidate = Path(str(file_name or "")).name
+    if candidate.lower().endswith((".jpg", ".jpeg", ".png")):
+        return candidate[:120]
+    safe_camera_id = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in camera_id)[:80] or "camera"
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"{safe_camera_id}_{timestamp}{extension}"
+
+
+def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAPTURE_DIR) -> dict[str, Any]:
+    """Persist one uploaded camera frame and append manifest metadata only."""
+    camera_id = str(payload.get("camera_id") or "").strip()
+    if not camera_id:
+        raise ValueError("camera_id_required")
+    image_base64 = str(payload.get("image_base64") or "").strip()
+    if not image_base64:
+        raise ValueError("image_base64_required")
+    try:
+        frame_bytes = base64.b64decode(image_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("invalid_image_base64")
+    if not frame_bytes:
+        raise ValueError("empty_frame")
+    if len(frame_bytes) > 8 * 1024 * 1024:
+        raise ValueError("frame_too_large")
+    content_type = "image/jpeg" if frame_bytes.startswith(b"\xff\xd8") else "image/png" if frame_bytes.startswith(b"\x89PNG\r\n\x1a\n") else ""
+    if not content_type:
+        raise ValueError("unsupported_image_type")
+    safe_dir = capture_dir.resolve()
+    safe_dir.mkdir(parents=True, exist_ok=True)
+    file_name = _safe_uploaded_frame_name(camera_id, str(payload.get("file_name") or ""), content_type)
+    frame_path = (safe_dir / file_name).resolve()
+    if safe_dir not in frame_path.parents:
+        raise ValueError("invalid_file_name")
+    frame_path.write_bytes(frame_bytes)
+    captured_at = str(payload.get("captured_at") or utc_now())
+    record = {
+        "camera_id": camera_id,
+        "captured_at": captured_at,
+        "file_name": frame_path.name,
+        "size_bytes": frame_path.stat().st_size,
+        "content_type": content_type,
+        "privacy": "server_private_frame_storage_manifest_only",
+    }
+    manifest_path = safe_dir / "capture_manifest.jsonl"
+    with manifest_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+    return record
 
 
 def dashboard_state(db_path: Path) -> dict[str, Any]:
@@ -4382,6 +4435,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <section class="card"><h2>접속 주소</h2><p class="small">9620은 제품 관리자 화면이고 9520은 작업 현황 화면입니다. 일반 로그인 화면에는 raw JSON API 링크를 두지 않습니다.</p><table><thead><tr><th>화면</th><th>로컬</th><th>Wi-Fi</th></tr></thead><tbody>
 <tr><td>관리자 9620</td><td><a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a></td><td><a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></td></tr>
 <tr><td>작업 현황 9520</td><td><a href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a></td><td><a href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></td></tr>
+<tr><td>9620 health 확인 URL</td><td><code>{LOCAL_ADMIN_URL}api/health</code></td><td><code>{WIFI_ADMIN_URL}api/health</code></td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>첫 화면 확인 기준</h2><p class="small">이 랜딩 화면은 관리자 전체 대시보드가 아니라 인증 시작점입니다. 로그인/회원가입 성공 뒤 기본 이동은 <code>/dashboard</code>이며, <code>return_to</code>는 허용된 관리자 route만 받습니다.</p><table><thead><tr><th>확인 항목</th><th>정책</th></tr></thead><tbody><tr><td>먼저 보이는 선택</td><td>로그인, 회원가입</td></tr><tr><td>기본 성공 이동</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>허용 이동</td><td><code>/dashboard</code>, <code>/cameras</code>, <code>/events</code>, <code>/session</code>, <code>/model</code>, <code>/settings</code>, <code>/db-guide</code>, <code>/work-status</code></td></tr><tr><td>차단 이동</td><td><code>/api</code> 경로, 외부 URL, 미등록 route</td></tr><tr><td>일반 화면 숨김</td><td>raw JSON 링크, 세션 원문, 인증 검증값</td></tr></tbody></table></section>
 <section class="card"><h2>페이지 찾기</h2><p class="small">로그인 후 열 관리자 화면을 미리 고를 수 있습니다. 운영 화면과 고급/API 화면은 각각 별도 경로로 이동합니다.</p>""" + _page_jump_control("landing-page-jump") + """</section>
@@ -6037,6 +6091,60 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                         "metadata_only": True,
                         "contains_private_paths": False,
                         "stream_url_preserved": True,
+                    },
+                }
+            )
+        elif path == "/api/cctv/frame-upload":
+            try:
+                frame = save_uploaded_cctv_frame(payload)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, status=400)
+                return
+            camera_id = frame["camera_id"]
+            camera = update_camera_heartbeat(self.db_path, camera_id=camera_id, status="online")
+            if camera is None:
+                camera = upsert_camera(
+                    self.db_path,
+                    camera_id=camera_id,
+                    name=str(payload.get("name") or camera_id),
+                    location=str(payload.get("location") or "registered by frame upload"),
+                    status="online",
+                )
+                camera = update_camera_heartbeat(self.db_path, camera_id=camera_id, status="online") or camera
+            report = sanitize_probe_report(
+                {
+                    "source": "cctv_frame_upload",
+                    "probe": {"available": True, "backend": "frame_upload"},
+                    "capture": {
+                        "available": True,
+                        "captured": True,
+                        "frame_saved": True,
+                        "backend": "frame_upload",
+                        "file_name": frame["file_name"],
+                        "size_bytes": frame["size_bytes"],
+                        "captured_at": frame["captured_at"],
+                    },
+                }
+            )
+            updated = update_camera_settings(self.db_path, camera_id=camera_id, settings={"last_probe": report})
+            heartbeat_record = record_camera_heartbeat(
+                self.db_path,
+                camera_id=camera_id,
+                status="online",
+                available=True,
+                source="cctv_frame_upload",
+                metadata=sanitize_heartbeat_metadata({"source": "cctv_frame_upload", "probe": report.get("probe"), "capture": report.get("capture")}),
+            )
+            self.send_json(
+                {
+                    "uploaded": True,
+                    "frame": frame,
+                    "camera": public_camera(updated or camera),
+                    "heartbeat": public_heartbeat_record(heartbeat_record),
+                    "policy": {
+                        "actual_frame_pixels_stored_on_server": True,
+                        "api_response_contains_pixels": False,
+                        "contains_private_paths": False,
                     },
                 }
             )

@@ -1,5 +1,6 @@
 import json
 import io
+import base64
 import os
 import sqlite3
 import tempfile
@@ -850,6 +851,34 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn('"private_path"', raw)
 
+    def test_cctv_frame_upload_makes_latest_real_frame_visible(self):
+        jpeg_bytes = b"\xff\xd8abc-road-c920-frame\xff\xd9"
+        uploaded = self.post_json(
+            "/api/cctv/frame-upload",
+            {
+                "camera_id": "c920-laptop-usb",
+                "file_name": "c920-test-live.jpg",
+                "image_base64": base64.b64encode(jpeg_bytes).decode("ascii"),
+                "captured_at": "2026-06-23T00:40:00+00:00",
+            },
+        )
+        state = self.get_json("/api/cctv/live-state")
+
+        self.assertTrue(uploaded["uploaded"])
+        self.assertEqual(uploaded["frame"]["file_name"], "c920-test-live.jpg")
+        self.assertEqual(state["latest_capture"]["file_name"], "c920-test-live.jpg")
+        self.assertEqual(state["camera"]["connection"]["status"], "capture_ready")
+        self.assertNotIn("image_base64", json.dumps(uploaded, ensure_ascii=False))
+        self.assertNotIn("frame_path", json.dumps(uploaded, ensure_ascii=False))
+
+        with request.urlopen(
+            f"http://127.0.0.1:{self.port}/api/cctv/latest-frame?file_name=c920-test-live.jpg",
+            timeout=5,
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get_content_type(), "image/jpeg")
+            self.assertEqual(resp.read(), jpeg_bytes)
+
     def test_priority_zero_route_aliases_render_canonical_admin_pages_over_http(self):
         aliases = {
             "/overview": ("관리자 개요", 'data-page-route="/dashboard"'),
@@ -943,6 +972,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>작업 현황 9520</td>", html)
         self.assertIn("http://127.0.0.1:9520/", html)
         self.assertIn("http://32.192.196.129:9520/", html)
+        self.assertIn("<td>9620 health 확인 URL</td>", html)
+        self.assertIn("<code>http://127.0.0.1:9620/api/health</code>", html)
+        self.assertIn("<code>http://32.192.196.129:9620/api/health</code>", html)
         self.assertIn("일반 로그인 화면에는 raw JSON API 링크를 두지 않습니다.", html)
         self.assertIn("첫 화면 확인 기준", html)
         self.assertIn("이 랜딩 화면은 관리자 전체 대시보드가 아니라 인증 시작점입니다.", html)
@@ -5938,6 +5970,52 @@ class CameraSenderTests(unittest.TestCase):
         self.assertIn('"synced": false', raw_stdout)
         self.assertNotIn("stream_url", raw_runtime_calls)
         self.assertNotIn("token_hash", raw_calls)
+
+    def test_camera_sender_upload_frame_posts_pixels_only_to_frame_upload_endpoint(self):
+        from scripts import camera_sender
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            frame_path = Path(tmpdir) / "private-live.jpg"
+            frame_bytes = b"\xff\xd8sender-live-frame\xff\xd9"
+            frame_path.write_bytes(frame_bytes)
+            args = camera_sender.build_parser().parse_args([
+                "--server-url",
+                "http://127.0.0.1:9620",
+                "--camera-id",
+                "c920-laptop-usb",
+                "--capture-frame",
+                "--upload-frame",
+            ])
+            calls = []
+
+            def fake_capture_camera_frame(*, device_index, camera_id, capture_dir):
+                return {
+                    "available": True,
+                    "captured": True,
+                    "frame_saved": True,
+                    "frame_path": str(frame_path),
+                    "manifest": {"file_name": "private-live.jpg", "size_bytes": len(frame_bytes), "captured_at": "2026-06-23T00:41:00+00:00"},
+                }
+
+            def fake_post_json(server_url, path, payload, timeout=5.0):
+                calls.append((server_url, path, payload, timeout))
+                return {"ok": True, "path": path}
+
+            with redirect_stdout(io.StringIO()) as stdout:
+                with patch("scripts.camera_sender.capture_camera_frame", side_effect=fake_capture_camera_frame):
+                    with patch("scripts.camera_sender.post_json", side_effect=fake_post_json):
+                        exit_code = camera_sender.run(args)
+
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(camera_sender.selected_actions(args)["upload_frame"])
+        self.assertEqual([call[1] for call in calls], ["/api/cctv/frame-upload"])
+        upload_payload = calls[0][2]
+        self.assertEqual(upload_payload["camera_id"], "c920-laptop-usb")
+        self.assertEqual(upload_payload["file_name"], "private-live.jpg")
+        self.assertEqual(base64.b64decode(upload_payload["image_base64"]), frame_bytes)
+        raw_stdout = stdout.getvalue()
+        self.assertNotIn("image_base64", raw_stdout)
+        self.assertNotIn(str(frame_path), raw_stdout)
 
     def test_camera_sender_can_run_detect_metadata_without_forced_register(self):
         from scripts.camera_sender import build_parser, run

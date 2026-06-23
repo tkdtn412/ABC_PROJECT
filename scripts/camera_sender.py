@@ -8,6 +8,7 @@ It does not store frames or video. OpenCV probing is optional and disabled unles
 """
 
 import argparse
+import base64
 import json
 import os
 import subprocess
@@ -477,6 +478,37 @@ def send_metadata_detection(config: CameraConfig, metadata: dict[str, Any]) -> d
     )
 
 
+def upload_captured_frame(config: CameraConfig, capture: dict[str, Any]) -> dict[str, Any]:
+    """Upload one captured frame to the server live-frame endpoint.
+
+    The local private path is used only for reading bytes and is never included in
+    the outgoing payload or stdout summary.
+    """
+    if not isinstance(capture, dict) or not capture.get("frame_saved"):
+        return {"uploaded": False, "reason": "no_saved_frame"}
+    frame_path_value = capture.get("frame_path")
+    if not frame_path_value:
+        return {"uploaded": False, "reason": "frame_path_missing"}
+    frame_path = Path(str(frame_path_value))
+    if not frame_path.exists() or not frame_path.is_file():
+        return {"uploaded": False, "reason": "frame_file_missing"}
+    manifest = capture.get("manifest") if isinstance(capture.get("manifest"), dict) else {}
+    payload = {
+        "camera_id": config.camera_id,
+        "file_name": str(manifest.get("file_name") or frame_path.name),
+        "captured_at": str(manifest.get("captured_at") or datetime.now(timezone.utc).isoformat()),
+        "image_base64": base64.b64encode(frame_path.read_bytes()).decode("ascii"),
+    }
+    result = post_json(config.server_url, "/api/cctv/frame-upload", payload, timeout=10.0)
+    result_uploaded = result.get("uploaded", True) if isinstance(result, dict) else True
+    return {
+        "uploaded": bool(result_uploaded),
+        "file_name": payload["file_name"],
+        "size_bytes": int(manifest.get("size_bytes") or frame_path.stat().st_size),
+        "privacy": "server_upload_no_local_path_in_status",
+    }
+
+
 def public_probe_metadata(probe: dict[str, Any] | None) -> dict[str, Any]:
     """Return probe metadata safe to send to the API."""
     if not isinstance(probe, dict):
@@ -543,6 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ffmpeg-cmd", default=os.getenv("FFMPEG_CMD", "ffmpeg"))
     parser.add_argument("--list-windows-cameras", action="store_true", help="List Windows DirectShow video devices with ffmpeg.")
     parser.add_argument("--capture-frame", action="store_true", help="Capture one local development frame into ignored private storage.")
+    parser.add_argument("--upload-frame", action="store_true", help="Upload the captured frame to /api/cctv/frame-upload for live display.")
     parser.add_argument("--capture-dir", default=os.getenv("CAMERA_CAPTURE_DIR", str(DEFAULT_CAPTURE_DIR)))
     parser.add_argument(
         "--dev-camera-check",
@@ -572,6 +605,7 @@ def selected_actions(args: argparse.Namespace) -> dict[str, bool]:
         or args.detect_metadata
         or args.loop
         or args.capture_frame
+        or args.upload_frame
         or args.list_windows_cameras
         or args.sync_settings
         or dev_check
@@ -583,7 +617,8 @@ def selected_actions(args: argparse.Namespace) -> dict[str, bool]:
         "detect_metadata": bool(args.detect_metadata),
         "loop": bool(args.loop),
         "probe_camera": bool(args.probe_camera or dev_check),
-        "capture_frame": bool(args.capture_frame or dev_check),
+        "capture_frame": bool(args.capture_frame or args.upload_frame or dev_check),
+        "upload_frame": bool(args.upload_frame),
         "windows_dshow": bool(args.windows_dshow),
         "list_windows_cameras": bool(args.list_windows_cameras),
         "sync_settings": bool(args.sync_settings or dev_check),
@@ -677,6 +712,9 @@ def run(args: argparse.Namespace) -> int:
             else:
                 capture = capture_camera_frame(device_index=args.device_index, camera_id=config.camera_id, capture_dir=capture_dir)
             print(json.dumps({"capture": public_capture_metadata(capture)}, ensure_ascii=False), flush=True)
+        if actions["upload_frame"]:
+            upload = upload_captured_frame(config, capture or {})
+            print(json.dumps({"frame_upload": upload}, ensure_ascii=False), flush=True)
         if actions["register"]:
             registered = register_camera(config)
             print(json.dumps({"registered": registered, "probe": probe}, ensure_ascii=False), flush=True)
