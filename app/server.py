@@ -4793,6 +4793,26 @@ def _admin_surface_notice_html(active_path: str) -> str:
     )
 
 
+def _live_reflection_notice_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    if canonical_path == "/developer":
+        advanced_note = "이 화면에서 raw JSON, curl, smoke 결과를 직접 확인할 수 있습니다."
+    else:
+        advanced_note = "raw JSON, curl, smoke 결과는 고급/API 화면에서만 확인합니다."
+    return (
+        '<section class="page-guide live-reflection" aria-label="라이브 반영 확인">'
+        '<div><span>라이브 반영 확인</span>'
+        "<strong>9620 제품 관리자 화면은 로컬/Wi-Fi 주소로 같은 route를 확인합니다.</strong>"
+        "<table><thead><tr><th>확인 대상</th><th>열 위치</th><th>판정 방식</th></tr></thead><tbody>"
+        f'<tr><td>로컬 9620</td><td><a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a></td><td>현재 관리자 UI가 즉시 반영되는 기준</td></tr>'
+        f'<tr><td>Wi-Fi 9620</td><td><a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></td><td>네트워크 경로가 열려 있으면 같은 화면 확인</td></tr>'
+        '<tr><td>작업 현황 9520</td><td><a href="/work-status">/work-status</a></td><td>worker/비용/Codex 상태는 제품 화면과 분리</td></tr>'
+        "</tbody></table>"
+        f'<p class="small">{html.escape(advanced_note)}</p></div>'
+        "</section>"
+    )
+
+
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     nav = _admin_nav_html(active_path)
     page_badge = (
@@ -4808,7 +4828,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_live_reflection_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
