@@ -887,6 +887,31 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("페이지 구분: 작업 현황", work_status)
         self.assertNotIn("현재 페이지: <code>/work-status</code> / 페이지 구분: 일반 운영 화면", work_status)
 
+    def test_model_status_operator_contract_is_visible_without_real_inference_claim(self):
+        model_status = self.get_json("/api/model/status")["detector"]
+        dashboard_state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        model_html = self.html("/model")
+        raw = json.dumps(
+            {"model_status": model_status, "dashboard_state": dashboard_state, "public_status": public_status},
+            ensure_ascii=False,
+        )
+
+        self.assertIn(model_status["public_state"], {"not_configured", "model_missing", "real_inference_disabled"})
+        self.assertIn(model_status["operator_status_ko"], {"모델 경로 미설정", "설정된 모델 파일 없음", "실제 추론 비활성, metadata fallback 사용"})
+        self.assertIn("operator_next_step_ko", model_status)
+        self.assertIn("유료 GPU", model_html)
+        self.assertIn("metadata fallback", model_html)
+        self.assertIn("카메라 게이트", model_html)
+        self.assertFalse(model_status["real_model_inference_active"])
+        self.assertFalse(model_status["real_inference_active"])
+        self.assertFalse(model_status["camera_gate_passed"])
+        self.assertEqual(dashboard_state["detector"]["public_state"], model_status["public_state"])
+        self.assertEqual(public_status["detector"]["operator_next_step_ko"], model_status["operator_next_step_ko"])
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_landing_shows_local_wifi_entry_points_without_raw_api_buttons(self):
         landing = self.html("/")
 

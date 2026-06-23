@@ -999,6 +999,19 @@ def public_detector_summary() -> dict[str, Any]:
             "readiness_warning": "real_model_loader_not_enabled",
             "next_step": "implement_and_enable_cpu_safe_real_model_loader",
         }
+    operator_next_steps_ko = {
+        "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file": "로컬 YOLO11 모델 파일 경로를 ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL로 설정하세요.",
+        "place_model_file_at_configured_path_or_update_config": "설정된 모델 파일이 없습니다. 유료 GPU나 자동 다운로드 없이 로컬 모델 파일을 배치하거나 경로를 수정하세요.",
+        "implement_and_enable_cpu_safe_real_model_loader": "모델 파일은 확인됐지만 실제 추론 로더가 아직 활성화되지 않았습니다. CPU 안전 로더를 켠 뒤 smoke 추론을 실행하세요.",
+        "run_cpu_smoke_inference": "CPU smoke 추론과 카메라 품질 게이트를 함께 확인하세요.",
+    }
+    public_state = (
+        "not_configured"
+        if not model_path_configured
+        else "model_missing"
+        if not model_file_present
+        else "real_inference_disabled"
+    )
     contract = {
         "version": "metadata-fallback-v1",
         "accepted_input": "metadata_json_only",
@@ -1031,11 +1044,21 @@ def public_detector_summary() -> dict[str, Any]:
         "yolo_model_file_exists": model_file_present,
         "configured_model_name": status.get("configured_model_name"),
         "real_model_inference_active": False,
+        "real_inference_active": False,
         "real_model_ready": False,
+        "public_state": public_state,
         "inference_activation": "disabled_until_real_model_loader_is_added",
         "can_attempt_real_inference": readiness["can_attempt_real_inference"],
         "readiness_warning": readiness["readiness_warning"],
         "next_step": readiness["next_step"],
+        "operator_next_step_ko": operator_next_steps_ko.get(readiness["next_step"], "모델 상태를 확인하고 fallback detector로 MVP 이벤트 생성을 유지하세요."),
+        "operator_status_ko": {
+            "not_configured": "모델 경로 미설정",
+            "model_missing": "설정된 모델 파일 없음",
+            "real_inference_disabled": "실제 추론 비활성, metadata fallback 사용",
+        }[public_state],
+        "camera_gate_passed": False,
+        "camera_gate_note_ko": "카메라 게이트는 별도 실측 기준(display FPS, frame_id 단조 증가, duplicate, latency)으로 통과해야 합니다.",
         "contract": contract,
         "config_source": status.get("config_source"),
         "safe_to_publish": status.get("safe_to_publish"),
@@ -8534,12 +8557,13 @@ refreshCurrentSession();
 
     if page == "/model":
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
-<div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('model_status')))}</div></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('next_step') or 'monitor'))}</p></section></div>
+<div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('operator_status_ko') or detector.get('model_status')))}</div><p class="small">공개 상태: {html.escape(str(detector.get('public_state') or 'unknown'))}</p></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div><p class="small">fallback 활성: {str(detector.get('fallback_detector_active')).lower()}</p></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('operator_next_step_ko') or detector.get('next_step') or 'monitor'))}</p></section></div>
 <section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
 <tr><td>모델 파일 존재</td><td>{'있음' if detector.get('model_file_present') else '없음'}</td><td>{'CPU 안전 로더 활성 조건 확인' if detector.get('model_file_present') else '대형 모델 다운로드 없이 파일 준비 상태만 확인'}</td></tr>
 <tr><td>실제 추론 활성</td><td>{'활성' if detector.get('real_model_inference_active') else '비활성'}</td><td>{'실제 모델 경로로 전환 가능' if detector.get('real_model_inference_active') else 'metadata fallback으로 MVP 기능 유지'}</td></tr>
 <tr><td>다음 조치</td><td>{html.escape(str(detector.get('next_step') or 'monitor'))}</td><td>유료 GPU 생성, 대형 모델 다운로드, 비공개 경로 노출 없이 진행</td></tr>
+<tr><td>카메라 게이트</td><td>{'통과' if detector.get('camera_gate_passed') else '미통과/별도 확인'}</td><td>{html.escape(str(detector.get('camera_gate_note_ko') or '실제 화면 품질 지표를 별도로 확인'))}</td></tr>
 </tbody></table></section>
 <section class="card"><h2>계약</h2><p class="small">입력: {html.escape(str(detector.get('contract', {}).get('accepted_input')))} / 버전: {html.escape(str(detector.get('contract', {}).get('version')))}</p></section>"""
         return _admin_layout("모델/YOLO 상태", "/model", content)
