@@ -6647,13 +6647,15 @@ def _db_guide_content(db_path: Path) -> str:
             f"<td>{html.escape(str(table.get('name', '')))}</td>"
             f"<td>{html.escape(str(table.get('row_count', 0)))}</td>"
             f"<td>{html.escape(', '.join(str(column) for column in table.get('public_columns', [])))}</td>"
+            f"<td>{html.escape(str(table.get('hidden_sensitive_column_count', 0)))}</td>"
             "</tr>"
             for table in inspection.get("tables", [])
-        ) or "<tr><td colspan=3>표시할 테이블 없음</td></tr>"
+        ) or "<tr><td colspan=4>표시할 테이블 없음</td></tr>"
         table_summary = (
             '<section class="card"><h2>현재 DB 안전 요약</h2>'
-            '<p class="small">행 값은 표시하지 않고 테이블명, 행 수, 일반 확인용 컬럼만 보여줍니다.</p>'
-            f"<table><thead><tr><th>테이블</th><th>행 수</th><th>일반 확인용 컬럼</th></tr></thead><tbody>{table_rows}</tbody></table></section>"
+            '<p class="small">행 값은 표시하지 않고 테이블명, 행 수, 일반 확인용 컬럼, 숨김 처리된 민감 컬럼 개수만 보여줍니다.</p>'
+            f"<table><thead><tr><th>테이블</th><th>행 수</th><th>일반 확인용 컬럼</th><th>숨김 민감 컬럼 수</th></tr></thead><tbody>{table_rows}</tbody></table>"
+            '<p class="small">민감 컬럼 이름과 실제 row 값은 일반 UI에 렌더링하지 않습니다. 필요한 원문 진단은 고급/API와 읽기 전용 명령으로만 확인합니다.</p></section>'
         )
     else:
         table_summary = (
