@@ -7,6 +7,7 @@ import html
 import json
 import os
 import sqlite3
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -307,7 +308,7 @@ def _cctv_live_content(db_path: Path) -> str:
  <section class=\"card\"><div class=\"label\">연결 상태</div><div class=\"metric\" id=\"cctv-live-health\">{html.escape(str(cam.get('health', {}).get('health_status')))}</div><p class=\"small\" id=\"cctv-live-connection\">{html.escape(str(cam.get('connection', {}).get('status')))}</p></section>
  <section class=\"card\"><div class=\"label\">마지막 프레임</div><div class=\"metric\" id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</div><p class=\"small\">DB/manifest에 있는 실제 수신 기록만 표시</p></section>
 </div>
-<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 서버가 받은 최신 프레임이 있을 때만 갱신됩니다. 프레임이 아직 없으면 빈 상태가 표시됩니다. 전체 로컬 경로와 stream URL은 화면에 표시하지 않습니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p></section>
+<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 서버가 받은 최신 1920×1080 프레임을 MJPEG로 30fps 송출하는 대시보드 스트림입니다. 전체 로컬 경로와 민감한 stream URL은 화면에 표시하지 않습니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p></section>
 <section class=\"card ok\"><h2>현재/추후 전송 경로</h2><table><thead><tr><th>구분</th><th>경로</th><th>상태</th></tr></thead><tbody><tr><td>지금</td><td>노트북 C920 → 백그라운드 서버 즉시 전송</td><td>테스트용 직접 연결</td></tr><tr><td>추후</td><td>노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</td><td>파이프라인 확장 예정</td></tr></tbody></table></section>
 <section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다. 장치명이 다르면 <code>--windows-device-name</code>만 C920 실제 이름으로 바꾸면 됩니다.</p><pre>python3 scripts/camera_sender.py --server-url http://127.0.0.1:9620 --camera-id {html.escape(C920_CAMERA_ID)} --name "{html.escape(C920_CAMERA_NAME)}" --windows-dshow --windows-device-name "Logitech HD Pro Webcam C920" --probe-camera --capture-frame --probe-report --heartbeat --sync-settings</pre></section>
 <script>
@@ -325,10 +326,14 @@ async function refreshCctvLive() {{
     const img = document.getElementById('cctv-live-img');
     const empty = document.getElementById('cctv-live-empty');
     if (latest && latest.file_name) {{
-      img.src = `/api/cctv/latest-frame?file_name=${{encodeURIComponent(latest.file_name)}}&t=${{Date.now()}}`;
+      if (img.dataset.streamStarted !== '1') {{
+        img.src = `/api/cctv/stream.mjpg?fps=30&t=${{Date.now()}}`;
+        img.dataset.streamStarted = '1';
+      }}
       img.style.display = 'block';
       empty.style.display = 'none';
     }} else {{
+      img.dataset.streamStarted = '0';
       img.style.display = 'none';
       empty.style.display = 'inline';
     }}
@@ -1603,6 +1608,9 @@ def admin_live_smoke_result(base_url: str, *, include_wifi: bool = False) -> dic
         ("/dashboard", "관리자 개요"),
         ("/cameras", "카메라 관리"),
         ("/events", "이벤트/처리 workflow"),
+        ("/auth", "인증/세션 관리"),
+        ("/model", "모델/YOLO 상태"),
+        ("/settings", "운영 설정"),
         ("/developer", "고급/API/테스트"),
         ("/db-guide", "DB 확인 안내"),
         ("/work-status", "작업 현황"),
@@ -1747,6 +1755,23 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
     with manifest_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
     return record
+
+
+def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | None, str | None, str | None]:
+    """Read the newest uploaded CCTV frame for MJPEG dashboard streaming."""
+    summary = list_local_capture_records(capture_dir, limit=1)
+    records = summary.get("records", []) if isinstance(summary, dict) else []
+    if not records:
+        return None, None, None
+    file_name = Path(str(records[0].get("file_name") or "")).name
+    if not file_name.lower().endswith((".jpg", ".jpeg", ".png")):
+        return None, None, None
+    frame_path = (capture_dir / file_name).resolve()
+    if capture_dir.resolve() not in frame_path.parents or not frame_path.exists():
+        return None, None, None
+    body = frame_path.read_bytes()
+    content_type = "image/png" if file_name.lower().endswith(".png") else "image/jpeg"
+    return body, content_type, file_name
 
 
 def dashboard_state(db_path: Path) -> dict[str, Any]:
@@ -5867,6 +5892,38 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             state = cctv_live_state(self.db_path)
             state["generated_at"] = utc_now()
             self.send_json(state)
+        elif path == "/api/cctv/stream.mjpg":
+            fps_param = params.get("fps", [str(C920_TARGET_FPS)])[0]
+            try:
+                stream_fps = max(1.0, min(30.0, float(fps_param or C920_TARGET_FPS)))
+            except ValueError:
+                stream_fps = C920_TARGET_FPS
+            boundary = "abcroadframe"
+            self.send_response(200)
+            self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_common_security_headers()
+            self.end_headers()
+            frame_interval = 1.0 / stream_fps
+            # Keep one browser stream open. Repeat the newest received 1080p frame at target fps.
+            while True:
+                frame, content_type, file_name = latest_cctv_frame_bytes()
+                if frame is None:
+                    time.sleep(frame_interval)
+                    continue
+                try:
+                    self.wfile.write(f"--{boundary}\r\n".encode("ascii"))
+                    self.wfile.write(f"Content-Type: {content_type}\r\n".encode("ascii"))
+                    self.wfile.write(f"Content-Length: {len(frame)}\r\n".encode("ascii"))
+                    self.wfile.write(f"X-ABC-Frame-Name: {file_name}\r\n".encode("utf-8"))
+                    self.wfile.write(f"X-ABC-Target-FPS: {stream_fps}\r\n\r\n".encode("ascii"))
+                    self.wfile.write(frame)
+                    self.wfile.write(b"\r\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                    break
+                time.sleep(frame_interval)
         elif path == "/api/cctv/latest-frame":
             file_name = Path(str(params.get("file_name", [""])[0] or "")).name
             if not file_name.lower().endswith((".jpg", ".jpeg", ".png")):

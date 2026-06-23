@@ -911,6 +911,21 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertEqual(resp.headers.get_content_type(), "image/jpeg")
             self.assertEqual(resp.read(), jpeg_bytes)
 
+        with request.urlopen(
+            f"http://127.0.0.1:{self.port}/api/cctv/stream.mjpg?fps=30",
+            timeout=5,
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get_content_type(), "multipart/x-mixed-replace")
+            self.assertIn("boundary=abcroadframe", resp.headers.get("Content-Type", ""))
+            chunk = resp.read(160)
+            self.assertIn(b"--abcroadframe", chunk)
+            self.assertIn(b"Content-Type: image/jpeg", chunk)
+
+        cctv_html = self.html("/cctv-live")
+        self.assertIn("/api/cctv/stream.mjpg?fps=30", cctv_html)
+        self.assertNotIn("/api/cctv/latest-frame?file_name=", cctv_html)
+
     def test_priority_zero_route_aliases_render_canonical_admin_pages_over_http(self):
         aliases = {
             "/overview": ("관리자 개요", 'data-page-route="/dashboard"'),
@@ -2690,7 +2705,19 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(result["wifi"]["health_url"], "http://32.192.196.129:9620/api/health")
         self.assertTrue(result["policy"]["developer_page_only"])
         self.assertFalse(result["policy"]["response_bodies_returned"])
-        for path in ("/", "/login", "/dashboard", "/cameras", "/events", "/developer", "/db-guide", "/work-status"):
+        for path in (
+            "/",
+            "/login",
+            "/dashboard",
+            "/cameras",
+            "/events",
+            "/auth",
+            "/model",
+            "/settings",
+            "/developer",
+            "/db-guide",
+            "/work-status",
+        ):
             self.assertIn(path, html_by_path)
             self.assertTrue(html_by_path[path]["ok"])
             self.assertEqual(html_by_path[path]["status_code"], 200)
@@ -3849,11 +3876,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("5시간 기준 남은 사용량", html)
         self.assertIn("98% 남음 (2% 사용)", html)
         self.assertIn("주간 기준 남은 사용량", html)
-        self.assertIn("시간별 사용량 그래프", html)
         self.assertIn("실제 관측 데이터", html)
-        self.assertIn("2026-06-22 05:00 UTC", html)
-        self.assertIn("100%", html)
-        self.assertIn("관측 기간 합계 대비", html)
+        self.assertNotIn("시간별 사용량 그래프", html)
+        self.assertNotIn("2026-06-22 05:00 UTC", html)
+        self.assertNotIn("관측 기간 합계 대비", html)
         self.assertNotIn("123,456", html)
         self.assertNotIn("총 토큰", html)
         self.assertNotIn("캐시 입력 토큰", html)
