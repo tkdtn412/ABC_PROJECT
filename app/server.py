@@ -6774,7 +6774,10 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
             ("/events", "이벤트/처리", "new/acknowledged/resolved workflow"),
             ("/auth", "인증/세션 관리", "로그인/회원가입 입력과 집계"),
             ("/model", "모델/YOLO 상태", "모델 설정/준비 상태"),
+            ("/settings", "운영 설정", "하드코딩 금지와 설정 출처 경계"),
             ("/developer", "고급/API/테스트", "raw JSON/curl smoke 전용"),
+            ("/api-tools", "고급/API 별칭", "고급/API/테스트와 같은 화면"),
+            ("/db-guide", "DB 확인 안내", "SQLite 읽기 전용 확인 명령"),
             ("/work-status", "작업 현황", "9520 링크와 통합 작업/자동 검증 설명"),
         ]
         html_smoke_rows = "".join(
