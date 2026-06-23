@@ -71,6 +71,25 @@ class MetadataFallbackDetector:
             return "ModuleNotFoundError: PIL"
         return None
 
+    def _dependency_status(self) -> dict[str, Any]:
+        packages = {
+            "ultralytics": importlib.util.find_spec("ultralytics") is not None,
+            "PIL": importlib.util.find_spec("PIL") is not None,
+        }
+        missing = [name for name, present in packages.items() if not present]
+        return {
+            "backend": "python_optional_cpu",
+            "packages": packages,
+            "missing": missing,
+            "all_present": not missing,
+            "operator_state_ko": "의존성 준비됨" if not missing else "의존성 누락",
+            "next_step_ko": (
+                "CPU smoke 추론과 카메라 게이트를 확인하세요."
+                if not missing
+                else "유료 GPU/자동 다운로드 없이 필요한 CPU 패키지만 설치한 뒤 다시 확인하세요."
+            ),
+        }
+
     def _load_model(self) -> Any | None:
         if self._model is not None:
             return self._model
@@ -99,6 +118,7 @@ class MetadataFallbackDetector:
 
     def status(self) -> dict[str, Any]:
         model_path = self.config.model_path
+        dependency_status = self._dependency_status()
         dep_error = self._dependency_error()
         model_file_present = bool(model_path and Path(model_path).is_file())
         if not model_path:
@@ -189,6 +209,7 @@ class MetadataFallbackDetector:
             "can_attempt_real_inference": can_attempt_real_inference,
             "readiness_warning": readiness_warning,
             "next_step": self._next_step(dep_error=dep_error, model_path=model_path, model_file_present=model_file_present),
+            "dependency_status": dependency_status,
             "contract": self.contract_status(model_status=model_status, model_file_present=model_file_present),
             "config_source": "env",
             "safe_to_publish": True,

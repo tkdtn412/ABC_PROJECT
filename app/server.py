@@ -1039,6 +1039,14 @@ def public_detector_summary() -> dict[str, Any]:
             "frame_bytes_allowed": raw_contract.get("frame_bytes_allowed"),
         },
     }
+    dependency_status = status.get("dependency_status") if isinstance(status.get("dependency_status"), dict) else {
+        "backend": "python_optional_cpu",
+        "packages": {},
+        "missing": [],
+        "all_present": False,
+        "operator_state_ko": "의존성 상태 확인 필요",
+        "next_step_ko": "유료 GPU/자동 다운로드 없이 CPU 의존성을 확인하세요.",
+    }
     fallback_event_generation_active = bool(status.get("fallback_detector_active"))
     model_operator_gate = {
         "fallback_event_generation_active": fallback_event_generation_active,
@@ -1079,11 +1087,11 @@ def public_detector_summary() -> dict[str, Any]:
         {
             "key": "dependency_ready",
             "label_ko": "YOLO 의존성",
-            "ok": yolo_status not in {"dependency_missing"},
-            "state_ko": "준비됨" if yolo_status != "dependency_missing" else "누락",
+            "ok": bool(dependency_status.get("all_present")),
+            "state_ko": "준비됨" if dependency_status.get("all_present") else "누락",
             "next_step_ko": (
                 "현재 의존성 차단은 없습니다."
-                if yolo_status != "dependency_missing"
+                if dependency_status.get("all_present")
                 else "유료 GPU 생성 없이 CPU용 ultralytics/torch 런타임을 별도로 준비하세요."
             ),
         },
@@ -1149,6 +1157,7 @@ def public_detector_summary() -> dict[str, Any]:
         "model_operator_gate": model_operator_gate,
         "operator_gate_checklist": operator_gate_checklist,
         "contract": contract,
+        "dependency_status": dependency_status,
         "config_source": status.get("config_source"),
         "safe_to_publish": status.get("safe_to_publish"),
         "model_path_redacted": status.get("model_path_redacted"),
@@ -9125,6 +9134,10 @@ refreshCurrentSession();
         event_generation = public_model_event_generation_summary(db_path)
         fallback_smoke = public_model_fallback_smoke(db_path)
         assignment = detector.get("yolo_assignment") if isinstance(detector.get("yolo_assignment"), dict) else yolo_assignment_summary()
+        dependency_status = detector.get("dependency_status") if isinstance(detector.get("dependency_status"), dict) else {}
+        missing_dependencies = dependency_status.get("missing") if isinstance(dependency_status.get("missing"), list) else []
+        dependency_label = dependency_status.get("operator_state_ko") or ("의존성 준비됨" if not missing_dependencies else "의존성 누락")
+        dependency_next_step = dependency_status.get("next_step_ko") or "유료 GPU/자동 다운로드 없이 CPU 의존성을 확인하세요."
         assignment_steps = "".join(
             f"<li>{html.escape(str(step))}</li>"
             for step in assignment.get("next_steps", [])
@@ -9152,6 +9165,7 @@ refreshCurrentSession();
 <section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
 <tr><td>모델 파일 존재</td><td>{'있음' if detector.get('model_file_present') else '없음'}</td><td>{'CPU 안전 로더 활성 조건 확인' if detector.get('model_file_present') else '대형 모델 다운로드 없이 파일 준비 상태만 확인'}</td></tr>
+<tr><td>CPU 의존성</td><td>{html.escape(str(dependency_label))}</td><td>{html.escape(str(dependency_next_step))}</td></tr>
 <tr><td>실제 추론 활성</td><td>{'활성' if detector.get('real_model_inference_active') else '비활성'}</td><td>{'실제 모델 경로로 전환 가능' if detector.get('real_model_inference_active') else 'metadata fallback으로 MVP 기능 유지'}</td></tr>
 <tr><td>이벤트 발생 준비</td><td>{'준비됨' if detector.get('event_pipeline_ready') else '점검 필요'}</td><td>{html.escape(str(detector.get('model_operator_gate', {}).get('operator_claim_ko') or 'fallback 이벤트 경로 확인 필요'))}</td></tr>
 <tr><td>다음 조치</td><td>{html.escape(str(detector.get('next_step') or 'monitor'))}</td><td>유료 GPU 생성, 대형 모델 다운로드, 비공개 경로 노출 없이 진행</td></tr>
