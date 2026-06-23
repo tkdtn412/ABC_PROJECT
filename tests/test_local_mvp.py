@@ -1397,6 +1397,31 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/api/status"', rendered["/developer"])
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered["/db-guide"])
 
+    def test_operator_pages_do_not_render_clickable_raw_api_links(self):
+        operator_routes = (
+            "/dashboard",
+            "/cameras",
+            "/events",
+            "/operator-checklist",
+            "/auth",
+            "/session",
+            "/model",
+            "/settings",
+        )
+
+        for route in operator_routes:
+            rendered = self.html(route)
+            self.assertNotIn('href="/api/', rendered)
+            self.assertNotIn("API raw JSON 링크", rendered)
+            self.assertNotIn("curl -s http://127.0.0.1:9620/api", rendered)
+            self.assertIn('href="/developer"', rendered)
+
+        developer = self.html("/developer")
+        self.assertIn("API raw JSON 링크", developer)
+        self.assertIn('href="/api/health"', developer)
+        self.assertIn('href="/api/dashboard-state"', developer)
+        self.assertIn("curl -s http://127.0.0.1:9620/api", developer)
+
     def test_admin_top_navigation_uses_routes_not_hash_anchors(self):
         rendered = self.html("/dashboard")
         required_route_links = (
