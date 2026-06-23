@@ -6330,6 +6330,12 @@ refreshCurrentSession();
 <tr><td>모델 활성화</td><td>모델 경로 설정, 파일 존재, 로더 활성 조건이 모두 맞아야 실제 추론 활성</td><td>모델/YOLO 상태</td></tr>
 <tr><td>DB 직접 확인</td><td>읽기 전용 DB 확인 방식만 안내하고 실제 명령은 매니저 DB 전용 화면에만 표시</td><td>매니저 DB 전용 화면</td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>설정 출처 경계</h2><p class="small">하드코딩을 피해야 하는 값이 어디에서 관리되어야 하는지 운영자 기준으로 고정합니다. 이 표는 값 자체가 아니라 출처와 담당 화면만 표시합니다.</p><table><thead><tr><th>값</th><th>정상 출처</th><th>운영 확인 화면</th></tr></thead><tbody>
+<tr><td>서버 URL/포트</td><td>환경 변수 또는 실행 인자</td><td>작업 현황 / 고급/API</td></tr>
+<tr><td>카메라 ID/heartbeat/FPS/ROI</td><td>SQLite 카메라 설정</td><td>카메라 관리 / 운영 설정</td></tr>
+<tr><td>모델 경로/confidence</td><td>환경 변수와 모델 상태 계약</td><td>모델/YOLO 상태</td></tr>
+<tr><td>이벤트 처리 정책/SLA</td><td>서버 정책 상수와 DB 이벤트 상태</td><td>이벤트/처리 workflow</td></tr>
+</tbody></table></section>
 <section class="card warning"><h2>고급 변경</h2><p class="small">raw JSON, curl, DB 직접 조회 절차는 일반 운영 화면이 아니라 고급/API와 매니저용 DB 페이지에서만 다룹니다.</p></section>"""
         return _admin_layout("운영 설정", "/settings", content)
 
