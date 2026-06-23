@@ -6490,7 +6490,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.connection.settimeout(10)
             try:
                 while True:
-                    chunk = self.rfile.read(65536)
+                    chunk = self.rfile.read1(65536) if hasattr(self.rfile, "read1") else self.rfile.read(65536)
                     if not chunk:
                         break
                     byte_count += len(chunk)
@@ -6530,16 +6530,19 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
                 pass
             elapsed = max(0.001, time.time() - started_at)
-            self.send_json(
-                {
-                    "uploaded_stream": True,
-                    "camera_id": camera_id,
-                    "frames_received": frame_count,
-                    "bytes_received": byte_count,
-                    "received_fps": round(frame_count / elapsed, 2),
-                    "policy": {"actual_frame_pixels_stored_on_server": True, "latest_frame_only": True, "api_response_contains_pixels": False},
-                }
-            )
+            try:
+                self.send_json(
+                    {
+                        "uploaded_stream": True,
+                        "camera_id": camera_id,
+                        "frames_received": frame_count,
+                        "bytes_received": byte_count,
+                        "received_fps": round(frame_count / elapsed, 2),
+                        "policy": {"actual_frame_pixels_stored_on_server": True, "latest_frame_only": True, "api_response_contains_pixels": False},
+                    }
+                )
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
         elif path == "/api/cctv/frame-upload":
             try:
                 frame = save_uploaded_cctv_frame(payload, capture_dir=self.capture_dir)
