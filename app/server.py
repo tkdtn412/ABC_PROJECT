@@ -2048,7 +2048,8 @@ def admin_overview_at_a_glance(db_path: Path) -> dict[str, Any]:
             "label_ko": "인증/세션 상태",
             "value": f"{auth_summary['user_count']} / {auth_summary['active_session_count']}",
             "detail_ko": "로컬 사용자 / 활성 세션",
-            "route": "/session",
+            "route": "/auth",
+            "secondary_route": "/session",
         },
         {
             "key": "detector_model_readiness",
@@ -8663,7 +8664,7 @@ def render_admin_page(
 <section class="card ok"><h2>한눈에 보기 라벨 계약</h2><p class="small">관리자 개요는 아래 다섯 지표를 첫 화면에서 바로 보여줍니다. 운영자는 이 표를 기준으로 세부 페이지를 열고, raw JSON이나 DB 명령은 고급/API와 DB 확인 안내에서만 봅니다.</p><table><thead><tr><th>라벨</th><th>현재 값</th><th>세부 화면</th></tr></thead><tbody>
 <tr><td>카메라 count/online</td><td>{summary['camera_count']} / {summary['online_camera_count']}</td><td><a class="button" href="/cameras">카메라 관리</a></td></tr>
 <tr><td>이벤트 count/new/unresolved</td><td>{summary['event_count']} / {summary['new_event_count']} / {workflow.get('unresolved', 0)}</td><td><a class="button" href="/events?unresolved_only=1">이벤트/처리</a></td></tr>
-<tr><td>auth/session status</td><td>사용자 {auth_summary['user_count']} / 활성 세션 {auth_summary['active_session_count']}</td><td><a class="button" href="/session">현재 세션</a></td></tr>
+<tr><td>auth/session status</td><td>사용자 {auth_summary['user_count']} / 활성 세션 {auth_summary['active_session_count']}</td><td><a class="button" href="/auth">인증/세션 관리</a> <a class="button neutral" href="/session">현재 세션</a></td></tr>
 <tr><td>detector/model readiness</td><td>{html.escape(str(detector.get('model_status')))} / {html.escape(str(detector.get('backend_type')))}</td><td><a class="button" href="/model">모델/YOLO</a></td></tr>
 <tr><td>last refresh</td><td>{html.escape(last_refresh)}</td><td><a class="button" href="/dashboard">개요 새로고침</a></td></tr>
 </tbody></table></section>
