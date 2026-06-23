@@ -834,6 +834,56 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertNotIn('href="/api/dashboard-state"', body)
                 self.assertNotIn('sqlite3 -readonly', body)
 
+    def test_priority_zero_visible_outcomes_stay_split_for_nontechnical_operator(self):
+        landing = self.html("/")
+        operator_pages = {
+            "/dashboard": self.html("/dashboard"),
+            "/cameras": self.html("/cameras"),
+            "/events": self.html("/events"),
+            "/auth": self.html("/auth"),
+            "/model": self.html("/model"),
+            "/settings": self.html("/settings"),
+        }
+        developer = self.html("/developer")
+        db_guide = self.html("/db-guide")
+        work_status = self.html("/work-status")
+
+        self.assertIn("로그인 / 회원가입", landing)
+        self.assertIn("로컬 mock 로그인", landing)
+        self.assertIn("로컬 mock 회원가입", landing)
+        self.assertNotIn("카메라 count/online", landing)
+        self.assertNotIn('href="/api/dashboard-state"', landing)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", landing)
+
+        for path, body in operator_pages.items():
+            self.assertIn(f'data-page-route="{path}"', body)
+            self.assertIn("일반 운영 화면입니다. raw API 링크와 DB 직접 조회 명령은 숨기고 업무별 관리자 화면만 표시합니다.", body)
+            self.assertIn('href="/developer"', body)
+            self.assertIn('href="/db-guide"', body)
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn('href="/api/status"', body)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+            self.assertNotIn("token_hash", body)
+            self.assertNotIn("password_hash", body)
+
+        self.assertIn("API raw JSON 링크", developer)
+        self.assertIn('href="/api/health"', developer)
+        self.assertIn('href="/api/summary"', developer)
+        self.assertIn('href="/api/dashboard-state"', developer)
+        self.assertIn('href="/api/status"', developer)
+        self.assertIn("이 raw JSON 링크들은 고급/API 페이지에만 둡니다.", developer)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", developer)
+
+        self.assertIn("DB 확인 안내", db_guide)
+        self.assertIn("SQLite 위치와 읽기 전용 조회 명령", db_guide)
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
+        self.assertNotIn('href="/api/dashboard-state"', db_guide)
+        self.assertNotIn("token_hash", db_guide)
+        self.assertNotIn("password_hash", db_guide)
+
+        self.assertIn("작업 현황", work_status)
+        self.assertIn("dashboardworker와 qaworker는 통합 작업/자동 검증에 포함될 수 있습니다.", work_status)
+
     def test_priority_zero_acceptance_endpoint_matches_visible_admin_surfaces(self):
         acceptance = self.get_json("/api/admin-priority-zero-acceptance")
         landing = self.html("/")
