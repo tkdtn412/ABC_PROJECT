@@ -7745,6 +7745,10 @@ def _db_guide_content(db_path: Path) -> str:
     )
     quick_commands = [
         (
+            "공유용 운영 요약",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from cameras) as cameras, (select count(*) from events) as events, (select count(*) from events where status in (\'new\',\'acknowledged\')) as unresolved_events, (select count(*) from sessions where revoked_at is null) as non_revoked_sessions;"',
+        ),
+        (
             "읽기 전용 연결 확인",
             'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as table_count from sqlite_master where type=\'table\' and name not like \'sqlite_%\';"',
         ),
@@ -7864,6 +7868,7 @@ command -v sqlite3 || echo "sqlite3 CLI 없음 - 아래 Python fallback 사용"<
 <section class="card"><h2>API 기반 안전 점검</h2><p class="small">고급/API 페이지에는 raw JSON 링크가 있고, 이 매니저 안내 페이지에는 링크 대신 점검용 경로와 curl 예시만 둡니다. 응답은 행 값 대신 테이블명, 행 수, 일반 확인용 컬럼, 읽기 전용 명령만 반환합니다.</p><pre>curl -fsS http://127.0.0.1:9620/api/db/inspection
 curl -fsS http://127.0.0.1:9620/api/health</pre></section>
 <section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from cameras) as cameras, (select count(*) from events) as events, (select count(*) from events where status in ('new','acknowledged')) as unresolved_events, (select count(*) from sessions where revoked_at is null) as non_revoked_sessions;"
 sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in ('table','index') order by type,name;"
 sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select tbl_name,name,sql from sqlite_schema where type='index' and sql is not null order by tbl_name,name;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
