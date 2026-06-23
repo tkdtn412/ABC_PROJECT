@@ -1123,6 +1123,43 @@ def public_detector_summary() -> dict[str, Any]:
             "next_step_ko": "display FPS, frame_id 단조 증가, duplicate_count, latency 실측을 통과해야 합니다.",
         },
     ]
+    operator_status_badges = [
+        {
+            "key": "model_config",
+            "label_ko": "모델 설정",
+            "state_ko": "경로 설정됨" if model_path_configured else "경로 미설정",
+            "severity": "ok" if model_path_configured else "warning",
+            "route": "/model",
+        },
+        {
+            "key": "model_file",
+            "label_ko": "모델 파일",
+            "state_ko": "파일 있음" if model_file_present else "파일 없음",
+            "severity": "ok" if model_file_present else "warning",
+            "route": "/model",
+        },
+        {
+            "key": "fallback_pipeline",
+            "label_ko": "fallback 이벤트",
+            "state_ko": "활성" if fallback_event_generation_active else "비활성",
+            "severity": "ok" if fallback_event_generation_active else "danger",
+            "route": "/model",
+        },
+        {
+            "key": "real_yolo",
+            "label_ko": "실제 YOLO",
+            "state_ko": "활성" if status.get("real_model_inference_active") else "비활성",
+            "severity": "ok" if status.get("real_model_inference_active") else "neutral",
+            "route": "/model",
+        },
+        {
+            "key": "camera_gate",
+            "label_ko": "카메라 게이트",
+            "state_ko": "미통과",
+            "severity": "warning",
+            "route": "/cctv-live",
+        },
+    ]
     return {
         "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
         "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
@@ -1173,6 +1210,7 @@ def public_detector_summary() -> dict[str, Any]:
         "real_inference_claim_allowed": bool(status.get("real_model_inference_active")),
         "model_operator_gate": model_operator_gate,
         "operator_gate_checklist": operator_gate_checklist,
+        "operator_status_badges": operator_status_badges,
         "contract": contract,
         "dependency_status": dependency_status,
         "config_source": status.get("config_source"),
@@ -9385,8 +9423,19 @@ refreshCurrentSession();
             for item in detector.get("operator_gate_checklist", [])
             if isinstance(item, dict)
         )
+        badge_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
+            f"<td>{html.escape(str(item.get('state_ko') or '확인 필요'))}</td>"
+            f"<td>{html.escape(str(item.get('severity') or 'neutral'))}</td>"
+            f"<td><a class=\"button\" href=\"{html.escape(str(item.get('route') or '/model'))}\">확인</a></td>"
+            "</tr>"
+            for item in detector.get("operator_status_badges", [])
+            if isinstance(item, dict)
+        )
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
 <div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('operator_status_ko') or detector.get('model_status')))}</div><p class="small">공개 상태: {html.escape(str(detector.get('public_state') or 'unknown'))}</p></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div><p class="small">fallback 활성: {str(detector.get('fallback_detector_active')).lower()}</p></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('operator_next_step_ko') or detector.get('next_step') or 'monitor'))}</p></section></div>
+<section class="card ok"><h2>운영자 상태 배지</h2><p class="small">모델 설정, 파일 존재, fallback 이벤트, 실제 YOLO, 카메라 게이트를 한 줄씩 분리해 표시합니다. 실제 YOLO와 카메라 게이트가 모두 통과하기 전에는 완료로 주장하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 상태</th><th>심각도</th><th>확인 화면</th></tr></thead><tbody>{badge_rows}</tbody></table></section>
 <section class="card ok"><h2>YOLO 작업 배정 상태</h2><p class="small">{html.escape(str(assignment.get('scope_ko') or 'YOLO CPU/fallback 작업 상태 확인'))}</p><table><tbody>
 <tr><td>배정 상태</td><td>{html.escape(str(assignment.get('state_ko') or '확인 필요'))}</td></tr>
 <tr><td>작업 코드</td><td><code>{html.escape(str(assignment.get('action') or 'not_assigned'))}</code></td></tr>

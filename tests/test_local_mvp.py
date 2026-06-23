@@ -5675,6 +5675,30 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_model_operator_status_badges_are_visible_and_match_dashboard_state(self):
+        model_status = self.get_json("/api/model/status")["detector"]
+        state_detector = self.get_json("/api/dashboard-state")["detector"]
+        model_html = self.html("/model")
+        badges = {badge["key"]: badge for badge in model_status["operator_status_badges"]}
+        state_badges = {badge["key"]: badge for badge in state_detector["operator_status_badges"]}
+        raw = json.dumps({"model": model_status, "state": state_detector}, ensure_ascii=False)
+
+        self.assertEqual(set(badges), {"model_config", "model_file", "fallback_pipeline", "real_yolo", "camera_gate"})
+        self.assertEqual(state_badges["fallback_pipeline"]["state_ko"], badges["fallback_pipeline"]["state_ko"])
+        self.assertEqual(badges["fallback_pipeline"]["state_ko"], "활성")
+        self.assertEqual(badges["real_yolo"]["state_ko"], "비활성")
+        self.assertEqual(badges["camera_gate"]["state_ko"], "미통과")
+        self.assertEqual(badges["camera_gate"]["route"], "/cctv-live")
+        self.assertIn("운영자 상태 배지", model_html)
+        self.assertIn("<th>항목</th><th>현재 상태</th><th>심각도</th><th>확인 화면</th>", model_html)
+        self.assertIn("<td>fallback 이벤트</td><td>활성</td><td>ok</td>", model_html)
+        self.assertIn("<td>실제 YOLO</td><td>비활성</td><td>neutral</td>", model_html)
+        self.assertIn("<td>카메라 게이트</td><td>미통과</td><td>warning</td>", model_html)
+        self.assertNotIn('href="/api/dashboard-state"', model_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+
     def test_model_event_generation_summary_tracks_fallback_events_in_dashboard_state_and_html(self):
         detected = self.post_json(
             "/api/detect-metadata",
