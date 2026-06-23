@@ -3263,6 +3263,7 @@ def admin_route_flow() -> dict[str, Any]:
         "policy": {
             "login_signup_first": True,
             "separate_pages": True,
+            "route_flow_strip_visible_on_all_admin_pages": True,
             "normal_operator_pages_hide_raw_json_links": True,
             "raw_json_links_visible_only_on": "/developer",
             "db_commands_visible_only_on": "/db-guide",
@@ -6048,6 +6049,24 @@ def _page_operator_handoff_html(active_path: str) -> str:
     )
 
 
+def _page_flow_strip_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    rows = _admin_route_flow_rows()
+    current = next((row for row in rows if row["path"] == canonical_path), rows[1])
+    return (
+        '<section class="page-guide route-flow-strip" aria-label="관리자 route 흐름">'
+        '<div><span>관리자 route 흐름</span>'
+        f"<strong>{html.escape(str(current['title']))}</strong>"
+        "<table><thead><tr><th>이전</th><th>현재</th><th>다음</th></tr></thead><tbody>"
+        f"<tr><td><a href=\"{html.escape(str(current['previous_path']))}\">{html.escape(str(current['previous_label']))}</a></td>"
+        f"<td><code>{html.escape(str(current['path']))}</code> {html.escape(str(current['audience']))}</td>"
+        f"<td><a href=\"{html.escape(str(current['next_path']))}\">{html.escape(str(current['next_label']))}</a></td></tr>"
+        "</tbody></table>"
+        f"<p class=\"small\">{html.escape(str(current['task']))} raw JSON 링크는 고급/API 화면에만 둡니다.</p></div>"
+        "</section>"
+    )
+
+
 def _admin_surface_notice_html(active_path: str) -> str:
     canonical_path = canonical_admin_page(active_path)
     if canonical_path in {"/login", "/signup"}:
@@ -6082,7 +6101,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_flow_strip_html(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 

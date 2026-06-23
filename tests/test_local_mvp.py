@@ -1742,6 +1742,29 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertIn(expected, rendered)
             self.assertIn("이 route에서 끝내지 말고 다음 업무 화면으로 이어갑니다", rendered)
 
+    def test_admin_pages_show_visible_route_flow_strip_without_raw_api_links(self):
+        route_expectations = {
+            "/": ("관리자 route 흐름", "로그인/회원가입", 'href="/dashboard"'),
+            "/dashboard": ("관리자 route 흐름", "관리자 개요", 'href="/cameras"'),
+            "/cameras": ("관리자 route 흐름", "카메라 관리", 'href="/cctv-live"'),
+            "/events": ("관리자 route 흐름", "이벤트/처리", 'href="/operator-checklist"'),
+            "/db-guide": ("관리자 route 흐름", "DB 확인", 'href="/work-status"'),
+            "/work-status": ("관리자 route 흐름", "작업 현황", 'href="/developer"'),
+            "/developer": ("관리자 route 흐름", "고급/API", 'href="/dashboard"'),
+        }
+        flow = self.get_json("/api/admin-route-flow")
+
+        self.assertTrue(flow["policy"]["route_flow_strip_visible_on_all_admin_pages"])
+        self.assertEqual(flow["visible_raw_link_page"], "/developer")
+        for route, expected_parts in route_expectations.items():
+            rendered = self.html(route)
+            self.assertIn('aria-label="관리자 route 흐름"', rendered)
+            for expected in expected_parts:
+                self.assertIn(expected, rendered)
+            if route != "/developer":
+                self.assertNotIn('href="/api/admin-route-flow"', rendered)
+                self.assertNotIn('href="/api/dashboard-state"', rendered)
+
     def test_admin_ui_uses_separate_pages_not_anchor_sections(self):
         required_pages = {
             "/dashboard": "관리자 개요",
