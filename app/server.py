@@ -286,7 +286,8 @@ def cctv_live_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
     live_latest = read_live_cctv_status(effective_capture_dir)
     latest_capture_summary = list_local_capture_records(effective_capture_dir, limit=1)
     latest_capture = latest_capture_summary.get("records", []) if isinstance(latest_capture_summary, dict) else []
-    latest_record = live_latest or (latest_capture[0] if latest_capture else None)
+    manifest_latest = latest_capture[0] if latest_capture else None
+    latest_record = live_latest if live_latest and float(live_latest.get("age_seconds") or 999.0) <= 2.0 else manifest_latest or live_latest
     current_quality = latest_record.get("frame_quality") if isinstance(latest_record, dict) and latest_record.get("frame_quality") else frame_quality_summary(None)
     return {
         "camera": public,
@@ -353,6 +354,7 @@ async function refreshCctvLive() {{
       if (img.dataset.streamStarted !== '1') {{
         img.src = `/api/cctv/stream.mjpg?fps=30&t=${{Date.now()}}`;
         img.dataset.streamStarted = '1';
+        img.onerror = () => {{ img.dataset.streamStarted = '0'; setTimeout(refreshCctvLive, 500); }};
       }}
       img.style.display = 'block';
       empty.style.display = 'none';
@@ -1843,7 +1845,9 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
     frame_path = (safe_dir / file_name).resolve()
     if safe_dir not in frame_path.parents:
         raise ValueError("invalid_file_name")
-    frame_path.write_bytes(frame_bytes)
+    tmp_path = frame_path.with_name(f".{frame_path.name}.upload.{time.time_ns()}.tmp")
+    tmp_path.write_bytes(frame_bytes)
+    tmp_path.replace(frame_path)
     captured_at = str(payload.get("captured_at") or utc_now())
     width, height = image_dimensions_from_bytes(frame_bytes, content_type)
     record = {
@@ -1857,6 +1861,23 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
         "privacy": "server_private_frame_storage_manifest_only",
     }
     record["frame_quality"] = frame_quality_summary(record)
+    # When the sender uses a stable *_live.jpg name, keep live_status in sync so
+    # /cctv-live does not prefer stale metadata from an older sender.
+    if frame_path.name.endswith("_live.jpg"):
+        live_status = {
+            "camera_id": camera_id,
+            "captured_at": captured_at,
+            "file_name": frame_path.name,
+            "size_bytes": record["size_bytes"],
+            "frame_count": int(payload.get("frame_count") or 0),
+            "received_fps": float(payload.get("fps") or payload.get("received_fps") or 0.0),
+            "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
+            "source": "frame_upload",
+        }
+        status_path = safe_dir / "live_status.json"
+        tmp_status_path = status_path.with_name(f".{status_path.name}.upload.{time.time_ns()}.tmp")
+        tmp_status_path.write_text(json.dumps(live_status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+        tmp_status_path.replace(status_path)
     manifest_path = safe_dir / "capture_manifest.jsonl"
     with manifest_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
@@ -1885,13 +1906,18 @@ def read_live_cctv_status(capture_dir: Path = CAPTURE_DIR) -> dict[str, Any] | N
         return None
     if safe_dir not in frame_path.parents or not frame_path.exists():
         return None
+    stat = frame_path.stat()
+    age_seconds = max(0.0, time.time() - stat.st_mtime)
     return {
         "camera_id": str(status.get("camera_id") or C920_CAMERA_ID),
         "captured_at": str(status.get("captured_at") or utc_now()),
         "file_name": file_name,
-        "size_bytes": frame_path.stat().st_size,
+        "size_bytes": stat.st_size,
         "frame_count": int(status.get("frame_count") or 0),
         "received_fps": float(status.get("received_fps") or 0.0),
+        "age_seconds": round(age_seconds, 3),
+        "mtime": stat.st_mtime,
+        "source": str(status.get("source") or "live_latest"),
         "target": status.get("target") if isinstance(status.get("target"), dict) else {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
         "privacy": "server_private_live_latest_frame_only",
     }
@@ -1927,26 +1953,36 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     return status
 
 
-def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | None, str | None, str | None]:
-    """Read the newest live/uploaded CCTV frame for MJPEG dashboard streaming."""
-    live_status = read_live_cctv_status(capture_dir)
-    if live_status:
-        file_name = Path(str(live_status.get("file_name") or "")).name
-        frame_path = (capture_dir / file_name).resolve()
-        body = frame_path.read_bytes()
-        return body, "image/jpeg", file_name
-    summary = list_local_capture_records(capture_dir, limit=1)
-    records = summary.get("records", []) if isinstance(summary, dict) else []
-    if not records:
-        return None, None, None
-    file_name = Path(str(records[0].get("file_name") or "")).name
+def _read_safe_frame(capture_dir: Path, file_name: str) -> tuple[bytes | None, str | None, str | None, float]:
+    file_name = Path(str(file_name or "")).name
     if not file_name.lower().endswith((".jpg", ".jpeg", ".png")):
-        return None, None, None
+        return None, None, None, 0.0
     frame_path = (capture_dir / file_name).resolve()
     if capture_dir.resolve() not in frame_path.parents or not frame_path.exists():
-        return None, None, None
+        return None, None, None, 0.0
     body = frame_path.read_bytes()
+    if not body.startswith((b"\xff\xd8", b"\x89PNG")):
+        return None, None, None, 0.0
     content_type = "image/png" if file_name.lower().endswith(".png") else "image/jpeg"
+    return body, content_type, file_name, frame_path.stat().st_mtime
+
+
+def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | None, str | None, str | None]:
+    """Read the freshest CCTV frame; avoid stale live_status after sender switches."""
+    now = time.time()
+    live_status = read_live_cctv_status(capture_dir)
+    live_candidate = None
+    if live_status and float(live_status.get("age_seconds") or 999.0) <= 2.0:
+        live_candidate = _read_safe_frame(capture_dir, str(live_status.get("file_name") or ""))
+    summary = list_local_capture_records(capture_dir, limit=1)
+    records = summary.get("records", []) if isinstance(summary, dict) else []
+    manifest_candidate = None
+    if records:
+        manifest_candidate = _read_safe_frame(capture_dir, str(records[0].get("file_name") or ""))
+    candidates = [c for c in (live_candidate, manifest_candidate) if c and c[0] is not None]
+    if not candidates:
+        return None, None, None
+    body, content_type, file_name, _mtime = max(candidates, key=lambda item: item[3])
     return body, content_type, file_name
 
 
@@ -2285,6 +2321,33 @@ def _operator_home_summary_table(db_path: Path) -> str:
         for row in admin_operator_home_summary(db_path)
     )
     return f"<table><thead><tr><th>페이지</th><th>이동</th><th>현재 요약</th><th>다음 확인</th></tr></thead><tbody>{rows}</tbody></table>"
+
+
+def _admin_required_page_status_table() -> str:
+    """Return a dashboard-safe route status table without raw API links."""
+    visible_rows = [
+        ("/", "로그인/회원가입", "시작 화면", "로그인/회원가입을 먼저 표시"),
+        ("/dashboard", "관리자 개요", "운영", "한눈에 보기와 우선 조치"),
+        ("/cameras", "카메라 관리", "운영", "카메라 online/stale/offline 확인"),
+        ("/events", "이벤트/처리 workflow", "운영", "new -> acknowledged -> resolved 처리"),
+        ("/auth", "인증/세션 관리", "운영", "로컬 mock 로그인/회원가입"),
+        ("/session", "현재 세션", "운영", "현재 브라우저 세션과 폐기"),
+        ("/model", "모델/YOLO 상태", "운영", "fallback/실제 모델 준비 확인"),
+        ("/settings", "운영 설정", "운영", "하드코딩 금지 정책 확인"),
+        ("/db-guide", "DB 확인 안내", "매니저", "SQLite 읽기 전용 절차"),
+        ("/work-status", "작업 현황", "매니저", "9520 작업 현황 분리"),
+        ("/developer", "고급/API/테스트", "고급", "raw JSON과 curl smoke 전용"),
+    ]
+    rows = "".join(
+        "<tr>"
+        f"<td><a class=\"button\" href=\"{html.escape(path)}\">{html.escape(path)}</a></td>"
+        f"<td>{html.escape(title)}</td>"
+        f"<td>{html.escape(group)}</td>"
+        f"<td>{html.escape(check)}</td>"
+        "</tr>"
+        for path, title, group, check in visible_rows
+    )
+    return f"<table><thead><tr><th>경로</th><th>페이지 제목</th><th>구분</th><th>운영 확인</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
 def _admin_route_flow_rows() -> list[dict[str, Any]]:
@@ -5315,6 +5378,9 @@ def render_admin_page(
         content += f"""<section class="card ok"><h2>페이지별 운영 홈 요약</h2>
 <p class="small">관리자 개요에서 각 별도 페이지의 현재 상태와 다음 확인 작업을 바로 고릅니다. 이 표는 raw JSON 링크가 아니라 운영 페이지 이동만 제공합니다.</p>
 {_operator_home_summary_table(db_path)}</section>"""
+        content += f"""<section class="card ok"><h2>필수 페이지 상태판</h2>
+<p class="small">Priority 0 필수 화면을 운영자가 바로 열 수 있게 모았습니다. 이 표는 HTML 페이지 이동만 제공하며 API 원문 링크는 고급/API 전용 화면에 둡니다.</p>
+{_admin_required_page_status_table()}</section>"""
         content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
         content += _operator_completion_summary_html()
         content += _operator_readiness_html(db_path)
@@ -6088,24 +6154,39 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_common_security_headers()
             self.end_headers()
             frame_interval = 1.0 / stream_fps
-            # Keep one browser stream open. Repeat the newest received 1080p frame at target fps.
+            last_signature = None
+            last_send_at = 0.0
+            sequence = 0
+            # Send only fresh/new frames at up to target fps. Avoid repeating stale frames at 30fps,
+            # which makes the browser buffer old images and appear delayed/black after sender switches.
             while True:
                 frame, content_type, file_name = latest_cctv_frame_bytes(self.capture_dir)
                 if frame is None:
-                    time.sleep(frame_interval)
+                    time.sleep(min(0.1, frame_interval))
                     continue
+                signature = (file_name, len(frame), frame[:32], frame[-32:])
+                now = time.time()
+                if signature == last_signature and now - last_send_at < 0.5:
+                    time.sleep(min(0.02, frame_interval))
+                    continue
+                sleep_needed = frame_interval - (now - last_send_at)
+                if sleep_needed > 0:
+                    time.sleep(min(sleep_needed, frame_interval))
+                sequence += 1
                 try:
                     self.wfile.write(f"--{boundary}\r\n".encode("ascii"))
                     self.wfile.write(f"Content-Type: {content_type}\r\n".encode("ascii"))
                     self.wfile.write(f"Content-Length: {len(frame)}\r\n".encode("ascii"))
                     self.wfile.write(f"X-ABC-Frame-Name: {file_name}\r\n".encode("utf-8"))
+                    self.wfile.write(f"X-ABC-Frame-Sequence: {sequence}\r\n".encode("ascii"))
                     self.wfile.write(f"X-ABC-Target-FPS: {stream_fps}\r\n\r\n".encode("ascii"))
                     self.wfile.write(frame)
                     self.wfile.write(b"\r\n")
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                    last_signature = signature
+                    last_send_at = time.time()
+                except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
                     break
-                time.sleep(frame_interval)
         elif path == "/api/cctv/latest-frame":
             file_name = Path(str(params.get("file_name", [""])[0] or "")).name
             if not file_name.lower().endswith((".jpg", ".jpeg", ".png")):
