@@ -1260,6 +1260,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>컬럼 allowlist</td><td>예시 명령처럼 필요한 컬럼명만 선택</td><td><code>select *</code>를 사용하지 않음</td>", rendered)
         self.assertIn("일반 운영자는 이 절차 대신 카메라/이벤트/인증/모델 페이지를 사용합니다.", rendered)
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered)
+        self.assertIn("읽기 전용 연결 확인", rendered)
+        self.assertIn("PRAGMA query_only=ON; select count(*) as table_count", rendered)
         self.assertNotIn("token_hash", rendered)
         self.assertNotIn("password_hash", rendered)
         self.assertFalse(guide["policy"]["normal_operator_pages_show_link"])

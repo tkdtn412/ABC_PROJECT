@@ -5448,6 +5448,10 @@ def _db_guide_content(db_path: Path) -> str:
     )
     quick_commands = [
         (
+            "읽기 전용 연결 확인",
+            'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as table_count from sqlite_master where type=\'table\' and name not like \'sqlite_%\';"',
+        ),
+        (
             "스키마/인덱스",
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select tbl_name,name,sql from sqlite_schema where type=\'index\' and sql is not null order by tbl_name,name;"',
         ),
