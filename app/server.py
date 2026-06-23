@@ -78,6 +78,7 @@ LIVE_FRAME_LOCK = threading.RLock()
 LIVE_FRAME_CONDITION = threading.Condition(LIVE_FRAME_LOCK)
 LIVE_FRAME_CACHE: dict[str, Any] = {}
 LIVE_FRAME_TIMES: deque[tuple[float, int, str]] = deque(maxlen=300)
+LIVE_FRAME_IGNORED_TIMES: deque[tuple[float, int, int, str]] = deque(maxlen=300)
 EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
     "password_hash",
@@ -109,6 +110,21 @@ def note_live_frame_arrival(capture_dir: Path, frame_id: int) -> None:
     LIVE_FRAME_TIMES.append((time.time(), int(frame_id or 0), safe_dir))
 
 
+def should_accept_live_frame(capture_dir: Path, frame_id: int) -> tuple[bool, int]:
+    """Reject duplicate/older frame IDs so the operator view never goes backward."""
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    with LIVE_FRAME_LOCK:
+        current_id = int(LIVE_FRAME_CACHE.get("frame_count") or 0) if str(LIVE_FRAME_CACHE.get("capture_dir") or "") == safe_dir else 0
+        candidate_id = int(frame_id or 0)
+        if candidate_id > 0 and current_id > 0 and candidate_id <= current_id:
+            LIVE_FRAME_IGNORED_TIMES.append((time.time(), candidate_id, current_id, safe_dir))
+            return False, current_id
+        return True, current_id
+
+
 def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float = 5.0) -> dict[str, Any]:
     try:
         safe_dir = str(capture_dir.resolve())
@@ -125,13 +141,23 @@ def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float
         actual_ingress_fps = 0.0
     frame_ids = [frame_id for _ts, frame_id in samples]
     duplicate_count = len(frame_ids) - len(set(frame_ids))
+    out_of_order_count = sum(1 for previous, current in zip(frame_ids, frame_ids[1:]) if current <= previous)
+    ignored_cutoff = now - max(1.0, window_seconds)
+    with LIVE_FRAME_LOCK:
+        ignored_samples = [
+            (ts, frame_id, current_id)
+            for ts, frame_id, current_id, sample_dir in LIVE_FRAME_IGNORED_TIMES
+            if sample_dir == safe_dir and ts >= ignored_cutoff
+        ]
     return {
         "actual_ingress_fps": actual_ingress_fps,
         "sample_window_seconds": window_seconds,
         "sample_count": len(samples),
         "duplicate_count": duplicate_count,
+        "out_of_order_count": out_of_order_count,
+        "ignored_stale_frame_count": len(ignored_samples),
         "target_fps": C920_TARGET_FPS,
-        "duplicate_frame_policy": "frame_id_no_repeat",
+        "duplicate_frame_policy": "frame_id_monotonic_no_repeat",
         "buffer_policy": "latest_frame_only_drop_old_frames",
     }
 
@@ -414,19 +440,21 @@ def public_c920_sender_control() -> dict[str, Any]:
             "width": C920_TARGET_WIDTH,
             "height": C920_TARGET_HEIGHT,
             "fps": int(C920_TARGET_FPS),
-            "required_sender": "scripts/c920_frame_uploader.py",
-            "required_ingest_path": "/api/cctv/frame-upload",
+            "required_sender": "scripts/c920_stream_sender.py",
+            "required_ingest_path": "/api/cctv/mjpeg-upload",
             "sender_args": {
-                "server_url": "http://54.87.186.216:9620",
+                "server_host": "54.87.186.216",
+                "server_port": 9620,
                 "camera_id": C920_CAMERA_ID,
                 "width": C920_TARGET_WIDTH,
                 "height": C920_TARGET_HEIGHT,
                 "fps": int(C920_TARGET_FPS),
                 "windows_device_name": "HD Pro Webcam C920",
+                "copy_camera_mjpeg": True,
             },
             "ack_required": True,
             "ack_endpoint": "/api/cameras/heartbeat",
-            "ack_message_ko": "HTTP sender-control fallback 수신 확인 후 scripts/c920_frame_uploader.py를 실행하세요.",
+            "ack_message_ko": "HTTP sender-control fallback 수신 확인 후 scripts/c920_stream_sender.py를 실행하세요.",
         }
     sender_status = _safe_json_file(SENDER_STATUS_PATH)
     status_updated_at = sender_status.get("updated_at")
@@ -1320,6 +1348,109 @@ def admin_overview_at_a_glance(db_path: Path) -> dict[str, Any]:
             "labels_match_dashboard": True,
             "raw_json_links_rendered_on_operator_pages": False,
             "db_commands_rendered": False,
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
+            "metadata_only": True,
+        },
+    }
+
+
+def admin_ui_release_status(db_path: Path) -> dict[str, Any]:
+    """Return one compact release gate for the 9620 multi-page admin UI."""
+    route_health = admin_route_health_summary()
+    readiness = admin_route_readiness_matrix()
+    acceptance = admin_priority_zero_acceptance(db_path)
+    overview = admin_overview_at_a_glance(db_path)
+    acceptance_checks = acceptance.get("checks", []) if isinstance(acceptance.get("checks"), list) else []
+    readiness_rows = readiness.get("rows", []) if isinstance(readiness.get("rows"), list) else []
+    required_visible_routes = [
+        "/",
+        "/login",
+        "/dashboard",
+        "/cameras",
+        "/events",
+        "/auth",
+        "/model",
+        "/settings",
+        "/developer",
+        "/db-guide",
+        "/work-status",
+    ]
+    release_checks = [
+        {
+            "key": "login_signup_first",
+            "label_ko": "첫 화면 로그인/회원가입",
+            "ok": any(check.get("item") == "첫 화면 로그인/회원가입" and check.get("ok") for check in acceptance_checks),
+            "route": "/",
+        },
+        {
+            "key": "separate_admin_routes",
+            "label_ko": "별도 관리자 페이지",
+            "ok": route_health.get("ok") is True and readiness.get("ok") is True,
+            "route": "/dashboard",
+        },
+        {
+            "key": "operator_overview_cards",
+            "label_ko": "개요 한눈에 보기",
+            "ok": len(overview.get("cards", [])) >= 5,
+            "route": "/dashboard",
+        },
+        {
+            "key": "raw_api_advanced_only",
+            "label_ko": "raw API 고급/API 전용",
+            "ok": acceptance.get("visible_raw_link_page") == "/developer",
+            "route": "/developer",
+        },
+        {
+            "key": "db_read_only_guide",
+            "label_ko": "DB 읽기 전용 안내",
+            "ok": any(check.get("item") == "DB 확인 안내" and check.get("ok") for check in acceptance_checks),
+            "route": "/db-guide",
+        },
+        {
+            "key": "work_status_separated",
+            "label_ko": "작업 현황 9520 분리",
+            "ok": route_health.get("work_status_page") == "/work-status",
+            "route": "/work-status",
+        },
+    ]
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_ui_release_status",
+        "generated_at": utc_now(),
+        "ok": all(check["ok"] for check in release_checks),
+        "release_gate": "priority_zero_multi_page_admin_ui",
+        "first_screen": {
+            "route": "/",
+            "title": "로그인/회원가입",
+            "post_login_route": "/dashboard",
+        },
+        "required_visible_routes": required_visible_routes,
+        "release_checks": release_checks,
+        "route_count": {
+            "required_visible": len(required_visible_routes),
+            "readiness_rows": len(readiness_rows),
+            "operator": route_health.get("group_counts", {}).get("operator", 0),
+        },
+        "visible_pages": {
+            "normal_operator": ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"],
+            "manager_db": "/db-guide",
+            "developer_advanced": "/developer",
+            "work_status": "/work-status",
+        },
+        "overview_labels": [card.get("label_ko") for card in overview.get("cards", [])],
+        "raw_json_link_visible_only_on": "/developer",
+        "db_commands_visible_only_on": "/db-guide",
+        "policy": {
+            "normal_operator_pages_show_raw_json_links": False,
+            "normal_operator_pages_show_db_commands": False,
+            "dashboardworker_qaworker_wording": "통합 작업에 포함/자동 검증",
+            "safe_for_dashboard_state": True,
         },
         "privacy": {
             "contains_auth_token_values": False,
@@ -2691,6 +2822,25 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
     width, height = image_dimensions_from_bytes(frame_bytes, content_type)
     frame_count = int(payload.get("frame_count") or 0)
     is_live_frame = frame_path.name.endswith("_live.jpg")
+    if is_live_frame:
+        accepted, current_frame_id = should_accept_live_frame(safe_dir, frame_count)
+        if not accepted:
+            return {
+                "camera_id": camera_id,
+                "captured_at": captured_at,
+                "file_name": frame_path.name,
+                "size_bytes": len(frame_bytes),
+                "content_type": content_type,
+                "width": width,
+                "height": height,
+                "frame_count": frame_count,
+                "ignored_stale_frame": True,
+                "current_frame_count": current_frame_id,
+                "privacy": "server_private_frame_storage_manifest_only",
+                "frame_quality": frame_quality_summary(
+                    {"width": width, "height": height, "content_type": content_type, "size_bytes": len(frame_bytes)}
+                ),
+            }
     # Live operator view is memory-first. Persisting every 1080p frame and
     # appending every manifest row costs too much CPU/IO for 30fps display.
     should_persist = (not is_live_frame) or frame_count <= 1 or frame_count % 30 == 0
@@ -2731,6 +2881,11 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
             tmp_status_path.write_text(json.dumps(live_status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
             tmp_status_path.replace(status_path)
         with LIVE_FRAME_CONDITION:
+            accepted, current_frame_id = should_accept_live_frame(safe_dir, live_status["frame_count"])
+            if not accepted:
+                record["ignored_stale_frame"] = True
+                record["current_frame_count"] = current_frame_id
+                return record
             note_live_frame_arrival(safe_dir, live_status["frame_count"])
             LIVE_FRAME_CACHE.clear()
             LIVE_FRAME_CACHE.update(
@@ -2813,6 +2968,26 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     if safe_dir not in frame_path.parents:
         raise ValueError("invalid_camera_id")
     tmp_path = frame_path.with_name(f".{frame_path.name}.{frame_count}.{time.time_ns()}.tmp")
+    accepted, current_frame_id = should_accept_live_frame(safe_dir, frame_count)
+    if not accepted:
+        width, height = image_dimensions_from_bytes(frame_bytes, "image/jpeg")
+        status = {
+            "camera_id": camera_id,
+            "captured_at": utc_now(),
+            "file_name": file_name,
+            "size_bytes": len(frame_bytes),
+            "content_type": "image/jpeg",
+            "width": width,
+            "height": height,
+            "frame_count": frame_count,
+            "current_frame_count": current_frame_id,
+            "ignored_stale_frame": True,
+            "received_fps": 0.0,
+            "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
+            "source": "raw_mjpeg_stream_upload",
+        }
+        status["frame_quality"] = frame_quality_summary(status)
+        return status
     tmp_path.write_bytes(frame_bytes)
     tmp_path.replace(frame_path)
     elapsed = max(0.001, time.time() - started_at)
@@ -2836,6 +3011,11 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     tmp_status_path.replace(status_path)
     with LIVE_FRAME_CONDITION:
+        accepted, current_frame_id = should_accept_live_frame(safe_dir, frame_count)
+        if not accepted:
+            status["ignored_stale_frame"] = True
+            status["current_frame_count"] = current_frame_id
+            return status
         note_live_frame_arrival(safe_dir, frame_count)
         LIVE_FRAME_CACHE.clear()
         LIVE_FRAME_CACHE.update(
@@ -7965,7 +8145,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -8194,6 +8374,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_operator_start_check(self.db_path))
         elif path == "/api/admin-priority-zero-acceptance":
             self.send_json(admin_priority_zero_acceptance(self.db_path))
+        elif path == "/api/admin-ui-release-status":
+            self.send_json(admin_ui_release_status(self.db_path))
         elif path == "/api/admin-operator-readiness":
             self.send_json(admin_operator_readiness(self.db_path))
         elif path == "/api/admin-operator-page-boundary":
@@ -8795,6 +8977,25 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(exc)}, status=400)
                 return
             camera_id = frame["camera_id"]
+            frame_count = int(frame.get("frame_count") or 0)
+            is_live_hot_path = str(frame.get("file_name") or "").endswith("_live.jpg")
+            should_update_db = (not is_live_hot_path) or frame_count <= 1 or frame_count % 30 == 0
+            if not should_update_db:
+                self.send_json(
+                    {
+                        "uploaded": True,
+                        "frame": frame,
+                        "db_update_skipped": "live_frame_hot_path",
+                        "policy": {
+                            "actual_frame_pixels_stored_on_server": True,
+                            "latest_frame_only": True,
+                            "api_response_contains_pixels": False,
+                            "contains_private_paths": False,
+                            "db_heartbeat_throttled": True,
+                        },
+                    }
+                )
+                return
             camera = update_camera_heartbeat(self.db_path, camera_id=camera_id, status="online")
             if camera is None:
                 camera = upsert_camera(
@@ -9165,7 +9366,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         request_path = urlparse(getattr(self, "path", "")).path
-        if request_path in {"/api/cctv/frame-binary", "/api/cctv/mjpeg-upload", "/api/cctv/stream.mjpg"}:
+        if request_path in {"/api/cctv/frame-upload", "/api/cctv/frame-binary", "/api/cctv/mjpeg-upload", "/api/cctv/stream.mjpg"}:
             return
         log_dir = ROOT / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)

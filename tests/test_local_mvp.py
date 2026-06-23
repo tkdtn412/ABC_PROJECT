@@ -932,6 +932,39 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)
 
+    def test_admin_ui_release_status_is_developer_only_and_summarizes_priority_zero(self):
+        release = self.get_json("/api/admin-ui-release-status")
+        developer = self.html("/developer")
+        overview = self.html("/dashboard")
+        landing = self.html("/")
+        raw = json.dumps(release, ensure_ascii=False)
+
+        self.assertTrue(release["ok"])
+        self.assertEqual(release["scope"], "admin_ui_release_status")
+        self.assertEqual(release["release_gate"], "priority_zero_multi_page_admin_ui")
+        self.assertEqual(release["first_screen"]["route"], "/")
+        self.assertEqual(release["first_screen"]["title"], "로그인/회원가입")
+        self.assertEqual(release["first_screen"]["post_login_route"], "/dashboard")
+        self.assertIn("/developer", release["required_visible_routes"])
+        self.assertIn("/db-guide", release["required_visible_routes"])
+        self.assertIn("/work-status", release["required_visible_routes"])
+        self.assertIn("카메라 수/온라인", release["overview_labels"])
+        self.assertIn("이벤트 수/신규/미해결", release["overview_labels"])
+        self.assertEqual(release["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(release["db_commands_visible_only_on"], "/db-guide")
+        self.assertFalse(release["policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertEqual(release["policy"]["dashboardworker_qaworker_wording"], "통합 작업에 포함/자동 검증")
+        by_key = {check["key"]: check for check in release["release_checks"]}
+        self.assertTrue(by_key["login_signup_first"]["ok"])
+        self.assertTrue(by_key["separate_admin_routes"]["ok"])
+        self.assertTrue(by_key["raw_api_advanced_only"]["ok"])
+        self.assertIn('href="/api/admin-ui-release-status"', developer)
+        self.assertNotIn('href="/api/admin-ui-release-status"', overview)
+        self.assertNotIn('href="/api/admin-ui-release-status"', landing)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("session_token", raw)
+
     def test_admin_page_role_cards_are_developer_only_route_boundary(self):
         cards = self.get_json("/api/admin-page-role-cards")
         developer = self.html("/developer")
@@ -1094,6 +1127,37 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("image_base64", json.dumps(uploaded, ensure_ascii=False))
         self.assertNotIn("frame_path", json.dumps(uploaded, ensure_ascii=False))
 
+    def test_cctv_ignores_out_of_order_live_frames_to_prevent_previous_frame_flash(self):
+        def jpeg_with_payload(label: str) -> bytes:
+            return (
+                b"\xff\xd8"
+                b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+                b"\xff\xc0\x00\x11\x08\x04\x38\x07\x80\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+                + label.encode("ascii")
+                + b"\xff\xd9"
+            )
+
+        started_at = time.time()
+        for frame_id, label in ((10, "newer"), (9, "older")):
+            req = request.Request(
+                f"http://127.0.0.1:{self.port}/api/cctv/frame-binary?camera_id=c920-laptop-usb&frame={frame_id}&started_at={started_at}",
+                data=jpeg_with_payload(label),
+                method="POST",
+                headers={"Content-Type": "image/jpeg", "Content-Length": str(len(jpeg_with_payload(label)))},
+            )
+            with request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                uploaded = json.loads(resp.read().decode("utf-8"))
+            if frame_id == 9:
+                self.assertTrue(uploaded["frame"]["ignored_stale_frame"])
+                self.assertEqual(uploaded["frame"]["current_frame_count"], 10)
+
+        state = self.get_json("/api/cctv/live-state")
+        self.assertEqual(state["latest_capture"]["frame_count"], 10)
+        self.assertEqual(state["live_metrics"]["out_of_order_count"], 0)
+        self.assertGreaterEqual(state["live_metrics"]["ignored_stale_frame_count"], 1)
+        self.assertEqual(state["live_metrics"]["duplicate_frame_policy"], "frame_id_monotonic_no_repeat")
+
     def test_cctv_stream_sends_new_frame_ids_without_duplicate_buffering(self):
         def jpeg_with_payload(index):
             return (
@@ -1147,7 +1211,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         html = self.html("/cctv-live")
         state = self.get_json("/api/cctv/live-state")
         self.assertGreaterEqual(state["live_metrics"]["actual_ingress_fps"], 1.0)
-        self.assertEqual(state["live_metrics"]["duplicate_frame_policy"], "frame_id_no_repeat")
+        self.assertEqual(state["live_metrics"]["duplicate_frame_policy"], "frame_id_monotonic_no_repeat")
+        self.assertEqual(state["live_metrics"].get("out_of_order_count"), 0)
+        self.assertIn("ignored_stale_frame_count", state["live_metrics"])
         self.assertNotIn("http://127.0.0.1:9786/stream.mjpg", html)
         self.assertIn("서버 수신 FPS", html)
         self.assertIn("표시 FPS", html)
