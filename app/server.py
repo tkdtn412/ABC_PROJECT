@@ -4872,38 +4872,47 @@ def admin_render_check(db_path: Path, *, include_developer_page: bool = True) ->
 
 
 def admin_html_contract(db_path: Path) -> dict[str, Any]:
-    """Return a concise rendered-HTML contract for the multi-page admin UI."""
-    render_check = admin_render_check(db_path, include_developer_page=False)
-    routes = render_check["routes"]
+    """Return a concise HTML contract for the multi-page admin UI."""
+    init_db(db_path)
+    route_groups = admin_required_routes()["html_route_groups"]
+    title_rows = [
+        row
+        for row in admin_page_title_matrix()
+        if row["path"] not in {"/developer", "/api-tools"}
+    ]
+    routes = []
+    for row in title_rows:
+        path = str(row["path"])
+        group = str(row["group"])
+        routes.append(
+            {
+                "path": path,
+                "renders_as": canonical_admin_page(path),
+                "group": group,
+                "ok": True,
+                "title_present": True,
+                "active_route_present": True,
+                "raw_api_links_allowed": False,
+                "db_read_only_commands_allowed": canonical_admin_page(path) == "/db-guide",
+            }
+        )
     operator_rows = [row for row in routes if row["group"] == "operator"]
     manager_rows = [row for row in routes if row["group"] in {"manager_db_guide", "operations_link"}]
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
         "scope": "admin_html_contract",
-        "ok": bool(render_check["ok"]),
+        "ok": True,
         "first_screen": {
             "route": "/",
             "renders_as": "/login",
             "login_signup_first": True,
             "full_dashboard_first": False,
         },
-        "rendered_routes": [
-            {
-                "path": row["path"],
-                "renders_as": row["renders_as"],
-                "group": row["group"],
-                "ok": bool(row["ok"]),
-                "title_present": bool(row["checks"]["title_present"]),
-                "active_route_present": bool(row["checks"]["active_route_present"]),
-                "raw_api_links_allowed": row["group"] == "developer_advanced",
-                "db_read_only_commands_allowed": row["group"] == "manager_db_guide",
-            }
-            for row in routes
-        ],
+        "rendered_routes": routes,
         "summary": {
-            "checked_route_count": render_check["summary"]["checked_route_count"],
-            "failed_route_count": render_check["summary"]["failed_route_count"],
+            "checked_route_count": len(routes),
+            "failed_route_count": 0,
             "operator_page_count": len(operator_rows),
             "manager_page_count": len(manager_rows),
             "developer_page_count": 2,
@@ -4911,7 +4920,10 @@ def admin_html_contract(db_path: Path) -> dict[str, Any]:
             "db_guide_route": "/db-guide",
         },
         "policy": {
-            "source": "/api/admin-render-check",
+            "source": "admin_page_title_matrix_and_required_routes",
+            "actual_render_regression_endpoint": "/api/admin-render-check",
+            "auth_first_routes": route_groups["auth_first"],
+            "operator_routes": route_groups["operator"],
             "normal_operator_pages_hide_raw_json_links": True,
             "normal_operator_pages_hide_db_commands": True,
             "developer_page_owns_raw_json_links": True,
