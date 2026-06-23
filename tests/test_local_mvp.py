@@ -5330,6 +5330,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(pipeline["input_contract"]["frame_paths_allowed"])
         self.assertTrue(pipeline["fallback_detector_active"])
         self.assertFalse(pipeline["real_model_inference_active"])
+        self.assertTrue(pipeline["event_details_contract"]["records_detector_mode"])
+        self.assertTrue(pipeline["event_details_contract"]["records_backend_type"])
+        self.assertTrue(pipeline["event_details_contract"]["records_fallback_active"])
+        self.assertFalse(pipeline["event_details_contract"]["model_absolute_path_exposed"])
         self.assertEqual(pipeline["event_policy"]["event_status_default"], "new")
         self.assertTrue(pipeline["event_policy"]["roi_filter_enabled_when_camera_settings_roi_exists"])
         self.assertEqual(pipeline["privacy"]["raw_json_link_visible_only_on"], "/developer")
@@ -6872,6 +6876,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(high["event"]["label"], "road_obstacle")
         self.assertEqual(high["event"]["risk"], "high")
         self.assertEqual(high["event"]["details"]["privacy"], "metadata_only_no_frame_storage")
+        self.assertEqual(high["event"]["details"]["detector_pipeline"]["backend_type"], "metadata_fallback")
+        self.assertTrue(high["event"]["details"]["detector_pipeline"]["fallback_detector_active"])
+        self.assertFalse(high["event"]["details"]["detector_pipeline"]["real_model_inference_active"])
+        self.assertFalse(high["event"]["details"]["detector_pipeline"]["model_file_present"])
+        self.assertEqual(high["event"]["details"]["detector_pipeline"]["privacy"], "no_model_absolute_path_no_frame_pixels")
         self.assertEqual(summary["event_count"], 1)
 
     def test_detect_metadata_applies_roi_and_cooldown_policy(self):

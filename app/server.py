@@ -1106,6 +1106,13 @@ def public_model_event_pipeline() -> dict[str, Any]:
         "backend_type": detector.get("backend_type"),
         "fallback_detector_active": fallback_active,
         "real_model_inference_active": real_active,
+        "event_details_contract": {
+            "records_detector_mode": True,
+            "records_backend_type": True,
+            "records_real_inference_active": True,
+            "records_fallback_active": True,
+            "model_absolute_path_exposed": False,
+        },
         "event_policy": {
             "roi_filter_enabled_when_camera_settings_roi_exists": True,
             "cooldown_enabled_when_camera_settings_event_cooldown_seconds_exists": True,
@@ -9949,6 +9956,17 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 return
             details = dict(detection.details)
             details["event_policy"] = policy.details
+            detector_status = public_detector_summary()
+            details["detector_pipeline"] = {
+                "mode": detector_status.get("current_mode"),
+                "backend_type": detector_status.get("backend_type"),
+                "fallback_detector_active": bool(detector_status.get("fallback_detector_active")),
+                "real_model_inference_active": bool(detector_status.get("real_model_inference_active")),
+                "model_status": detector_status.get("model_status"),
+                "model_path_configured": bool(detector_status.get("model_path_configured")),
+                "model_file_present": bool(detector_status.get("model_file_present")),
+                "privacy": "no_model_absolute_path_no_frame_pixels",
+            }
             event = create_event(
                 self.db_path,
                 camera_id=camera_id,
