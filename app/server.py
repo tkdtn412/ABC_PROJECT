@@ -6370,6 +6370,32 @@ def _runtime_worker_table(summary: dict[str, Any]) -> str:
     return f"<table><thead><tr><th>작업자</th><th>상태</th><th>현재 역할/요약</th><th>heartbeat</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
+def _operator_route_check_table() -> str:
+    """Render a compact operator-only route checklist for the overview page."""
+    rows = [
+        ("1", "로그인/회원가입", "/login", "첫 화면에서 인증을 시작"),
+        ("2", "관리자 개요", "/dashboard", "카메라/이벤트/인증/모델 한눈에 보기"),
+        ("3", "카메라 관리", "/cameras", "online/stale/offline 및 capture/probe 확인"),
+        ("4", "CCTV 실시간 영상", "/cctv-live", "C920 수신 FPS, 지연, 중복 프레임 확인"),
+        ("5", "이벤트/처리", "/events?unresolved_only=1", "new -> acknowledged -> resolved 처리"),
+        ("6", "현재 세션", "/session", "브라우저 세션과 서버 세션 상태 확인"),
+        ("7", "모델/YOLO", "/model", "fallback/실제 모델 준비 상태 확인"),
+    ]
+    rendered_rows = "".join(
+        "<tr>"
+        f"<td>{order}</td>"
+        f"<td>{html.escape(label)}</td>"
+        f"<td><a class=\"button\" href=\"{html.escape(route)}\">{html.escape(route)}</a></td>"
+        f"<td>{html.escape(check)}</td>"
+        "</tr>"
+        for order, label, route, check in rows
+    )
+    return (
+        "<table><thead><tr><th>순서</th><th>운영 페이지</th><th>경로</th><th>확인 내용</th></tr></thead>"
+        f"<tbody>{rendered_rows}</tbody></table>"
+    )
+
+
 def render_admin_page(
     db_path: Path,
     page: str,
@@ -6412,6 +6438,9 @@ def render_admin_page(
 <tr><td>작업 현황 9520</td><td><a class="button" href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a></td><td><a class="button" href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></td><td>장기 작업, 비용, Codex 사용량, worker 상태 확인</td></tr>
 </tbody></table>
 <p class="small">API 원문과 curl smoke 링크는 이 표가 아니라 <code>/developer</code> 고급/API 전용 화면에서만 확인합니다.</p></section>
+<section class="card ok"><h2>운영 route 점검 순서</h2>
+<p class="small">비기술 운영자가 로그인 후 별도 관리자 페이지를 어떤 순서로 열어야 하는지 요약합니다. 이 표는 HTML route만 제공하고 raw API, DB 조회 명령, 세션 원문은 표시하지 않습니다.</p>
+{_operator_route_check_table()}</section>
 <section class="card ok"><h2>첫 사용 완료 체크</h2>
 <p class="small">처음 들어온 운영자가 로그인/회원가입 후 이 개요 화면에서 바로 확인할 최소 업무입니다. 버튼은 모두 별도 관리자 페이지로 이동하며 raw API나 DB 직접 조회 명령을 열지 않습니다.</p>
 <table><thead><tr><th>완료 기준</th><th>확인 화면</th><th>운영자 판단</th></tr></thead><tbody>
