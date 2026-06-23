@@ -1294,6 +1294,11 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
             self.assertIn("금지 명령 체크", body)
             self.assertIn("SQLite 위치와 읽기 전용 조회 명령", body)
+            self.assertIn("매니저 복사용 DB 확인 순서", body)
+            self.assertIn("<th>순서</th><th>제목</th><th>복사 명령</th><th>이유</th><th>공유 가능</th>", body)
+            self.assertIn("<td>앱 상태 확인</td>", body)
+            self.assertIn("<td>카메라 운영 상태 확인</td>", body)
+            self.assertIn("<td>세션 안전 요약 확인</td>", body)
             self.assertNotIn('href="/api/dashboard-state"', body)
             self.assertNotIn('href="/api/status"', body)
             self.assertNotIn("token_hash", body)
@@ -4647,6 +4652,40 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("metadata_json", raw)
         self.assertNotIn("must-not-leak", raw)
         self.assertNotIn("/home/jjy_laptop/private", raw)
+
+    def test_db_read_only_checklist_includes_manager_copy_sequence_without_secret_values(self):
+        checklist = self.get_json("/api/db/read-only-checklist")
+        dashboard = self.html("/dashboard")
+        db_guide = self.html("/db-guide")
+        raw = json.dumps(checklist, ensure_ascii=False)
+        by_title = {step["title"]: step for step in checklist["manager_copy_sequence"]}
+
+        self.assertTrue(checklist["policy"]["manager_copy_sequence_commands_are_read_only"])
+        self.assertEqual(checklist["visible_page"], "/db-guide")
+        self.assertEqual(checklist["raw_json_link_visible_only_on"], "/developer")
+        self.assertIn("앱 상태 확인", by_title)
+        self.assertIn("DB 파일/테이블 확인", by_title)
+        self.assertIn("카메라 운영 상태 확인", by_title)
+        self.assertIn("이벤트 처리 상태 확인", by_title)
+        self.assertIn("세션 안전 요약 확인", by_title)
+        self.assertTrue(
+            all(
+                "curl -fsS http://127.0.0.1:9620/api/health" in step["command"]
+                or "sqlite3 -readonly local_storage/abc_road_cctv.db" in step["command"]
+                for step in checklist["manager_copy_sequence"]
+            )
+        )
+        self.assertIn("매니저 복사용 DB 확인 순서", db_guide)
+        self.assertIn("DB 파일/테이블 확인", db_guide)
+        self.assertIn("이벤트 처리 상태 확인", db_guide)
+        self.assertNotIn("매니저 복사용 DB 확인 순서", dashboard)
+        self.assertNotIn("admin@example.local", raw)
+        self.assertNotIn("local-test-password", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("password_salt", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("session_token", raw)
 
     def test_admin_db_safety_check_is_developer_only_and_privacy_safe(self):
         self.post_json(

@@ -1824,6 +1824,43 @@ def public_db_read_only_checklist(db_path: Path) -> dict[str, Any]:
     inspection = public_db_inspection(db_path)
     db_exists = bool(inspection.get("db_exists"))
     table_count = int(inspection.get("table_count", 0) or 0)
+    manager_copy_sequence = [
+        {
+            "order": 1,
+            "title": "앱 상태 확인",
+            "command": "curl -fsS http://127.0.0.1:9620/api/health",
+            "why": "DB 확인 전에 9620 앱 서버가 살아 있는지 확인",
+            "allowed_to_share": "HTTP 200 여부와 status ok",
+        },
+        {
+            "order": 2,
+            "title": "DB 파일/테이블 확인",
+            "command": 'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
+            "why": "ignored local SQLite 파일이 생성됐고 앱 테이블이 있는지 확인",
+            "allowed_to_share": "테이블명과 테이블 수",
+        },
+        {
+            "order": 3,
+            "title": "카메라 운영 상태 확인",
+            "command": 'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at,heartbeat_interval_seconds from cameras order by camera_id limit 20;"',
+            "why": "카메라 online/stale 판단에 필요한 공개 운영 컬럼만 확인",
+            "allowed_to_share": "camera_id, name, status, last_seen_at, heartbeat interval",
+        },
+        {
+            "order": 4,
+            "title": "이벤트 처리 상태 확인",
+            "command": 'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
+            "why": "최근 도로 위험 이벤트의 처리 상태만 확인",
+            "allowed_to_share": "event id, camera_id, label, risk, status, created_at",
+        },
+        {
+            "order": 5,
+            "title": "세션 안전 요약 확인",
+            "command": 'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
+            "why": "세션 원문 없이 만료/폐기 여부만 확인",
+            "allowed_to_share": "session id, user_id, created/expires/revoked time",
+        },
+    ]
     checks = [
         {
             "name": "9620 health 먼저 확인",
@@ -1897,6 +1934,7 @@ def public_db_read_only_checklist(db_path: Path) -> dict[str, Any]:
         "table_count": table_count,
         "checks": checks,
         "runbook": runbook,
+        "manager_copy_sequence": manager_copy_sequence,
         "all_required_checks_passed": all(bool(check["ok"]) for check in checks),
         "safe_pages": {
             "normal_operator_pages": ["/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"],
@@ -1914,6 +1952,11 @@ def public_db_read_only_checklist(db_path: Path) -> dict[str, Any]:
                 "curl -fsS http://127.0.0.1:9620/api/health" in step["command"]
                 or "sqlite3 -readonly local_storage/abc_road_cctv.db" in step["command"]
                 for step in runbook
+            ),
+            "manager_copy_sequence_commands_are_read_only": all(
+                "curl -fsS http://127.0.0.1:9620/api/health" in step["command"]
+                or "sqlite3 -readonly local_storage/abc_road_cctv.db" in step["command"]
+                for step in manager_copy_sequence
             ),
         },
         "privacy": {
@@ -7459,6 +7502,16 @@ def _db_guide_content(db_path: Path) -> str:
         "</tr>"
         for step in checklist["runbook"]
     )
+    copy_sequence_rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(step.get('order', '')))}</td>"
+        f"<td>{html.escape(str(step.get('title', '')))}</td>"
+        f"<td><code>{html.escape(str(step.get('command', '')))}</code></td>"
+        f"<td>{html.escape(str(step.get('why', '')))}</td>"
+        f"<td>{html.escape(str(step.get('allowed_to_share', '')))}</td>"
+        "</tr>"
+        for step in checklist["manager_copy_sequence"]
+    )
     preview_plan_rows = "".join(
         "<tr>"
         f"<td>{html.escape(str(item.get('label', '')))}</td>"
@@ -7499,6 +7552,7 @@ test -f local_storage/abc_road_cctv.db && echo "db file exists"
 command -v sqlite3 || echo "sqlite3 CLI 없음 - 아래 Python fallback 사용"</pre></section>
 <section class="card ok"><h2>읽기 전용 실행 전 점검</h2><p class="small">아래 표는 매니저가 DB 명령을 실행하기 전 확인할 체크리스트입니다. 이 페이지에는 점검용 경로만 표시하고 raw JSON 링크는 고급/API에만 둡니다.</p><table><thead><tr><th>확인</th><th>상태</th><th>수행</th><th>통과 기준</th></tr></thead><tbody>{checklist_rows}</tbody></table><p class="small">점검 API 경로: <code>/api/db/read-only-checklist</code></p></section>
 <section class="card ok"><h2>매니저 DB 점검 runbook</h2><p class="small">아래 순서대로 확인하면 9620 상태, 테이블 존재, 카메라/이벤트 운영 컬럼, 세션 안전 컬럼을 빠르게 볼 수 있습니다. 모든 명령은 health 조회 또는 <code>sqlite3 -readonly</code>만 사용합니다.</p><table><thead><tr><th>순서</th><th>확인</th><th>명령</th><th>정상 기준</th><th>공유 범위</th></tr></thead><tbody>{runbook_rows}</tbody></table></section>
+<section class="card ok"><h2>매니저 복사용 DB 확인 순서</h2><p class="small">보고 직전에 그대로 복사해 실행할 수 있는 최소 순서입니다. 각 명령은 값 변경 없이 health 또는 읽기 전용 SQLite 조회만 수행하고, 공유 범위도 운영 컬럼으로 제한합니다.</p><table><thead><tr><th>순서</th><th>제목</th><th>복사 명령</th><th>이유</th><th>공유 가능</th></tr></thead><tbody>{copy_sequence_rows}</tbody></table></section>
 <section class="card ok"><h2>매니저 DB 확인 체크리스트</h2><p class="small">DB를 직접 확인해야 할 때 이 네 가지 기준을 통과한 경우에만 결과를 공유합니다. 일반 운영자는 이 절차 대신 카메라/이벤트/인증/모델 페이지를 사용합니다.</p><table><thead><tr><th>확인</th><th>기준</th><th>통과 조건</th></tr></thead><tbody><tr><td>서버 생존</td><td><code>/api/health</code>가 응답</td><td>9620 앱 서버가 정상 응답</td></tr><tr><td>읽기 전용</td><td><code>-readonly</code> 또는 <code>mode=ro</code> 사용</td><td>쓰기/마이그레이션 명령을 실행하지 않음</td></tr><tr><td>컬럼 allowlist</td><td>예시 명령처럼 필요한 컬럼명만 선택</td><td><code>select *</code>를 사용하지 않음</td></tr><tr><td>공유 범위</td><td>카메라, 이벤트, 상태, 시간만 공유</td><td>인증 검증값, 세션 값, stream 참조, 로컬 파일 경로 제외</td></tr></tbody></table></section>
 <section class="card ok"><h2>테이블 미리보기 계획</h2><p class="small">매니저가 자주 확인하는 테이블별 조회 목적, 공개 컬럼 allowlist, 읽기 전용 명령을 한 표로 고정합니다. 이 표는 <code>/db-guide</code> 전용이며 일반 운영 페이지에는 표시하지 않습니다.</p><table><thead><tr><th>확인 목적</th><th>테이블</th><th>공개 컬럼 allowlist</th><th>읽기 전용 명령</th></tr></thead><tbody>{preview_plan_rows}</tbody></table></section>
 <section class="card ok"><h2>일반 운영 화면과의 분리</h2><p class="small">카메라 관리, 이벤트 처리, 인증/세션, 모델/YOLO, 운영 설정 화면에는 DB 직접 조회 명령을 표시하지 않습니다. DB 확인은 매니저가 필요할 때 이 <code>/db-guide</code> 화면에서만 진행하고, raw JSON 링크는 <code>/developer</code> 고급/API 화면에서만 확인합니다.</p><table><thead><tr><th>화면</th><th>표시 정책</th></tr></thead><tbody><tr><td>일반 운영 페이지</td><td>상태와 처리 버튼만 표시, DB 명령과 raw API 링크 숨김</td></tr><tr><td>DB 확인 안내</td><td>SQLite 위치, 읽기 전용 명령, 안전 조회 원칙만 표시</td></tr><tr><td>고급/API</td><td>개발자/매니저용 raw JSON, curl, smoke 링크 표시</td></tr></tbody></table></section>
