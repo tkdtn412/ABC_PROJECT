@@ -8785,6 +8785,12 @@ refreshCurrentSession();
 <tr><td>카메라 게이트</td><td>{'통과' if detector.get('camera_gate_passed') else '미통과/별도 확인'}</td><td>{html.escape(str(detector.get('camera_gate_note_ko') or '실제 화면 품질 지표를 별도로 확인'))}</td></tr>
 <tr><td>완료 주장 기준</td><td>{'허용' if detector.get('real_inference_claim_allowed') and detector.get('camera_gate_passed') else '아직 불가'}</td><td>실제 YOLO 추론 활성과 카메라 display FPS/frame_id/duplicate/latency 실측을 모두 확인해야 합니다.</td></tr>
 </tbody></table></section>
+<section class="card warning"><h2>카메라 품질 게이트 기준</h2><p class="small">YOLO 상태가 준비되어도 카메라 실측 게이트는 별도입니다. 아래 항목을 실제 사용자 화면에서 확인하기 전까지 카메라 게이트와 실제 추론 완료를 통과로 표시하지 않습니다.</p><table><thead><tr><th>지표</th><th>기준</th><th>현재 판정</th></tr></thead><tbody>
+<tr><td>display_fps</td><td>1920×1080 화면 표시 기준 30fps 근접</td><td>미통과/실측 대기</td></tr>
+<tr><td>frame_id_monotonic</td><td>프레임 ID가 이전 값으로 돌아가지 않음</td><td>미통과/실측 대기</td></tr>
+<tr><td>duplicate_count</td><td>관제 샘플 구간 중복 프레임 0</td><td>미통과/실측 대기</td></tr>
+<tr><td>max_latency_ms</td><td>최대 지연 100ms 이하</td><td>미통과/실측 대기</td></tr>
+</tbody></table></section>
 <section class="card ok"><h2>fallback 이벤트 파이프라인</h2><p class="small">모델 파일이 없어도 최신 카메라 metadata가 들어오면 CPU-safe fallback detector와 ROI/중복 정책을 거쳐 도로 위험 이벤트를 만들 수 있습니다. 이 화면은 경로와 상태만 보여주며 raw JSON 링크는 고급/API에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>이벤트 생성 경로</td><td><code>{html.escape(str(pipeline['event_generation_endpoint']))}</code></td><td>camera_id와 metadata_json_only 입력</td></tr>
 <tr><td>파이프라인 활성</td><td>{'활성' if pipeline['pipeline_active'] else '점검 필요'}</td><td>{html.escape(str(pipeline['operator_state_ko']))}</td></tr>
