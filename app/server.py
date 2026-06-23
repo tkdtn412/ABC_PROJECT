@@ -1136,6 +1136,7 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from users) as user_count, (select count(*) from sessions where revoked_at is null) as non_revoked_session_count;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
         ],
         "python_read_only_fallback_commands": [
@@ -1171,6 +1172,7 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
             "cameras": ["camera_id", "name", "status", "last_seen_at", "heartbeat_interval_seconds"],
             "events": ["id", "camera_id", "label", "risk", "status", "created_at"],
             "event_status_history": ["event_id", "from_status", "to_status", "actor_user_id", "created_at"],
+            "auth_session_aggregate": ["user_count", "non_revoked_session_count"],
             "sessions": ["id", "user_id", "created_at", "expires_at", "revoked_at"],
             "camera_heartbeats": ["id", "camera_id", "status", "available", "source", "created_at"],
         },
@@ -1205,6 +1207,7 @@ def public_db_guide() -> dict[str, Any]:
             'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select status,count(*) as count from events group by status;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from users) as user_count, (select count(*) from sessions where revoked_at is null) as non_revoked_session_count;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
         ],
         "python_fallback": (
@@ -5670,6 +5673,10 @@ def _db_guide_content(db_path: Path) -> str:
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"',
         ),
         (
+            "사용자/세션 집계",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from users) as user_count, (select count(*) from sessions where revoked_at is null) as non_revoked_session_count;"',
+        ),
+        (
             "세션 안전 요약",
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"',
         ),
@@ -5729,6 +5736,7 @@ sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "s
 sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk,status,created_at from events order by id desc limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"
+sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from users) as user_count, (select count(*) from sessions where revoked_at is null) as non_revoked_session_count;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre></section>
 <section class="card"><h2>테이블별 빠른 읽기 명령</h2><p class="small">아래 명령은 매니저가 자주 확인하는 운영 컬럼만 선택합니다. 비밀번호/토큰 검증값, 원본 stream 참조, 로컬 프레임 경로 컬럼은 조회하지 않습니다.</p><table><thead><tr><th>확인 목적</th><th>읽기 전용 명령</th></tr></thead><tbody>{quick_command_rows}</tbody></table></section>
 <section class="card ok"><h2>안전 조회 원칙</h2><p class="small">매니저 확인은 운영 컬럼 allowlist 방식으로만 진행합니다. <code>select *</code>처럼 전체 컬럼을 한 번에 출력하는 조회는 사용하지 않고, 위 예시처럼 필요한 컬럼명을 직접 지정합니다.</p><table><thead><tr><th>원칙</th><th>안전한 처리</th></tr></thead><tbody><tr><td>조회 범위</td><td>카메라 ID, 이벤트 상태, 위험도, 생성 시간, 세션 만료/폐기 시간 같은 운영 컬럼만 선택</td></tr><tr><td>공유 범위</td><td>화면 캡처나 보고에는 운영 상태와 행 수만 포함하고 인증/연결/파일 원문 값은 제외</td></tr><tr><td>실수 방지</td><td><code>-readonly</code>, <code>mode=ro</code>, <code>PRAGMA query_only=ON</code> 중 가능한 방식을 함께 사용</td></tr></tbody></table></section>
