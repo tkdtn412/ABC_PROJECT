@@ -3621,6 +3621,40 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_operator_next_actions_link_directly_to_stale_camera_filter(self):
+        upsert_camera(
+            self.db_path,
+            camera_id="stale-next-cam",
+            name="지연 조치 카메라",
+            location="local",
+            status="online",
+            heartbeat_interval_seconds=1,
+        )
+        old_seen_at = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update cameras set last_seen_at=? where camera_id=?", (old_seen_at, "stale-next-cam"))
+            conn.commit()
+
+        checklist = self.get_json("/api/admin-operator-checklist")
+        actions = self.get_json("/api/admin-operator-next-actions")
+        dashboard = self.html("/dashboard")
+        checklist_page = self.html("/operator-checklist")
+        stale_cameras_page = self.html("/cameras?health=stale")
+        raw = json.dumps({"checklist": checklist, "actions": actions}, ensure_ascii=False)
+
+        camera_item = next(item for item in checklist["items"] if item["name"] == "카메라 연결")
+        self.assertEqual(camera_item["route"], "/cameras?health=stale")
+        self.assertTrue(any(task["route"] == "/cameras?health=stale" for task in checklist["priority_tasks"]))
+        self.assertTrue(any(action["route"] == "/cameras?health=stale" for action in actions["actions"]))
+        self.assertIn('href="/cameras?health=stale"', dashboard)
+        self.assertIn('href="/cameras?health=stale"', checklist_page)
+        self.assertIn("현재 필터: health=stale", stale_cameras_page)
+        self.assertIn("stale-next-cam", stale_cameras_page)
+        self.assertNotIn('href="/api/admin-operator-next-actions"', dashboard)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+
     def test_settings_page_shows_read_only_operational_policy_without_raw_api_links(self):
         rendered = self.html("/settings")
 

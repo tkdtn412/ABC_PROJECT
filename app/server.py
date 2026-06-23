@@ -6,6 +6,7 @@ import binascii
 import html
 import json
 import os
+import socket
 import sqlite3
 import threading
 import time
@@ -1258,12 +1259,21 @@ def admin_operator_checklist(db_path: Path) -> dict[str, Any]:
     unresolved = int(workflow.get("unresolved", 0) or 0)
     overdue = int(workflow.get("overdue_unresolved_count", 0) or 0)
     db_exists = bool(public_db_inspection(db_path).get("db_exists"))
+    camera_attention_route = (
+        "/cameras?health=offline"
+        if offline > 0
+        else "/cameras?health=stale"
+        if stale > 0
+        else "/cameras?health=unknown"
+        if online == 0 and int(camera_counts.get("unknown", 0) or 0) > 0
+        else "/cameras"
+    )
     items = [
         {
             "name": "카메라 연결",
             "ok": online > 0 and stale == 0 and offline == 0,
             "detail": f"online {online} / stale {stale} / offline {offline}",
-            "route": "/cameras",
+            "route": camera_attention_route,
         },
         {
             "name": "이벤트 처리 대기",
@@ -1293,11 +1303,11 @@ def admin_operator_checklist(db_path: Path) -> dict[str, Any]:
     priority_tasks = []
     if online == 0:
         priority_tasks.append(
-            {"priority": 1, "area": "카메라", "task": "카메라 관리에서 heartbeat/probe 상태 확인", "route": "/cameras"}
+            {"priority": 1, "area": "카메라", "task": "카메라 관리에서 heartbeat/probe 상태 확인", "route": camera_attention_route}
         )
     if stale or offline:
         priority_tasks.append(
-            {"priority": 2, "area": "카메라", "task": "지연 또는 오프라인 카메라 원인 확인", "route": "/cameras"}
+            {"priority": 2, "area": "카메라", "task": "지연 또는 오프라인 카메라 원인 확인", "route": camera_attention_route}
         )
     if unresolved:
         priority_tasks.append(
@@ -6481,6 +6491,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             except ValueError:
                 stream_fps = C920_TARGET_FPS
             boundary = "abcroadframe"
+            try:
+                self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024)
+            except OSError:
+                pass
             self.send_response(200)
             self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
@@ -6504,9 +6519,10 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 if snapshot is None or snapshot.get("frame_id") == last_frame_id:
                     continue
                 now = time.time()
-                sleep_needed = frame_interval - (now - last_send_at)
-                if sleep_needed > 0:
-                    time.sleep(min(sleep_needed, frame_interval))
+                if last_send_at and now - last_send_at < frame_interval * 0.5:
+                    # If the sender is faster than target, skip to the latest frame
+                    # instead of sleeping on an already-stale snapshot.
+                    continue
                 frame = snapshot["body"]
                 content_type = snapshot["content_type"]
                 file_name = snapshot["file_name"]
@@ -6515,17 +6531,18 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 latency_ms = int(max(0.0, time.time() - float(snapshot.get("mtime") or time.time())) * 1000)
                 sequence += 1
                 try:
-                    self.wfile.write(f"--{boundary}\r\n".encode("ascii"))
-                    self.wfile.write(f"Content-Type: {content_type}\r\n".encode("ascii"))
-                    self.wfile.write(f"Content-Length: {len(frame)}\r\n".encode("ascii"))
-                    self.wfile.write(f"X-ABC-Frame-Name: {file_name}\r\n".encode("utf-8"))
-                    self.wfile.write(f"X-ABC-Frame-ID: {frame_id}\r\n".encode("ascii"))
-                    self.wfile.write(f"X-ABC-Frame-Sequence: {sequence}\r\n".encode("ascii"))
-                    self.wfile.write(f"X-ABC-Captured-At: {captured_at}\r\n".encode("utf-8"))
-                    self.wfile.write(f"X-ABC-Target-FPS: {stream_fps}\r\n".encode("ascii"))
-                    self.wfile.write(f"X-ABC-Latency-MS: {latency_ms}\r\n\r\n".encode("ascii"))
-                    self.wfile.write(frame)
-                    self.wfile.write(b"\r\n")
+                    header = (
+                        f"--{boundary}\r\n"
+                        f"Content-Type: {content_type}\r\n"
+                        f"Content-Length: {len(frame)}\r\n"
+                        f"X-ABC-Frame-Name: {file_name}\r\n"
+                        f"X-ABC-Frame-ID: {frame_id}\r\n"
+                        f"X-ABC-Frame-Sequence: {sequence}\r\n"
+                        f"X-ABC-Captured-At: {captured_at}\r\n"
+                        f"X-ABC-Target-FPS: {stream_fps}\r\n"
+                        f"X-ABC-Latency-MS: {latency_ms}\r\n\r\n"
+                    ).encode("utf-8")
+                    self.wfile.write(header + frame + b"\r\n")
                     self.wfile.flush()
                     last_frame_id = frame_id
                     last_send_at = time.time()
@@ -7384,10 +7401,19 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "not_found"}, status=404)
 
     def log_message(self, format: str, *args: Any) -> None:
+        request_path = urlparse(getattr(self, "path", "")).path
+        if request_path in {"/api/cctv/frame-binary", "/api/cctv/mjpeg-upload", "/api/cctv/stream.mjpg"}:
+            return
         log_dir = ROOT / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         with (log_dir / "local_mvp_server_access.log").open("a", encoding="utf-8") as f:
             f.write(f"{self.log_date_time_string()} {self.client_address[0]} {format % args}\n")
+
+
+class OperatorThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+    allow_reuse_address = True
 
 
 def create_server(host: str, port: int, db_path: str | Path) -> ThreadingHTTPServer:
@@ -7401,7 +7427,7 @@ def create_server(host: str, port: int, db_path: str | Path) -> ThreadingHTTPSer
 
     Handler.db_path = db
     Handler.capture_dir = capture_dir_for_db(db)
-    return ThreadingHTTPServer((host, port), Handler)
+    return OperatorThreadingHTTPServer((host, port), Handler)
 
 
 def main() -> None:
