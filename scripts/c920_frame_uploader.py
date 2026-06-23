@@ -37,7 +37,8 @@ def iter_jpeg_frames(stream):
             yield frame
 
 
-def post_frame(server_url: str, camera_id: str, name: str, location: str, frame: bytes, index: int, timeout: float = 5.0):
+def post_frame(server_url: str, camera_id: str, name: str, location: str, frame: bytes, index: int, started_at: float, timeout: float = 5.0):
+    elapsed = max(0.001, time.time() - started_at)
     payload = {
         "camera_id": camera_id,
         "name": name,
@@ -46,6 +47,8 @@ def post_frame(server_url: str, camera_id: str, name: str, location: str, frame:
         "captured_at": datetime.now(timezone.utc).isoformat(),
         "image_base64": base64.b64encode(frame).decode("ascii"),
         "source": "c920_frame_uploader_1080p30",
+        "frame_count": index,
+        "fps": round(index / elapsed, 2),
     }
     body = json.dumps(payload).encode("utf-8")
     req = request.Request(
@@ -176,7 +179,7 @@ def main() -> int:
                     dropped += 1
                     write_status(False)
                     continue
-                fut = pool.submit(post_frame, args.server_url, args.camera_id, args.name, args.location, frame, captured)
+                fut = pool.submit(post_frame, args.server_url, args.camera_id, args.name, args.location, frame, captured, started)
                 inflight.add(fut)
                 done, inflight = wait(inflight, timeout=0, return_when=FIRST_COMPLETED)
                 last_uploaded = finish_done(done)
