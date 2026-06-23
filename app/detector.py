@@ -117,7 +117,8 @@ class MetadataFallbackDetector:
             yolo_status = "ready" if self._load_error is None else "error"
             model_status = "present"
             readiness_warning = self._load_error
-        real_ready = False
+        can_attempt_real_inference = bool(model_path and model_file_present and dep_error is None and self._load_error is None)
+        real_ready = self._model is not None
         return {
             "mode": "yolo11_optional_cpu_with_metadata_fallback",
             "current_mode": "yolo11_optional_cpu_with_metadata_fallback",
@@ -132,8 +133,8 @@ class MetadataFallbackDetector:
             "configured_model_name": Path(model_path).name if model_path else None,
             "real_model_inference_active": real_ready,
             "real_model_ready": real_ready,
-            "inference_activation": "background_cpu_throttled_non_blocking" if real_ready else "waiting_for_dependencies_or_model",
-            "can_attempt_real_inference": real_ready,
+            "inference_activation": "background_cpu_throttled_non_blocking" if can_attempt_real_inference else "waiting_for_dependencies_or_model",
+            "can_attempt_real_inference": can_attempt_real_inference,
             "readiness_warning": readiness_warning,
             "next_step": self._next_step(dep_error=dep_error, model_path=model_path, model_file_present=model_file_present),
             "contract": self.contract_status(model_status=model_status, model_file_present=model_file_present),
@@ -168,8 +169,8 @@ class MetadataFallbackDetector:
             "frame_bytes_allowed": True,
             "frame_paths_allowed": False,
             "camera_streams_allowed": False,
-            "fallback_detector_active": not model_file_present,
-            "real_model_ready": bool(model_file_present),
+            "fallback_detector_active": self._model is None,
+            "real_model_ready": self._model is not None,
             "model_status": status,
             "overlay_coordinates": "source_pixel_xyxy_scaled_to_display",
             "privacy": "api_returns_boxes_only_no_pixels_no_paths",

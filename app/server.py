@@ -976,7 +976,7 @@ def public_detector_summary() -> dict[str, Any]:
     model_path_configured = bool(status.get("model_path_configured"))
     model_file_present = bool(status.get("model_file_present"))
     if not model_path_configured:
-        yolo_status = "skipped_no_model_path_configured"
+        yolo_status = "waiting_for_model_path"
         model_status = "not_configured"
         readiness = {
             "can_attempt_real_inference": False,
@@ -984,7 +984,7 @@ def public_detector_summary() -> dict[str, Any]:
             "next_step": "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file",
         }
     elif not model_file_present:
-        yolo_status = "skipped_model_file_missing"
+        yolo_status = "model_missing"
         model_status = "missing"
         readiness = {
             "can_attempt_real_inference": False,
@@ -992,17 +992,19 @@ def public_detector_summary() -> dict[str, Any]:
             "next_step": "place_model_file_at_configured_path_or_update_config",
         }
     else:
-        yolo_status = "model_present_yolo_loader_not_enabled"
-        model_status = "present_not_enabled"
+        yolo_status = str(status.get("yolo_status") or "ready")
+        model_status = str(status.get("model_status") or "present")
         readiness = {
-            "can_attempt_real_inference": False,
-            "readiness_warning": "real_model_loader_not_enabled",
-            "next_step": "implement_and_enable_cpu_safe_real_model_loader",
+            "can_attempt_real_inference": bool(status.get("can_attempt_real_inference")),
+            "readiness_warning": status.get("readiness_warning"),
+            "next_step": status.get("next_step") or "run_background_cpu_smoke_inference_and_quality_loop",
         }
     operator_next_steps_ko = {
         "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file": "로컬 YOLO11 모델 파일 경로를 ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL로 설정하세요.",
         "place_model_file_at_configured_path_or_update_config": "설정된 모델 파일이 없습니다. 유료 GPU나 자동 다운로드 없이 로컬 모델 파일을 배치하거나 경로를 수정하세요.",
         "implement_and_enable_cpu_safe_real_model_loader": "모델 파일은 확인됐지만 실제 추론 로더가 아직 활성화되지 않았습니다. CPU 안전 로더를 켠 뒤 smoke 추론을 실행하세요.",
+        "install_ultralytics_torch_opencv_numpy_for_cpu_yolo11": "모델 파일은 있지만 CPU YOLO 의존성이 없습니다. 유료 GPU/자동 다운로드 없이 필요한 패키지를 설치한 뒤 재확인하세요.",
+        "run_background_cpu_smoke_inference_and_quality_loop": "CPU 백그라운드 smoke 추론을 실행하고 카메라 품질 게이트와 함께 확인하세요.",
         "run_cpu_smoke_inference": "CPU smoke 추론과 카메라 품질 게이트를 함께 확인하세요.",
     }
     public_state = (
@@ -1010,6 +1012,10 @@ def public_detector_summary() -> dict[str, Any]:
         if not model_path_configured
         else "model_missing"
         if not model_file_present
+        else "real_inference_active"
+        if bool(status.get("real_model_inference_active"))
+        else "dependency_missing"
+        if yolo_status == "dependency_missing"
         else "real_inference_disabled"
     )
     contract = {
@@ -1017,12 +1023,12 @@ def public_detector_summary() -> dict[str, Any]:
         "accepted_input": "metadata_json_only",
         "accepted_metadata_fields": raw_contract.get("accepted_metadata_fields", []),
         "emitted_labels": ["road_obstacle", "camera_unavailable", "no_hazard"],
-        "frame_bytes_allowed": False,
+        "frame_bytes_allowed": bool(raw_contract.get("frame_bytes_allowed")),
         "frame_paths_allowed": False,
         "camera_streams_allowed": False,
         "real_model_enablement_requirements": [
             "local_model_file_configured_and_present",
-            "real_yolo_loader_implemented",
+            "ultralytics_and_runtime_dependencies_available",
             "cpu_or_user_approved_gpu_runtime_selected",
             "privacy_review_for_frame_handling_completed",
         ],
@@ -1033,21 +1039,21 @@ def public_detector_summary() -> dict[str, Any]:
         },
     }
     return {
-        "mode": "mock_metadata_fallback",
-        "current_mode": "mock_metadata_fallback",
-        "backend_type": "metadata_fallback",
-        "fallback_detector_active": True,
+        "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
+        "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
+        "backend_type": status.get("backend_type") or "metadata_fallback",
+        "fallback_detector_active": bool(status.get("fallback_detector_active")),
         "yolo_status": yolo_status,
         "model_status": model_status,
         "model_path_configured": model_path_configured,
         "model_file_present": model_file_present,
         "yolo_model_file_exists": model_file_present,
         "configured_model_name": status.get("configured_model_name"),
-        "real_model_inference_active": False,
-        "real_inference_active": False,
-        "real_model_ready": False,
+        "real_model_inference_active": bool(status.get("real_model_inference_active")),
+        "real_inference_active": bool(status.get("real_model_inference_active")),
+        "real_model_ready": bool(status.get("real_model_ready")),
         "public_state": public_state,
-        "inference_activation": "disabled_until_real_model_loader_is_added",
+        "inference_activation": status.get("inference_activation"),
         "can_attempt_real_inference": readiness["can_attempt_real_inference"],
         "readiness_warning": readiness["readiness_warning"],
         "next_step": readiness["next_step"],
@@ -1055,7 +1061,9 @@ def public_detector_summary() -> dict[str, Any]:
         "operator_status_ko": {
             "not_configured": "모델 경로 미설정",
             "model_missing": "설정된 모델 파일 없음",
+            "dependency_missing": "모델 의존성 없음, metadata fallback 사용",
             "real_inference_disabled": "실제 추론 비활성, metadata fallback 사용",
+            "real_inference_active": "CPU 백그라운드 실제 추론 가능",
         }[public_state],
         "camera_gate_passed": False,
         "camera_gate_note_ko": "카메라 게이트는 별도 실측 기준(display FPS, frame_id 단조 증가, duplicate, latency)으로 통과해야 합니다.",
