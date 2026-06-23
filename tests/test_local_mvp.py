@@ -1509,7 +1509,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/api/dashboard-state"', rendered["/developer"])
         self.assertIn('href="/api/summary"', rendered["/developer"])
         self.assertIn('href="/api/status"', rendered["/developer"])
+        self.assertIn('href="/api/admin-html-contract"', rendered["/developer"])
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered["/db-guide"])
+
+    def test_admin_html_contract_summarizes_actual_rendered_pages(self):
+        contract = self.get_json("/api/admin-html-contract")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        raw = json.dumps(contract, ensure_ascii=False)
+        by_path = {row["path"]: row for row in contract["rendered_routes"]}
+
+        self.assertTrue(contract["ok"])
+        self.assertEqual(contract["scope"], "admin_html_contract")
+        self.assertEqual(contract["first_screen"]["renders_as"], "/login")
+        self.assertTrue(contract["first_screen"]["login_signup_first"])
+        self.assertFalse(contract["first_screen"]["full_dashboard_first"])
+        self.assertGreaterEqual(contract["summary"]["operator_page_count"], 8)
+        self.assertEqual(contract["summary"]["developer_page_count"], 2)
+        self.assertEqual(contract["summary"]["raw_json_links_page"], "/developer")
+        self.assertEqual(contract["summary"]["db_guide_route"], "/db-guide")
+        for path in ("/dashboard", "/cameras", "/events", "/auth", "/session", "/model", "/settings"):
+            self.assertTrue(by_path[path]["ok"], path)
+            self.assertTrue(by_path[path]["title_present"], path)
+            self.assertTrue(by_path[path]["active_route_present"], path)
+            self.assertFalse(by_path[path]["raw_api_links_allowed"], path)
+            self.assertFalse(by_path[path]["db_read_only_commands_allowed"], path)
+        self.assertNotIn("/developer", by_path)
+        self.assertTrue(by_path["/db-guide"]["db_read_only_commands_allowed"])
+        self.assertIn('href="/api/admin-html-contract"', developer)
+        self.assertNotIn('href="/api/admin-html-contract"', dashboard)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("session_token", raw)
 
     def test_operator_pages_do_not_render_clickable_raw_api_links(self):
         operator_routes = (
