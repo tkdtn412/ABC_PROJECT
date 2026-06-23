@@ -6297,6 +6297,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, status=400)
                 return
+            except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
+                return
 
         if path == "/api/cameras":
             camera_id = str(payload.get("camera_id") or "").strip()
