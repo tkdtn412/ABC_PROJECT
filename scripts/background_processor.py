@@ -173,7 +173,13 @@ def safe_rate_limit_summary(limit: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def collect_codex_usage_status(*, codex_home: Path | None = None, project_root: Path = ROOT, hours: int = 24) -> dict[str, Any]:
+def collect_codex_usage_status(
+    *,
+    codex_home: Path | None = None,
+    project_root: Path = ROOT,
+    hours: int = 24,
+    now_dt: datetime | None = None,
+) -> dict[str, Any]:
     """Collect real Codex CLI rate-limit and hourly token usage from local session logs.
 
     Codex does not expose a separate quota API here, but every JSONL session
@@ -185,13 +191,13 @@ def collect_codex_usage_status(*, codex_home: Path | None = None, project_root: 
     session_root = codex_home / "sessions"
     latest_event: dict[str, Any] | None = None
     latest_dt: datetime | None = None
-    hourly: dict[str, dict[str, Any]] = {}
-    cutoff = datetime.now(timezone.utc).timestamp() - hours * 3600
+    parsed_events: list[tuple[datetime, dict[str, Any], dict[str, Any]]] = []
+    file_cutoff = (now_dt.astimezone(timezone.utc) if now_dt else datetime.now(timezone.utc)).timestamp() - hours * 3600
     files = sorted(glob.glob(str(session_root / "**" / "*.jsonl"), recursive=True))[-250:]
     for filename in files:
         path = Path(filename)
         try:
-            if path.stat().st_mtime < cutoff - 3600:
+            if path.stat().st_mtime < file_cutoff - 3600:
                 continue
         except OSError:
             continue
@@ -216,36 +222,42 @@ def collect_codex_usage_status(*, codex_home: Path | None = None, project_root: 
                     info = info_candidate if isinstance(info_candidate, dict) else {}
                     last_candidate = info.get("last_token_usage")
                     last: dict[str, Any] = last_candidate if isinstance(last_candidate, dict) else {}
-                    tokens = int(last.get("total_tokens") or 0)
-                    cached = int(last.get("cached_input_tokens") or 0)
-                    input_tokens = int(last.get("input_tokens") or 0)
-                    output_tokens = int(last.get("output_tokens") or 0)
-                    reasoning_tokens = int(last.get("reasoning_output_tokens") or 0)
-                    if dt.timestamp() >= cutoff:
-                        hour_key = dt.strftime("%Y-%m-%d %H:00 UTC")
-                        bucket = hourly.setdefault(
-                            hour_key,
-                            {
-                                "hour": hour_key,
-                                "turn_count": 0,
-                                "total_tokens": 0,
-                                "input_tokens": 0,
-                                "cached_input_tokens": 0,
-                                "output_tokens": 0,
-                                "reasoning_output_tokens": 0,
-                            },
-                        )
-                        bucket["turn_count"] += 1
-                        bucket["total_tokens"] += tokens
-                        bucket["input_tokens"] += input_tokens
-                        bucket["cached_input_tokens"] += cached
-                        bucket["output_tokens"] += output_tokens
-                        bucket["reasoning_output_tokens"] += reasoning_tokens
+                    parsed_events.append((dt, payload, last))
                     if latest_dt is None or dt > latest_dt:
                         latest_dt = dt
                         latest_event = payload
         except OSError:
             continue
+    hourly: dict[str, dict[str, Any]] = {}
+    current_dt = now_dt.astimezone(timezone.utc) if now_dt else latest_dt or datetime.now(timezone.utc)
+    cutoff = current_dt.timestamp() - hours * 3600
+    for dt, _payload, last in parsed_events:
+        if dt.timestamp() < cutoff:
+            continue
+        tokens = int(last.get("total_tokens") or 0)
+        cached = int(last.get("cached_input_tokens") or 0)
+        input_tokens = int(last.get("input_tokens") or 0)
+        output_tokens = int(last.get("output_tokens") or 0)
+        reasoning_tokens = int(last.get("reasoning_output_tokens") or 0)
+        hour_key = dt.strftime("%Y-%m-%d %H:00 UTC")
+        bucket = hourly.setdefault(
+            hour_key,
+            {
+                "hour": hour_key,
+                "turn_count": 0,
+                "total_tokens": 0,
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+            },
+        )
+        bucket["turn_count"] += 1
+        bucket["total_tokens"] += tokens
+        bucket["input_tokens"] += input_tokens
+        bucket["cached_input_tokens"] += cached
+        bucket["output_tokens"] += output_tokens
+        bucket["reasoning_output_tokens"] += reasoning_tokens
     rate_limits = latest_event.get("rate_limits", {}) if isinstance(latest_event, dict) else {}
     primary = safe_rate_limit_summary(rate_limits.get("primary", {}) if isinstance(rate_limits.get("primary"), dict) else {})
     secondary = safe_rate_limit_summary(rate_limits.get("secondary", {}) if isinstance(rate_limits.get("secondary"), dict) else {})

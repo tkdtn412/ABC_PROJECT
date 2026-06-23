@@ -1208,6 +1208,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         required_pages = {
             "/": "로그인 / 회원가입",
             "/login": "로그인 / 회원가입",
+            "/signup": "로그인 / 회원가입",
             "/dashboard": "관리자 개요",
             "/cameras": "카메라 관리",
             "/events": "이벤트/처리 workflow",
@@ -1218,6 +1219,9 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/api-tools": "고급/API/테스트",
             "/work-status": "작업 현황",
             "/db-guide": "DB 확인 안내",
+            "/db": "DB 확인 안내",
+            "/database": "DB 확인 안내",
+            "/database-guide": "DB 확인 안내",
         }
 
         rendered_by_route = {route: self.html(route) for route in required_pages}
@@ -1243,6 +1247,35 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('data-nav-group="secondary"', rendered_by_route["/dashboard"])
         self.assertIn('href="/db-guide">DB 확인</a>', rendered_by_route["/dashboard"])
         self.assertIn("dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다.", rendered_by_route["/work-status"])
+
+    def test_required_routes_api_groups_auth_operator_manager_and_developer_pages(self):
+        routes = self.get_json("/api/admin-required-routes")
+        raw = json.dumps(routes, ensure_ascii=False)
+
+        self.assertEqual(routes["scope"], "admin_required_routes")
+        self.assertEqual(routes["first_screen"]["renders_route"], "/login")
+        self.assertEqual(routes["post_login_route"], "/dashboard")
+        self.assertEqual(routes["raw_json_links_page"], "/developer")
+        self.assertFalse(routes["normal_operator_pages_expose_raw_json_links"])
+        self.assertEqual(routes["html_route_groups"]["auth_first"], ["/", "/login", "/signup"])
+        self.assertIn("/dashboard", routes["html_route_groups"]["operator"])
+        self.assertIn("/cameras", routes["html_route_groups"]["operator"])
+        self.assertIn("/events", routes["html_route_groups"]["operator"])
+        self.assertIn("/db-guide", routes["html_route_groups"]["manager"])
+        self.assertIn("/work-status", routes["html_route_groups"]["manager"])
+        self.assertEqual(routes["html_route_groups"]["developer_advanced"], ["/developer", "/api-tools"])
+        self.assertEqual(routes["aliases"]["/api-tools"], "/developer")
+        self.assertEqual(routes["aliases"]["/db"], "/db-guide")
+        self.assertEqual(routes["aliases"]["/database"], "/db-guide")
+        self.assertEqual(routes["aliases"]["/database-guide"], "/db-guide")
+        self.assertEqual(routes["route_counts"]["auth_first_html"], 3)
+        self.assertGreaterEqual(routes["route_counts"]["operator_html"], 8)
+        self.assertEqual(routes["route_counts"]["manager_html"], 5)
+        self.assertEqual(routes["route_counts"]["developer_advanced_html"], 2)
+        self.assertTrue(routes["policy"]["route_groups_visible_for_manager_review"])
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
 
     def test_db_guide_explains_manager_only_boundary_without_secret_columns(self):
         rendered = self.html("/db-guide")

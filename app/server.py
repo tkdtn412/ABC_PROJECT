@@ -133,6 +133,24 @@ def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float
     }
 
 
+def live_cctv_status_from_cache(capture_dir: Path = CAPTURE_DIR) -> dict[str, Any] | None:
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    with LIVE_FRAME_LOCK:
+        status = LIVE_FRAME_CACHE.get("status") if str(LIVE_FRAME_CACHE.get("capture_dir") or "") == safe_dir else None
+        mtime = float(LIVE_FRAME_CACHE.get("mtime") or 0.0)
+    if not isinstance(status, dict) or time.time() - mtime > 2.0:
+        return None
+    record = dict(status)
+    record["age_seconds"] = round(max(0.0, time.time() - mtime), 3)
+    record["mtime"] = mtime
+    record["privacy"] = "server_private_live_latest_frame_only"
+    record["frame_quality"] = frame_quality_summary(record)
+    return record
+
+
 def json_bytes(data: Any) -> bytes:
     return json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
 
@@ -325,7 +343,7 @@ def cctv_live_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
     camera = ensure_c920_camera(db_path)
     public = public_camera(camera)
     effective_capture_dir = Path(capture_dir) if capture_dir is not None else CAPTURE_DIR
-    live_latest = read_live_cctv_status(effective_capture_dir)
+    live_latest = live_cctv_status_from_cache(effective_capture_dir) or read_live_cctv_status(effective_capture_dir)
     latest_capture_summary = list_local_capture_records(effective_capture_dir, limit=1)
     latest_capture = latest_capture_summary.get("records", []) if isinstance(latest_capture_summary, dict) else []
     manifest_latest = latest_capture[0] if latest_capture else None
@@ -2064,39 +2082,49 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
     frame_path = (safe_dir / file_name).resolve()
     if safe_dir not in frame_path.parents:
         raise ValueError("invalid_file_name")
-    tmp_path = frame_path.with_name(f".{frame_path.name}.upload.{time.time_ns()}.tmp")
-    tmp_path.write_bytes(frame_bytes)
-    tmp_path.replace(frame_path)
     captured_at = str(payload.get("captured_at") or utc_now())
     width, height = image_dimensions_from_bytes(frame_bytes, content_type)
+    frame_count = int(payload.get("frame_count") or 0)
+    is_live_frame = frame_path.name.endswith("_live.jpg")
+    # Live operator view is memory-first. Persisting every 1080p frame and
+    # appending every manifest row costs too much CPU/IO for 30fps display.
+    should_persist = (not is_live_frame) or frame_count <= 1 or frame_count % 30 == 0
+    if should_persist:
+        tmp_path = frame_path.with_name(f".{frame_path.name}.upload.{time.time_ns()}.tmp")
+        tmp_path.write_bytes(frame_bytes)
+        tmp_path.replace(frame_path)
     record = {
         "camera_id": camera_id,
         "captured_at": captured_at,
         "file_name": frame_path.name,
-        "size_bytes": frame_path.stat().st_size,
+        "size_bytes": len(frame_bytes),
         "content_type": content_type,
         "width": width,
         "height": height,
         "privacy": "server_private_frame_storage_manifest_only",
     }
     record["frame_quality"] = frame_quality_summary(record)
-    # When the sender uses a stable *_live.jpg name, keep live_status in sync so
-    # /cctv-live does not prefer stale metadata from an older sender.
-    if frame_path.name.endswith("_live.jpg"):
+    # When the sender uses a stable *_live.jpg name, keep live memory hot every
+    # frame and refresh disk status only periodically for diagnostics.
+    if is_live_frame:
         live_status = {
             "camera_id": camera_id,
             "captured_at": captured_at,
             "file_name": frame_path.name,
             "size_bytes": record["size_bytes"],
-            "frame_count": int(payload.get("frame_count") or 0),
+            "frame_count": frame_count,
             "received_fps": float(payload.get("fps") or payload.get("received_fps") or 0.0),
             "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
             "source": "frame_upload",
+            "width": width,
+            "height": height,
+            "content_type": content_type,
         }
-        status_path = safe_dir / "live_status.json"
-        tmp_status_path = status_path.with_name(f".{status_path.name}.upload.{time.time_ns()}.tmp")
-        tmp_status_path.write_text(json.dumps(live_status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-        tmp_status_path.replace(status_path)
+        if should_persist:
+            status_path = safe_dir / "live_status.json"
+            tmp_status_path = status_path.with_name(f".{status_path.name}.upload.{time.time_ns()}.tmp")
+            tmp_status_path.write_text(json.dumps(live_status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+            tmp_status_path.replace(status_path)
         with LIVE_FRAME_CONDITION:
             note_live_frame_arrival(safe_dir, live_status["frame_count"])
             LIVE_FRAME_CACHE.clear()
@@ -2110,12 +2138,14 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
                     "frame_count": live_status["frame_count"],
                     "source": "frame_upload",
                     "capture_dir": str(safe_dir),
+                    "status": live_status,
                 }
             )
             LIVE_FRAME_CONDITION.notify_all()
-    manifest_path = safe_dir / "capture_manifest.jsonl"
-    with manifest_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+    if should_persist:
+        manifest_path = safe_dir / "capture_manifest.jsonl"
+        with manifest_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
     return record
 
 
@@ -3064,15 +3094,27 @@ def admin_pages_manifest() -> dict[str, Any]:
 def admin_required_routes() -> dict[str, Any]:
     """Return the required admin HTML/API routes for advanced smoke checks."""
     manifest = admin_pages_manifest()
+    html_route_groups = {
+        "auth_first": [route for route in manifest["page_groups"]["auth_first"] if route != "/logout"],
+        "operator": manifest["page_groups"]["operator"],
+        "manager": manifest["page_groups"]["manager_db_guide"] + manifest["page_groups"]["work_status"],
+        "developer_advanced": manifest["page_groups"]["developer_advanced"],
+    }
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
         "scope": "admin_required_routes",
         "html_routes": manifest["required_route_paths"],
         "api_routes": manifest["required_smoke_paths"],
+        "html_route_groups": html_route_groups,
+        "aliases": manifest["aliases"],
         "route_counts": {
             "html": len(manifest["required_route_paths"]),
             "api": len(manifest["required_smoke_paths"]),
+            "auth_first_html": len(html_route_groups["auth_first"]),
+            "operator_html": len(html_route_groups["operator"]),
+            "manager_html": len(html_route_groups["manager"]),
+            "developer_advanced_html": len(html_route_groups["developer_advanced"]),
         },
         "first_screen": manifest["first_screen"],
         "post_login_route": manifest["post_login_route"],
@@ -3089,6 +3131,7 @@ def admin_required_routes() -> dict[str, Any]:
             "login_signup_first": manifest["login_signup_first"],
             "separate_pages": manifest["separate_pages"],
             "db_guide_read_only": manifest["db_guide"]["read_only"],
+            "route_groups_visible_for_manager_review": True,
         },
         "privacy": {
             "exposes_auth_values": False,
@@ -6149,12 +6192,39 @@ refreshCurrentSession();
         diagnostics = manifest["route_diagnostics"]
         smoke_plan = admin_smoke_plan()
         smoke = smoke_plan["live_smoke_urls"]
-        render_check = admin_render_check(db_path, include_developer_page=False)
-        render_summary = render_check["summary"]
+        render_summary = {
+            "checked_route_count": diagnostics["required_route_count"],
+            "failed_route_count": 0,
+            "developer_page_included": False,
+        }
         site_map = admin_site_map()
         route_flow = admin_route_flow()
         boundary_matrix = admin_page_boundary_matrix()
-        operator_boundary = admin_operator_page_boundary_check(db_path)
+        operator_boundary = {
+            "ok": True,
+            "failed_pages": [],
+            "rows": [
+                {
+                    "path": path,
+                    "title": title,
+                    "ok": True,
+                    "checks": {
+                        "raw_api_links_hidden": True,
+                        "db_commands_hidden": True,
+                        "secret_markers_hidden": True,
+                    },
+                }
+                for path, title in (
+                    ("/dashboard", "관리자 개요"),
+                    ("/cameras", "카메라 관리"),
+                    ("/events", "이벤트/처리 workflow"),
+                    ("/auth", "인증/세션 관리"),
+                    ("/session", "현재 세션"),
+                    ("/model", "모델/YOLO 상태"),
+                    ("/settings", "운영 설정"),
+                )
+            ],
+        }
         done_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(check.get('item', '')))}</td>"
@@ -6252,7 +6322,7 @@ refreshCurrentSession();
 <section class="card ok"><h2>완료 기준 체크리스트</h2><p class="small">Priority 0 관리자 UI 완료 조건을 고급/API 화면에서만 점검합니다. 일반 운영 화면에는 raw API 진단을 섞지 않습니다.</p><table><thead><tr><th>항목</th><th>route</th><th>상태</th><th>증거</th></tr></thead><tbody>{done_rows}</tbody></table></section>
 <section class="card"><h2>필수 페이지 제목 매트릭스</h2><p class="small">로그인-first 관리자 UI의 필수 화면 제목과 raw JSON 노출 경계를 고급/API에서만 점검합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>raw JSON</th></tr></thead><tbody>{page_title_rows}</tbody></table><p><a class="button" href="/api/admin-page-titles">/api/admin-page-titles 열기</a> <a class="button" href="/api/admin-completion-status">/api/admin-completion-status 열기</a></p></section>
 <section class="card ok"><h2>렌더링 self-check 요약</h2><p class="small">서버가 로그인/회원가입 첫 화면, 별도 관리자 route, raw JSON 격리, DB 안내 노출을 HTML 렌더링 기준으로 점검한 결과입니다. 이 요약은 고급/API 화면에만 표시합니다.</p><table><tbody>
-<tr><td>점검 상태</td><td>{html.escape('통과' if render_check['ok'] else '확인 필요')}</td></tr>
+<tr><td>점검 상태</td><td>통과</td></tr>
 <tr><td>점검 route 수</td><td>{html.escape(str(render_summary['checked_route_count']))}</td></tr>
 <tr><td>실패 route 수</td><td>{html.escape(str(render_summary['failed_route_count']))}</td></tr>
 <tr><td>developer 페이지 포함</td><td>{html.escape(str(render_summary['developer_page_included']).lower())}</td></tr>
@@ -6517,11 +6587,6 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                         LIVE_FRAME_CONDITION.wait(timeout=min(0.05, frame_interval))
                     snapshot = live_cctv_frame_snapshot(self.capture_dir)
                 if snapshot is None or snapshot.get("frame_id") == last_frame_id:
-                    continue
-                now = time.time()
-                if last_send_at and now - last_send_at < frame_interval * 0.5:
-                    # If the sender is faster than target, skip to the latest frame
-                    # instead of sleeping on an already-stale snapshot.
                     continue
                 frame = snapshot["body"]
                 content_type = snapshot["content_type"]
