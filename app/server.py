@@ -3049,6 +3049,12 @@ def admin_operator_home_summary(db_path: Path) -> list[dict[str, str]]:
             "next_check": "heartbeat, probe/capture 상태 확인",
         },
         {
+            "label": "CCTV 실시간 영상",
+            "route": "/cctv-live",
+            "summary": "C920 1920×1080 30fps 목표와 최신 프레임 수신 상태",
+            "next_check": "실제 영상 표시, 수신 FPS, 중복 프레임 확인",
+        },
+        {
             "label": "이벤트/처리",
             "route": "/events?unresolved_only=1",
             "summary": f"신규 {summary['new_event_count']}건, 미해결 {workflow.get('unresolved', 0)}건",

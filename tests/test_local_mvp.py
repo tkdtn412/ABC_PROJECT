@@ -1447,6 +1447,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<th>페이지</th><th>이동</th><th>현재 요약</th><th>다음 확인</th>", rendered)
         self.assertIn('<td>관리자 개요</td><td><a class="button" href="/dashboard">/dashboard</a></td>', rendered)
         self.assertIn('<td>카메라 관리</td><td><a class="button" href="/cameras">/cameras</a></td>', rendered)
+        self.assertIn('<td>CCTV 실시간 영상</td><td><a class="button" href="/cctv-live">/cctv-live</a></td>', rendered)
+        self.assertIn("실제 영상 표시, 수신 FPS, 중복 프레임 확인", rendered)
         self.assertIn('<td>이벤트/처리</td><td><a class="button" href="/events?unresolved_only=1">/events?unresolved_only=1</a></td>', rendered)
         self.assertIn('<td>현재 세션</td><td><a class="button" href="/session">/session</a></td>', rendered)
         self.assertIn('<td>모델/YOLO</td><td><a class="button" href="/model">/model</a></td>', rendered)
