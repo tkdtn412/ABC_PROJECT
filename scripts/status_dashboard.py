@@ -42,10 +42,14 @@ STATUS_LABELS = {
     "ready_with_warnings": "주의 필요",
     "stopped": "중지",
     "idle": "대기",
+    "standby": "대기",
+    "covered_by_active_coding": "통합 작업에 포함",
+    "integrated_verification": "통합 검증",
+    "covered_by_manager": "매니저 관제에 포함",
     "closed": "닫힘",
     "unknown": "확인 중",
     "blocked": "막힘",
-    "offline": "오프라인",
+    "offline": "별도 프로세스 없음",
     "failed": "실패",
     "completed": "완료",
     "success": "성공",
@@ -58,15 +62,19 @@ TONE_BY_STATUS = {
     "working": "good",
     "open": "good",
     "ready": "good",
+    "covered_by_active_coding": "good",
+    "integrated_verification": "good",
+    "covered_by_manager": "good",
     "completed": "done",
     "success": "done",
     "ready_with_warnings": "warn",
     "unknown": "warn",
     "blocked": "bad",
-    "offline": "bad",
+    "offline": "neutral",
     "failed": "bad",
     "stopped": "neutral",
     "idle": "neutral",
+    "standby": "neutral",
     "closed": "neutral",
 }
 
@@ -76,6 +84,27 @@ def read_json(path: Path, default: Any) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return default
+
+
+def camera_gate_status() -> dict[str, Any]:
+    """Return the real user-view camera verification gate, if available."""
+    status = read_json(RUNTIME / "manager_orchestration_status.json", {})
+    if not isinstance(status, dict) or not status:
+        return {}
+    stream = status.get("stream_measurement") if isinstance(status.get("stream_measurement"), dict) else {}
+    camera = status.get("camera_summary") if isinstance(status.get("camera_summary"), dict) else {}
+    metrics = camera.get("live_metrics") if isinstance(camera.get("live_metrics"), dict) else {}
+    return {
+        "state": status.get("state"),
+        "updated_at": status.get("updated_at"),
+        "target_passed": bool(status.get("target_passed")),
+        "blocking_reasons": status.get("blocking_reasons") if isinstance(status.get("blocking_reasons"), list) else [],
+        "display_fps": stream.get("display_fps"),
+        "ingress_fps": metrics.get("actual_ingress_fps"),
+        "duplicate_count": stream.get("duplicate_count", metrics.get("duplicate_count")),
+        "out_of_order_count": metrics.get("out_of_order_count"),
+        "max_latency_ms": stream.get("max_latency_ms"),
+    }
 
 
 def run(cmd: list[str], timeout: float = 2.0) -> str:
@@ -197,6 +226,7 @@ def ko_text(value: Any) -> str:
         "continuous feature coding: auth DB API camera YOLO status": "통합 기능 개발 진행: backendworker가 API·DB·카메라·YOLO 상태와 함께 dashboardworker UI 반영 및 qaworker 자동 테스트까지 한 반복에서 수행",
         "dashboard UI integrated into backend feature iteration": "dashboardworker 범위가 별도 프로세스가 아니라 현재 기능 개발 반복에 통합되어 UI가 갱신됨",
         "QA tests integrated into backend feature iteration": "qaworker 범위가 별도 프로세스가 아니라 현재 기능 개발 반복에 통합되어 py_compile·unittest·smoke 테스트로 검증됨",
+        "visual dashboard verification integrated into manager loop": "visionworker/qa/dashboard 검증은 실제 브라우저 화면과 user-facing route 기준으로 매니저 관제 루프에 포함됨",
         "single laptop camera path next": "다음 작업: 노트북 단일 카메라 연결 경로 확인",
         "local dashboard improvement next": "다음 작업: 로컬 대시보드 개선",
         "server-first migration blocked: SSH timeout to known AWS IP; need current EC2 IP/state/security group": "서버 우선 전환 막힘: AWS SSH 시간초과, 현재 EC2 IP/상태/보안그룹 확인 필요",
@@ -224,11 +254,17 @@ def worker_task_text(name: str, info: dict[str, Any]) -> str:
     """Return Korean task text with explicit integrated-role wording for virtual workers."""
     task_text = ko_text(info.get("task") or "작업 내용 없음")
     if name == "dashboardworker":
-        integrated_role = "dashboardworker는 통합 작업에 포함되어 backendworker 기능 반복 안에서 관리자 UI 반영을 수행합니다."
-        return task_text if integrated_role in task_text else f"{task_text} · {integrated_role}"
+        integrated_role = "dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합되어 실제 9620/9520 화면 기준으로 UI 반영을 검증합니다."
+        return task_text if "dashboardworker는" in task_text else f"{task_text} · {integrated_role}"
     if name == "qaworker":
-        integrated_role = "qaworker는 자동 검증 단계에 포함되어 py_compile·unittest·smoke 테스트로 확인합니다."
-        return task_text if integrated_role in task_text else f"{task_text} · {integrated_role}"
+        integrated_role = "qaworker는 별도 장기 프로세스가 아니라 py_compile·unittest·smoke와 실제 브라우저 화면 검증 단계에 통합되어 있습니다."
+        return task_text if "qaworker는" in task_text else f"{task_text} · {integrated_role}"
+    if name == "visionworker":
+        integrated_role = "visionworker는 별도 장기 프로세스가 아니라 스크린샷/브라우저 실제 화면 검증이 필요할 때 매니저 관제 루프에 포함됩니다."
+        return task_text if "visionworker는" in task_text else f"{task_text} · {integrated_role}"
+    if name == "backendworker":
+        integrated_role = "backendworker 역할은 현재 Codex 기능 개발 프로세스와 매니저 검증 루프에 통합되어 처리됩니다."
+        return task_text if "backendworker 역할" in task_text else f"{task_text} · {integrated_role}"
     return task_text
 
 
@@ -445,6 +481,7 @@ def status_snapshot() -> dict[str, Any]:
     cost = read_json(RUNTIME / "cost_status.json", {})
     codex = read_json(RUNTIME / "codex_usage_status.json", {})
     feature_worker = read_json(RUNTIME / "abc_road_feature_dev_status.json", {})
+    gate = camera_gate_status()
     processes = process_details(now=now)
     ports = {str(p): port_state(p) for p in configured_ports()}
     return {
@@ -455,6 +492,7 @@ def status_snapshot() -> dict[str, Any]:
         "workers": workers,
         "worker_cards": worker_cards(workers, now=now),
         "feature_worker": feature_worker,
+        "camera_gate": gate,
         "cost": cost,
         "codex": codex,
         "ports": ports,
@@ -512,14 +550,22 @@ def checklist_html(items: list[dict[str, Any]], *, compact: bool = False) -> str
     return f'<ul class="{klass}">' + "".join(rows) + '</ul>'
 
 
-def project_checklist_items(project: dict[str, Any], feature_worker: dict[str, Any]) -> list[dict[str, Any]]:
+def project_checklist_items(project: dict[str, Any], feature_worker: dict[str, Any], camera_gate: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
+    gate = camera_gate or {}
     for achievement in project.get("last_3h_achievements") or []:
         label = achievement.get("message") if isinstance(achievement, dict) else achievement
         items.append({"label": label, "checked": True, "status": "완료", "tone": "done"})
-    current = current_work_title(project, feature_worker)
+    current = current_work_title(project, feature_worker, gate)
     if current:
-        items.append({"label": current, "checked": False, "status": "진행 중", "tone": "good", "detail": "현재 주 작업"})
+        detail = "현재 주 작업"
+        if gate:
+            detail = (
+                f"수신 {gate.get('ingress_fps', '측정 중')}fps · 표시 {gate.get('display_fps', '측정 중')}fps · "
+                f"중복 {gate.get('duplicate_count', '측정 중')} · 순서역전 {gate.get('out_of_order_count', '측정 중')} · "
+                f"지연최대 {gate.get('max_latency_ms', '측정 중')}ms"
+            )
+        items.append({"label": current, "checked": False, "status": "진행 중", "tone": "good", "detail": detail})
     for action in project.get("next_actions") or []:
         items.append({"label": action, "checked": False, "status": "대기", "tone": "neutral"})
     for blocker in project.get("blockers") or []:
@@ -530,7 +576,7 @@ def project_checklist_items(project: dict[str, Any], feature_worker: dict[str, A
 def worker_checklist(card: dict[str, Any]) -> list[dict[str, Any]]:
     state = str(card.get("state") or "unknown").lower()
     heartbeat_ok = card.get("last_heartbeat_display") not in {None, "시간 정보 없음"}
-    active = state in {"working", "running", "ready", "completed", "success"}
+    active = state in {"working", "running", "ready", "completed", "success", "covered_by_active_coding", "integrated_verification", "covered_by_manager"}
     return [
         {"label": "상태 확인", "checked": state not in {"unknown", "offline"}, "status": status_label(state), "tone": tone(state)},
         {"label": card.get("task") or "담당 작업 기록", "checked": active, "status": "진행 중" if active else "대기/미완료", "tone": tone(state)},
@@ -608,7 +654,17 @@ def dashboard_duration_summary(data: dict[str, Any]) -> dict[str, Any]:
     return chosen
 
 
-def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], workers: dict[str, Any]) -> str:
+def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], workers: dict[str, Any], camera_gate: dict[str, Any] | None = None) -> str:
+    gate = camera_gate or {}
+    if gate:
+        reasons = gate.get("blocking_reasons") if isinstance(gate.get("blocking_reasons"), list) else []
+        return (
+            "실제 CCTV 대시보드 화면 기준 카메라 게이트 검증 중 · "
+            f"수신 {gate.get('ingress_fps', '측정 중')}fps / 표시 {gate.get('display_fps', '측정 중')}fps / "
+            f"중복 {gate.get('duplicate_count', '측정 중')} / 순서역전 {gate.get('out_of_order_count', '측정 중')} / "
+            f"지연최대 {gate.get('max_latency_ms', '측정 중')}ms"
+            + (" · 막힘: " + ", ".join(str(item) for item in reasons[:3]) if reasons else "")
+        )
     active = project.get("active_autonomous_worker") if isinstance(project.get("active_autonomous_worker"), dict) else {}
     priority = active.get("priority") if isinstance(active.get("priority"), list) else []
     feature_message = ko_text(feature_worker.get("message") or "")
@@ -625,11 +681,16 @@ def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], 
     return core
 
 
-def current_work_title(project: dict[str, Any], feature_worker: dict[str, Any]) -> str:
+def current_work_title(project: dict[str, Any], feature_worker: dict[str, Any], camera_gate: dict[str, Any] | None = None) -> str:
+    gate = camera_gate or {}
+    if gate:
+        return "실제 대시보드 화면 기준 카메라 프레임/FPS/지연 게이트 검증"
     active = project.get("active_autonomous_worker") if isinstance(project.get("active_autonomous_worker"), dict) else {}
     priority = active.get("priority") if isinstance(active.get("priority"), list) and active.get("priority") else []
     if priority:
         return ko_text(str(priority[0]))
+    if project.get("current_work_ko"):
+        return ko_text(project.get("current_work_ko"))
     latest = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
     return ko_text(latest.get("feature") or feature_worker.get("message") or project.get("phase") or "현재 작업 확인 중")
 
@@ -732,12 +793,15 @@ def render_html(data: dict[str, Any]) -> bytes:
     overall = project.get("overall_status", "unknown")
     active_mode = ko_text(project.get("active_mode") or project.get("default_runtime") or "unknown")
     latest_iteration = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
-    feature_worker = data.get("feature_worker") if isinstance(data.get("feature_worker"), dict) else {}
-    project_checks = project_checklist_items(project, feature_worker)
+    feature_worker_raw = data.get("feature_worker")
+    feature_worker = feature_worker_raw if isinstance(feature_worker_raw, dict) else {}
+    camera_gate_raw = data.get("camera_gate")
+    camera_gate = camera_gate_raw if isinstance(camera_gate_raw, dict) else {}
+    project_checks = project_checklist_items(project, feature_worker, camera_gate)
     duration_summary = dashboard_duration_summary(data)
     watch = duration_summary.get("watch", {})
-    work_title = current_work_title(project, feature_worker)
-    work_summary = background_summary(project, feature_worker, data.get("workers") or {})
+    work_title = current_work_title(project, feature_worker, camera_gate)
+    work_summary = background_summary(project, feature_worker, data.get("workers") or {}, camera_gate)
 
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

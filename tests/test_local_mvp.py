@@ -4776,14 +4776,14 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("dashboardworker UI 반영", translated)
         self.assertIn("qaworker 자동 테스트", translated)
-        self.assertIn("dashboardworker는 통합 작업에 포함", by_name["dashboardworker"]["task"])
-        self.assertIn("qaworker는 자동 검증 단계에 포함", by_name["qaworker"]["task"])
+        self.assertIn("dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합", by_name["dashboardworker"]["task"])
+        self.assertIn("qaworker는 별도 장기 프로세스가 아니라 py_compile·unittest·smoke", by_name["qaworker"]["task"])
         self.assertIn(
-            "dashboardworker는 통합 작업에 포함",
+            "dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합",
             worker_task_text("dashboardworker", {"state": "running", "task": "dashboard UI integrated into backend feature iteration"}),
         )
-        self.assertIn("dashboardworker는 통합 작업에 포함", timeline_text)
-        self.assertIn("qaworker는 자동 검증 단계에 포함", timeline_text)
+        self.assertIn("dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합", timeline_text)
+        self.assertIn("qaworker는 별도 장기 프로세스가 아니라 py_compile·unittest·smoke", timeline_text)
 
     def test_status_dashboard_uses_checklist_instead_of_progress_percent_ui(self):
         from scripts.status_dashboard import render_html
