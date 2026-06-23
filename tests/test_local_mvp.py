@@ -2596,6 +2596,43 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_admin_live_smoke_result_runs_local_self_check_from_developer_page_only(self):
+        result = self.get_json("/api/admin-live-smoke-result")
+        raw = json.dumps(result, ensure_ascii=False)
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        html_by_path = {row["path"]: row for row in result["local"]["html"]}
+        api_by_path = {row["path"]: row for row in result["local"]["api"]}
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["scope"], "advanced_live_smoke_result")
+        self.assertEqual(result["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(result["local"]["base_url"], f"http://127.0.0.1:{self.port}/")
+        self.assertFalse(result["wifi"]["checked"])
+        self.assertEqual(result["wifi"]["health_url"], "http://32.192.196.129:9620/api/health")
+        self.assertTrue(result["policy"]["developer_page_only"])
+        self.assertFalse(result["policy"]["response_bodies_returned"])
+        for path in ("/", "/login", "/dashboard", "/cameras", "/events", "/developer", "/db-guide", "/work-status"):
+            self.assertIn(path, html_by_path)
+            self.assertTrue(html_by_path[path]["ok"])
+            self.assertEqual(html_by_path[path]["status_code"], 200)
+            self.assertTrue(html_by_path[path]["expected_text_found"])
+            self.assertIn("text/html", html_by_path[path]["content_type"])
+        for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status"):
+            self.assertIn(path, api_by_path)
+            self.assertTrue(api_by_path[path]["ok"])
+            self.assertEqual(api_by_path[path]["status_code"], 200)
+            self.assertTrue(api_by_path[path]["expected_text_found"])
+            self.assertIn("application/json", api_by_path[path]["content_type"])
+        self.assertIn('href="/api/admin-live-smoke-result"', developer_html)
+        self.assertNotIn('href="/api/admin-live-smoke-result"', dashboard_html)
+        self.assertFalse(result["privacy"]["contains_auth_hashes"])
+        self.assertNotIn("로그인 / 회원가입", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_network_health_links_are_developer_only_and_privacy_safe(self):
         links = self.get_json("/api/network/health-links")
         raw = json.dumps(links, ensure_ascii=False)
