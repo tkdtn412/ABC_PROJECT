@@ -1465,6 +1465,7 @@ def public_model_operator_gate() -> dict[str, Any]:
     """Return a one-screen operator gate for YOLO/fallback claims."""
     detector = public_detector_summary()
     pipeline = public_model_event_pipeline()
+    camera_gate_evidence = public_camera_quality_gate_evidence()
     checks = [
         {
             "key": "model_path_configured",
@@ -1512,6 +1513,7 @@ def public_model_operator_gate() -> dict[str, Any]:
         "real_inference_claim_allowed": real_claim_allowed,
         "camera_gate_passed": bool(detector.get("camera_gate_passed")),
         "camera_gate_required_metrics": ["display_fps", "frame_id_monotonic", "duplicate_count", "max_latency_ms"],
+        "camera_quality_gate_evidence": camera_gate_evidence,
         "checks": checks,
         "completion_claim_ko": (
             "실제 YOLO 추론과 카메라 품질 게이트가 모두 통과되어 완료 주장 가능"
@@ -1526,6 +1528,59 @@ def public_model_operator_gate() -> dict[str, Any]:
             "contains_private_paths": False,
             "contains_auth_hashes": False,
             "metadata_only": True,
+        },
+    }
+
+
+def public_camera_quality_gate_evidence(capture_dir: str | Path | None = None) -> dict[str, Any]:
+    """Return the current camera quality evidence without claiming browser acceptance."""
+    effective_capture_dir = Path(capture_dir) if capture_dir is not None else CAPTURE_DIR
+    metrics = live_frame_metrics(effective_capture_dir)
+    latest = live_cctv_status_from_cache(effective_capture_dir) or read_live_cctv_status(effective_capture_dir)
+    latest_age_ms = None
+    received_fps = 0.0
+    if isinstance(latest, dict):
+        latest_age_ms = round(float(latest.get("age_seconds") or 0.0) * 1000.0, 1)
+        try:
+            received_fps = float(latest.get("received_fps") or 0.0)
+        except (TypeError, ValueError):
+            received_fps = 0.0
+    server_fps = max(float(metrics.get("actual_ingress_fps") or 0.0), received_fps)
+    server_metrics_ok = (
+        server_fps >= 29.5
+        and int(metrics.get("sample_count") or 0) >= 2
+        and int(metrics.get("duplicate_count") or 0) == 0
+        and int(metrics.get("out_of_order_count") or 0) == 0
+        and latest_age_ms is not None
+        and latest_age_ms <= 100.0
+    )
+    return {
+        "scope": "camera_quality_gate_evidence",
+        "gate_passed": False,
+        "server_metrics_ok": server_metrics_ok,
+        "browser_display_verified": False,
+        "operator_state_ko": "브라우저 표시 실측 대기",
+        "next_step_ko": "/cctv-live 실제 화면에서 display FPS, frame_id 단조 증가, duplicate 0, latency 100ms 이하를 확인하세요.",
+        "required_metrics": ["display_fps", "frame_id_monotonic", "duplicate_count", "max_latency_ms"],
+        "current_metrics": {
+            "server_ingress_fps": round(server_fps, 2),
+            "sample_count": int(metrics.get("sample_count") or 0),
+            "duplicate_count": int(metrics.get("duplicate_count") or 0),
+            "out_of_order_count": int(metrics.get("out_of_order_count") or 0),
+            "ignored_stale_frame_count": int(metrics.get("ignored_stale_frame_count") or 0),
+            "latest_latency_ms": latest_age_ms,
+        },
+        "policy": {
+            "server_metrics_alone_are_not_final_acceptance": True,
+            "requires_rendered_cctv_live_screen": True,
+            "normal_operator_page": "/model",
+            "verification_screen": "/cctv-live",
+        },
+        "privacy": {
+            "metadata_only": True,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_stream_urls": False,
         },
     }
 
@@ -4068,6 +4123,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "readiness": readiness_status(db_path),
         "auth": get_auth_summary(db_path),
         "detector": public_detector_brief(),
+        "camera_quality_gate": public_camera_quality_gate_evidence(capture_dir),
         "model_event_generation": public_model_event_generation_summary(db_path),
         "captures": list_local_capture_records(capture_dir, limit=5),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
@@ -9215,6 +9271,8 @@ refreshCurrentSession();
         fallback_smoke = public_model_fallback_smoke(db_path)
         assignment = detector.get("yolo_assignment") if isinstance(detector.get("yolo_assignment"), dict) else yolo_assignment_summary()
         dependency_status = detector.get("dependency_status") if isinstance(detector.get("dependency_status"), dict) else {}
+        camera_gate_evidence = public_camera_quality_gate_evidence(capture_dir)
+        gate_metrics = camera_gate_evidence["current_metrics"]
         model_configuration = detector.get("configuration") if isinstance(detector.get("configuration"), dict) else {}
         missing_dependencies = dependency_status.get("missing") if isinstance(dependency_status.get("missing"), list) else []
         dependency_label = dependency_status.get("operator_state_ko") or ("의존성 준비됨" if not missing_dependencies else "의존성 누락")
@@ -9259,6 +9317,15 @@ refreshCurrentSession();
 <tr><td>선택된 env 키</td><td>{html.escape(str(model_configuration.get('selected_model_path_env_key') or '없음'))}</td><td>{html.escape(str(model_configuration.get('operator_config_status_ko') or '모델 경로 env 미설정'))}</td></tr>
 <tr><td>경로값 공개</td><td>{'아니오' if model_configuration.get('model_path_value_exposed') is False else '확인 필요'}</td><td>절대경로/비공개 파일 위치는 화면에 렌더링하지 않음</td></tr>
 <tr><td>설정 다음 조치</td><td colspan="2">{html.escape(str(model_configuration.get('next_step_ko') or 'ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL을 확인하세요.'))}</td></tr>
+</tbody></table></section>
+<section class="card warning"><h2>카메라 품질 게이트 실측 근거</h2><p class="small">서버 수신 지표가 있어도 브라우저의 <code>/cctv-live</code> 실제 표시 화면을 확인하기 전에는 게이트를 통과로 표시하지 않습니다.</p><table><thead><tr><th>지표</th><th>현재 값</th><th>판정</th></tr></thead><tbody>
+<tr><td>서버 수신 FPS</td><td>{html.escape(str(gate_metrics.get('server_ingress_fps')))}</td><td>{'기준 근접' if gate_metrics.get('server_ingress_fps', 0) >= 29.5 else '실측 대기/미달'}</td></tr>
+<tr><td>샘플 수</td><td>{html.escape(str(gate_metrics.get('sample_count')))}</td><td>{'충분' if gate_metrics.get('sample_count', 0) >= 2 else '실측 대기'}</td></tr>
+<tr><td>중복 프레임</td><td>{html.escape(str(gate_metrics.get('duplicate_count')))}</td><td>{'0 유지' if gate_metrics.get('duplicate_count') == 0 else '확인 필요'}</td></tr>
+<tr><td>프레임 순서 역행</td><td>{html.escape(str(gate_metrics.get('out_of_order_count')))}</td><td>{'없음' if gate_metrics.get('out_of_order_count') == 0 else '확인 필요'}</td></tr>
+<tr><td>최근 지연 ms</td><td>{html.escape(str(gate_metrics.get('latest_latency_ms')))}</td><td>{'100ms 이하' if isinstance(gate_metrics.get('latest_latency_ms'), (int, float)) and gate_metrics.get('latest_latency_ms') <= 100 else '실측 대기/초과'}</td></tr>
+<tr><td>브라우저 표시 검증</td><td>{'완료' if camera_gate_evidence.get('browser_display_verified') else '미완료'}</td><td>{html.escape(str(camera_gate_evidence.get('operator_state_ko')))}</td></tr>
+<tr><td>게이트 최종 판정</td><td>{'통과' if camera_gate_evidence.get('gate_passed') else '미통과'}</td><td>{html.escape(str(camera_gate_evidence.get('next_step_ko')))}</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>모델 운영 게이트 요약</h2><p class="small">운영자는 이 요약으로 fallback 이벤트 생성, 실제 추론 활성, 카메라 게이트 통과 여부를 분리해서 판단합니다. 원문 JSON 링크는 고급/API 전용 화면에서만 제공합니다.</p><table><thead><tr><th>판정</th><th>현재 상태</th><th>운영자 안내</th></tr></thead><tbody>
 <tr><td>fallback 이벤트 생성</td><td>{'활성' if detector.get('fallback_event_generation_active') else '비활성'}</td><td>metadata 입력만으로 안전 이벤트 경로를 유지</td></tr>

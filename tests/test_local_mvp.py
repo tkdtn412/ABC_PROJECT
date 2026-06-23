@@ -909,10 +909,16 @@ class LocalMvpHttpTests(unittest.TestCase):
     def test_model_status_operator_contract_is_visible_without_real_inference_claim(self):
         model_status = self.get_json("/api/model/status")["detector"]
         dashboard_state = self.get_json("/api/dashboard-state")
+        operator_gate = self.get_json("/api/model/operator-gate")["gate"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
         raw = json.dumps(
-            {"model_status": model_status, "dashboard_state": dashboard_state, "public_status": public_status},
+            {
+                "model_status": model_status,
+                "dashboard_state": dashboard_state,
+                "operator_gate": operator_gate,
+                "public_status": public_status,
+            },
             ensure_ascii=False,
         )
 
@@ -935,6 +941,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("CPU 의존성", model_html)
         self.assertIn("유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지", model_html)
         self.assertIn("YOLO 운영 게이트 체크리스트", model_html)
+        self.assertIn("카메라 품질 게이트 실측 근거", model_html)
+        self.assertIn("브라우저 표시 실측 대기", model_html)
         self.assertIn("fallback metadata 이벤트 생성은 사용 가능하지만", model_html)
         self.assertIn("yolo_assignment", model_status)
         self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
@@ -949,6 +957,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(model_status["model_operator_gate"]["real_inference_claim_allowed"])
         self.assertFalse(model_status["model_operator_gate"]["camera_quality_gate_passed"])
         self.assertIn("display_fps", model_status["model_operator_gate"]["camera_quality_required_metrics"])
+        self.assertIn("camera_quality_gate", dashboard_state)
+        self.assertEqual(dashboard_state["camera_quality_gate"]["scope"], "camera_quality_gate_evidence")
+        self.assertFalse(dashboard_state["camera_quality_gate"]["gate_passed"])
+        self.assertFalse(dashboard_state["camera_quality_gate"]["browser_display_verified"])
+        self.assertTrue(dashboard_state["camera_quality_gate"]["policy"]["requires_rendered_cctv_live_screen"])
+        self.assertIn("current_metrics", dashboard_state["camera_quality_gate"])
+        self.assertEqual(operator_gate["camera_quality_gate_evidence"]["scope"], "camera_quality_gate_evidence")
+        self.assertFalse(operator_gate["camera_quality_gate_evidence"]["gate_passed"])
+        self.assertIn("max_latency_ms", operator_gate["camera_quality_gate_evidence"]["required_metrics"])
         checklist = {item["key"]: item for item in model_status["operator_gate_checklist"]}
         self.assertEqual(checklist["dependency_ready"]["ok"], model_status["dependency_status"]["all_present"])
         self.assertEqual(
