@@ -838,6 +838,105 @@ def event_workflow_summary(db_path: Path) -> dict[str, Any]:
     }
 
 
+def event_action_queue(db_path: Path, *, limit: int = 5) -> dict[str, Any]:
+    """Return prioritized event workflow items for operator action."""
+    bounded_limit = max(1, min(20, int(limit)))
+    now = datetime.now(timezone.utc)
+    sla_cutoff = (now - timedelta(seconds=EVENT_SLA_ATTENTION_SECONDS)).isoformat()
+
+    overdue = list_events(db_path, unresolved_only=True, created_before=sla_cutoff, limit=200)
+    new_events = list_events(db_path, status="new", limit=200)
+    acknowledged = list_events(db_path, status="acknowledged", limit=200)
+
+    def event_age_minutes(event: dict[str, Any]) -> int | None:
+        created_at = _parse_utc(event.get("created_at"))
+        if created_at is None:
+            return None
+        return max(0, int((now - created_at).total_seconds()) // 60)
+
+    def oldest_first(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return sorted(
+            events,
+            key=lambda event: _parse_utc(event.get("created_at")) or now,
+        )
+
+    seen_ids: set[int] = set()
+    queue: list[dict[str, Any]] = []
+
+    def add_items(events: list[dict[str, Any]], *, category: str, action: str, next_status: str | None, route: str) -> None:
+        for event in events:
+            event_id = int(event.get("id") or 0)
+            if event_id <= 0 or event_id in seen_ids or len(queue) >= bounded_limit:
+                continue
+            seen_ids.add(event_id)
+            queue.append(
+                {
+                    "priority": len(queue) + 1,
+                    "category": category,
+                    "recommended_action": action,
+                    "next_status": next_status,
+                    "route": route,
+                    "age_minutes": event_age_minutes(event),
+                    "event": public_event(event),
+                }
+            )
+
+    add_items(
+        oldest_first(overdue),
+        category="sla_overdue",
+        action="SLA 초과 미해결 이벤트를 즉시 확인",
+        next_status="acknowledged",
+        route="/events?overdue=1",
+    )
+    add_items(
+        oldest_first(new_events),
+        category="new_event",
+        action="신규 이벤트를 확인 처리",
+        next_status="acknowledged",
+        route="/events?status=new",
+    )
+    add_items(
+        oldest_first(acknowledged),
+        category="acknowledged_event",
+        action="확인된 이벤트를 해결 처리",
+        next_status="resolved",
+        route="/events?status=acknowledged",
+    )
+
+    workflow = event_workflow_summary(db_path)
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "event_action_queue",
+        "generated_at": utc_now(),
+        "queue": queue,
+        "queue_count": len(queue),
+        "limit": bounded_limit,
+        "workflow_summary": {
+            "new": workflow["new"],
+            "acknowledged": workflow["acknowledged"],
+            "resolved": workflow["resolved"],
+            "unresolved": workflow["unresolved"],
+            "overdue_unresolved_count": workflow["overdue_unresolved_count"],
+            "sla_attention_seconds": workflow["sla_attention_seconds"],
+        },
+        "policy": {
+            "priority_order": ["sla_overdue_oldest_first", "new_oldest_first", "acknowledged_oldest_first"],
+            "allowed_next_statuses": ["acknowledged", "resolved"],
+            "normal_operator_page": True,
+            "raw_json_links_rendered": False,
+        },
+        "privacy": {
+            "contains_private_details": False,
+            "contains_stream_urls": False,
+            "contains_private_paths": False,
+            "contains_auth_hashes": False,
+            "contains_session_tokens": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def public_camera_event_summary(db_path: Path) -> dict[str, Any]:
     """Return per-camera event workload without event details or private paths."""
     records = []
@@ -5505,6 +5604,30 @@ def _operator_next_actions_table(db_path: Path, *, only_event: bool = False) -> 
     )
 
 
+def _event_action_queue_table(db_path: Path, *, only_overdue: bool = False) -> str:
+    queue = event_action_queue(db_path, limit=8)
+    queue_items = queue["queue"]
+    if only_overdue:
+        queue_items = [item for item in queue_items if item.get("category") == "sla_overdue"]
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(item.get('priority', '')))}</td>"
+        f"<td>{html.escape(str(item.get('category', '')))}</td>"
+        f"<td>{html.escape(str(item.get('event', {}).get('id', '')))}</td>"
+        f"<td>{html.escape(str(item.get('event', {}).get('camera_id', '')))}</td>"
+        f"<td>{html.escape(str(item.get('event', {}).get('status', '')))}</td>"
+        f"<td>{html.escape(str(item.get('age_minutes') if item.get('age_minutes') is not None else ''))}</td>"
+        f"<td>{html.escape(str(item.get('recommended_action', '')))}</td>"
+        f"<td><a class=\"button\" href=\"{html.escape(str(item.get('route', '/events')))}\">필터 열기</a></td>"
+        "</tr>"
+        for item in queue_items
+    ) or "<tr><td colspan=8>현재 처리할 이벤트 없음</td></tr>"
+    return (
+        "<table><thead><tr><th>순서</th><th>분류</th><th>ID</th><th>카메라</th><th>상태</th><th>경과(분)</th><th>권장 조치</th><th>이동</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
 def _db_guide_content(db_path: Path) -> str:
     inspection = public_db_inspection(db_path)
     checklist = public_db_read_only_checklist(db_path)
@@ -5918,6 +6041,7 @@ setInterval(refreshOverviewCards, 30000);
 <section class="card"><h2>이벤트 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. API 원문이 아니라 운영 화면 안에서 상태별 이벤트만 빠르게 봅니다.</p><p><a class="button" href="/events">전체</a> <a class="button" href="/events?status=new">신규</a> <a class="button" href="/events?status=acknowledged">확인됨</a> <a class="button" href="/events?status=resolved">해결됨</a> <a class="button" href="/events?unresolved_only=1">미해결</a> <a class="button" href="/events?overdue=1">SLA 초과</a></p></section>
 <section class="card ok"><h2>처리 단계 안내</h2><p class="small">운영자는 이벤트를 삭제하거나 건너뛰지 않고 아래 순서로만 처리합니다. 이 안내는 raw API가 아니라 화면 버튼 기준입니다.</p><table><thead><tr><th>현재 상태</th><th>운영자 버튼</th><th>다음 상태</th><th>확인 위치</th></tr></thead><tbody><tr><td><code>new</code></td><td>확인</td><td><code>acknowledged</code></td><td>확인됨 필터</td></tr><tr><td><code>acknowledged</code></td><td>해결</td><td><code>resolved</code></td><td>해결됨 필터</td></tr><tr><td><code>resolved</code></td><td>처리 완료</td><td><code>resolved</code> 유지</td><td>처리 이력/DB 안내</td></tr></tbody></table><p class="small">세션이 있으면 Bearer 인증으로 처리자 ID만 기록하고, 세션 원문과 인증 검증값은 화면에 표시하지 않습니다.</p></section>
 <section class="card ok"><h2>이벤트 다음 조치</h2><p class="small">SLA 초과와 미해결 상태를 기준으로 운영자가 먼저 열 페이지를 보여줍니다. API 원문 링크는 고급/API에만 있습니다.</p>{_operator_next_actions_table(db_path, only_event=True)}</section>
+<section class="card ok"><h2>이벤트 우선 처리 큐</h2><p class="small">SLA 초과, 신규, 확인됨 순서로 실제 이벤트를 정렬합니다. 표의 링크는 운영 화면 필터만 열고 raw JSON 링크는 표시하지 않습니다.</p>{_event_action_queue_table(db_path, only_overdue=overdue_only)}</section>
 <section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(filtered_events)}</section>
 <script>
 function eventActionToken() {{
@@ -6398,6 +6522,25 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
             "</tr>"
             for command in network_summary["post_restart_smoke"]["commands"]
         )
+        html_smoke_targets = [
+            ("/", "로그인/회원가입 첫 화면", "대시보드가 아니라 로그인/회원가입 선택이 먼저 보여야 함"),
+            ("/login", "로그인", "로컬 mock 로그인 폼과 회원가입 전환 표시"),
+            ("/dashboard", "관리자 개요", "카메라/이벤트/인증/모델 한눈에 보기"),
+            ("/cameras", "카메라 관리", "카메라 health와 capture/probe 요약"),
+            ("/events", "이벤트/처리", "new/acknowledged/resolved workflow"),
+            ("/auth", "인증/세션 관리", "로그인/회원가입 입력과 집계"),
+            ("/model", "모델/YOLO 상태", "모델 설정/준비 상태"),
+            ("/developer", "고급/API/테스트", "raw JSON/curl smoke 전용"),
+            ("/work-status", "작업 현황", "9520 링크와 통합 작업/자동 검증 설명"),
+        ]
+        html_smoke_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(label)}</td>"
+            f"<td><code>curl -fsS http://127.0.0.1:9620{html.escape(path)}</code></td>"
+            f"<td>{html.escape(expected)}</td>"
+            "</tr>"
+            for path, label, expected in html_smoke_targets
+        )
         content = f"""<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>
 <div class="grid">
  <section class="card"><div class="label">프로젝트 진행률</div><div class="metric">{html.escape(str(work_summary['progress_percent']))}%</div><p class="small">{html.escape(str(work_summary['phase']))} / {html.escape(str(work_summary['overall_status']))}</p></section>
@@ -6415,6 +6558,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <tr><td>3</td><td>운영 화면 확인</td><td><a class="button" href="/">로그인/회원가입</a> <a class="button" href="/dashboard">관리자 개요</a></td><td>첫 화면은 로그인/회원가입, 이후 별도 페이지</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>재시작 후 필수 smoke</h2><p class="small">9620 반영 직후에는 로컬 health, summary, dashboard-state, status를 먼저 확인하고 Wi-Fi health는 네트워크 경로 이슈와 분리합니다. 이 표는 명령만 제공하며 raw JSON 본문 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>확인</th><th>명령</th><th>판정</th></tr></thead><tbody>{post_restart_rows}</tbody></table></section>
+<section class="card ok"><h2>필수 HTML route smoke</h2><p class="small">다중 페이지 관리자 UI가 실제 별도 HTML route로 살아 있는지 재시작 직후 확인합니다. 이 표는 페이지 렌더링 확인용이며 raw API 원문은 <code>/developer</code>에서만 확인합니다.</p><table><thead><tr><th>화면</th><th>명령</th><th>기대 결과</th></tr></thead><tbody>{html_smoke_rows}</tbody></table></section>
 <div class="grid"><section class="card"><h2>로컬 작업 현황</h2><p><a class="button" href="http://127.0.0.1:9520/">http://127.0.0.1:9520/</a></p></section><section class="card"><h2>Wi-Fi 작업 현황</h2><p><a class="button" href="http://32.192.196.129:9520/">http://32.192.196.129:9520/</a></p></section></div>
 <section class="card ok"><h2>9620/9520 역할 분리 확인</h2><p class="small">운영자는 제품 기능을 9620에서 사용하고, 매니저는 장기 작업/비용/검증 상태를 9520 또는 이 요약 화면에서 확인합니다. worker 이름만 보고 미작업으로 판단하지 않습니다.</p><table><thead><tr><th>대상</th><th>역할</th><th>확인 화면</th></tr></thead><tbody>
 <tr><td>9620 관리자 UI</td><td>로그인/회원가입, 카메라, 이벤트, 인증, 모델, DB 안내의 제품 화면</td><td><a href="http://127.0.0.1:9620/">로컬 9620</a> / <a href="http://32.192.196.129:9620/">Wi-Fi 9620</a></td></tr>
@@ -6799,6 +6943,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             )
         elif path == "/api/events/workflow":
             self.send_json(event_workflow_summary(self.db_path))
+        elif path == "/api/events/action-queue":
+            try:
+                limit = max(1, min(20, int(params.get("limit", ["5"])[0] or 5)))
+            except ValueError:
+                self.send_json({"error": "invalid_limit"}, status=400)
+                return
+            self.send_json(event_action_queue(self.db_path, limit=limit))
         elif path == "/api/events/status-history":
             event_id_param = str(params.get("event_id", [""])[0] or "").strip()
             try:

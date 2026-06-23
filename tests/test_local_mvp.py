@@ -3993,6 +3993,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("http://127.0.0.1:9520/", html)
         self.assertIn("http://32.192.196.129:9520/", html)
         self.assertIn("9620/9520 역할 분리 확인", html)
+        self.assertIn("필수 HTML route smoke", html)
+        self.assertIn("다중 페이지 관리자 UI가 실제 별도 HTML route로 살아 있는지 재시작 직후 확인합니다.", html)
+        self.assertIn("<td>로그인/회원가입 첫 화면</td><td><code>curl -fsS http://127.0.0.1:9620/</code></td><td>대시보드가 아니라 로그인/회원가입 선택이 먼저 보여야 함</td>", html)
+        self.assertIn("<td>관리자 개요</td><td><code>curl -fsS http://127.0.0.1:9620/dashboard</code></td><td>카메라/이벤트/인증/모델 한눈에 보기</td>", html)
+        self.assertIn("<td>고급/API/테스트</td><td><code>curl -fsS http://127.0.0.1:9620/developer</code></td><td>raw JSON/curl smoke 전용</td>", html)
         self.assertIn("worker 이름만 보고 미작업으로 판단하지 않습니다.", html)
         self.assertIn("<th>대상</th><th>역할</th><th>확인 화면</th>", html)
         self.assertIn("<td>9620 관리자 UI</td><td>로그인/회원가입, 카메라, 이벤트, 인증, 모델, DB 안내의 제품 화면</td>", html)
@@ -4953,6 +4958,70 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn(f'<td>{recent_event["event"]["id"]}</td><td>overdue-workflow-cam</td>', overdue_html)
         self.assertNotIn(f'<td>{resolved_event["event"]["id"]}</td><td>overdue-workflow-cam</td>', overdue_html)
         self.assertNotIn('href="/api/events"', events_html)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
+    def test_event_action_queue_prioritizes_overdue_then_new_then_acknowledged(self):
+        overdue_event = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "action-queue-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {"private_path": "/home/jjy_laptop/private/old.jpg", "token_hash": "must-not-leak"},
+            },
+        )
+        new_event = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "action-queue-cam",
+                "label": "road_obstacle",
+                "confidence": 0.82,
+                "risk": "medium",
+                "status": "new",
+                "details": {"stream_url": "http://127.0.0.1:9621/private"},
+            },
+        )
+        ack_event = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "action-queue-cam",
+                "label": "road_obstacle",
+                "confidence": 0.74,
+                "risk": "medium",
+                "status": "acknowledged",
+            },
+        )
+        old_created_at = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        recent_created_at = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update events set created_at=? where id=?", (old_created_at, overdue_event["event"]["id"]))
+            conn.execute("update events set created_at=? where id=?", (recent_created_at, new_event["event"]["id"]))
+            conn.execute("update events set created_at=? where id=?", (recent_created_at, ack_event["event"]["id"]))
+            conn.commit()
+
+        queue = self.get_json("/api/events/action-queue?limit=3")
+        invalid_limit = self.get_json_error("/api/events/action-queue?limit=bad", expected_status=400)
+        events_html = self.html("/events")
+        raw = json.dumps(queue, ensure_ascii=False)
+
+        self.assertEqual([item["event"]["id"] for item in queue["queue"]], [overdue_event["event"]["id"], new_event["event"]["id"], ack_event["event"]["id"]])
+        self.assertEqual([item["category"] for item in queue["queue"]], ["sla_overdue", "new_event", "acknowledged_event"])
+        self.assertEqual(queue["queue"][0]["next_status"], "acknowledged")
+        self.assertEqual(queue["queue"][2]["next_status"], "resolved")
+        self.assertEqual(queue["workflow_summary"]["overdue_unresolved_count"], 1)
+        self.assertEqual(invalid_limit["error"], "invalid_limit")
+        self.assertIn("이벤트 우선 처리 큐", events_html)
+        self.assertIn("SLA 초과, 신규, 확인됨 순서", events_html)
+        self.assertIn(f'<td>{overdue_event["event"]["id"]}</td><td>action-queue-cam</td>', events_html)
+        self.assertIn('href="/events?overdue=1"', events_html)
+        self.assertIn('href="/events?status=new"', events_html)
+        self.assertIn('href="/events?status=acknowledged"', events_html)
+        self.assertNotIn('href="/api/events/action-queue"', events_html)
         self.assertNotIn("/home/jjy_laptop/private", raw)
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn("token_hash", raw)
