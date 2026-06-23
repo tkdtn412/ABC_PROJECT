@@ -4364,6 +4364,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("다중 페이지 관리자 UI가 실제 별도 HTML route로 살아 있는지 재시작 직후 확인합니다.", html)
         self.assertIn("<td>로그인/회원가입 첫 화면</td><td><code>curl -fsS http://127.0.0.1:9620/</code></td><td>대시보드가 아니라 로그인/회원가입 선택이 먼저 보여야 함</td>", html)
         self.assertIn("<td>관리자 개요</td><td><code>curl -fsS http://127.0.0.1:9620/dashboard</code></td><td>카메라/이벤트/인증/모델 한눈에 보기</td>", html)
+        self.assertIn("<td>관리자 개요 별칭</td><td><code>curl -fsS http://127.0.0.1:9620/overview</code></td><td>관리자 개요와 같은 별도 HTML route</td>", html)
         self.assertIn("<td>운영 설정</td><td><code>curl -fsS http://127.0.0.1:9620/settings</code></td><td>하드코딩 금지와 설정 출처 경계</td>", html)
         self.assertIn("<td>고급/API/테스트</td><td><code>curl -fsS http://127.0.0.1:9620/developer</code></td><td>raw JSON/curl smoke 전용</td>", html)
         self.assertIn("<td>고급/API 별칭</td><td><code>curl -fsS http://127.0.0.1:9620/api-tools</code></td><td>고급/API/테스트와 같은 화면</td>", html)

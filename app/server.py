@@ -7584,6 +7584,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
             ("/", "로그인/회원가입 첫 화면", "대시보드가 아니라 로그인/회원가입 선택이 먼저 보여야 함"),
             ("/login", "로그인", "로컬 mock 로그인 폼과 회원가입 전환 표시"),
             ("/dashboard", "관리자 개요", "카메라/이벤트/인증/모델 한눈에 보기"),
+            ("/overview", "관리자 개요 별칭", "관리자 개요와 같은 별도 HTML route"),
             ("/cameras", "카메라 관리", "카메라 health와 capture/probe 요약"),
             ("/events", "이벤트/처리", "new/acknowledged/resolved workflow"),
             ("/auth", "인증/세션 관리", "로그인/회원가입 입력과 집계"),
