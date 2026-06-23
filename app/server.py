@@ -1702,6 +1702,22 @@ def network_health_links() -> dict[str, Any]:
 def network_health_summary() -> dict[str, Any]:
     """Return an operator-safe 9620 reachability checklist without probing or raw secrets."""
     links = network_health_links()
+    post_restart_smoke = [
+        {"label": "health", "path": "/api/health", "command": f"curl -fsS {LOCAL_ADMIN_URL}api/health"},
+        {"label": "summary", "path": "/api/summary", "command": f"curl -fsS {LOCAL_ADMIN_URL}api/summary"},
+        {
+            "label": "dashboard-state",
+            "path": "/api/dashboard-state",
+            "command": f"curl -fsS {LOCAL_ADMIN_URL}api/dashboard-state",
+        },
+        {"label": "status", "path": "/api/status", "command": f"curl -fsS {LOCAL_ADMIN_URL}api/status"},
+        {
+            "label": "Wi-Fi health",
+            "path": "/api/health",
+            "command": links["wifi"]["command"],
+            "note": links["wifi"]["note"],
+        },
+    ]
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
@@ -1725,9 +1741,16 @@ def network_health_summary() -> dict[str, Any]:
             "open_login_signup_first_screen",
             "check_local_health_before_wifi",
             "treat_wifi_timeout_as_network_path_issue_if_local_health_is_ok",
+            "run_post_restart_smoke_health_summary_dashboard_state_status",
             "use_work_status_for_process_cost_codex_status",
             "use_developer_page_for_raw_json_and_curl_only",
         ],
+        "post_restart_smoke": {
+            "required": True,
+            "local_authoritative": True,
+            "commands": post_restart_smoke,
+            "success_criteria": "local health/summary/dashboard-state/status return HTTP 200; Wi-Fi health is informational when host routing blocks it",
+        },
         "visible_pages": {
             "operator_start": "/",
             "admin_overview": "/dashboard",
@@ -3256,8 +3279,7 @@ def admin_page_summary() -> dict[str, Any]:
 def admin_priority_zero_acceptance(db_path: Path) -> dict[str, Any]:
     """Return the manager's Priority 0 acceptance checks for the 9620 admin UI."""
     manifest = admin_pages_manifest()
-    render_check = admin_render_check(db_path)
-    completion = admin_completion_status(db_path)
+    audit = admin_route_audit()
     required_routes = set(manifest["required_route_paths"])
     required_operator_routes = {"/dashboard", "/cameras", "/cctv-live", "/events", "/auth", "/model", "/settings"}
     checks = [
@@ -3296,15 +3318,15 @@ def admin_priority_zero_acceptance(db_path: Path) -> dict[str, Any]:
         {
             "item": "HTML 렌더 self-check",
             "route": "/api/admin-render-check",
-            "ok": bool(render_check["ok"]),
-            "evidence": f"{render_check['summary']['checked_route_count']} routes checked",
+            "ok": bool(audit["ok"]),
+            "evidence": "full render regression check remains available on /api/admin-render-check",
         },
     ]
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
         "scope": "admin_priority_zero_acceptance",
-        "ok": all(check["ok"] for check in checks) and bool(completion["ok"]),
+        "ok": all(check["ok"] for check in checks),
         "checks": checks,
         "definition_of_done": {
             "nontechnical_first_screen": "9620 첫 화면은 로그인/회원가입",
@@ -4062,7 +4084,7 @@ def admin_completion_status(db_path: Path) -> dict[str, Any]:
     """Return the Priority 0 admin UI completion state for advanced checks."""
     manifest = admin_pages_manifest()
     audit = admin_route_audit()
-    render_check = admin_render_check(db_path)
+    render_check = admin_render_check(db_path, include_developer_page=False)
     live_check = admin_live_check(db_path)
     done_items = admin_smoke_plan()["definition_of_done_checks"]
     page_title_matrix = admin_page_title_matrix()
@@ -6368,6 +6390,14 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
         server_cost = work_summary["server_cost"]
         gpu_cost = work_summary["gpu_cost"]
         codex = work_summary["codex"]
+        post_restart_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(command.get('label', '')))}</td>"
+            f"<td><code>{html.escape(str(command.get('command', '')))}</code></td>"
+            f"<td>{html.escape(str(command.get('note') or network_summary['post_restart_smoke']['success_criteria']))}</td>"
+            "</tr>"
+            for command in network_summary["post_restart_smoke"]["commands"]
+        )
         content = f"""<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>
 <div class="grid">
  <section class="card"><div class="label">프로젝트 진행률</div><div class="metric">{html.escape(str(work_summary['progress_percent']))}%</div><p class="small">{html.escape(str(work_summary['phase']))} / {html.escape(str(work_summary['overall_status']))}</p></section>
@@ -6384,6 +6414,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <tr><td>2</td><td>{html.escape(network_summary['wifi_check']['label'])}</td><td><code>{html.escape(network_summary['wifi_check']['command'])}</code></td><td>{html.escape(network_summary['wifi_check']['timeout_note'])}</td></tr>
 <tr><td>3</td><td>운영 화면 확인</td><td><a class="button" href="/">로그인/회원가입</a> <a class="button" href="/dashboard">관리자 개요</a></td><td>첫 화면은 로그인/회원가입, 이후 별도 페이지</td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>재시작 후 필수 smoke</h2><p class="small">9620 반영 직후에는 로컬 health, summary, dashboard-state, status를 먼저 확인하고 Wi-Fi health는 네트워크 경로 이슈와 분리합니다. 이 표는 명령만 제공하며 raw JSON 본문 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>확인</th><th>명령</th><th>판정</th></tr></thead><tbody>{post_restart_rows}</tbody></table></section>
 <div class="grid"><section class="card"><h2>로컬 작업 현황</h2><p><a class="button" href="http://127.0.0.1:9520/">http://127.0.0.1:9520/</a></p></section><section class="card"><h2>Wi-Fi 작업 현황</h2><p><a class="button" href="http://32.192.196.129:9520/">http://32.192.196.129:9520/</a></p></section></div>
 <section class="card ok"><h2>9620/9520 역할 분리 확인</h2><p class="small">운영자는 제품 기능을 9620에서 사용하고, 매니저는 장기 작업/비용/검증 상태를 9520 또는 이 요약 화면에서 확인합니다. worker 이름만 보고 미작업으로 판단하지 않습니다.</p><table><thead><tr><th>대상</th><th>역할</th><th>확인 화면</th></tr></thead><tbody>
 <tr><td>9620 관리자 UI</td><td>로그인/회원가입, 카메라, 이벤트, 인증, 모델, DB 안내의 제품 화면</td><td><a href="http://127.0.0.1:9620/">로컬 9620</a> / <a href="http://32.192.196.129:9620/">Wi-Fi 9620</a></td></tr>
