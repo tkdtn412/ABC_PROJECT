@@ -6289,11 +6289,14 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         params = parse_qs(parsed.query)
-        try:
-            payload = self.read_json_body()
-        except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
-            return
+        if path == "/api/cctv/mjpeg-upload":
+            payload = {}
+        else:
+            try:
+                payload = self.read_json_body()
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, status=400)
+                return
 
         if path == "/api/cameras":
             camera_id = str(payload.get("camera_id") or "").strip()
