@@ -11,7 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import zlib
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -73,6 +73,7 @@ C920_TARGET_FPS = 30.0
 LIVE_FRAME_LOCK = threading.RLock()
 LIVE_FRAME_CONDITION = threading.Condition(LIVE_FRAME_LOCK)
 LIVE_FRAME_CACHE: dict[str, Any] = {}
+LIVE_FRAME_TIMES: deque[tuple[float, int, str]] = deque(maxlen=300)
 EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
     "password_hash",
@@ -94,6 +95,41 @@ def capture_dir_for_db(db_path: str | Path) -> Path:
     except OSError:
         pass
     return db.parent / "local_storage" / "camera_frames"
+
+
+def note_live_frame_arrival(capture_dir: Path, frame_id: int) -> None:
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    LIVE_FRAME_TIMES.append((time.time(), int(frame_id or 0), safe_dir))
+
+
+def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float = 5.0) -> dict[str, Any]:
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    now = time.time()
+    cutoff = now - max(1.0, window_seconds)
+    with LIVE_FRAME_LOCK:
+        samples = [(ts, frame_id) for ts, frame_id, sample_dir in LIVE_FRAME_TIMES if sample_dir == safe_dir and ts >= cutoff]
+    if len(samples) >= 2:
+        elapsed = max(0.001, samples[-1][0] - samples[0][0])
+        actual_ingress_fps = round((len(samples) - 1) / elapsed, 2)
+    else:
+        actual_ingress_fps = 0.0
+    frame_ids = [frame_id for _ts, frame_id in samples]
+    duplicate_count = len(frame_ids) - len(set(frame_ids))
+    return {
+        "actual_ingress_fps": actual_ingress_fps,
+        "sample_window_seconds": window_seconds,
+        "sample_count": len(samples),
+        "duplicate_count": duplicate_count,
+        "target_fps": C920_TARGET_FPS,
+        "duplicate_frame_policy": "frame_id_no_repeat",
+        "buffer_policy": "latest_frame_only_drop_old_frames",
+    }
 
 
 def json_bytes(data: Any) -> bytes:
@@ -294,6 +330,17 @@ def cctv_live_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
     manifest_latest = latest_capture[0] if latest_capture else None
     latest_record = live_latest if live_latest and float(live_latest.get("age_seconds") or 999.0) <= 2.0 else manifest_latest or live_latest
     current_quality = latest_record.get("frame_quality") if isinstance(latest_record, dict) and latest_record.get("frame_quality") else frame_quality_summary(None)
+    live_metrics = live_frame_metrics(effective_capture_dir)
+    if (
+        live_metrics["actual_ingress_fps"] <= 0
+        and isinstance(latest_record, dict)
+        and float(latest_record.get("received_fps") or 0.0) > 0
+    ):
+        live_metrics = {
+            **live_metrics,
+            "actual_ingress_fps": float(latest_record.get("received_fps") or 0.0),
+            "fallback_source": "latest_live_status_received_fps",
+        }
     return {
         "camera": public,
         "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
@@ -309,6 +356,7 @@ def cctv_live_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         },
         "latest_capture": latest_record,
         "current_frame_quality": current_quality,
+        "live_metrics": live_metrics,
         "data_policy": {
             "db_uses_real_records_only": True,
             "synthetic_db_rows_for_cctv_live": False,
@@ -334,10 +382,14 @@ def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> 
  <section class=\"card\"><div class=\"label\">연결 상태</div><div class=\"metric\" id=\"cctv-live-health\">{html.escape(str(cam.get('health', {}).get('health_status')))}</div><p class=\"small\" id=\"cctv-live-connection\">{html.escape(str(cam.get('connection', {}).get('status')))}</p></section>
  <section class=\"card\"><div class=\"label\">마지막 프레임</div><div class=\"metric\" id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</div><p class=\"small\">DB/manifest에 있는 실제 수신 기록만 표시</p></section>
  <section class=\"card\"><div class=\"label\">실시간 프레임 화질</div><div class=\"metric\" id=\"cctv-live-quality-grade\">{html.escape(str(quality_grade))}</div><p class=\"small\" id=\"cctv-live-quality-detail\">{html.escape(str(quality_detail))}</p></section>
+ <section class=\"card\"><div class=\"label\">서버 수신 FPS</div><div class=\"metric\" id=\"cctv-live-ingress-fps\">측정 중</div><p class=\"small\">서버가 실제 받은 프레임 기준</p></section>
+ <section class=\"card\"><div class=\"label\">표시 FPS</div><div class=\"metric\" id=\"cctv-live-display-fps\">측정 중</div><p class=\"small\">브라우저가 실제 받은 MJPEG 프레임 기준</p></section>
+ <section class=\"card\"><div class=\"label\">지연</div><div class=\"metric\" id=\"cctv-live-latency\">측정 중</div><p class=\"small\">오래된 프레임은 버리고 최신 프레임 우선</p></section>
+ <section class=\"card\"><div class=\"label\">중복 프레임</div><div class=\"metric\" id=\"cctv-live-duplicates\">0</div><p class=\"small\">frame_id 기준 중복 표시 방지</p></section>
 </div>
-<section class="card ok"><h2>실시간 영상 영역</h2><p class="small">아래 이미지는 서버가 현재 수신 중인 C920 1920×1080 30fps MJPEG 스트림을 표시합니다. 브라우저에서 노트북 직접 스트림이 열리지 않으면 서버 수신 스트림으로 자동 전환합니다.</p><div style="background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden"><img id="cctv-live-img" alt="C920 CCTV 실시간 영상" style="max-width:100%;max-height:100%;display:none"><span id="cctv-live-empty" class="small">수신된 실제 프레임 대기 중</span></div><p class="small" id="cctv-live-status">실시간 갱신 준비</p><p class="small" id="cctv-live-source">표시 경로 확인 중</p></section>
+<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 서버 메모리에 있는 최신 C920 1920×1080 30fps 프레임만 표시합니다. 느린 브라우저에서는 오래된 프레임을 쌓지 않고 버려서 관제 지연을 줄입니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p><p class=\"small\" id=\"cctv-live-source\">표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)</p></section>
 <section class=\"card ok\"><h2>현재/추후 전송 경로</h2><table><thead><tr><th>구분</th><th>경로</th><th>상태</th></tr></thead><tbody><tr><td>지금</td><td>노트북 C920 → 백그라운드 서버 즉시 전송</td><td>테스트용 직접 연결</td></tr><tr><td>추후</td><td>노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</td><td>파이프라인 확장 예정</td></tr></tbody></table></section>
-<section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다. 장치명이 다르면 <code>--windows-device-name</code>만 C920 실제 이름으로 바꾸면 됩니다.</p><pre>python3 scripts/camera_sender.py --server-url http://127.0.0.1:9620 --camera-id {html.escape(C920_CAMERA_ID)} --name "{html.escape(C920_CAMERA_NAME)}" --windows-dshow --windows-device-name "Logitech HD Pro Webcam C920" --probe-camera --capture-frame --probe-report --heartbeat --sync-settings</pre></section>
+<section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">1단계 관제형은 프레임별 POST가 아니라 장기 MJPEG 업로드 연결을 사용합니다. USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다.</p><pre>python3 scripts/c920_stream_sender.py --server-host 32.192.196.129 --server-port 9620 --camera-id {html.escape(C920_CAMERA_ID)} --name "{html.escape(C920_CAMERA_NAME)}" --windows-device-name "HD Pro Webcam C920" --width 1920 --height 1080 --fps 30 --copy-camera-mjpeg</pre></section>
 <script>
 async function refreshCctvLive() {{
   const status = document.getElementById('cctv-live-status');
@@ -356,23 +408,21 @@ async function refreshCctvLive() {{
     const img = document.getElementById('cctv-live-img');
     const empty = document.getElementById('cctv-live-empty');
     const source = document.getElementById('cctv-live-source');
+    const displayFps = document.getElementById('cctv-live-display-fps');
+    const ingressFps = document.getElementById('cctv-live-ingress-fps');
+    const latency = document.getElementById('cctv-live-latency');
+    const duplicates = document.getElementById('cctv-live-duplicates');
+    const metrics = data.live_metrics || {{}};
+    if (ingressFps) ingressFps.textContent = `${{metrics.actual_ingress_fps || 0}} / 30 fps`;
+    if (displayFps) displayFps.textContent = latest ? `${{metrics.actual_ingress_fps || latest.received_fps || 0}} / 30 fps` : '수신 전';
+    if (latency) latency.textContent = latest ? `${{Math.round((latest.age_seconds || 0) * 1000)}} ms` : '수신 전';
+    if (duplicates) duplicates.textContent = `${{metrics.duplicate_count || 0}}`;
     if (latest && latest.file_name) {{
       if (img.dataset.streamStarted !== '1') {{
-        const localDirect = `http://127.0.0.1:9786/stream.mjpg?fps=30&t=${{Date.now()}}`;
-        const awsFallback = `/api/cctv/stream.mjpg?fps=30&t=${{Date.now()}}`;
-        img.dataset.fallbackSrc = awsFallback;
-        img.src = localDirect;
+        img.src = `/api/cctv/stream.mjpg?fps=30&no_repeat=1&t=${{Date.now()}}`;
         img.dataset.streamStarted = '1';
-        if (source) source.textContent = '표시 경로: 노트북 직접 스트림 우선, 실패 시 서버 수신 MJPEG 스트림';
-        img.onerror = () => {{
-          if (img.dataset.fallbackSrc && img.src !== new URL(img.dataset.fallbackSrc, window.location.href).href) {{
-            img.src = img.dataset.fallbackSrc;
-            if (source) source.textContent = '표시 경로: 서버 수신 MJPEG 스트림 (/api/cctv/stream.mjpg)';
-          }} else {{
-            img.dataset.streamStarted = '0';
-            setTimeout(refreshCctvLive, 500);
-          }}
-        }};
+        if (source) source.textContent = '표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg), frame_id 중복 방지';
+        img.onerror = () => {{ img.dataset.streamStarted = '0'; setTimeout(refreshCctvLive, 500); }};
       }}
       img.style.display = 'block';
       empty.style.display = 'none';
@@ -2038,6 +2088,7 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
         tmp_status_path.write_text(json.dumps(live_status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
         tmp_status_path.replace(status_path)
         with LIVE_FRAME_CONDITION:
+            note_live_frame_arrival(safe_dir, live_status["frame_count"])
             LIVE_FRAME_CACHE.clear()
             LIVE_FRAME_CACHE.update(
                 {
@@ -2140,6 +2191,7 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     tmp_status_path.replace(status_path)
     with LIVE_FRAME_CONDITION:
+        note_live_frame_arrival(safe_dir, frame_count)
         LIVE_FRAME_CACHE.clear()
         LIVE_FRAME_CACHE.update(
             {
@@ -4515,6 +4567,7 @@ def admin_site_map() -> dict[str, Any]:
 
 def admin_render_check(db_path: Path, *, include_developer_page: bool = True) -> dict[str, Any]:
     """Render key admin pages and return a compact regression check."""
+    init_db(db_path)
     route_expectations = [
         { "path": "/", "render_path": "/login", "title": "로그인 / 회원가입", "group": "auth_first" },
         { "path": "/login", "render_path": "/login", "title": "로그인 / 회원가입", "group": "auth_first" },
@@ -6431,36 +6484,46 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_common_security_headers()
             self.end_headers()
             frame_interval = 1.0 / stream_fps
-            last_signature = None
+            last_frame_id = None
             last_send_at = 0.0
             sequence = 0
-            # Send only fresh/new frames at up to target fps. Avoid repeating stale frames at 30fps,
-            # which makes the browser buffer old images and appear delayed/black after sender switches.
+            # Operator live view policy: no duplicate frames, no backlog. Wait for a
+            # new frame_id and send only the freshest in-memory frame; slow clients
+            # naturally skip old frames instead of building delayed buffers.
             while True:
-                frame, content_type, file_name = latest_cctv_frame_bytes(self.capture_dir)
-                if frame is None:
-                    time.sleep(min(0.1, frame_interval))
+                deadline = time.time() + max(1.0, frame_interval)
+                snapshot = live_cctv_frame_snapshot(self.capture_dir)
+                while (snapshot is None or snapshot.get("frame_id") == last_frame_id) and time.time() < deadline:
+                    with LIVE_FRAME_CONDITION:
+                        LIVE_FRAME_CONDITION.wait(timeout=min(0.05, frame_interval))
+                    snapshot = live_cctv_frame_snapshot(self.capture_dir)
+                if snapshot is None or snapshot.get("frame_id") == last_frame_id:
                     continue
-                signature = (file_name, len(frame), zlib.crc32(frame))
                 now = time.time()
-                if signature == last_signature and now - last_send_at < 0.5:
-                    time.sleep(min(0.02, frame_interval))
-                    continue
                 sleep_needed = frame_interval - (now - last_send_at)
                 if sleep_needed > 0:
                     time.sleep(min(sleep_needed, frame_interval))
+                frame = snapshot["body"]
+                content_type = snapshot["content_type"]
+                file_name = snapshot["file_name"]
+                frame_id = int(snapshot.get("frame_id") or 0)
+                captured_at = str(snapshot.get("captured_at") or "")
+                latency_ms = int(max(0.0, time.time() - float(snapshot.get("mtime") or time.time())) * 1000)
                 sequence += 1
                 try:
                     self.wfile.write(f"--{boundary}\r\n".encode("ascii"))
                     self.wfile.write(f"Content-Type: {content_type}\r\n".encode("ascii"))
                     self.wfile.write(f"Content-Length: {len(frame)}\r\n".encode("ascii"))
                     self.wfile.write(f"X-ABC-Frame-Name: {file_name}\r\n".encode("utf-8"))
+                    self.wfile.write(f"X-ABC-Frame-ID: {frame_id}\r\n".encode("ascii"))
                     self.wfile.write(f"X-ABC-Frame-Sequence: {sequence}\r\n".encode("ascii"))
-                    self.wfile.write(f"X-ABC-Target-FPS: {stream_fps}\r\n\r\n".encode("ascii"))
+                    self.wfile.write(f"X-ABC-Captured-At: {captured_at}\r\n".encode("utf-8"))
+                    self.wfile.write(f"X-ABC-Target-FPS: {stream_fps}\r\n".encode("ascii"))
+                    self.wfile.write(f"X-ABC-Latency-MS: {latency_ms}\r\n\r\n".encode("ascii"))
                     self.wfile.write(frame)
                     self.wfile.write(b"\r\n")
                     self.wfile.flush()
-                    last_signature = signature
+                    last_frame_id = frame_id
                     last_send_at = time.time()
                 except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
                     break
