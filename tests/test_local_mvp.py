@@ -5441,6 +5441,48 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_model_event_generation_summary_tracks_fallback_events_in_dashboard_state_and_html(self):
+        detected = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "model-summary-cam",
+                "metadata": {
+                    "motion_score": 0.92,
+                    "obstruction_score": 0.89,
+                    "bbox": {"x": 0.40, "y": 0.62, "w": 0.12, "h": 0.10},
+                },
+            },
+        )
+        state = self.get_json("/api/dashboard-state")
+        generation = state["model_event_generation"]
+        model_html = self.html("/model")
+        raw = json.dumps(generation, ensure_ascii=False)
+
+        self.assertEqual(detected["event"]["label"], "road_obstacle")
+        self.assertEqual(generation["scope"], "model_event_generation_summary")
+        self.assertEqual(generation["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertEqual(generation["recent_detector_event_count"], 1)
+        self.assertEqual(generation["fallback_detector_event_count"], 1)
+        self.assertEqual(generation["real_inference_event_count"], 0)
+        self.assertEqual(generation["latest_detector_event"]["event"]["id"], detected["event"]["id"])
+        self.assertEqual(generation["latest_detector_event"]["backend_type"], "metadata_fallback")
+        self.assertTrue(generation["latest_detector_event"]["fallback_detector_active"])
+        self.assertFalse(generation["latest_detector_event"]["real_model_inference_active"])
+        self.assertEqual(generation["operator_status_ko"], "최근 metadata fallback 이벤트 생성 확인됨")
+        self.assertEqual(generation["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(generation["normal_operator_page"], "/model")
+        self.assertTrue(generation["privacy"]["metadata_only"])
+
+        self.assertIn("최근 fallback 이벤트 생성", model_html)
+        self.assertIn("<tr><td>최근 detector 이벤트</td><td>1건</td><td>최근 metadata fallback 이벤트 생성 확인됨</td></tr>", model_html)
+        self.assertIn("<tr><td>fallback 생성 이벤트</td><td>1건</td><td>모델 파일 없이 metadata fallback 경로가 이벤트 DB까지 연결됨</td></tr>", model_html)
+        self.assertIn("<tr><td>실제 추론 이벤트</td><td>0건</td><td>0건이면 실제 YOLO 완료로 주장하지 않음</td></tr>", model_html)
+        self.assertNotIn('href="/api/dashboard-state"', model_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_dashboard_state_is_privacy_safe_for_polling(self):
         self.post_json(
             "/api/cameras",

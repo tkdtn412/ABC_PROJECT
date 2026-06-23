@@ -1268,6 +1268,69 @@ def public_model_event_pipeline() -> dict[str, Any]:
     }
 
 
+def public_model_event_generation_summary(db_path: Path, *, limit: int = 5) -> dict[str, Any]:
+    """Summarize recent detector-generated events without private model/frame data."""
+    bounded_limit = max(1, min(20, int(limit)))
+    detector_events: list[dict[str, Any]] = []
+    fallback_count = 0
+    real_inference_count = 0
+    for event in list_events(db_path, limit=200):
+        details = event.get("details") if isinstance(event.get("details"), dict) else {}
+        pipeline = details.get("detector_pipeline") if isinstance(details.get("detector_pipeline"), dict) else {}
+        if not pipeline:
+            continue
+        is_fallback = bool(pipeline.get("fallback_detector_active"))
+        is_real = bool(pipeline.get("real_model_inference_active"))
+        fallback_count += 1 if is_fallback else 0
+        real_inference_count += 1 if is_real else 0
+        detector_events.append(
+            {
+                "event": public_event(event),
+                "detector_mode": str(pipeline.get("mode") or "unknown"),
+                "backend_type": str(pipeline.get("backend_type") or "unknown"),
+                "fallback_detector_active": is_fallback,
+                "real_model_inference_active": is_real,
+                "model_status": str(pipeline.get("model_status") or "unknown"),
+                "model_path_configured": bool(pipeline.get("model_path_configured")),
+                "model_file_present": bool(pipeline.get("model_file_present")),
+            }
+        )
+        if len(detector_events) >= bounded_limit:
+            break
+    latest = detector_events[0] if detector_events else None
+    return {
+        "scope": "model_event_generation_summary",
+        "generated_at": utc_now(),
+        "event_generation_endpoint": "/api/detect-metadata",
+        "recent_detector_event_count": len(detector_events),
+        "fallback_detector_event_count": fallback_count,
+        "real_inference_event_count": real_inference_count,
+        "latest_detector_event": latest,
+        "recent_detector_events": detector_events,
+        "operator_status_ko": (
+            "최근 metadata fallback 이벤트 생성 확인됨"
+            if fallback_count and not real_inference_count
+            else "최근 실제 모델 이벤트 생성 확인됨"
+            if real_inference_count
+            else "아직 detector 이벤트 생성 기록 없음"
+        ),
+        "next_step_ko": (
+            "모델 화면에서 fallback/실제 추론 상태를 확인하고, 카메라 품질 게이트는 별도 실측하세요."
+            if detector_events
+            else "카메라 metadata를 /api/detect-metadata로 보내 fallback 이벤트 생성 경로를 확인하세요."
+        ),
+        "raw_json_link_visible_only_on": "/developer",
+        "normal_operator_page": "/model",
+        "privacy": {
+            "metadata_only": True,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_model_absolute_path": False,
+            "contains_auth_hashes": False,
+        },
+    }
+
+
 def public_model_operator_gate() -> dict[str, Any]:
     """Return a one-screen operator gate for YOLO/fallback claims."""
     detector = public_detector_summary()
@@ -3874,6 +3937,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "readiness": readiness_status(db_path),
         "auth": get_auth_summary(db_path),
         "detector": public_detector_brief(),
+        "model_event_generation": public_model_event_generation_summary(db_path),
         "captures": list_local_capture_records(capture_dir, limit=5),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
         "camera_event_summary": public_camera_event_summary(db_path),
@@ -8879,6 +8943,7 @@ refreshCurrentSession();
 
     if page == "/model":
         pipeline = public_model_event_pipeline()
+        event_generation = public_model_event_generation_summary(db_path)
         assignment = detector.get("yolo_assignment") if isinstance(detector.get("yolo_assignment"), dict) else yolo_assignment_summary()
         assignment_steps = "".join(
             f"<li>{html.escape(str(step))}</li>"
@@ -8931,6 +8996,13 @@ refreshCurrentSession();
 <tr><td>허용 metadata</td><td>{html.escape(', '.join(pipeline['input_contract']['metadata_fields']))}</td><td>프레임 픽셀/로컬 경로 없이 판단</td></tr>
 <tr><td>ROI/중복 정책</td><td>활성 가능</td><td>카메라 설정의 roi와 event_cooldown_seconds 기준</td></tr>
 <tr><td>다음 조치</td><td colspan="2">{html.escape(str(pipeline['next_step_ko']))}</td></tr>
+</tbody></table></section>
+<section class="card ok"><h2>최근 fallback 이벤트 생성</h2><p class="small">metadata detector가 실제 이벤트 DB 행으로 이어졌는지 운영자가 확인하는 요약입니다. 이벤트 원문/모델 경로/프레임 경로는 표시하지 않고, raw JSON은 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>운영자 판단</th></tr></thead><tbody>
+<tr><td>최근 detector 이벤트</td><td>{html.escape(str(event_generation['recent_detector_event_count']))}건</td><td>{html.escape(str(event_generation['operator_status_ko']))}</td></tr>
+<tr><td>fallback 생성 이벤트</td><td>{html.escape(str(event_generation['fallback_detector_event_count']))}건</td><td>모델 파일 없이 metadata fallback 경로가 이벤트 DB까지 연결됨</td></tr>
+<tr><td>실제 추론 이벤트</td><td>{html.escape(str(event_generation['real_inference_event_count']))}건</td><td>0건이면 실제 YOLO 완료로 주장하지 않음</td></tr>
+<tr><td>확인 경로</td><td><code>{html.escape(str(event_generation['event_generation_endpoint']))}</code></td><td>고급/API 원문 링크 없이 운영 상태만 확인</td></tr>
+<tr><td>다음 조치</td><td colspan="2">{html.escape(str(event_generation['next_step_ko']))}</td></tr>
 </tbody></table></section>
 <section class="card"><h2>계약</h2><p class="small">입력: {html.escape(str(detector.get('contract', {}).get('accepted_input')))} / 버전: {html.escape(str(detector.get('contract', {}).get('version')))}</p></section>"""
         return _admin_layout("모델/YOLO 상태", "/model", content)
