@@ -1052,6 +1052,66 @@ def public_detector_summary() -> dict[str, Any]:
             else "실제 YOLO 추론은 활성 상태입니다. 최종 완료 주장은 카메라 품질 게이트 실측 후에만 가능합니다."
         ),
     }
+    operator_gate_checklist = [
+        {
+            "key": "model_path_configured",
+            "label_ko": "모델 경로 설정",
+            "ok": model_path_configured,
+            "state_ko": "설정됨" if model_path_configured else "미설정",
+            "next_step_ko": (
+                "설정된 모델 파일 존재 여부를 확인하세요."
+                if model_path_configured
+                else "ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL을 로컬 모델 파일로 설정하세요."
+            ),
+        },
+        {
+            "key": "model_file_present",
+            "label_ko": "모델 파일 존재",
+            "ok": model_file_present,
+            "state_ko": "있음" if model_file_present else "없음",
+            "next_step_ko": (
+                "CPU 안전 추론 의존성과 smoke 추론을 확인하세요."
+                if model_file_present
+                else "자동 다운로드 없이 승인된 로컬 모델 파일만 배치하세요."
+            ),
+        },
+        {
+            "key": "dependency_ready",
+            "label_ko": "YOLO 의존성",
+            "ok": yolo_status not in {"dependency_missing"},
+            "state_ko": "준비됨" if yolo_status != "dependency_missing" else "누락",
+            "next_step_ko": (
+                "현재 의존성 차단은 없습니다."
+                if yolo_status != "dependency_missing"
+                else "유료 GPU 생성 없이 CPU용 ultralytics/torch 런타임을 별도로 준비하세요."
+            ),
+        },
+        {
+            "key": "fallback_event_generation",
+            "label_ko": "fallback 이벤트 생성",
+            "ok": fallback_event_generation_active,
+            "state_ko": "활성" if fallback_event_generation_active else "비활성",
+            "next_step_ko": "metadata fallback으로 이벤트 생성 경로를 유지하세요.",
+        },
+        {
+            "key": "real_inference_active",
+            "label_ko": "실제 YOLO 추론",
+            "ok": bool(status.get("real_model_inference_active")),
+            "state_ko": "활성" if bool(status.get("real_model_inference_active")) else "비활성",
+            "next_step_ko": (
+                "카메라 품질 게이트와 함께 완료 기준을 확인하세요."
+                if bool(status.get("real_model_inference_active"))
+                else "실제 추론 완료로 주장하지 말고 fallback 상태로 표시하세요."
+            ),
+        },
+        {
+            "key": "camera_quality_gate",
+            "label_ko": "카메라 품질 게이트",
+            "ok": False,
+            "state_ko": "미통과",
+            "next_step_ko": "display FPS, frame_id 단조 증가, duplicate_count, latency 실측을 통과해야 합니다.",
+        },
+    ]
     return {
         "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
         "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
@@ -1086,6 +1146,7 @@ def public_detector_summary() -> dict[str, Any]:
         "event_generation_endpoint": "/api/detect-metadata",
         "real_inference_claim_allowed": bool(status.get("real_model_inference_active")),
         "model_operator_gate": model_operator_gate,
+        "operator_gate_checklist": operator_gate_checklist,
         "contract": contract,
         "config_source": status.get("config_source"),
         "safe_to_publish": status.get("safe_to_publish"),
@@ -8702,8 +8763,19 @@ refreshCurrentSession();
 
     if page == "/model":
         pipeline = public_model_event_pipeline()
+        gate_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
+            f"<td>{html.escape(str(item.get('state_ko') or '확인 필요'))}</td>"
+            f"<td>{'통과' if item.get('ok') else '대기'}</td>"
+            f"<td>{html.escape(str(item.get('next_step_ko') or '상태 확인'))}</td>"
+            "</tr>"
+            for item in detector.get("operator_gate_checklist", [])
+            if isinstance(item, dict)
+        )
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
 <div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('operator_status_ko') or detector.get('model_status')))}</div><p class="small">공개 상태: {html.escape(str(detector.get('public_state') or 'unknown'))}</p></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div><p class="small">fallback 활성: {str(detector.get('fallback_detector_active')).lower()}</p></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('operator_next_step_ko') or detector.get('next_step') or 'monitor'))}</p></section></div>
+<section class="card ok"><h2>YOLO 운영 게이트 체크리스트</h2><p class="small">실제 추론 완료와 카메라 게이트 통과를 분리해서 표시합니다. 하나라도 대기 상태이면 완료로 주장하지 않습니다.</p><table><thead><tr><th>게이트</th><th>현재 상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{gate_rows}</tbody></table></section>
 <section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
 <tr><td>모델 파일 존재</td><td>{'있음' if detector.get('model_file_present') else '없음'}</td><td>{'CPU 안전 로더 활성 조건 확인' if detector.get('model_file_present') else '대형 모델 다운로드 없이 파일 준비 상태만 확인'}</td></tr>
