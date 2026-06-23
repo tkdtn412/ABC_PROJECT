@@ -1167,6 +1167,24 @@ def public_auth_session_check(db_path: Path, session_token: str) -> dict[str, An
     }
 
 
+def public_auth_me_response(db_path: Path, session_token: str, *, auth_source: str) -> dict[str, Any] | None:
+    """Return the current local mock user for a valid session without exposing tokens."""
+    user = get_user_by_session(db_path, session_token)
+    if user is None:
+        return None
+    return {
+        "user": user,
+        "summary": get_session_summary(db_path, user_id=int(user["id"])),
+        "policy": {
+            "local_mock_only": True,
+            "auth_source": auth_source,
+            "auth_sources_accepted": ["authorization_bearer", "json_body_session_token"],
+            "session_digest_public": False,
+            "exposes_session_tokens": False,
+        },
+    }
+
+
 def admin_operator_checklist(db_path: Path) -> dict[str, Any]:
     """Return operator-first checklist data without raw API links or sensitive values."""
     camera_health = public_camera_health_status(db_path)
@@ -6444,17 +6462,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             )
         elif path == "/api/auth/me":
             session_token = self.bearer_token()
-            user = get_user_by_session(self.db_path, session_token)
-            if user is None:
+            response = public_auth_me_response(self.db_path, session_token, auth_source="authorization_bearer")
+            if response is None:
                 self.send_json({"error": "invalid_session"}, status=401)
                 return
-            self.send_json(
-                {
-                    "user": user,
-                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
-                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
-                }
-            )
+            self.send_json(response)
         elif path == "/api/auth/sessions":
             session_token = self.bearer_token()
             user = get_user_by_session(self.db_path, session_token)
@@ -7096,17 +7108,12 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(public_auth_session_check(self.db_path, self.session_token_from_request(payload)))
         elif path == "/api/auth/me":
             session_token = self.session_token_from_request(payload)
-            user = get_user_by_session(self.db_path, session_token)
-            if user is None:
+            auth_source = "authorization_bearer" if self.bearer_token() else "json_body_session_token"
+            response = public_auth_me_response(self.db_path, session_token, auth_source=auth_source)
+            if response is None:
                 self.send_json({"error": "invalid_session"}, status=401)
                 return
-            self.send_json(
-                {
-                    "user": user,
-                    "summary": get_session_summary(self.db_path, user_id=int(user["id"])),
-                    "policy": {"local_mock_only": True, "session_digest_public": False, "exposes_session_tokens": False},
-                }
-            )
+            self.send_json(response)
         elif path == "/api/auth/logout":
             session_token = self.session_token_from_request(payload)
             if not revoke_session(self.db_path, session_token):
