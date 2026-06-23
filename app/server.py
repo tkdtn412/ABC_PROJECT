@@ -5558,7 +5558,63 @@ def admin_login_destination_checklist() -> dict[str, Any]:
     }
 
 
-def admin_safe_return_targets() -> dict[str, Any]:
+def normalize_admin_return_to(value: Any) -> dict[str, Any]:
+    """Normalize login return_to targets without allowing API or external redirects."""
+    requested = str(value or "/dashboard").strip() or "/dashboard"
+    allowed_routes = {
+        "/dashboard",
+        "/overview",
+        "/cameras",
+        "/cctv-live",
+        "/events",
+        "/operator-checklist",
+        "/auth",
+        "/session",
+        "/model",
+        "/settings",
+        "/developer",
+        "/api-tools",
+        "/db-guide",
+        "/db",
+        "/database",
+        "/database-guide",
+        "/manager-db",
+        "/work-status",
+    }
+    fallback = "/dashboard"
+    reason = ""
+    if not requested.startswith("/") or requested.startswith("//"):
+        safe_return_to = fallback
+        reason = "external_or_protocol_relative"
+    else:
+        route = requested.split("?", 1)[0]
+        if route.startswith("/api"):
+            safe_return_to = fallback
+            reason = "api_route_blocked"
+        elif route not in allowed_routes:
+            safe_return_to = fallback
+            reason = "unknown_route"
+        else:
+            safe_return_to = requested
+            reason = "allowed"
+    safe_route = safe_return_to.split("?", 1)[0]
+    return {
+        "requested_return_to": requested,
+        "safe_return_to": safe_return_to,
+        "safe_route": safe_route,
+        "canonical_page": canonical_admin_page(safe_route),
+        "accepted": reason == "allowed",
+        "fallback_route": fallback,
+        "reason": reason,
+        "policy": {
+            "html_routes_only": True,
+            "external_redirects_allowed": False,
+            "api_routes_allowed": False,
+        },
+    }
+
+
+def admin_safe_return_targets(requested_return_to: Any = None) -> dict[str, Any]:
     """Return the login landing return_to allow-list for developer diagnostics."""
     targets = [
         {"path": "/dashboard", "title": "관리자 개요", "group": "operator", "default": True},
@@ -5572,6 +5628,13 @@ def admin_safe_return_targets() -> dict[str, Any]:
         {"path": "/db-guide", "title": "DB 확인 안내", "group": "manager", "default": False},
         {"path": "/work-status", "title": "작업 현황", "group": "manager", "default": False},
     ]
+    normalization_examples = [
+        normalize_admin_return_to("/events?unresolved_only=1"),
+        normalize_admin_return_to("/api/dashboard-state"),
+        normalize_admin_return_to("https://example.invalid/dashboard"),
+        normalize_admin_return_to("/unknown"),
+    ]
+    requested_result = normalize_admin_return_to(requested_return_to) if requested_return_to is not None else None
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
@@ -5580,6 +5643,8 @@ def admin_safe_return_targets() -> dict[str, Any]:
         "post_login_default": "/dashboard",
         "targets": targets,
         "target_count": len(targets),
+        "requested_check": requested_result,
+        "normalization_examples": normalization_examples,
         "blocked_return_to_patterns": ["external_url", "/api/*", "unknown_route"],
         "fallback_route": "/dashboard",
         "raw_json_link_visible_only_on": "/developer",
@@ -9817,7 +9882,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/admin-role-start-map":
             self.send_json(admin_role_start_map())
         elif path == "/api/admin-safe-return-targets":
-            self.send_json(admin_safe_return_targets())
+            self.send_json(admin_safe_return_targets(params.get("return_to", [None])[0]))
         elif path == "/api/admin-page-boundary-matrix":
             self.send_json(admin_page_boundary_matrix())
         elif path == "/api/admin-site-map":

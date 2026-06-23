@@ -5996,6 +5996,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(by_path["/dashboard"]["default"])
         self.assertEqual(by_path["/events?unresolved_only=1"]["title"], "미해결 이벤트")
         self.assertEqual(by_path["/db-guide"]["group"], "manager")
+        self.assertIsNone(targets["requested_check"])
+        examples = {row["requested_return_to"]: row for row in targets["normalization_examples"]}
+        self.assertEqual(examples["/events?unresolved_only=1"]["safe_return_to"], "/events?unresolved_only=1")
+        self.assertEqual(examples["/api/dashboard-state"]["safe_return_to"], "/dashboard")
+        self.assertEqual(examples["https://example.invalid/dashboard"]["safe_return_to"], "/dashboard")
+        self.assertEqual(examples["/unknown"]["safe_return_to"], "/dashboard")
 
         self.assertIn('href="/api/admin-safe-return-targets"', developer)
         for body in (landing, dashboard, cameras):
@@ -6005,6 +6011,27 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)
+
+    def test_safe_return_targets_api_normalizes_requested_destination(self):
+        allowed = self.get_json("/api/admin-safe-return-targets?return_to=/events%3Funresolved_only%3D1")["requested_check"]
+        api_route = self.get_json("/api/admin-safe-return-targets?return_to=/api/dashboard-state")["requested_check"]
+        external = self.get_json("/api/admin-safe-return-targets?return_to=https%3A%2F%2Fexample.invalid%2Fdashboard")["requested_check"]
+        unknown = self.get_json("/api/admin-safe-return-targets?return_to=/unknown")["requested_check"]
+        raw = json.dumps({"allowed": allowed, "api": api_route, "external": external, "unknown": unknown}, ensure_ascii=False)
+
+        self.assertEqual(allowed["safe_return_to"], "/events?unresolved_only=1")
+        self.assertEqual(allowed["canonical_page"], "/events")
+        self.assertTrue(allowed["accepted"])
+        for blocked in (api_route, external, unknown):
+            self.assertEqual(blocked["safe_return_to"], "/dashboard")
+            self.assertEqual(blocked["canonical_page"], "/dashboard")
+            self.assertFalse(blocked["accepted"])
+        self.assertEqual(api_route["reason"], "api_route_blocked")
+        self.assertEqual(external["reason"], "external_or_protocol_relative")
+        self.assertEqual(unknown["reason"], "unknown_route")
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
 
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
         self.post_json(
