@@ -2514,6 +2514,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "event_workflow": event_workflow_summary(db_path),
         "event_status_history": public_event_status_history(db_path, limit=10),
         "admin_ui": admin_operator_readiness(db_path),
+        "admin_live_links": admin_live_links(),
         "risk_counts": risk_counts,
         "status_counts": status_counts,
         "cameras": [public_camera(camera) for camera in cameras],
@@ -2525,6 +2526,43 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
             "contains_stream_urls": False,
             "stores_video_or_frames": False,
             "publishable": False,
+        },
+    }
+
+
+def admin_live_links() -> dict[str, Any]:
+    """Return operator-safe local/Wi-Fi page links for live dashboard polling."""
+    pages = [
+        ("login", "로그인/회원가입", "/"),
+        ("overview", "관리자 개요", "/dashboard"),
+        ("cameras", "카메라 관리", "/cameras"),
+        ("cctv_live", "CCTV 실시간 영상", "/cctv-live"),
+        ("events", "이벤트/처리", "/events"),
+        ("db_guide", "DB 확인 안내", "/db-guide"),
+        ("work_status", "작업 현황", "/work-status"),
+        ("advanced_api", "고급/API", "/developer"),
+    ]
+    return {
+        "scope": "admin_live_page_links",
+        "local_base_url": LOCAL_ADMIN_URL,
+        "wifi_base_url": WIFI_ADMIN_URL,
+        "pages": [
+            {
+                "key": key,
+                "label": label,
+                "path": path,
+                "local_url": f"{LOCAL_ADMIN_URL.rstrip('/')}{path}",
+                "wifi_url": f"{WIFI_ADMIN_URL.rstrip('/')}{path}",
+            }
+            for key, label, path in pages
+        ],
+        "policy": {
+            "operator_safe": True,
+            "raw_json_links_visible_only_on": "/developer",
+            "db_read_only_commands_visible_only_on": "/db-guide",
+            "contains_auth_tokens": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
         },
     }
 
