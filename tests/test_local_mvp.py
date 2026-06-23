@@ -6408,15 +6408,19 @@ class LocalMvpHttpTests(unittest.TestCase):
         )
 
         history = self.get_json("/api/cameras/heartbeats?camera_id=heartbeat-history-cam&limit=5")
+        retention = self.get_json("/api/cameras/heartbeat-retention")
         summary = self.get_json("/api/summary")
         health = self.get_json("/api/cameras/health")
         state = self.get_json("/api/dashboard-state")
+        cameras_html = self.html("/cameras")
+        developer_html = self.html("/developer")
         invalid_limit = self.get_json_error("/api/cameras/heartbeats?limit=bad", expected_status=400)
         raw = json.dumps(
             {
                 "healthy": healthy,
                 "unavailable": unavailable,
                 "history": history,
+                "retention": retention,
                 "summary": summary,
                 "health": health,
                 "state": state,
@@ -6431,11 +6435,23 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(history["record_count"], 2)
         self.assertEqual(history["records"][0]["status"], "offline")
         self.assertEqual(history["records"][1]["metadata"]["probe"]["backend"], "opencv")
+        self.assertEqual(retention["scope"], "camera_heartbeat_retention")
+        self.assertEqual(retention["stored_record_count"], 2)
+        self.assertEqual(retention["unavailable_record_count"], 1)
+        self.assertEqual(retention["camera_count_with_heartbeat"], 1)
+        self.assertEqual(retention["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(retention["db_commands_visible_only_on"], "/db-guide")
+        self.assertFalse(retention["privacy"]["contains_auth_hashes"])
         self.assertEqual(summary["camera_heartbeat_summary"]["total"], 2)
         self.assertEqual(summary["camera_heartbeat_summary"]["unavailable"], 1)
         self.assertEqual(health["heartbeat_summary"]["total"], 2)
         self.assertEqual(state["camera_heartbeats"]["record_count"], 2)
         self.assertEqual(invalid_limit["error"], "invalid_limit")
+        self.assertIn("heartbeat 보관/점검", cameras_html)
+        self.assertIn("<td>저장된 heartbeat</td><td>2건</td>", cameras_html)
+        self.assertIn("raw JSON은 <code>/developer</code> 전용", cameras_html)
+        self.assertNotIn('href="/api/cameras/heartbeat-retention"', cameras_html)
+        self.assertIn('href="/api/cameras/heartbeat-retention"', developer_html)
         self.assertFalse(history["privacy"]["contains_private_paths"])
         self.assertNotIn("frame_path", raw)
         self.assertNotIn("capture_dir", raw)
