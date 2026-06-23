@@ -4055,6 +4055,9 @@ class LocalMvpHttpTests(unittest.TestCase):
 
     def test_settings_page_shows_read_only_operational_policy_without_raw_api_links(self):
         rendered = self.html("/settings")
+        developer = self.html("/developer")
+        policy = self.get_json("/api/settings/policy")
+        raw = json.dumps(policy, ensure_ascii=False)
 
         self.assertIn("운영 설정", rendered)
         self.assertIn("실행 모드", rendered)
@@ -4092,12 +4095,34 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>이벤트 처리 정책/SLA</td><td>서버 정책 상수와 DB 이벤트 상태</td><td>이벤트/처리 workflow</td>", rendered)
         self.assertIn("고급 변경", rendered)
         self.assertIn("페이지 구분: 일반 운영 화면", rendered)
+        self.assertEqual(policy["scope"], "settings_policy")
+        self.assertEqual(policy["operator_page"], "/settings")
+        self.assertEqual(policy["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(policy["db_guide_route"], "/db-guide")
+        self.assertTrue(policy["operator_policy"]["normal_operator_pages_hide_raw_json_links"])
+        self.assertTrue(policy["operator_policy"]["normal_operator_pages_hide_db_commands"])
+        self.assertTrue(policy["operator_policy"]["configuration_changes_must_use_validated_routes_or_api"])
+        self.assertTrue(policy["operator_policy"]["avoid_hardcoded_runtime_values"])
+        self.assertEqual(
+            [item["key"] for item in policy["camera_sender_sync_allowlist"]],
+            ["fps", "confidence_threshold", "event_cooldown_seconds", "roi"],
+        )
+        self.assertIn({"key": "fps", "range": "0.1-60.0", "applies_to": "sender_frame_rate"}, policy["camera_sender_sync_allowlist"])
+        self.assertIn("sqlite_camera_settings", [item["source"] for item in policy["settings_sources"]])
+        self.assertIn('href="/api/settings/policy"', developer)
+        self.assertNotIn('href="/api/settings/policy"', rendered)
         self.assertNotIn('href="/api/health"', rendered)
         self.assertNotIn('href="/api/dashboard-state"', rendered)
         self.assertNotIn("token_hash", rendered)
         self.assertNotIn("password_hash", rendered)
         self.assertNotIn("stream_url", rendered)
         self.assertNotIn("/home/jjy_laptop", rendered)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
 
     def test_events_page_has_operator_workflow_buttons_without_raw_api_links(self):
         created = self.post_json(
