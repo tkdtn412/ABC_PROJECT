@@ -832,6 +832,35 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertNotIn('href="/api/dashboard-state"', body)
                 self.assertNotIn('sqlite3 -readonly', body)
 
+    def test_required_admin_pages_are_real_operator_routes_not_raw_api_shortcuts(self):
+        operator_pages = {
+            "/dashboard": "관리자 개요",
+            "/cameras": "카메라 관리",
+            "/events": "이벤트/처리 workflow",
+            "/auth": "인증/세션 관리",
+            "/model": "모델/YOLO 상태",
+            "/settings": "운영 설정",
+            "/work-status": "작업 현황",
+        }
+        advanced = self.html("/developer")
+
+        for path, title in operator_pages.items():
+            body = self.html(path)
+            self.assertIn(f'data-page-route="{path}"', body)
+            self.assertIn(title, body)
+            self.assertIn('class="nav-wrap"', body)
+            self.assertIn('href="/dashboard"', body)
+            self.assertIn('href="/cameras"', body)
+            self.assertIn('href="/events"', body)
+            self.assertNotIn('href="#overview"', body)
+            self.assertNotIn('href="#cameras"', body)
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+
+        self.assertIn('data-page-route="/developer"', advanced)
+        self.assertIn('href="/api/dashboard-state"', advanced)
+        self.assertIn("API raw JSON 링크", advanced)
+
     def test_priority_zero_acceptance_endpoint_matches_visible_admin_surfaces(self):
         acceptance = self.get_json("/api/admin-priority-zero-acceptance")
         landing = self.html("/")
