@@ -7020,6 +7020,11 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <tr><td>9520 작업 현황</td><td>작업자, 비용, Codex 사용량, 장기 실행 상태 확인</td><td><a href="http://127.0.0.1:9520/">로컬 9520</a> / <a href="http://32.192.196.129:9520/">Wi-Fi 9520</a></td></tr>
 <tr><td>dashboardworker/qaworker</td><td>통합 작업에 포함/자동 검증 단계에 포함될 수 있음</td><td><code>/work-status</code> 요약과 9520 작업 현황</td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>작업 현황 판단 기준</h2><p class="small">한 작업자가 UI 구현, 테스트, 라이브 반영을 함께 수행한 경우에도 dashboardworker/qaworker 역할은 통합 구현과 자동 검증 결과에 포함된 것으로 해석합니다. 상태 판단은 worker 이름별 단독 산출물이 아니라 검증된 기능, 테스트 결과, 9620 live smoke 기준으로 합니다.</p><table><thead><tr><th>판단 항목</th><th>우선 증거</th><th>오해 방지</th></tr></thead><tbody>
+<tr><td>제품 기능 완료</td><td>9620 HTML route와 API smoke HTTP 200</td><td>담당 worker가 달라도 실제 화면 반영을 우선</td></tr>
+<tr><td>dashboardworker 역할</td><td>관리자 UI route, 한국어 화면, raw API 격리 테스트</td><td>backendworker가 UI를 구현해도 통합 작업에 포함</td></tr>
+<tr><td>qaworker 역할</td><td><code>python3 -m unittest discover -s tests -v</code>와 smoke 결과</td><td>자동 검증이 통과하면 단순 미작업으로 표시하지 않음</td></tr>
+</tbody></table></section>
 <section class="card ok"><h2>작업자 설명</h2><p class="small">dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다. backendworker가 UI 반영과 테스트를 함께 수행한 경우에도 이를 단순 미작업으로 해석하지 않습니다.</p></section>"""
         return _admin_layout("작업 현황", "/work-status", content)
 
