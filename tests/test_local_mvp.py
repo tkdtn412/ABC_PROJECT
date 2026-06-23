@@ -965,6 +965,24 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn('"private_path"', raw)
 
+    def test_cctv_sender_control_endpoint_provides_ssh_independent_command(self):
+        control = self.get_json("/api/cctv/sender-control")["sender_control"]
+        alias = self.get_json("/api/c920/sender-control")["sender_control"]
+        raw = json.dumps(control, ensure_ascii=False)
+
+        self.assertEqual(control["action"], "start_sender")
+        self.assertEqual(control["command"], "start_camera_loop")
+        self.assertEqual(control["required_sender"], "scripts/c920_frame_uploader.py")
+        self.assertEqual(control["required_ingest_path"], "/api/cctv/frame-upload")
+        self.assertEqual(control["sender_args"]["server_url"], "http://54.87.186.216:9620")
+        self.assertFalse(control["control_transport"]["ssh_required"])
+        self.assertEqual(control["control_transport"]["http_pull_endpoint"], "/api/cctv/sender-control")
+        self.assertIn("server_observed_sender_status", control)
+        self.assertEqual(alias["control_transport"], control["control_transport"])
+        self.assertNotIn("token", raw.lower())
+        self.assertNotIn("password", raw.lower())
+        self.assertNotIn("image_base64", raw)
+
     def test_cctv_frame_upload_makes_latest_real_frame_visible(self):
         jpeg_bytes = (
             b"\xff\xd8"
@@ -2925,6 +2943,74 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn('href="/api/admin-required-routes"', self.html(route))
             self.assertNotIn('href="/api/admin-navigation"', self.html(route))
             self.assertNotIn('href="/api/admin-completion-status"', self.html(route))
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
+    def test_admin_html_route_smoke_checklist_is_advanced_only_and_complete(self):
+        checklist = self.get_json("/api/admin-html-route-smoke-checklist")
+        raw = json.dumps(checklist, ensure_ascii=False)
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        route_by_path = {route["path"]: route for route in checklist["routes"]}
+
+        self.assertTrue(checklist["ok"])
+        self.assertEqual(checklist["scope"], "admin_html_route_smoke_checklist")
+        self.assertEqual(checklist["local_base_url"], "http://127.0.0.1:9620/")
+        self.assertEqual(checklist["wifi_base_url"], "http://32.192.196.129:9620/")
+        self.assertEqual(checklist["wifi_health_url"], "http://32.192.196.129:9620/api/health")
+        self.assertEqual(checklist["missing_paths"], [])
+        for path in (
+            "/",
+            "/login",
+            "/signup",
+            "/dashboard",
+            "/overview",
+            "/cameras",
+            "/events",
+            "/auth",
+            "/model",
+            "/settings",
+            "/developer",
+            "/api-tools",
+            "/db-guide",
+            "/work-status",
+        ):
+            self.assertIn(path, route_by_path)
+            self.assertEqual(route_by_path[path]["local_command"], f"curl -fsS http://127.0.0.1:9620{path}")
+            self.assertEqual(
+                route_by_path[path]["wifi_command"],
+                f"curl -fsS --max-time 5 http://32.192.196.129:9620{path}",
+            )
+        self.assertEqual(route_by_path["/"]["expected_title"], "로그인 / 회원가입")
+        self.assertEqual(route_by_path["/overview"]["expected_title"], "관리자 개요")
+        self.assertTrue(route_by_path["/developer"]["raw_json_links_expected"])
+        self.assertTrue(route_by_path["/api-tools"]["raw_json_links_expected"])
+        self.assertTrue(route_by_path["/db-guide"]["db_commands_expected"])
+        for path in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"):
+            self.assertTrue(route_by_path[path]["operator_visible"])
+            self.assertFalse(route_by_path[path]["raw_json_links_expected"])
+            self.assertFalse(route_by_path[path]["db_commands_expected"])
+        self.assertEqual(
+            checklist["post_restart_required_api_smoke"],
+            ["/api/health", "/api/summary", "/api/dashboard-state", "/api/status"],
+        )
+        self.assertTrue(checklist["policy"]["developer_page_only"])
+        self.assertTrue(checklist["policy"]["normal_operator_pages_hide_raw_json_links"])
+        self.assertEqual(checklist["policy"]["db_commands_visible_only_on"], "/db-guide")
+        self.assertTrue(checklist["policy"]["wifi_timeout_when_local_ok_is_network_path"])
+        self.assertIn("/api/admin-html-route-smoke-checklist", self.get_json("/api/admin-smoke-plan")["api_routes"])
+        self.assertIn("curl -fsS http://127.0.0.1:9620/api/admin-html-route-smoke-checklist", self.get_json("/api/admin-smoke-plan")["manual_commands"])
+        self.assertIn('href="/api/admin-html-route-smoke-checklist"', developer)
+        self.assertNotIn('href="/api/admin-html-route-smoke-checklist"', dashboard)
+        for route in ["/cameras", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings"]:
+            self.assertNotIn('href="/api/admin-html-route-smoke-checklist"', self.html(route))
+        self.assertFalse(checklist["privacy"]["contains_auth_token_values"])
+        self.assertFalse(checklist["privacy"]["contains_auth_hashes"])
+        self.assertFalse(checklist["privacy"]["contains_private_paths"])
+        self.assertFalse(checklist["privacy"]["contains_stream_references"])
         self.assertNotIn("session_token", raw)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)

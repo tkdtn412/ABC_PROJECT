@@ -54,6 +54,9 @@ from app.event_policy import apply_event_policy
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = ROOT / "local_storage" / "abc_road_cctv.db"
 CAPTURE_DIR = ROOT / "local_storage" / "camera_frames"
+RUNTIME_DIR = ROOT / "runtime"
+SENDER_CONTROL_PATH = RUNTIME_DIR / "c920_sender_control.json"
+SENDER_STATUS_PATH = RUNTIME_DIR / "c920_frame_uploader_status.json"
 LIVE_STATUS_PATH = CAPTURE_DIR / "live_status.json"
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 RUNTIME_MODE = "server-first-always-on"
@@ -383,6 +386,78 @@ def cctv_live_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
             "contains_private_paths": False,
         },
     }
+
+
+def _safe_json_file(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def public_c920_sender_control() -> dict[str, Any]:
+    """Expose the current C920 sender command over HTTP for edge nodes.
+
+    This is the SSH-independent control-plane endpoint. It intentionally returns
+    command metadata only: no secrets, private paths, tokens, or frame pixels.
+    """
+    control = _safe_json_file(SENDER_CONTROL_PATH)
+    if not control:
+        control = {
+            "action": "start_sender",
+            "command": "start_camera_loop",
+            "sender_action": "start_or_restart_stable_sender",
+            "issued_by": "background-server-http-fallback",
+            "issued_at": utc_now(),
+            "reason": "sender_control_file_missing_http_fallback",
+            "width": C920_TARGET_WIDTH,
+            "height": C920_TARGET_HEIGHT,
+            "fps": int(C920_TARGET_FPS),
+            "required_sender": "scripts/c920_frame_uploader.py",
+            "required_ingest_path": "/api/cctv/frame-upload",
+            "sender_args": {
+                "server_url": "http://54.87.186.216:9620",
+                "camera_id": C920_CAMERA_ID,
+                "width": C920_TARGET_WIDTH,
+                "height": C920_TARGET_HEIGHT,
+                "fps": int(C920_TARGET_FPS),
+                "windows_device_name": "HD Pro Webcam C920",
+            },
+            "ack_required": True,
+            "ack_endpoint": "/api/cameras/heartbeat",
+            "ack_message_ko": "HTTP sender-control fallback 수신 확인 후 scripts/c920_frame_uploader.py를 실행하세요.",
+        }
+    sender_status = _safe_json_file(SENDER_STATUS_PATH)
+    status_updated_at = sender_status.get("updated_at")
+    status_age_seconds = None
+    if status_updated_at:
+        try:
+            parsed = datetime.fromisoformat(str(status_updated_at).replace("Z", "+00:00"))
+            status_age_seconds = round(max(0.0, (datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds()), 1)
+        except Exception:
+            status_age_seconds = None
+    safe_control = dict(control)
+    safe_control["control_transport"] = {
+        "http_pull_endpoint": "/api/cctv/sender-control",
+        "ssh_required": False,
+        "purpose": "edge nodes poll this endpoint when SSH to the server is blocked",
+    }
+    safe_control["server_observed_sender_status"] = {
+        "present": bool(sender_status),
+        "state": sender_status.get("state") if sender_status else None,
+        "updated_at": status_updated_at,
+        "age_seconds": status_age_seconds,
+        "stale": status_age_seconds is None or status_age_seconds > 10.0,
+        "policy": "status_file_is_not_proof_of_running_when_stale; require process ACK and fresh frame ingress",
+    }
+    safe_control["policy"] = {
+        "metadata_only": True,
+        "contains_auth_secrets": False,
+        "contains_frame_pixels": False,
+        "source_of_truth": "server_manager_runtime_control_file_exposed_over_http",
+    }
+    return {"sender_control": safe_control}
 
 
 def primary_camera_contract(db_path: Path) -> dict[str, Any]:
@@ -4348,6 +4423,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         "/api/admin-required-routes",
         "/api/admin-page-summary",
         "/api/admin-smoke-plan",
+        "/api/admin-html-route-smoke-checklist",
         "/api/admin-live-smoke-targets",
         "/api/admin-live-smoke-result",
         "/api/admin-route-audit",
@@ -4445,6 +4521,7 @@ def admin_smoke_plan() -> dict[str, Any]:
             "curl -fsS http://127.0.0.1:9620/api/admin-required-routes",
             "curl -fsS http://127.0.0.1:9620/api/admin-page-summary",
             "curl -fsS http://127.0.0.1:9620/api/admin-smoke-plan",
+            "curl -fsS http://127.0.0.1:9620/api/admin-html-route-smoke-checklist",
             "curl -fsS http://127.0.0.1:9620/api/admin-live-smoke-targets",
             "curl -fsS http://127.0.0.1:9620/api/admin-live-smoke-result",
             "curl -fsS http://127.0.0.1:9620/api/admin-route-audit",
@@ -4469,6 +4546,93 @@ def admin_smoke_plan() -> dict[str, Any]:
             "contains_auth_hashes": False,
             "contains_stream_references": False,
             "contains_private_paths": False,
+            "metadata_only": True,
+        },
+    }
+
+
+def admin_html_route_smoke_checklist() -> dict[str, Any]:
+    """Return the exact HTML routes that must be smoke-tested after 9620 restart."""
+    plan = admin_smoke_plan()
+    html_routes = plan["html_routes"]
+    required_paths = {
+        "/",
+        "/login",
+        "/signup",
+        "/dashboard",
+        "/overview",
+        "/cameras",
+        "/events",
+        "/auth",
+        "/model",
+        "/settings",
+        "/developer",
+        "/api-tools",
+        "/db-guide",
+        "/work-status",
+    }
+    rows = []
+    for route in html_routes:
+        path = route["path"]
+        if path not in required_paths:
+            continue
+        rows.append(
+            {
+                "path": path,
+                "expected_title": route["expected_title"],
+                "purpose": route["purpose"],
+                "local_command": f"curl -fsS {LOCAL_ADMIN_URL.rstrip('/')}{path}",
+                "wifi_command": f"curl -fsS --max-time 5 {WIFI_ADMIN_URL.rstrip('/')}{path}",
+                "operator_visible": path
+                in {
+                    "/",
+                    "/login",
+                    "/signup",
+                    "/dashboard",
+                    "/overview",
+                    "/cameras",
+                    "/events",
+                    "/auth",
+                    "/model",
+                    "/settings",
+                },
+                "raw_json_links_expected": path in {"/developer", "/api-tools"},
+                "db_commands_expected": path == "/db-guide",
+            }
+        )
+    present_paths = {row["path"] for row in rows}
+    missing_paths = sorted(required_paths - present_paths)
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_html_route_smoke_checklist",
+        "ok": not missing_paths
+        and all(not row["raw_json_links_expected"] for row in rows if row["operator_visible"])
+        and any(row["path"] == "/developer" and row["raw_json_links_expected"] for row in rows)
+        and any(row["path"] == "/db-guide" and row["db_commands_expected"] for row in rows),
+        "local_base_url": LOCAL_ADMIN_URL,
+        "wifi_base_url": WIFI_ADMIN_URL,
+        "wifi_health_url": f"{WIFI_ADMIN_URL}api/health",
+        "route_count": len(rows),
+        "missing_paths": missing_paths,
+        "routes": rows,
+        "post_restart_required_api_smoke": [
+            "/api/health",
+            "/api/summary",
+            "/api/dashboard-state",
+            "/api/status",
+        ],
+        "policy": {
+            "developer_page_only": True,
+            "normal_operator_pages_hide_raw_json_links": True,
+            "db_commands_visible_only_on": "/db-guide",
+            "wifi_timeout_when_local_ok_is_network_path": True,
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
             "metadata_only": True,
         },
     }
@@ -7553,7 +7717,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -7728,6 +7892,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_page_role_cards())
         elif path == "/api/admin-smoke-plan":
             self.send_json(admin_smoke_plan())
+        elif path == "/api/admin-html-route-smoke-checklist":
+            self.send_json(admin_html_route_smoke_checklist())
         elif path == "/api/admin-live-smoke-targets":
             self.send_json(admin_live_smoke_targets())
         elif path == "/api/admin-live-smoke-result":
@@ -7814,6 +7980,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             state = cctv_live_state(self.db_path, self.capture_dir)
             state["generated_at"] = utc_now()
             self.send_json(state)
+        elif path in ("/api/cctv/sender-control", "/api/c920/sender-control"):
+            self.send_json(public_c920_sender_control())
         elif path == "/api/cctv/stream.mjpg":
             fps_param = params.get("fps", [str(C920_TARGET_FPS)])[0]
             try:
