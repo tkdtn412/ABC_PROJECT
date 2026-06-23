@@ -3678,6 +3678,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="/api/dashboard-state"', overview_html)
         self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", overview_html)
 
+    def test_admin_route_purpose_summary_is_developer_only_metadata(self):
+        summary = self.get_json("/api/admin-route-purpose-summary")
+        developer_html = self.html("/developer")
+        overview_html = self.html("/dashboard")
+        cameras_html = self.html("/cameras")
+        raw = json.dumps(summary, ensure_ascii=False)
+        by_path = {route["path"]: route for route in summary["routes"]}
+
+        self.assertEqual(summary["scope"], "admin_route_purpose_summary")
+        self.assertEqual(summary["first_screen"], "/")
+        self.assertEqual(summary["post_login_route"], "/dashboard")
+        self.assertEqual(summary["raw_json_links_visible_only_on"], "/developer")
+        self.assertEqual(summary["db_commands_visible_only_on"], "/db-guide")
+        self.assertGreaterEqual(summary["route_count"], 12)
+        self.assertTrue(summary["policy"]["login_signup_first"])
+        self.assertTrue(summary["policy"]["separate_html_routes"])
+        self.assertTrue(summary["policy"]["normal_operator_pages_hide_raw_json_links"])
+        self.assertTrue(by_path["/login"]["first_screen"])
+        self.assertFalse(by_path["/dashboard"]["raw_json_links_allowed"])
+        self.assertTrue(by_path["/dashboard"]["normal_operator_page"])
+        self.assertEqual(by_path["/dashboard"]["audience"], "일반 운영자")
+        self.assertTrue(by_path["/developer"]["raw_json_links_allowed"])
+        self.assertTrue(by_path["/db-guide"]["db_read_only_commands_allowed"])
+        self.assertIn('href="/api/admin-route-purpose-summary"', developer_html)
+        self.assertNotIn('href="/api/admin-route-purpose-summary"', overview_html)
+        self.assertNotIn('href="/api/admin-route-purpose-summary"', cameras_html)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/", raw)
+
     def test_operator_overview_shows_priority_zero_readiness_without_api_buttons(self):
         completion = self.get_json("/api/admin-completion-status")
         readiness = self.get_json("/api/admin-operator-readiness")
