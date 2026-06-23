@@ -938,7 +938,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("cctv-live-quality-grade", cctv_html)
         self.assertIn("http://127.0.0.1:9786/stream.mjpg?fps=30", cctv_html)
         self.assertIn("/api/cctv/stream.mjpg?fps=30", cctv_html)
-        self.assertIn("AWS fallback stream", cctv_html)
+        self.assertIn("서버 수신 MJPEG 스트림", cctv_html)
+        self.assertNotIn("AWS fallback stream", cctv_html)
         self.assertNotIn("loadLatestCctvStill", cctv_html)
 
     def test_cctv_binary_frame_upload_updates_live_state_without_json_pixels(self):
@@ -964,6 +965,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(uploaded["frame"]["frame_count"], 7)
         self.assertTrue(uploaded["policy"]["latest_frame_only"])
         self.assertEqual(state["latest_capture"]["file_name"], "c920-laptop-usb_live.jpg")
+        self.assertEqual(state["latest_capture"]["width"], 1920)
+        self.assertEqual(state["latest_capture"]["height"], 1080)
+        self.assertEqual(state["current_frame_quality"]["grade_ko"], "목표 화질")
+        self.assertIn("1920×1080", state["current_frame_quality"]["detail_ko"])
         self.assertNotIn("image_base64", json.dumps(uploaded, ensure_ascii=False))
         self.assertNotIn("frame_path", json.dumps(uploaded, ensure_ascii=False))
 
@@ -1152,11 +1157,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("로컬 mock 로그인", rendered_by_route["/"])
         self.assertIn("로컬 mock 회원가입", rendered_by_route["/"])
         self.assertNotIn("카메라 수/온라인", rendered_by_route["/"])
+        self.assertIn("금지 명령 체크", rendered_by_route["/db-guide"])
+        self.assertIn("update</code>, <code>delete</code>, <code>insert", rendered_by_route["/db-guide"])
+        self.assertIn("drop</code>, <code>alter</code>, <code>vacuum", rendered_by_route["/db-guide"])
+        self.assertIn("select *</code>", rendered_by_route["/db-guide"])
         for route, title in required_pages.items():
             self.assertIn(title, rendered_by_route[route])
         for route in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"):
             self.assertNotIn('href="/api/dashboard-state"', rendered_by_route[route])
             self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered_by_route[route])
+            self.assertNotIn("금지 명령 체크", rendered_by_route[route])
         self.assertIn('data-page-route="/developer"', rendered_by_route["/api-tools"])
         self.assertIn('href="/api/dashboard-state"', rendered_by_route["/developer"])
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", rendered_by_route["/db-guide"])

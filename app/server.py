@@ -334,7 +334,7 @@ def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> 
  <section class=\"card\"><div class=\"label\">마지막 프레임</div><div class=\"metric\" id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</div><p class=\"small\">DB/manifest에 있는 실제 수신 기록만 표시</p></section>
  <section class=\"card\"><div class=\"label\">실시간 프레임 화질</div><div class=\"metric\" id=\"cctv-live-quality-grade\">{html.escape(str(quality_grade))}</div><p class=\"small\" id=\"cctv-live-quality-detail\">{html.escape(str(quality_detail))}</p></section>
 </div>
-<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 노트북에서 직접 송출하는 1920×1080 30fps 로컬 스트림을 우선 표시합니다. 로컬 스트림이 열리지 않는 원격 브라우저에서는 AWS 보조 스트림으로 자동 fallback합니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p><p class=\"small\" id=\"cctv-live-source\">표시 경로 확인 중</p></section>
+<section class="card ok"><h2>실시간 영상 영역</h2><p class="small">아래 이미지는 서버가 현재 수신 중인 C920 1920×1080 30fps MJPEG 스트림을 표시합니다. 브라우저에서 노트북 직접 스트림이 열리지 않으면 서버 수신 스트림으로 자동 전환합니다.</p><div style="background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden"><img id="cctv-live-img" alt="C920 CCTV 실시간 영상" style="max-width:100%;max-height:100%;display:none"><span id="cctv-live-empty" class="small">수신된 실제 프레임 대기 중</span></div><p class="small" id="cctv-live-status">실시간 갱신 준비</p><p class="small" id="cctv-live-source">표시 경로 확인 중</p></section>
 <section class=\"card ok\"><h2>현재/추후 전송 경로</h2><table><thead><tr><th>구분</th><th>경로</th><th>상태</th></tr></thead><tbody><tr><td>지금</td><td>노트북 C920 → 백그라운드 서버 즉시 전송</td><td>테스트용 직접 연결</td></tr><tr><td>추후</td><td>노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</td><td>파이프라인 확장 예정</td></tr></tbody></table></section>
 <section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다. 장치명이 다르면 <code>--windows-device-name</code>만 C920 실제 이름으로 바꾸면 됩니다.</p><pre>python3 scripts/camera_sender.py --server-url http://127.0.0.1:9620 --camera-id {html.escape(C920_CAMERA_ID)} --name "{html.escape(C920_CAMERA_NAME)}" --windows-dshow --windows-device-name "Logitech HD Pro Webcam C920" --probe-camera --capture-frame --probe-report --heartbeat --sync-settings</pre></section>
 <script>
@@ -362,11 +362,11 @@ async function refreshCctvLive() {{
         img.dataset.fallbackSrc = awsFallback;
         img.src = localDirect;
         img.dataset.streamStarted = '1';
-        if (source) source.textContent = '표시 경로: 노트북 로컬 직접 스트림 우선 (127.0.0.1:9786), 실패 시 AWS fallback';
+        if (source) source.textContent = '표시 경로: 노트북 직접 스트림 우선, 실패 시 서버 수신 MJPEG 스트림';
         img.onerror = () => {{
           if (img.dataset.fallbackSrc && img.src !== new URL(img.dataset.fallbackSrc, window.location.href).href) {{
             img.src = img.dataset.fallbackSrc;
-            if (source) source.textContent = '표시 경로: AWS fallback stream';
+            if (source) source.textContent = '표시 경로: 서버 수신 MJPEG 스트림 (/api/cctv/stream.mjpg)';
           }} else {{
             img.dataset.streamStarted = '0';
             setTimeout(refreshCctvLive, 500);
@@ -2053,11 +2053,19 @@ def read_live_cctv_status(capture_dir: Path = CAPTURE_DIR) -> dict[str, Any] | N
         return None
     stat = frame_path.stat()
     age_seconds = max(0.0, time.time() - stat.st_mtime)
-    return {
+    try:
+        frame_bytes = frame_path.read_bytes()
+    except OSError:
+        frame_bytes = b""
+    width, height = image_dimensions_from_bytes(frame_bytes, "image/jpeg") if frame_bytes else (None, None)
+    record = {
         "camera_id": str(status.get("camera_id") or C920_CAMERA_ID),
         "captured_at": str(status.get("captured_at") or utc_now()),
         "file_name": file_name,
         "size_bytes": stat.st_size,
+        "content_type": "image/jpeg",
+        "width": width,
+        "height": height,
         "frame_count": int(status.get("frame_count") or 0),
         "received_fps": float(status.get("received_fps") or 0.0),
         "age_seconds": round(age_seconds, 3),
@@ -2066,6 +2074,8 @@ def read_live_cctv_status(capture_dir: Path = CAPTURE_DIR) -> dict[str, Any] | N
         "target": status.get("target") if isinstance(status.get("target"), dict) else {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
         "privacy": "server_private_live_latest_frame_only",
     }
+    record["frame_quality"] = frame_quality_summary(record)
+    return record
 
 
 def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int, started_at: float, capture_dir: Path = CAPTURE_DIR) -> dict[str, Any]:
@@ -2081,16 +2091,21 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     tmp_path.write_bytes(frame_bytes)
     tmp_path.replace(frame_path)
     elapsed = max(0.001, time.time() - started_at)
+    width, height = image_dimensions_from_bytes(frame_bytes, "image/jpeg")
     status = {
         "camera_id": camera_id,
         "captured_at": utc_now(),
         "file_name": file_name,
         "size_bytes": len(frame_bytes),
+        "content_type": "image/jpeg",
+        "width": width,
+        "height": height,
         "frame_count": frame_count,
         "received_fps": round(frame_count / elapsed, 2),
         "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
         "source": "raw_mjpeg_stream_upload",
     }
+    status["frame_quality"] = frame_quality_summary(status)
     status_path = safe_dir / "live_status.json"
     tmp_status_path = status_path.with_name(f".{status_path.name}.{frame_count}.{time.time_ns()}.tmp")
     tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
@@ -5396,6 +5411,7 @@ sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre></section>
 <section class="card"><h2>테이블별 빠른 읽기 명령</h2><p class="small">아래 명령은 매니저가 자주 확인하는 운영 컬럼만 선택합니다. 비밀번호/토큰 검증값, 원본 stream 참조, 로컬 프레임 경로 컬럼은 조회하지 않습니다.</p><table><thead><tr><th>확인 목적</th><th>읽기 전용 명령</th></tr></thead><tbody>{quick_command_rows}</tbody></table></section>
 <section class="card ok"><h2>안전 조회 원칙</h2><p class="small">매니저 확인은 운영 컬럼 allowlist 방식으로만 진행합니다. <code>select *</code>처럼 전체 컬럼을 한 번에 출력하는 조회는 사용하지 않고, 위 예시처럼 필요한 컬럼명을 직접 지정합니다.</p><table><thead><tr><th>원칙</th><th>안전한 처리</th></tr></thead><tbody><tr><td>조회 범위</td><td>카메라 ID, 이벤트 상태, 위험도, 생성 시간, 세션 만료/폐기 시간 같은 운영 컬럼만 선택</td></tr><tr><td>공유 범위</td><td>화면 캡처나 보고에는 운영 상태와 행 수만 포함하고 인증/연결/파일 원문 값은 제외</td></tr><tr><td>실수 방지</td><td><code>-readonly</code>, <code>mode=ro</code>, <code>PRAGMA query_only=ON</code> 중 가능한 방식을 함께 사용</td></tr></tbody></table></section>
+<section class="card warning"><h2>금지 명령 체크</h2><p class="small">DB 확인 중에는 데이터 변경 명령을 실행하지 않습니다. 필요한 경우에도 먼저 별도 백업/승인 절차를 거치고, 이 관리자 화면에서는 읽기 전용 조회만 안내합니다.</p><table><thead><tr><th>금지</th><th>이유</th></tr></thead><tbody><tr><td><code>update</code>, <code>delete</code>, <code>insert</code></td><td>운영 이벤트/세션 상태가 임의로 바뀔 수 있음</td></tr><tr><td><code>drop</code>, <code>alter</code>, <code>vacuum</code></td><td>스키마와 파일 상태를 바꾸므로 승인 없는 점검에 부적합</td></tr><tr><td><code>select *</code></td><td>인증/연결/로컬 파일 관련 민감 컬럼까지 노출될 수 있음</td></tr></tbody></table></section>
 <section class="card"><h2>쓰기 차단 확인</h2><p class="small">실수로 DB를 수정하지 않도록 URI read-only 모드와 <code>PRAGMA query_only=ON</code>을 함께 사용할 수 있습니다.</p><pre>sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as camera_count from cameras;"
 sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select status,count(*) as count from events group by status;"</pre></section>
 <section class="card"><h2>sqlite3 CLI가 없을 때</h2><p class="small">서버에 <code>sqlite3</code> 실행 파일이 없으면 Python 표준 라이브러리로 같은 DB를 읽기 전용으로 열 수 있습니다. 아래 예시는 행 값을 UI에 노출하지 않고 터미널에서만 확인합니다.</p><pre>python3 - &lt;&lt;'PY'
