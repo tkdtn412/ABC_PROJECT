@@ -99,7 +99,7 @@ def main() -> int:
     ap.add_argument("--width", type=int, default=1920)
     ap.add_argument("--height", type=int, default=1080)
     ap.add_argument("--fps", type=int, default=30)
-    ap.add_argument("--jpeg-quality", type=int, default=7)
+    ap.add_argument("--jpeg-quality", type=int, default=31)
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--status-file", default="runtime/c920_frame_uploader_status.json")
     ap.add_argument("--log-every", type=int, default=30)
