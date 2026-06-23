@@ -1061,6 +1061,20 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn('href="#cameras"', body)
             self.assertNotIn('href="#api-tests"', body)
 
+    def test_db_guide_aliases_render_safe_read_only_page_without_api_buttons(self):
+        for path in ("/db", "/database", "/database-guide"):
+            body = self.html(path)
+
+            self.assertIn("DB 확인 안내", body)
+            self.assertIn('data-page-route="/db-guide"', body)
+            self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+            self.assertIn("금지 명령 체크", body)
+            self.assertIn("SQLite 위치와 읽기 전용 조회 명령", body)
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn('href="/api/status"', body)
+            self.assertNotIn("token_hash", body)
+            self.assertNotIn("password_hash", body)
+
     def test_admin_ui_starts_with_login_signup_landing(self):
         html = self.html("/")
         login_html = self.html("/login")
