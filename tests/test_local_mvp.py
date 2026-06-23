@@ -3202,6 +3202,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(result["local"]["base_url"], f"http://127.0.0.1:{self.port}/")
         self.assertFalse(result["wifi"]["checked"])
         self.assertEqual(result["wifi"]["health_url"], "http://32.192.196.129:9620/api/health")
+        self.assertEqual(result["wifi"]["interpretation"]["required_url"], "http://32.192.196.129:9620/api/health")
+        self.assertTrue(result["wifi"]["interpretation"]["local_health_is_primary_evidence"])
+        self.assertEqual(result["wifi"]["interpretation"]["timeout_category_when_local_ok"], "network_path_or_firewall")
+        self.assertTrue(result["wifi"]["interpretation"]["do_not_block_local_live_reflection_on_wifi_timeout"])
         self.assertTrue(result["policy"]["developer_page_only"])
         self.assertFalse(result["policy"]["response_bodies_returned"])
         for path in (

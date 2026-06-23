@@ -2177,14 +2177,28 @@ def admin_live_smoke_result(base_url: str, *, include_wifi: bool = False) -> dic
         "checked": False,
         "note": "set include_wifi=1 to probe Wi-Fi URLs; local smoke is authoritative when host network blocks Wi-Fi",
         "health_url": f"{WIFI_ADMIN_URL}api/health",
+        "interpretation": {
+            "required_url": f"{WIFI_ADMIN_URL}api/health",
+            "local_health_is_primary_evidence": True,
+            "timeout_category_when_local_ok": "network_path_or_firewall",
+            "do_not_block_local_live_reflection_on_wifi_timeout": True,
+        },
     }
     if include_wifi:
+        wifi_api = [_http_smoke_probe(WIFI_ADMIN_URL, "/api/health", '"status"')]
         wifi_results = {
             "base_url": WIFI_ADMIN_URL,
             "checked": True,
             "health_url": f"{WIFI_ADMIN_URL}api/health",
-            "api": [_http_smoke_probe(WIFI_ADMIN_URL, "/api/health", '"status"')],
+            "api": wifi_api,
             "note": "Wi-Fi may fail from host routing even when local 9620 is healthy",
+            "interpretation": {
+                "required_url": f"{WIFI_ADMIN_URL}api/health",
+                "local_health_is_primary_evidence": True,
+                "timeout_category_when_local_ok": "network_path_or_firewall",
+                "do_not_block_local_live_reflection_on_wifi_timeout": True,
+                "wifi_health_ok": bool(wifi_api and wifi_api[0].get("ok")),
+            },
         }
     all_results = local_results["html"] + local_results["api"] + wifi_results.get("api", [])
     return {
