@@ -3060,13 +3060,36 @@ def admin_live_smoke_result(base_url: str, *, include_wifi: bool = False) -> dic
                 "wifi_health_ok": bool(wifi_api and wifi_api[0].get("ok")),
             },
         }
-    all_results = local_results["html"] + local_results["api"] + wifi_results.get("api", [])
+    local_all_results = local_results["html"] + local_results["api"]
+    wifi_api_results = wifi_results.get("api", [])
+    all_results = local_all_results + wifi_api_results
+    failed_local = [result["path"] for result in local_all_results if not result.get("ok")]
+    failed_wifi = [result["path"] for result in wifi_api_results if not result.get("ok")]
+    local_ok = not failed_local
+    wifi_health_ok = bool(wifi_api_results and wifi_api_results[0].get("ok")) if include_wifi else None
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
         "scope": "advanced_live_smoke_result",
         "ok": all(result["ok"] for result in all_results),
         "generated_at": utc_now(),
+        "summary": {
+            "local_ok": local_ok,
+            "wifi_checked": include_wifi,
+            "wifi_health_ok": wifi_health_ok,
+            "local_html_checked": len(local_results["html"]),
+            "local_api_checked": len(local_results["api"]),
+            "failed_local_paths": failed_local,
+            "failed_wifi_paths": failed_wifi,
+            "required_local_api_smoke": [path for path, _expected in api_checks],
+            "required_local_html_smoke": [path for path, _expected in html_checks],
+            "operator_message_ko": (
+                "로컬 HTML/API smoke가 모두 통과했습니다. Wi-Fi health는 include_wifi=1로 별도 확인하며, "
+                "로컬 정상이면 Wi-Fi timeout은 네트워크 경로/방화벽 문제로 분리합니다."
+                if local_ok
+                else "로컬 HTML/API smoke 실패 경로를 먼저 확인해야 합니다."
+            ),
+        },
         "local": local_results,
         "wifi": wifi_results,
         "raw_json_link_visible_only_on": "/developer",
