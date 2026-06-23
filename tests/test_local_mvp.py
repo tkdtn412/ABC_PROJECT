@@ -939,6 +939,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>비전/모델 담당</td><td><code>/model</code></td><td>YOLO 설정 여부, fallback detector, 실제 추론 준비 상태</td>", html)
         self.assertIn("<td>계정 담당</td><td><code>/auth</code>, <code>/session</code></td><td>로컬 mock 로그인과 현재 서버 세션 폐기</td>", html)
         self.assertIn("<td>매니저/개발자</td><td><code>/db-guide</code>, <code>/developer</code></td><td>DB 읽기 전용 확인과 고급/API smoke 점검</td>", html)
+        self.assertIn("담당자별 로그인 바로가기", html)
+        self.assertIn("첫 화면에서 담당 역할에 맞는 목적지를 고릅니다.", html)
+        self.assertIn("<th>담당</th><th>로그인 링크</th><th>성공 후 화면</th><th>확인 내용</th>", html)
+        self.assertIn('<td>일반 운영자</td><td><a class="button" href="/login?return_to=%2Fdashboard">관리자 개요로 로그인</a></td><td><code>/dashboard</code></td>', html)
+        self.assertIn('<td>카메라 담당</td><td><a class="button" href="/login?return_to=%2Fcameras">카메라 관리로 로그인</a></td><td><code>/cameras</code></td>', html)
+        self.assertIn('<td>이벤트 담당</td><td><a class="button" href="/login?return_to=%2Fevents%3Funresolved_only%3D1">미해결 이벤트로 로그인</a></td><td><code>/events?unresolved_only=1</code></td>', html)
+        self.assertIn('<td>매니저</td><td><a class="button" href="/login?return_to=%2Fdb-guide">DB 확인 안내로 로그인</a></td><td><code>/db-guide</code></td>', html)
+        self.assertIn('<td>개발자</td><td><a class="button" href="/login?return_to=%2Fdeveloper">고급/API로 로그인</a></td><td><code>/developer</code></td>', html)
+        self.assertIn("이 표에는 <code>/api</code> raw 링크를 넣지 않습니다.", html)
         self.assertIn("운영 화면 빠른 안내", html)
         self.assertIn("여기에는 raw API 링크를 넣지 않고 사용자가 볼 관리자 route만 표시합니다.", html)
         self.assertIn("<th>해야 할 일</th><th>열 화면</th><th>보이는 정보</th>", html)
@@ -3149,6 +3158,35 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(flow["policy"]["normal_operator_pages_hide_raw_json_links"])
         self.assertIn({"label": "관리자 개요", "path": "/dashboard", "group": "operator"}, flow["operator_destinations"])
         self.assertIn({"label": "고급/API/테스트", "path": "/developer", "group": "developer_advanced"}, flow["operator_destinations"])
+        shortcuts = flow["role_login_shortcuts"]
+        self.assertIn(
+            {
+                "role": "일반 운영자",
+                "label": "관리자 개요",
+                "return_to": "/dashboard",
+                "purpose": "카메라 수, 신규/미해결 이벤트, 인증/세션, 모델 준비 상태 확인",
+            },
+            shortcuts,
+        )
+        self.assertIn(
+            {
+                "role": "이벤트 담당",
+                "label": "미해결 이벤트",
+                "return_to": "/events?unresolved_only=1",
+                "purpose": "new 이벤트 확인 후 acknowledged/resolved 순서로 처리",
+            },
+            shortcuts,
+        )
+        self.assertIn(
+            {
+                "role": "개발자",
+                "label": "고급/API",
+                "return_to": "/developer",
+                "purpose": "raw JSON, curl, smoke 점검 화면으로 분리 확인",
+            },
+            shortcuts,
+        )
+        self.assertNotIn("/api/dashboard-state", {shortcut["return_to"] for shortcut in shortcuts})
         self.assertIn('href="/api/admin-login-flow"', developer)
         self.assertNotIn('href="/api/admin-login-flow"', landing)
         self.assertNotIn('href="/api/admin-login-flow"', dashboard)

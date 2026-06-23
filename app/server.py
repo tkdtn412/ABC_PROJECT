@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from app.db import (
     create_event,
@@ -2747,6 +2747,60 @@ def admin_first_screen_contract() -> dict[str, Any]:
     }
 
 
+def admin_landing_role_shortcuts() -> list[dict[str, str]]:
+    """Return user-role login shortcuts for the first screen without raw API links."""
+    return [
+        {
+            "role": "일반 운영자",
+            "label": "관리자 개요",
+            "return_to": "/dashboard",
+            "purpose": "카메라 수, 신규/미해결 이벤트, 인증/세션, 모델 준비 상태 확인",
+        },
+        {
+            "role": "카메라 담당",
+            "label": "카메라 관리",
+            "return_to": "/cameras",
+            "purpose": "online/stale/offline, heartbeat, probe/capture 상태 확인",
+        },
+        {
+            "role": "이벤트 담당",
+            "label": "미해결 이벤트",
+            "return_to": "/events?unresolved_only=1",
+            "purpose": "new 이벤트 확인 후 acknowledged/resolved 순서로 처리",
+        },
+        {
+            "role": "계정 담당",
+            "label": "현재 세션",
+            "return_to": "/session",
+            "purpose": "브라우저 세션 유효성과 서버 세션 폐기 확인",
+        },
+        {
+            "role": "모델 담당",
+            "label": "모델/YOLO",
+            "return_to": "/model",
+            "purpose": "YOLO 설정 여부, fallback detector, 실제 추론 준비 상태 확인",
+        },
+        {
+            "role": "매니저",
+            "label": "DB 확인 안내",
+            "return_to": "/db-guide",
+            "purpose": "SQLite 위치와 읽기 전용 조회 절차 확인",
+        },
+        {
+            "role": "작업 관리자",
+            "label": "작업 현황",
+            "return_to": "/work-status",
+            "purpose": "9520 작업 현황, 비용, Codex 사용량, worker 상태 확인",
+        },
+        {
+            "role": "개발자",
+            "label": "고급/API",
+            "return_to": "/developer",
+            "purpose": "raw JSON, curl, smoke 점검 화면으로 분리 확인",
+        },
+    ]
+
+
 def admin_login_flow_contract() -> dict[str, Any]:
     """Return the login/signup route flow and safe return_to policy for advanced checks."""
     allowed_return_to_routes = [
@@ -2804,6 +2858,7 @@ def admin_login_flow_contract() -> dict[str, Any]:
             {"label": "작업 현황", "path": "/work-status", "group": "operations_link"},
             {"label": "고급/API/테스트", "path": "/developer", "group": "developer_advanced"},
         ],
+        "role_login_shortcuts": admin_landing_role_shortcuts(),
         "visible_pages": {
             "raw_json": "/developer",
             "normal_operator_pages_show_raw_json": False,
@@ -4209,6 +4264,25 @@ document.getElementById('{safe_id}').addEventListener('submit', (event) => {{
 </script>"""
 
 
+def _landing_role_shortcuts_html() -> str:
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(shortcut['role'])}</td>"
+        f"<td><a class=\"button\" href=\"/login?return_to={html.escape(quote(shortcut['return_to'], safe=''))}\">"
+        f"{html.escape(shortcut['label'])}로 로그인</a></td>"
+        f"<td><code>{html.escape(shortcut['return_to'])}</code></td>"
+        f"<td>{html.escape(shortcut['purpose'])}</td>"
+        "</tr>"
+        for shortcut in admin_landing_role_shortcuts()
+    )
+    return (
+        '<section class="card ok"><h2>담당자별 로그인 바로가기</h2>'
+        '<p class="small">첫 화면에서 담당 역할에 맞는 목적지를 고릅니다. 모든 링크는 로그인/회원가입 화면에 머물면서 허용된 <code>return_to</code>만 지정하고, raw API 링크나 DB 조회 명령은 표시하지 않습니다.</p>'
+        '<table><thead><tr><th>담당</th><th>로그인 링크</th><th>성공 후 화면</th><th>확인 내용</th></tr></thead>'
+        f"<tbody>{rows}</tbody></table></section>"
+    )
+
+
 def _route_flow_controls(active_path: str) -> str:
     flow = [
         ("/login", "로그인/회원가입"),
@@ -4494,6 +4568,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <tr><td>계정 담당</td><td><code>/auth</code>, <code>/session</code></td><td>로컬 mock 로그인과 현재 서버 세션 폐기</td></tr>
 <tr><td>매니저/개발자</td><td><code>/db-guide</code>, <code>/developer</code></td><td>DB 읽기 전용 확인과 고급/API smoke 점검</td></tr>
 </tbody></table></section>
+""" + _landing_role_shortcuts_html() + """
 <section class="card"><h2>운영 화면 빠른 안내</h2><p class="small">로그인 후 처음 눌러야 할 화면을 업무 기준으로 다시 정리합니다. 여기에는 raw API 링크를 넣지 않고 사용자가 볼 관리자 route만 표시합니다.</p><table><thead><tr><th>해야 할 일</th><th>열 화면</th><th>보이는 정보</th></tr></thead><tbody>
 <tr><td>전체 상황 파악</td><td><a class="button" href="/dashboard">관리자 개요</a></td><td>카메라 온라인 현황, 신규/미해결 이벤트, 인증/세션, 모델 준비</td></tr>
 <tr><td>카메라 연결 확인</td><td><a class="button" href="/cameras">카메라 관리</a></td><td>online/stale/offline, heartbeat, probe/capture 상태</td></tr>
