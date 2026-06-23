@@ -917,6 +917,36 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)
 
+    def test_admin_page_role_cards_are_developer_only_route_boundary(self):
+        cards = self.get_json("/api/admin-page-role-cards")
+        developer = self.html("/developer")
+        overview = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        db_guide = self.html("/db-guide")
+        raw = json.dumps(cards, ensure_ascii=False)
+        by_group = {card["group"]: card for card in cards["cards"]}
+
+        self.assertTrue(cards["ok"])
+        self.assertEqual(cards["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(cards["db_commands_visible_only_on"], "/db-guide")
+        self.assertIn("/dashboard", by_group["operator"]["routes"])
+        self.assertIn("/cameras", by_group["operator"]["routes"])
+        self.assertIn("/developer", by_group["developer_advanced"]["routes"])
+        self.assertIn("/db-guide", by_group["manager"]["routes"])
+        self.assertFalse(by_group["operator"]["raw_json_links_allowed"])
+        self.assertFalse(by_group["operator"]["db_read_only_commands_allowed"])
+        self.assertTrue(by_group["developer_advanced"]["raw_json_links_allowed"])
+        self.assertTrue(by_group["manager"]["db_read_only_commands_allowed"])
+
+        self.assertIn("관리자 역할 카드", developer)
+        self.assertIn('href="/api/admin-page-role-cards"', developer)
+        self.assertNotIn('href="/api/admin-page-role-cards"', overview)
+        self.assertNotIn('href="/api/admin-page-role-cards"', cameras)
+        self.assertNotIn('href="/api/admin-page-role-cards"', db_guide)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+
     def test_cctv_live_route_and_api_use_real_camera_record_policy(self):
         html = self.html("/cctv-live")
         state = self.get_json("/api/cctv/live-state")
