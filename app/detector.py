@@ -119,6 +119,41 @@ class MetadataFallbackDetector:
             readiness_warning = self._load_error
         can_attempt_real_inference = bool(model_path and model_file_present and dep_error is None and self._load_error is None)
         real_ready = self._model is not None
+        readiness = model_readiness_summary(
+            model_path_configured=bool(model_path),
+            model_file_present=model_file_present,
+            real_model_loader_enabled=real_ready,
+        )
+        operator_checklist = [
+            {
+                "key": "model_path",
+                "label_ko": "모델 경로 설정",
+                "ok": bool(model_path),
+                "state_ko": "설정됨" if model_path else "미설정",
+                "next_step_ko": "모델 파일 위치만 env/config로 지정" if not model_path else "모델 파일 존재 여부 확인",
+            },
+            {
+                "key": "model_file",
+                "label_ko": "모델 파일 존재",
+                "ok": model_file_present,
+                "state_ko": "있음" if model_file_present else "없음",
+                "next_step_ko": "대형 모델 자동 다운로드 금지, 로컬 파일만 사용" if not model_file_present else "의존성/CPU 로더 상태 확인",
+            },
+            {
+                "key": "real_inference",
+                "label_ko": "실제 YOLO 추론",
+                "ok": real_ready,
+                "state_ko": "활성" if real_ready else "비활성",
+                "next_step_ko": "fallback 이벤트 경로 유지" if not real_ready else "프레임 기반 smoke와 카메라 게이트 확인",
+            },
+            {
+                "key": "camera_gate",
+                "label_ko": "카메라 품질 게이트",
+                "ok": False,
+                "state_ko": "미통과/별도 확인",
+                "next_step_ko": "display FPS, frame_id 단조 증가, duplicate 0, latency 실측 필요",
+            },
+        ]
         return {
             "mode": "yolo11_optional_cpu_with_metadata_fallback",
             "current_mode": "yolo11_optional_cpu_with_metadata_fallback",
@@ -133,6 +168,23 @@ class MetadataFallbackDetector:
             "configured_model_name": Path(model_path).name if model_path else None,
             "real_model_inference_active": real_ready,
             "real_model_ready": real_ready,
+            "real_inference_active": real_ready,
+            "real_inference_claim_allowed": real_ready,
+            "camera_gate_passed": False,
+            "camera_gate_note_ko": "카메라 게이트는 display FPS/frame_id/duplicate/latency 실측 전까지 미통과로 표시합니다.",
+            "operator_status_ko": readiness["operator_status_ko"],
+            "operator_next_step_ko": readiness["operator_next_step_ko"],
+            "public_state": readiness["public_state"],
+            "model_operator_gate": {
+                "all_clear": False,
+                "operator_claim_ko": (
+                    "실제 YOLO 추론은 활성이나 카메라 품질 게이트는 별도 실측 전입니다."
+                    if real_ready
+                    else "metadata fallback 이벤트 생성은 가능하지만 실제 YOLO 추론 완료로 주장하지 않습니다."
+                ),
+                "completion_requires": ["real_model_inference_active", "camera_gate_passed"],
+            },
+            "operator_gate_checklist": operator_checklist,
             "inference_activation": "background_cpu_throttled_non_blocking" if can_attempt_real_inference else "waiting_for_dependencies_or_model",
             "can_attempt_real_inference": can_attempt_real_inference,
             "readiness_warning": readiness_warning,
@@ -345,23 +397,35 @@ def model_readiness_summary(
             "can_attempt_real_inference": False,
             "readiness_warning": "model_path_not_configured",
             "next_step": "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file",
+            "public_state": "not_configured",
+            "operator_status_ko": "모델 경로 미설정",
+            "operator_next_step_ko": "유료 GPU나 대형 다운로드 없이 로컬 YOLO 모델 파일 경로를 설정하세요.",
         }
     if not model_file_present:
         return {
             "can_attempt_real_inference": False,
             "readiness_warning": "configured_model_file_missing",
             "next_step": "place_model_file_at_configured_path_or_update_config",
+            "public_state": "model_missing",
+            "operator_status_ko": "설정된 모델 파일 없음",
+            "operator_next_step_ko": "설정된 위치에 모델 파일을 두거나 모델 경로 설정을 바꾸세요.",
         }
     if not real_model_loader_enabled:
         return {
             "can_attempt_real_inference": False,
             "readiness_warning": "real_model_loader_not_enabled",
             "next_step": "implement_and_enable_cpu_safe_real_model_loader",
+            "public_state": "real_inference_disabled",
+            "operator_status_ko": "실제 추론 비활성, metadata fallback 사용",
+            "operator_next_step_ko": "metadata fallback 이벤트 경로를 유지하면서 CPU 안전 YOLO 로더를 점검하세요.",
         }
     return {
         "can_attempt_real_inference": True,
         "readiness_warning": None,
         "next_step": "run_cpu_smoke_inference",
+        "public_state": "real_inference_active",
+        "operator_status_ko": "실제 YOLO 추론 활성",
+        "operator_next_step_ko": "카메라 품질 게이트와 이벤트 품질을 실측하세요.",
     }
 
 
