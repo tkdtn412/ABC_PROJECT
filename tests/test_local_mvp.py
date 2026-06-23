@@ -883,6 +883,8 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("작업 현황", work_status)
         self.assertIn("dashboardworker와 qaworker는 통합 작업/자동 검증에 포함될 수 있습니다.", work_status)
+        self.assertIn("페이지 구분: 작업 현황", work_status)
+        self.assertNotIn("현재 페이지: <code>/work-status</code> / 페이지 구분: 일반 운영 화면", work_status)
 
     def test_landing_shows_local_wifi_entry_points_without_raw_api_buttons(self):
         landing = self.html("/")

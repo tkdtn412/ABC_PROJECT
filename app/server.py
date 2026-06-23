@@ -6797,6 +6797,8 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
         if active_path in {"/login", "/signup", "/logout"}
         else "고급 전용"
         if active_path == "/developer"
+        else "작업 현황"
+        if active_path == "/work-status"
         else "매니저 확인"
         if active_path == "/db-guide"
         else "일반 운영 화면"
