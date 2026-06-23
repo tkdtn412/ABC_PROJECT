@@ -5,6 +5,8 @@ import os
 import sqlite3
 import tempfile
 import unittest
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from contextlib import redirect_stdout
@@ -972,6 +974,62 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("image_base64", json.dumps(uploaded, ensure_ascii=False))
         self.assertNotIn("frame_path", json.dumps(uploaded, ensure_ascii=False))
 
+    def test_cctv_stream_sends_new_frame_ids_without_duplicate_buffering(self):
+        def jpeg_with_payload(index):
+            return (
+                b"\xff\xd8"
+                b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+                b"\xff\xc0\x00\x11\x08\x04\x38\x07\x80\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+                + f"frame-{index}".encode("ascii")
+                + b"\xff\xd9"
+            )
+
+        started_at = time.time()
+        stream_result = {}
+
+        def read_stream():
+            with request.urlopen(
+                f"http://127.0.0.1:{self.port}/api/cctv/stream.mjpg?fps=30",
+                timeout=5,
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+                data = b""
+                deadline = time.time() + 4
+                while data.count(b"X-ABC-Frame-ID:") < 3 and time.time() < deadline:
+                    data += resp.read(256)
+                stream_result["data"] = data
+
+        reader = threading.Thread(target=read_stream, daemon=True)
+        reader.start()
+        time.sleep(0.1)
+        for frame_id in (1, 2, 3):
+            frame = jpeg_with_payload(frame_id)
+            req = request.Request(
+                f"http://127.0.0.1:{self.port}/api/cctv/frame-binary?camera_id=c920-laptop-usb&frame={frame_id}&started_at={started_at}",
+                data=frame,
+                method="POST",
+                headers={"Content-Type": "image/jpeg", "Content-Length": str(len(frame))},
+            )
+            with request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                resp.read()
+            time.sleep(0.04)
+        reader.join(timeout=5)
+
+        data = stream_result.get("data", b"")
+        self.assertIn(b"X-ABC-Frame-ID: 1", data)
+        self.assertIn(b"X-ABC-Frame-ID: 2", data)
+        self.assertIn(b"X-ABC-Frame-ID: 3", data)
+        self.assertEqual(data.count(b"X-ABC-Frame-ID: 1"), 1)
+        self.assertEqual(data.count(b"X-ABC-Frame-ID: 2"), 1)
+        self.assertEqual(data.count(b"X-ABC-Frame-ID: 3"), 1)
+
+        html = self.html("/cctv-live")
+        self.assertNotIn("http://127.0.0.1:9786/stream.mjpg", html)
+        self.assertIn("표시 FPS", html)
+        self.assertIn("지연", html)
+        self.assertIn("중복 프레임", html)
+
     def test_priority_zero_route_aliases_render_canonical_admin_pages_over_http(self):
         aliases = {
             "/overview": ("관리자 개요", 'data-page-route="/dashboard"'),
@@ -1883,7 +1941,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken')", rendered)
         self.assertIn("async function refreshSessionDiagnostic(token)", rendered)
         self.assertIn("fetch('/api/auth/session-check'", rendered)
-        self.assertIn("data.authenticated ? '세션 유효' : '로그인 필요'", rendered)
+        self.assertIn("data.authenticated ? '세션 유효' : (data.reason_label || '로그인 필요')", rendered)
         self.assertIn("fetch('/api/auth/sessions'", rendered)
         self.assertIn("fetch('/api/auth/logout'", rendered)
         self.assertIn("fetch('/api/auth/sessions/revoke'", rendered)
@@ -5595,15 +5653,21 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertFalse(missing["authenticated"])
         self.assertFalse(missing["token_present"])
+        self.assertEqual(missing["reason"], "missing_session_token")
+        self.assertEqual(missing["reason_label"], "브라우저 세션 없음")
         self.assertEqual(missing["next_route"], "/login")
         self.assertEqual(missing["operator_message"], "로그인 필요")
         self.assertTrue(valid["authenticated"])
         self.assertTrue(valid["token_present"])
+        self.assertEqual(valid["reason"], "valid_session")
+        self.assertEqual(valid["reason_label"], "세션 유효")
         self.assertEqual(valid["user"]["email"], "admin@example.local")
         self.assertEqual(valid["summary"]["active"], 1)
         self.assertEqual(valid_post["authenticated"], True)
         self.assertFalse(revoked["authenticated"])
         self.assertTrue(revoked["token_present"])
+        self.assertEqual(revoked["reason"], "invalid_or_expired_session")
+        self.assertEqual(revoked["reason_label"], "세션 만료 또는 폐기됨")
         self.assertFalse(valid["policy"]["session_values_public"])
         self.assertFalse(valid["privacy"]["contains_session_values"])
         self.assertNotIn("token_hash", raw)

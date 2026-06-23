@@ -70,7 +70,8 @@ C920_CAMERA_LOCATION = os.getenv("ABC_C920_CAMERA_LOCATION", "현재 노트북 U
 C920_TARGET_WIDTH = 1920
 C920_TARGET_HEIGHT = 1080
 C920_TARGET_FPS = 30.0
-LIVE_FRAME_LOCK = threading.Lock()
+LIVE_FRAME_LOCK = threading.RLock()
+LIVE_FRAME_CONDITION = threading.Condition(LIVE_FRAME_LOCK)
 LIVE_FRAME_CACHE: dict[str, Any] = {}
 EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
@@ -1144,9 +1145,16 @@ def public_auth_session_check(db_path: Path, session_token: str) -> dict[str, An
     token_present = bool(str(session_token or "").strip())
     user = get_user_by_session(db_path, session_token) if token_present else None
     authenticated = user is not None
+    reason = "valid_session" if authenticated else "invalid_or_expired_session" if token_present else "missing_session_token"
     return {
         "authenticated": authenticated,
         "token_present": token_present,
+        "reason": reason,
+        "reason_label": {
+            "valid_session": "세션 유효",
+            "invalid_or_expired_session": "세션 만료 또는 폐기됨",
+            "missing_session_token": "브라우저 세션 없음",
+        }[reason],
         "user": user if authenticated else None,
         "summary": get_session_summary(db_path, user_id=int(user["id"])) if authenticated else None,
         "next_route": "/dashboard" if authenticated else "/login",
@@ -2029,7 +2037,7 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
         tmp_status_path = status_path.with_name(f".{status_path.name}.upload.{time.time_ns()}.tmp")
         tmp_status_path.write_text(json.dumps(live_status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
         tmp_status_path.replace(status_path)
-        with LIVE_FRAME_LOCK:
+        with LIVE_FRAME_CONDITION:
             LIVE_FRAME_CACHE.clear()
             LIVE_FRAME_CACHE.update(
                 {
@@ -2037,10 +2045,13 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
                     "content_type": content_type,
                     "file_name": frame_path.name,
                     "mtime": time.time(),
+                    "captured_at": captured_at,
                     "frame_count": live_status["frame_count"],
                     "source": "frame_upload",
+                    "capture_dir": str(safe_dir),
                 }
             )
+            LIVE_FRAME_CONDITION.notify_all()
     manifest_path = safe_dir / "capture_manifest.jsonl"
     with manifest_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
@@ -2128,7 +2139,7 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     tmp_status_path = status_path.with_name(f".{status_path.name}.{frame_count}.{time.time_ns()}.tmp")
     tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     tmp_status_path.replace(status_path)
-    with LIVE_FRAME_LOCK:
+    with LIVE_FRAME_CONDITION:
         LIVE_FRAME_CACHE.clear()
         LIVE_FRAME_CACHE.update(
             {
@@ -2136,10 +2147,13 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
                 "content_type": "image/jpeg",
                 "file_name": file_name,
                 "mtime": time.time(),
+                "captured_at": status["captured_at"],
                 "frame_count": frame_count,
                 "source": status["source"],
+                "capture_dir": str(safe_dir),
             }
         )
+        LIVE_FRAME_CONDITION.notify_all()
     return status
 
 
@@ -2157,33 +2171,67 @@ def _read_safe_frame(capture_dir: Path, file_name: str) -> tuple[bytes | None, s
     return body, content_type, file_name, frame_path.stat().st_mtime
 
 
-def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | None, str | None, str | None]:
-    """Read the freshest CCTV frame without manifest scans on the hot MJPEG path."""
+def live_cctv_frame_snapshot(capture_dir: Path = CAPTURE_DIR) -> dict[str, Any] | None:
+    """Return the freshest live frame plus metadata for low-latency operator relay."""
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
     with LIVE_FRAME_LOCK:
         cached_body = LIVE_FRAME_CACHE.get("body")
         cached_mtime = float(LIVE_FRAME_CACHE.get("mtime") or 0.0)
-        if isinstance(cached_body, bytes) and time.time() - cached_mtime <= 2.0:
-            return (
-                cached_body,
-                str(LIVE_FRAME_CACHE.get("content_type") or "image/jpeg"),
-                str(LIVE_FRAME_CACHE.get("file_name") or "live.jpg"),
-            )
+        cached_dir = str(LIVE_FRAME_CACHE.get("capture_dir") or "")
+        if isinstance(cached_body, bytes) and cached_dir == safe_dir and time.time() - cached_mtime <= 2.0:
+            return {
+                "body": cached_body,
+                "content_type": str(LIVE_FRAME_CACHE.get("content_type") or "image/jpeg"),
+                "file_name": str(LIVE_FRAME_CACHE.get("file_name") or "live.jpg"),
+                "frame_id": int(LIVE_FRAME_CACHE.get("frame_count") or 0),
+                "captured_at": str(LIVE_FRAME_CACHE.get("captured_at") or ""),
+                "mtime": cached_mtime,
+                "source": str(LIVE_FRAME_CACHE.get("source") or "memory_live_latest"),
+            }
 
     live_status = read_live_cctv_status(capture_dir)
     if live_status and float(live_status.get("age_seconds") or 999.0) <= 2.0:
-        body, content_type, file_name, _mtime = _read_safe_frame(capture_dir, str(live_status.get("file_name") or ""))
+        body, content_type, file_name, mtime = _read_safe_frame(capture_dir, str(live_status.get("file_name") or ""))
         if body is not None:
-            return body, content_type, file_name
+            return {
+                "body": body,
+                "content_type": content_type or "image/jpeg",
+                "file_name": file_name or "live.jpg",
+                "frame_id": int(live_status.get("frame_count") or 0),
+                "captured_at": str(live_status.get("captured_at") or ""),
+                "mtime": mtime,
+                "source": str(live_status.get("source") or "live_status"),
+            }
 
     # Manifest lookup can touch a growing jsonl file. Keep it out of the normal live
     # streaming loop and use it only as a stale/no-live fallback.
     summary = list_local_capture_records(capture_dir, limit=1)
     records = summary.get("records", []) if isinstance(summary, dict) else []
     if records:
-        body, content_type, file_name, _mtime = _read_safe_frame(capture_dir, str(records[0].get("file_name") or ""))
+        record = records[0]
+        body, content_type, file_name, mtime = _read_safe_frame(capture_dir, str(record.get("file_name") or ""))
         if body is not None:
-            return body, content_type, file_name
-    return None, None, None
+            return {
+                "body": body,
+                "content_type": content_type or "image/jpeg",
+                "file_name": file_name or "latest.jpg",
+                "frame_id": int(record.get("frame_count") or 0),
+                "captured_at": str(record.get("captured_at") or ""),
+                "mtime": mtime,
+                "source": "manifest_fallback",
+            }
+    return None
+
+
+def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | None, str | None, str | None]:
+    """Read the freshest CCTV frame without exposing frame metadata."""
+    snapshot = live_cctv_frame_snapshot(capture_dir)
+    if snapshot is None:
+        return None, None, None
+    return snapshot["body"], snapshot["content_type"], snapshot["file_name"]
 
 
 def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dict[str, Any]:
@@ -5915,7 +5963,7 @@ async function refreshSessionDiagnostic(token) {{
   const headers = token ? {{Authorization: `Bearer ${{token}}`}} : {{}};
   const response = await fetch('/api/auth/session-check', {{headers, cache: 'no-store'}});
   const data = await response.json();
-  diagnostic.textContent = data.authenticated ? '세션 유효' : '로그인 필요';
+  diagnostic.textContent = data.authenticated ? '세션 유효' : (data.reason_label || '로그인 필요');
   return data;
 }}
 async function refreshCurrentSession() {{
