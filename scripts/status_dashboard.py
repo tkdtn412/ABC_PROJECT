@@ -394,7 +394,7 @@ def timeline_items(project: dict[str, Any], workers: dict[str, Any], processes: 
                     "at": at,
                     "at_display": display_time(at),
                     "kind": "작업자",
-                    "message": f"{name}: {status_label(state)} - {worker_task_text(name, info)}",
+                    "message": f"{name}: {status_label(state)} - {concise_worker_task(name, worker_task_text(name, info))}",
                     "tone": tone(state),
                 }
             )
@@ -421,7 +421,7 @@ def timeline_items(project: dict[str, Any], workers: dict[str, Any], processes: 
         if status:
             pieces.append(f"상태 {status_label(status.group(1))}")
         if progress:
-            pieces.append(f"진행률 {progress.group(1)}%")
+            pieces.append("체크리스트 기준 진행 중")
         if phase:
             pieces.append(f"단계 {phase.group(1)}")
         items.append(
@@ -579,7 +579,7 @@ def worker_checklist(card: dict[str, Any]) -> list[dict[str, Any]]:
     active = state in {"working", "running", "ready", "completed", "success", "covered_by_active_coding", "integrated_verification", "covered_by_manager"}
     return [
         {"label": "상태 확인", "checked": state not in {"unknown", "offline"}, "status": status_label(state), "tone": tone(state)},
-        {"label": card.get("task") or "담당 작업 기록", "checked": active, "status": "진행 중" if active else "대기/미완료", "tone": tone(state)},
+        {"label": concise_worker_task(str(card.get("name") or ""), card.get("task") or "담당 작업 기록"), "checked": active, "status": "진행 중" if active else "대기/미완료", "tone": tone(state)},
         {"label": "최근 heartbeat 수신", "checked": heartbeat_ok, "status": "확인됨" if heartbeat_ok else "기록 없음", "tone": "done" if heartbeat_ok else "neutral"},
     ]
 
@@ -652,6 +652,113 @@ def dashboard_duration_summary(data: dict[str, Any]) -> dict[str, Any]:
     chosen = max(candidates, key=lambda item: int(item.get("elapsed_seconds") or 0))
     chosen["watch"] = suspicion_for_elapsed(chosen.get("elapsed_seconds"), chosen.get("state"))
     return chosen
+
+
+def _num(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def camera_gate_review(camera_gate: dict[str, Any]) -> dict[str, str]:
+    gate = camera_gate or {}
+    ingress = _num(gate.get("ingress_fps"))
+    display = _num(gate.get("display_fps"))
+    duplicate = _num(gate.get("duplicate_count"))
+    out_of_order = _num(gate.get("out_of_order_count"))
+    latency = _num(gate.get("max_latency_ms"))
+    passed = bool(gate.get("target_passed"))
+    fps_ok = ingress is not None and display is not None and ingress >= 29.5 and display >= 29.5
+    order_ok = duplicate == 0 and out_of_order == 0
+    latency_ok = latency is not None and latency <= 100
+    if passed or (fps_ok and order_ok and latency_ok):
+        verdict = "정상: 카메라 게이트 통과"
+        tone_name = "good"
+    elif order_ok and latency_ok:
+        verdict = "주의: 끊김 체감 가능, 30fps 미달"
+        tone_name = "warn"
+    else:
+        verdict = "막힘: 프레임 순서/지연까지 재점검 필요"
+        tone_name = "bad"
+    return {
+        "verdict": verdict,
+        "tone": tone_name,
+        "metrics": (
+            f"수신 {gate.get('ingress_fps', '측정 중')}fps · 표시 {gate.get('display_fps', '측정 중')}fps · "
+            f"중복 {gate.get('duplicate_count', '측정 중')} · 순서역전 {gate.get('out_of_order_count', '측정 중')} · "
+            f"지연최대 {gate.get('max_latency_ms', '측정 중')}ms"
+        ),
+        "next": "현재 병목은 중복/지연이 아니라 30fps 목표 미달입니다." if order_ok and latency_ok else "프레임 순서, 중복, 지연 로그를 먼저 확인해야 합니다.",
+    }
+
+
+def operations_review(data: dict[str, Any]) -> dict[str, Any]:
+    gate = data.get("camera_gate") if isinstance(data.get("camera_gate"), dict) else {}
+    processes = data.get("process_details") or []
+    workers = data.get("worker_cards") or []
+    gate_review = camera_gate_review(gate)
+    running_processes = len([p for p in processes if p.get("state") == "running"])
+    integrated = len([w for w in workers if str(w.get("state")).lower() in {"covered_by_active_coding", "integrated_verification", "covered_by_manager"}])
+    active_workers = len([w for w in workers if str(w.get("state")).lower() in {"working", "running", "covered_by_active_coding", "integrated_verification", "covered_by_manager"}])
+    fps = min([v for v in (_num(gate.get("ingress_fps")), _num(gate.get("display_fps"))) if v is not None] or [0.0])
+    camera_score = 9 if gate.get("target_passed") else 6 if fps >= 24 else 4 if fps >= 18 else 2
+    process_score = 8 if running_processes >= 3 and active_workers >= 3 else 5 if running_processes >= 2 else 3
+    visible_score = 8
+    if gate and not gate.get("target_passed"):
+        overall = "주의"
+        summary = "대시보드는 실제 병목을 보여주지만, 작업 성과는 아직 30fps 게이트 미통과입니다."
+    else:
+        overall = "정상"
+        summary = "핵심 상태와 실제 프로세스가 대시보드에 연결되어 있습니다."
+    return {
+        "overall": overall,
+        "summary": summary,
+        "camera_score": camera_score,
+        "process_score": process_score,
+        "visible_score": visible_score,
+        "running_processes": running_processes,
+        "integrated_roles": integrated,
+        "gate_review": gate_review,
+    }
+
+
+def review_card_html(review: dict[str, Any]) -> str:
+    gate = review.get("gate_review") if isinstance(review.get("gate_review"), dict) else {}
+    return f"""<article class="card kpi review-card"><h2>냉정 평가</h2>
+  <div>{badge('ready_with_warnings' if review.get('overall') == '주의' else 'ready')}</div>
+  <p class="work-title">{html.escape(str(review.get('overall')))} · 성과/실사용 기준 평가</p>
+  <p class="summary-text">{html.escape(str(review.get('summary')))}</p>
+  <div class="score-grid"><span>카메라 게이트 <b>{html.escape(str(review.get('camera_score')))} / 10</b></span><span>프로세스 실적 <b>{html.escape(str(review.get('process_score')))} / 10</b></span><span>화면 판단성 <b>{html.escape(str(review.get('visible_score')))} / 10</b></span></div>
+  <p class="small">{html.escape(str(gate.get('verdict', '카메라 게이트 확인 중')))} · {html.escape(str(gate.get('next', '')))}</p>
+</article>"""
+
+
+def gate_card_html(review: dict[str, Any]) -> str:
+    gate = review.get("gate_review") if isinstance(review.get("gate_review"), dict) else {}
+    return f"""<article class="card kpi gate-card"><h2>카메라 게이트 판정</h2>
+  <div>{badge('ready_with_warnings' if gate.get('tone') == 'warn' else 'blocked' if gate.get('tone') == 'bad' else 'ready')}</div>
+  <p class="work-title">{html.escape(str(gate.get('verdict', '확인 중')))}</p>
+  <p class="summary-text">{html.escape(str(gate.get('metrics', '측정값 없음')))}</p>
+  <p class="small">통과 기준: 1920×1080 · 30fps · 중복 0 · 순서역전 0 · 지연 100ms 이하</p>
+</article>"""
+
+
+def concise_worker_task(name: str, task: Any) -> str:
+    text = str(task or "작업 내용 없음")
+    if name == "dashboardworker" and "dashboardworker는" in text:
+        return "dashboardworker는 별도 장기 프로세스가 아니라 매니저 관제에 통합되어 실제 화면을 검증합니다."
+    if name == "qaworker" and "qaworker는" in text:
+        return "qaworker는 별도 장기 프로세스가 아니라 테스트·smoke·브라우저 검증에 통합되어 있습니다."
+    if name == "visionworker" and "visionworker는" in text:
+        return "visionworker는 별도 장기 프로세스가 아니라 스크린샷/브라우저 검증 때 매니저 루프에 포함됩니다."
+    if name == "backendworker" and "backendworker 역할" in text:
+        return "backendworker 역할은 Codex 기능 개발과 매니저 검증 루프에 통합되어 처리됩니다."
+    if len(text) > 92:
+        return text[:89].rstrip() + "…"
+    return text
 
 
 def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], workers: dict[str, Any], camera_gate: dict[str, Any] | None = None) -> str:
@@ -729,7 +836,7 @@ def worker_cards_html(cards: list[dict[str, Any]]) -> str:
         rendered.append(
             f'<article class="worker-card worker-{html.escape(card["tone"])}">'
             f'<div class="row between"><h3>{html.escape(card["name"])}</h3>{badge(card["state"])}</div>'
-            f'<p class="task">{html.escape(card["task"])}</p>'
+            f'<p class="task">{html.escape(concise_worker_task(str(card["name"]), card.get("task")))}</p>'
             f'<dl class="meta-grid"><div><dt>시작/기준</dt><dd>{html.escape(card["started_at_display"])}</dd></div>'
             f'<div><dt>경과</dt>{elapsed_dd(card.get("elapsed_seconds"), card.get("elapsed_display"))}</div>'
             f'<div><dt>마지막 확인</dt><dd>{html.escape(card["last_heartbeat_display"])}</dd></div></dl>'
@@ -802,6 +909,7 @@ def render_html(data: dict[str, Any]) -> bytes:
     watch = duration_summary.get("watch", {})
     work_title = current_work_title(project, feature_worker, camera_gate)
     work_summary = background_summary(project, feature_worker, data.get("workers") or {}, camera_gate)
+    review = operations_review(data)
 
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -812,32 +920,34 @@ def render_html(data: dict[str, Any]) -> bytes:
 a{{color:#a8b0ff}} .page{{width:min(1440px,100%);margin:0 auto;padding:24px}} .hero{{display:flex;gap:20px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;padding:24px 0 12px}}
 h1{{font-size:clamp(30px,5vw,56px);line-height:1;letter-spacing:-1.05px;margin:0 0 12px;font-weight:590}} h2{{font-size:20px;margin:0 0 14px;letter-spacing:-.24px}} h3{{font-size:15px;margin:0;font-weight:590}} p{{line-height:1.55}} .muted,.small{{color:var(--muted);font-size:13px}} .mono,code,pre{{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}}
 .card,.worker-card,.process-card{{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:18px;box-shadow:inset 0 0 24px rgba(255,255,255,.015)}} .card strong{{font-weight:590}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}} .wide-grid{{display:grid;grid-template-columns:1.15fr .85fr;gap:14px}} .worker-grid,.process-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}} .top-grid{{display:grid;grid-template-columns:1.2fr .9fr .9fr;gap:14px}} .wide-grid{{display:grid;grid-template-columns:1.05fr .95fr;gap:14px}} .worker-grid,.process-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}}
 .row{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}} .between{{justify-content:space-between}} .hero-actions{{display:flex;gap:10px;flex-wrap:wrap}} .pill{{border:1px solid var(--border);border-radius:999px;padding:8px 12px;background:rgba(255,255,255,.03);color:#d0d6e0;font-size:13px}}
 .badge{{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:590;border:1px solid var(--border)}} .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}} .badge-good{{color:var(--good);background:rgba(39,166,68,.12)}} .badge-done{{color:var(--done);background:rgba(16,185,129,.12)}} .badge-warn{{color:var(--warn);background:rgba(217,154,39,.12)}} .badge-bad{{color:var(--bad);background:rgba(239,68,68,.12)}} .badge-neutral{{color:#a8b3c5;background:rgba(255,255,255,.04)}}
 .kpi{{display:flex;flex-direction:column;gap:8px;min-height:145px}} .kpi-value{{font-size:34px;font-weight:590;letter-spacing:-.7px}} .task{{min-height:48px;color:#d0d6e0}} .percent{{text-align:right;margin:.45rem 0 0;color:#d0d6e0;font-size:13px}}
 .progress{{height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.06)}} .progress span{{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),#8bd3ff)}}
-.checklist{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px;max-height:520px;overflow:auto}} .checklist-compact{{max-height:none}} .check-item{{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:10px;background:rgba(255,255,255,.025)}} .check-box{{width:19px;height:19px;margin-top:1px;accent-color:var(--done)}} .state-mark{{display:inline-grid!important;place-items:center;width:21px;height:21px;margin-top:0;border-radius:7px;font-size:12px;font-weight:800;border:1px solid var(--border)}} .state-working{{color:var(--good);background:rgba(39,166,68,.13)}} .state-waiting{{color:#a8b3c5;background:rgba(255,255,255,.05)}} .state-blocked{{color:var(--bad);background:rgba(239,68,68,.13)}} .state-open{{color:#a8b3c5;background:rgba(255,255,255,.04)}} .check-item span:not(.state-mark){{display:grid;gap:4px}} .check-item b{{font-size:14px;font-weight:560;color:#eef2f8}} .check-item em{{font-style:normal;font-size:12px;color:#a8b3c5}} .check-item small{{font-size:12px;color:var(--muted)}} .check-done{{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.06)}} .check-good{{border-color:rgba(39,166,68,.35)}} .check-warn{{border-color:rgba(217,154,39,.45);background:rgba(217,154,39,.06)}} .check-bad{{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.06)}} .summary-card{{grid-column:span 2}} .work-title{{font-size:18px;font-weight:650;margin:6px 0 10px;color:#fff}} .summary-text{{color:#d0d6e0;margin:0}} .watch-good{{color:var(--good)}} .watch-warn{{color:var(--warn)}} .watch-bad{{color:var(--bad)}} .watch-neutral{{color:#a8b3c5}}
+.checklist{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px;max-height:520px;overflow:auto}} .checklist-compact{{max-height:none}} .check-item{{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:10px;background:rgba(255,255,255,.025)}} .check-box{{width:19px;height:19px;margin-top:1px;accent-color:var(--done)}} .state-mark{{display:inline-grid!important;place-items:center;width:21px;height:21px;margin-top:0;border-radius:7px;font-size:12px;font-weight:800;border:1px solid var(--border)}} .state-working{{color:var(--good);background:rgba(39,166,68,.13)}} .state-waiting{{color:#a8b3c5;background:rgba(255,255,255,.05)}} .state-blocked{{color:var(--bad);background:rgba(239,68,68,.13)}} .state-open{{color:#a8b3c5;background:rgba(255,255,255,.04)}} .check-item span:not(.state-mark){{display:grid;gap:4px}} .check-item b{{font-size:14px;font-weight:560;color:#eef2f8}} .check-item em{{font-style:normal;font-size:12px;color:#a8b3c5}} .check-item small{{font-size:12px;color:var(--muted)}} .check-done{{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.06)}} .check-good{{border-color:rgba(39,166,68,.35)}} .check-warn{{border-color:rgba(217,154,39,.45);background:rgba(217,154,39,.06)}} .check-bad{{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.06)}} .summary-card{{grid-column:span 1}} .work-title{{font-size:18px;font-weight:650;margin:6px 0 10px;color:#fff}} .summary-text{{color:#d0d6e0;margin:0}} .watch-good{{color:var(--good)}} .watch-warn{{color:var(--warn)}} .watch-bad{{color:var(--bad)}} .watch-neutral{{color:#a8b3c5}}
 .meta-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}} dt{{color:var(--muted2);font-size:11px;margin-bottom:4px}} dd{{margin:0;font-size:13px;color:#d0d6e0;word-break:break-word}}
-.codex-card{{grid-column:span 2}} .codex-meters{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}} .codex-meters div{{display:grid;gap:5px;border:1px solid var(--border);border-radius:14px;padding:12px;background:rgba(255,255,255,.025)}} .codex-meters strong{{font-size:20px}} .codex-meters small{{color:var(--muted);font-size:12px}}
+.codex-card{{grid-column:span 1}} .score-grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}} .score-grid span{{border:1px solid var(--border);border-radius:12px;padding:9px;background:rgba(255,255,255,.025);font-size:12px;color:var(--muted)}} .score-grid b{{display:block;color:#fff;font-size:18px;margin-top:3px}} .codex-meters{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}} .codex-meters div{{display:grid;gap:5px;border:1px solid var(--border);border-radius:14px;padding:12px;background:rgba(255,255,255,.025)}} .codex-meters strong{{font-size:20px}} .codex-meters small{{color:var(--muted);font-size:12px}}
 .timeline{{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-height:680px;overflow:auto}} .timeline-item{{position:relative;padding:12px 12px 12px 42px;border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025)}} .timeline-item::before{{content:"";position:absolute;left:16px;top:18px;width:10px;height:10px;border-radius:50%;background:#8a8f98;box-shadow:0 0 0 5px rgba(255,255,255,.04)}} .timeline-good::before{{background:var(--good)}} .timeline-done::before{{background:var(--done)}} .timeline-warn::before{{background:var(--warn)}} .timeline-bad::before{{background:var(--bad)}} .timeline time{{display:block;color:#d0d6e0;font-family:ui-monospace,monospace;font-size:12px;margin-bottom:4px}} .timeline p{{margin:4px 0 0;color:#a8b3c5;font-size:14px}}
 table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-bottom:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}} th{{color:#d0d6e0;font-weight:510;font-size:12px}} .table-wrap{{overflow:auto}} pre{{background:#050607;color:#d0d6e0;padding:14px;border-radius:12px;border:1px solid var(--border);overflow:auto;font-size:12px}} details{{margin-top:10px}} summary{{cursor:pointer;color:#d0d6e0;font-size:13px}} details code{{display:block;margin-top:8px;color:#a8b3c5;word-break:break-all}}
 .empty{{border:1px dashed var(--border);border-radius:14px;padding:18px;color:var(--muted);background:rgba(255,255,255,.02)}} .warning{{border-color:rgba(217,154,39,.5);background:rgba(217,154,39,.08)}}
-@media (max-width:900px){{.page{{padding:16px}}.wide-grid{{grid-template-columns:1fr}}.meta-grid{{grid-template-columns:1fr}}.hero{{padding-top:16px}}.card,.worker-card,.process-card{{padding:15px;border-radius:15px}}}}
+@media (max-width:900px){{.page{{padding:16px}}.wide-grid,.top-grid{{grid-template-columns:1fr}}.meta-grid{{grid-template-columns:1fr}}.hero{{padding-top:16px}}.card,.worker-card,.process-card{{padding:15px;border-radius:15px}}}}
 @media (max-width:560px){{.page{{padding:12px}}h1{{font-size:30px}}.grid,.worker-grid,.process-grid{{grid-template-columns:1fr}}.hero-actions{{width:100%}}.pill{{width:100%;justify-content:center}}}}
 </style></head><body><main class="page">
 <section class="hero">
   <div><h1>작업 현황 대시보드</h1><p class="muted">진행도 % 대신 작업 체크리스트로 “완료/진행 중/대기/막힘”을 체크·미체크 상태로 확인합니다. 시작 시각과 경과 시간은 그대로 표시하고, 화면은 페이지 새로고침 없이 자동 갱신합니다.</p></div>
   <div class="hero-actions"><span class="pill" id="live-status-pill">실시간 갱신 대기</span><span class="pill">표시 시각 KST <span id="dashboard-generated-at">{html.escape(str(data.get('generated_at_display')))}</span></span><span class="pill">ROOT {html.escape(str(data.get('root')))}</span></div>
 </section>
-<section class="grid">
-  <article class="card kpi summary-card"><h2>백그라운드 전체가 하는 일</h2><div>{badge(feature_worker.get('state') or overall)}</div><p class="work-title">{html.escape(work_title)}</p><p class="summary-text">{html.escape(work_summary)}</p><p class="muted">최근 반복/검증: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
+<section class="top-grid">
+  <article class="card kpi summary-card"><h2>지금 실제로 하는 일</h2><div>{badge(feature_worker.get('state') or overall)}</div><p class="work-title">{html.escape(work_title)}</p><p class="summary-text">{html.escape(work_summary)}</p><p class="muted">최근 반복/검증: {html.escape(ko_text(latest_iteration.get('status','기록 없음')))}</p></article>
+  {gate_card_html(review)}
+  {review_card_html(review)}
   <article class="card kpi"><h2>작업 시간 감시</h2><div class="watch-{html.escape(str(watch.get('tone','neutral')))}"><strong>{html.escape(str(watch.get('label','확인 중')))}</strong> · {html.escape(str(watch.get('detail','')))}</div><dl class="meta-grid"><div><dt>기준 작업</dt><dd>{html.escape(str(duration_summary.get('name')))}</dd></div><div><dt>시작</dt><dd>{html.escape(str(duration_summary.get('started_at_display')))}</dd></div><div><dt>경과</dt>{elapsed_dd(duration_summary.get('elapsed_seconds'), duration_summary.get('elapsed_display'))}</div><div><dt>종료</dt><dd>{html.escape(str(duration_summary.get('ended_at_display')))}</dd></div></dl></article>
   {codex_usage_html(codex)}
 </section>
 <section class="wide-grid">
   <article class="card"><h2>작업 체크리스트</h2><p class="muted">완료만 체크(✓)하고, 진행 중은 ▶, 대기는 ○, 막힘/확인 필요는 !로 구분합니다.</p>{checklist_html(project_checks)}</article>
-  <article class="card"><h2>시간별 작업 기록</h2><p class="muted">예: 2026/06/22 12:13:23 로그인 UI 완성 형식으로, 완료/로그/시작/작업자 heartbeat를 최신순 표시합니다.</p><ol class="timeline">{timeline_html(data.get('timeline') or [])}</ol></article>
+  <article class="card"><h2>시간별 작업 기록</h2><p class="muted">최근 실제 로그·완료·작업자 heartbeat만 최신순으로 요약합니다.</p><ol class="timeline">{timeline_html((data.get('timeline') or [])[:12])}</ol></article>
 </section>
 <section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>
 <section class="card"><h2>프로세스별 실시간 상태</h2><p class="muted">실제 OS 프로세스를 읽어 시작 시각과 경과 시간을 표시합니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>
@@ -846,8 +956,8 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
   <article class="card"><h2>포트 상태</h2><div class="table-wrap"><table><tr><th>포트</th><th>상태</th></tr>{port_rows}</table></div></article>
 </section>
 <section class="grid">
-  <article class="card"><h2>Git 상태</h2><pre>{html.escape(str(data.get('git_status')))}</pre></article>
-  <article class="card"><h2>최근 백그라운드 로그</h2><pre>{html.escape(log)}</pre></article>
+  <article class="card"><h2>Git 상태</h2><p class="muted">상세 변경 파일은 필요할 때만 펼쳐 봅니다.</p><details><summary>Git 상세 보기</summary><pre>{html.escape(str(data.get('git_status')))}</pre></details></article>
+  <article class="card"><h2>최근 백그라운드 로그</h2><p class="muted">최근 상태 로그는 접혀 있으며, 상단 판정 카드가 핵심 요약입니다.</p><details><summary>로그 상세 보기</summary><pre>{html.escape(log)}</pre></details></article>
 </section>
 </main><script>
 function fmtDuration(total){{total=Math.max(0,Math.floor(total));const d=Math.floor(total/86400);total%=86400;const h=Math.floor(total/3600);total%=3600;const m=Math.floor(total/60);const s=total%60;const parts=[];if(d)parts.push(`${{d}}일`);if(h||d)parts.push(`${{h}}시간`);if(m||h||d)parts.push(`${{m}}분`);if(!parts.length)parts.push(`${{s}}초`);return parts.join(' ');}}

@@ -5,6 +5,7 @@ import hmac
 import json
 import secrets
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -88,9 +89,13 @@ create index if not exists idx_events_status_created_at on events(status, create
 create index if not exists idx_sessions_token_hash on sessions(token_hash);
 create index if not exists idx_sessions_user_active on sessions(user_id, revoked_at, expires_at);
 create index if not exists idx_camera_heartbeats_camera_created_at on camera_heartbeats(camera_id, created_at);
+create index if not exists idx_camera_heartbeats_available on camera_heartbeats(available);
 create index if not exists idx_event_status_history_event_created_at on event_status_history(event_id, created_at);
 create index if not exists idx_event_status_history_actor_created_at on event_status_history(actor_user_id, created_at);
 """
+
+_HEARTBEAT_SUMMARY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_HEARTBEAT_SUMMARY_TTL_SECONDS = 1.0
 
 
 def utc_now() -> str:
@@ -414,6 +419,7 @@ def record_camera_heartbeat(
         row = conn.execute("select * from camera_heartbeats where id=?", (int(cur.lastrowid),)).fetchone()
     if row is None:
         raise RuntimeError("created camera heartbeat was not found")
+    _HEARTBEAT_SUMMARY_CACHE.pop(str(Path(db_path).resolve()), None)
     return _heartbeat_from_row(row)
 
 
@@ -436,17 +442,24 @@ def list_camera_heartbeats(
 
 
 def get_camera_heartbeat_summary(db_path: str | Path) -> dict[str, Any]:
+    cache_key = str(Path(db_path).resolve())
+    cached = _HEARTBEAT_SUMMARY_CACHE.get(cache_key)
+    now = time.monotonic()
+    if cached and now - cached[0] <= _HEARTBEAT_SUMMARY_TTL_SECONDS:
+        return dict(cached[1])
     with connect(db_path) as conn:
         total = conn.execute("select count(*) from camera_heartbeats").fetchone()[0]
         unavailable = conn.execute("select count(*) from camera_heartbeats where available=0").fetchone()[0]
         latest = conn.execute("select * from camera_heartbeats order by id desc limit 1").fetchone()
         rows = conn.execute("select camera_id, max(created_at) from camera_heartbeats group by camera_id").fetchall()
-    return {
+    summary = {
         "total": int(total or 0),
         "unavailable": int(unavailable or 0),
         "camera_count": len(rows),
         "latest": _heartbeat_from_row(latest) if latest else None,
     }
+    _HEARTBEAT_SUMMARY_CACHE[cache_key] = (now, summary)
+    return dict(summary)
 
 
 def list_events(
