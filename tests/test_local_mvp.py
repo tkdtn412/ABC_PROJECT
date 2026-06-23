@@ -3062,6 +3062,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(html_routes["/api-tools"]["expected_title"], "고급/API/테스트")
         self.assertEqual(html_routes["/api-tools"]["purpose"], "advanced_api_alias")
         self.assertEqual(html_routes["/db-guide"]["purpose"], "manager_read_only_db_guide")
+        for db_alias in ("/db", "/database", "/database-guide", "/manager-db"):
+            self.assertEqual(html_routes[db_alias]["expected_title"], "DB 확인 안내")
+            self.assertEqual(html_routes[db_alias]["purpose"], "manager_read_only_db_alias")
         self.assertEqual(html_routes["/logout"]["purpose"], "browser_local_session_clear")
         self.assertIn("/api/health", plan["api_routes"])
         self.assertIn("/api/dashboard-state", plan["api_routes"])
@@ -4078,6 +4081,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(checks["/login"]["expected_title"], "로그인/회원가입")
         self.assertEqual(checks["/dashboard"]["expected_title"], "관리자 개요")
         self.assertEqual(checks["/developer"]["expected_title"], "고급/API")
+        self.assertEqual(checks["/api-tools"]["expected_title"], "고급/API")
+        for db_alias in ("/db-guide", "/db", "/database", "/database-guide", "/manager-db"):
+            self.assertEqual(checks[db_alias]["expected_title"], "DB 확인")
+            self.assertFalse(checks[db_alias]["raw_json_links_allowed"])
         self.assertTrue(checks["/developer"]["raw_json_links_allowed"])
         self.assertFalse(checks["/dashboard"]["raw_json_links_allowed"])
         self.assertTrue(titles["policy"]["developer_page_owns_title_contract_endpoint"])

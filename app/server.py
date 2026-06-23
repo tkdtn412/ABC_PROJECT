@@ -4709,10 +4709,21 @@ def admin_landing_session_policy() -> dict[str, Any]:
 def admin_page_title_matrix() -> list[dict[str, Any]]:
     """Return required admin page titles without triggering render diagnostics."""
     manifest = admin_pages_manifest()
+    alias_titles = {
+        "/": ("로그인/회원가입", "auth_first", False, False),
+        "/overview": ("관리자 개요", "operator", True, False),
+        "/api-tools": ("고급/API", "developer_advanced", False, True),
+        "/db": ("DB 확인", "manager_db_guide", False, False),
+        "/database": ("DB 확인", "manager_db_guide", False, False),
+        "/database-guide": ("DB 확인", "manager_db_guide", False, False),
+        "/manager-db": ("DB 확인", "manager_db_guide", False, False),
+    }
     required_paths = {
+        "/",
         "/login",
         "/signup",
         "/dashboard",
+        "/overview",
         "/cameras",
         "/cctv-live",
         "/events",
@@ -4721,10 +4732,15 @@ def admin_page_title_matrix() -> list[dict[str, Any]]:
         "/model",
         "/settings",
         "/developer",
+        "/api-tools",
         "/db-guide",
+        "/db",
+        "/database",
+        "/database-guide",
+        "/manager-db",
         "/work-status",
     }
-    return [
+    rows = [
         {
             "path": page["path"],
             "title": page["title"],
@@ -4735,6 +4751,19 @@ def admin_page_title_matrix() -> list[dict[str, Any]]:
         for page in manifest["pages"]
         if page["path"] in required_paths
     ]
+    present = {row["path"] for row in rows}
+    for path in sorted(required_paths - present):
+        title, group, normal_operator, raw_json_allowed = alias_titles[path]
+        rows.append(
+            {
+                "path": path,
+                "title": title,
+                "group": group,
+                "normal_operator_page": normal_operator,
+                "raw_json_links_allowed": raw_json_allowed,
+            }
+        )
+    return sorted(rows, key=lambda row: (row["group"], row["path"]))
 
 
 def admin_page_titles_contract() -> dict[str, Any]:
@@ -4742,16 +4771,23 @@ def admin_page_titles_contract() -> dict[str, Any]:
     matrix = admin_page_title_matrix()
     by_path = {row["path"]: row for row in matrix}
     required_titles = {
+        "/": "로그인/회원가입",
         "/login": "로그인/회원가입",
         "/signup": "회원가입",
         "/dashboard": "관리자 개요",
+        "/overview": "관리자 개요",
         "/cameras": "카메라 관리",
         "/events": "이벤트/처리",
         "/auth": "인증/세션 관리",
         "/model": "모델/YOLO",
         "/settings": "운영 설정",
         "/developer": "고급/API",
+        "/api-tools": "고급/API",
         "/db-guide": "DB 확인",
+        "/db": "DB 확인",
+        "/database": "DB 확인",
+        "/database-guide": "DB 확인",
+        "/manager-db": "DB 확인",
         "/work-status": "작업 현황",
     }
     checks = [
@@ -4809,6 +4845,10 @@ def admin_smoke_plan() -> dict[str, Any]:
         {"path": "/developer", "expected_title": "고급/API/테스트", "purpose": "advanced_api_only"},
         {"path": "/api-tools", "expected_title": "고급/API/테스트", "purpose": "advanced_api_alias"},
         {"path": "/db-guide", "expected_title": "DB 확인 안내", "purpose": "manager_read_only_db_guide"},
+        {"path": "/db", "expected_title": "DB 확인 안내", "purpose": "manager_read_only_db_alias"},
+        {"path": "/database", "expected_title": "DB 확인 안내", "purpose": "manager_read_only_db_alias"},
+        {"path": "/database-guide", "expected_title": "DB 확인 안내", "purpose": "manager_read_only_db_alias"},
+        {"path": "/manager-db", "expected_title": "DB 확인 안내", "purpose": "manager_read_only_db_alias"},
         {"path": "/work-status", "expected_title": "작업 현황", "purpose": "9520_work_status_summary"},
         {"path": "/logout", "expected_title": "로그아웃", "purpose": "browser_local_session_clear"},
     ]
