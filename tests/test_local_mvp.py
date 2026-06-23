@@ -5259,17 +5259,44 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("모델/YOLO 상태", rendered)
         self.assertIn("운영자 모델 판정표", rendered)
+        self.assertIn("fallback 이벤트 파이프라인", rendered)
         self.assertIn("모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다.", rendered)
         self.assertIn("<th>항목</th><th>현재 값</th><th>운영자 판단</th>", rendered)
         self.assertIn("<td>YOLO 설정 여부</td><td>미설정</td><td>필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정</td>", rendered)
         self.assertIn("<td>모델 파일 존재</td><td>없음</td><td>대형 모델 다운로드 없이 파일 준비 상태만 확인</td>", rendered)
         self.assertIn("<td>실제 추론 활성</td><td>비활성</td><td>metadata fallback으로 MVP 기능 유지</td>", rendered)
         self.assertIn("<td>다음 조치</td><td>set_ABC_DETECTOR_MODEL_PATH_to_local_model_file</td><td>유료 GPU 생성, 대형 모델 다운로드, 비공개 경로 노출 없이 진행</td>", rendered)
+        self.assertIn("<tr><td>이벤트 생성 경로</td><td><code>/api/detect-metadata</code></td><td>camera_id와 metadata_json_only 입력</td></tr>", rendered)
+        self.assertIn("<tr><td>파이프라인 활성</td><td>활성</td><td>metadata fallback 이벤트 생성 가능</td></tr>", rendered)
         self.assertNotIn('href="/api/model/status"', rendered)
+        self.assertNotIn('href="/api/model/event-pipeline"', rendered)
         self.assertNotIn('href="/api/dashboard-state"', rendered)
         self.assertNotIn("/home/jjy_laptop", rendered)
         self.assertNotIn("/home/ubuntu", rendered)
         self.assertNotIn("token_hash", rendered)
+
+    def test_model_event_pipeline_endpoint_and_developer_link_are_advanced_only(self):
+        pipeline = self.get_json("/api/model/event-pipeline")["pipeline"]
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps(pipeline, ensure_ascii=False)
+
+        self.assertEqual(pipeline["scope"], "model_event_pipeline")
+        self.assertTrue(pipeline["pipeline_active"])
+        self.assertEqual(pipeline["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertEqual(pipeline["input_contract"]["accepted_input"], "metadata_json_only")
+        self.assertFalse(pipeline["input_contract"]["frame_pixels_required"])
+        self.assertFalse(pipeline["input_contract"]["frame_paths_allowed"])
+        self.assertTrue(pipeline["fallback_detector_active"])
+        self.assertFalse(pipeline["real_model_inference_active"])
+        self.assertEqual(pipeline["event_policy"]["event_status_default"], "new")
+        self.assertTrue(pipeline["event_policy"]["roi_filter_enabled_when_camera_settings_roi_exists"])
+        self.assertEqual(pipeline["privacy"]["raw_json_link_visible_only_on"], "/developer")
+        self.assertNotIn('href="/api/model/event-pipeline"', model_html)
+        self.assertIn('href="/api/model/event-pipeline"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
 
     def test_dashboard_state_is_privacy_safe_for_polling(self):
         self.post_json(
