@@ -835,6 +835,25 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertNotIn('href="/api/dashboard-state"', body)
                 self.assertNotIn('sqlite3 -readonly', body)
 
+    def test_admin_pages_render_route_quick_switch_without_anchor_navigation(self):
+        dashboard = self.html("/dashboard")
+        events = self.html("/events")
+
+        for body, active_route in ((dashboard, "/dashboard"), (events, "/events")):
+            self.assertIn("관리자 route 빠른 이동", body)
+            self.assertIn("각 항목은 같은 페이지 anchor가 아니라 별도 HTML route입니다.", body)
+            self.assertIn(f'href="{active_route}"', body)
+            self.assertIn('href="/cameras"', body)
+            self.assertIn('href="/events"', body)
+            self.assertIn('href="/auth"', body)
+            self.assertIn('href="/model"', body)
+            self.assertIn('href="/db-guide"', body)
+            self.assertIn('href="/developer"', body)
+            self.assertNotIn('href="#overview"', body)
+            self.assertNotIn('href="#cameras"', body)
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+
     def test_priority_zero_visible_outcomes_stay_split_for_nontechnical_operator(self):
         landing = self.html("/")
         operator_pages = {

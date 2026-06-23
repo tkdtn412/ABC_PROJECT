@@ -7641,6 +7641,31 @@ def _route_flow_controls(active_path: str) -> str:
     )
 
 
+def _admin_route_quick_switch_html(active_path: str) -> str:
+    """Render route-based page switching so operators do not rely on anchors."""
+    canonical_path = canonical_admin_page(active_path)
+    route_groups = [
+        ("시작", [("/", "로그인/회원가입"), ("/dashboard", "관리자 개요")]),
+        ("운영", [("/cameras", "카메라 관리"), ("/cctv-live", "CCTV 실시간"), ("/events", "이벤트/처리"), ("/auth", "인증/세션"), ("/model", "모델/YOLO"), ("/settings", "운영 설정")]),
+        ("매니저", [("/db-guide", "DB 확인"), ("/work-status", "작업 현황")]),
+        ("고급", [("/developer", "고급/API")]),
+    ]
+    group_html = []
+    for group_label, routes in route_groups:
+        links = "".join(
+            f'<a class="{"active" if canonical_admin_page(path) == canonical_path else ""}" href="{html.escape(path)}">{html.escape(label)}</a>'
+            for path, label in routes
+        )
+        group_html.append(f'<div><strong>{html.escape(group_label)}</strong>{links}</div>')
+    return (
+        '<section class="route-quick-switch" aria-label="관리자 route 빠른 이동">'
+        '<span>관리자 route 빠른 이동</span>'
+        f"{''.join(group_html)}"
+        '<p class="small">각 항목은 같은 페이지 anchor가 아니라 별도 HTML route입니다. raw JSON은 고급/API, DB 명령은 DB 확인 화면에만 둡니다.</p>'
+        "</section>"
+    )
+
+
 def _admin_breadcrumb_html(active_path: str, title: str) -> str:
     page_badge = (
         "인증 시작"
@@ -7913,7 +7938,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_flow_strip_html(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_admin_route_quick_switch_html(active_path)}{_page_flow_strip_html(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
