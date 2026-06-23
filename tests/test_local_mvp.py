@@ -1083,6 +1083,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("로그인 / 회원가입", html)
         self.assertIn("로컬 mock 로그인", html)
         self.assertIn("로컬 mock 회원가입", html)
+        self.assertIn("인증 모드 안내", html)
+        self.assertIn("로컬 mock 인증 모드", html)
         self.assertIn("비기술 사용자 3단계 안내", html)
         self.assertIn("<th>단계</th><th>해야 할 일</th><th>다음 화면</th>", html)
         self.assertIn("<td>1</td><td>로그인 또는 회원가입 선택</td><td><code>/login</code> 또는 <code>/signup</code></td>", html)
@@ -1199,6 +1201,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/api/dashboard-state", html)
         self.assertIn("로그인 / 회원가입", login_html)
         self.assertIn("로그인 / 회원가입", signup_html)
+        self.assertIn("로컬 mock 인증 모드", login_html)
+        self.assertIn("로컬 mock 인증 모드", signup_html)
         self.assertIn("비기술 사용자 3단계 안내", login_html)
         self.assertIn("비기술 사용자 3단계 안내", signup_html)
         self.assertIn("페이지 구분: 로그인/회원가입", login_html)
@@ -1217,6 +1221,19 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", html)
         self.assertNotIn("token hash", html)
         self.assertNotIn("password hash", html)
+
+    def test_local_mock_auth_mode_notice_stays_on_landing_not_operator_pages(self):
+        landing = self.html("/")
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+
+        self.assertIn("인증 모드 안내", landing)
+        self.assertIn("로컬 mock 인증 모드", landing)
+        self.assertIn("세션 원문과 인증 검증값은 화면에 표시하지 않습니다.", landing)
+        self.assertNotIn("인증 모드 안내", dashboard)
+        self.assertNotIn("로컬 mock 인증 모드", dashboard)
+        self.assertNotIn("인증 모드 안내", cameras)
+        self.assertNotIn("로컬 mock 인증 모드", cameras)
 
     def test_manager_priority_zero_routes_match_required_multi_page_ui(self):
         required_pages = {
