@@ -6288,6 +6288,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = parsed.path
+        params = parse_qs(parsed.query)
         try:
             payload = self.read_json_body()
         except ValueError as exc:
