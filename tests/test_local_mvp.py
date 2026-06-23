@@ -905,8 +905,17 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("유료 GPU", model_html)
         self.assertIn("metadata fallback", model_html)
         self.assertIn("카메라 게이트", model_html)
+        self.assertIn("YOLO 작업 배정 상태", model_html)
+        self.assertIn("유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지", model_html)
         self.assertIn("YOLO 운영 게이트 체크리스트", model_html)
         self.assertIn("fallback metadata 이벤트 생성은 사용 가능하지만", model_html)
+        self.assertIn("yolo_assignment", model_status)
+        self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
+        self.assertFalse(model_status["yolo_assignment"]["real_inference_claim_allowed"])
+        self.assertEqual(
+            dashboard_state["detector"]["yolo_assignment"]["real_inference_claim_allowed"],
+            model_status["yolo_assignment"]["real_inference_claim_allowed"],
+        )
         self.assertFalse(model_status["real_model_inference_active"])
         self.assertFalse(model_status["real_inference_active"])
         self.assertFalse(model_status["camera_gate_passed"])

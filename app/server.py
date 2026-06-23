@@ -57,6 +57,7 @@ CAPTURE_DIR = ROOT / "local_storage" / "camera_frames"
 RUNTIME_DIR = ROOT / "runtime"
 SENDER_CONTROL_PATH = RUNTIME_DIR / "c920_sender_control.json"
 SENDER_STATUS_PATH = RUNTIME_DIR / "c920_frame_uploader_status.json"
+YOLO_ASSIGNMENT_PATH = RUNTIME_DIR / "yolo_assignment.json"
 LIVE_STATUS_PATH = CAPTURE_DIR / "live_status.json"
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 RUNTIME_MODE = "server-first-always-on"
@@ -1153,7 +1154,53 @@ def public_detector_summary() -> dict[str, Any]:
         "model_path_redacted": status.get("model_path_redacted"),
         "confidence_threshold": status.get("confidence_threshold"),
         "target_fps": status.get("target_fps"),
+        "yolo_assignment": yolo_assignment_summary(),
         "privacy": "metadata_only_no_frame_storage",
+    }
+
+
+def yolo_assignment_summary(path: Path = YOLO_ASSIGNMENT_PATH) -> dict[str, Any]:
+    """Return manager-issued YOLO work assignment state without exposing raw runtime data."""
+    default = {
+        "assignment_present": False,
+        "state": "not_assigned",
+        "state_ko": "YOLO 배정 파일 없음",
+        "action": None,
+        "issued_at": None,
+        "scope_ko": "YOLO CPU/fallback 작업은 안전 상태 요약이 준비되면 여기에 표시됩니다.",
+        "next_steps": ["모델 경로/파일/의존성 상태 확인", "fallback 이벤트 생성 경로 유지"],
+        "constraints_summary_ko": "유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지",
+        "camera_gate_honest": True,
+        "real_inference_claim_allowed": False,
+    }
+    if not path.is_file():
+        return default
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {
+            **default,
+            "assignment_present": True,
+            "state": "unreadable",
+            "state_ko": "YOLO 배정 파일 읽기 실패",
+            "scope_ko": "배정 파일 형식을 확인해야 합니다.",
+        }
+    if not isinstance(data, dict):
+        return default
+    next_steps = data.get("next_steps") if isinstance(data.get("next_steps"), list) else default["next_steps"]
+    safe_steps = [str(step)[:180] for step in next_steps[:6] if str(step).strip()]
+    state = str(data.get("state") or "assigned").strip()[:80]
+    return {
+        "assignment_present": True,
+        "state": state,
+        "state_ko": "YOLO 안전 작업 배정됨" if state.startswith("assigned") else "YOLO 배정 상태 확인 필요",
+        "action": str(data.get("action") or "")[:100] or None,
+        "issued_at": str(data.get("issued_at") or "")[:80] or None,
+        "scope_ko": str(data.get("scope_ko") or default["scope_ko"])[:300],
+        "next_steps": safe_steps or default["next_steps"],
+        "constraints_summary_ko": default["constraints_summary_ko"],
+        "camera_gate_honest": True,
+        "real_inference_claim_allowed": False,
     }
 
 
@@ -8763,6 +8810,11 @@ refreshCurrentSession();
 
     if page == "/model":
         pipeline = public_model_event_pipeline()
+        assignment = detector.get("yolo_assignment") if isinstance(detector.get("yolo_assignment"), dict) else yolo_assignment_summary()
+        assignment_steps = "".join(
+            f"<li>{html.escape(str(step))}</li>"
+            for step in assignment.get("next_steps", [])
+        )
         gate_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
@@ -8775,6 +8827,13 @@ refreshCurrentSession();
         )
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
 <div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('operator_status_ko') or detector.get('model_status')))}</div><p class="small">공개 상태: {html.escape(str(detector.get('public_state') or 'unknown'))}</p></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div><p class="small">fallback 활성: {str(detector.get('fallback_detector_active')).lower()}</p></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('operator_next_step_ko') or detector.get('next_step') or 'monitor'))}</p></section></div>
+<section class="card ok"><h2>YOLO 작업 배정 상태</h2><p class="small">{html.escape(str(assignment.get('scope_ko') or 'YOLO CPU/fallback 작업 상태 확인'))}</p><table><tbody>
+<tr><td>배정 상태</td><td>{html.escape(str(assignment.get('state_ko') or '확인 필요'))}</td></tr>
+<tr><td>작업 코드</td><td><code>{html.escape(str(assignment.get('action') or 'not_assigned'))}</code></td></tr>
+<tr><td>발행 시각</td><td>{html.escape(str(assignment.get('issued_at') or '없음'))}</td></tr>
+<tr><td>제약</td><td>{html.escape(str(assignment.get('constraints_summary_ko') or '유료 GPU/대형 다운로드 금지'))}</td></tr>
+<tr><td>카메라 게이트 표시</td><td>{'정직 표시 유지' if assignment.get('camera_gate_honest') else '확인 필요'}</td></tr>
+</tbody></table><h3>다음 작업</h3><ul>{assignment_steps}</ul></section>
 <section class="card ok"><h2>YOLO 운영 게이트 체크리스트</h2><p class="small">실제 추론 완료와 카메라 게이트 통과를 분리해서 표시합니다. 하나라도 대기 상태이면 완료로 주장하지 않습니다.</p><table><thead><tr><th>게이트</th><th>현재 상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{gate_rows}</tbody></table></section>
 <section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
