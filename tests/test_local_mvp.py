@@ -1417,6 +1417,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('<td>DB 확인 안내</td><td><a class="button" href="/db-guide">/db-guide</a></td>', rendered)
         self.assertIn("raw JSON 링크가 아니라 운영 페이지 이동만 제공합니다.", rendered)
 
+    def test_dashboard_shows_live_page_matrix_without_raw_api_links(self):
+        rendered = self.html("/dashboard")
+        developer = self.html("/developer")
+        matrix = self.get_json("/api/admin-live-page-matrix")
+        raw = json.dumps(matrix, ensure_ascii=False)
+        rows_by_path = {row["path"]: row for row in matrix["rows"]}
+
+        self.assertIn("라이브 페이지 반영표", rendered)
+        self.assertIn("로컬 9620과 Wi-Fi 9620에서 열어야 할 관리자 HTML route를 한 표로 보여줍니다.", rendered)
+        self.assertIn("<th>경로</th><th>제목</th><th>그룹</th><th>로컬 URL</th><th>Wi-Fi URL</th><th>화면 확인</th>", rendered)
+        self.assertIn('<td><a class="button" href="/">/</a></td><td>로그인 / 회원가입</td><td>auth_first</td><td><code>http://127.0.0.1:9620/</code></td><td><code>http://32.192.196.129:9620/</code></td>', rendered)
+        self.assertIn('<td><a class="button" href="/dashboard">/dashboard</a></td><td>관리자 개요</td><td>operator</td><td><code>http://127.0.0.1:9620/dashboard</code></td>', rendered)
+        self.assertIn('<td><a class="button" href="/db-guide">/db-guide</a></td><td>DB 확인 안내</td><td>manager</td>', rendered)
+        self.assertIn('<td><a class="button" href="/developer">/developer</a></td><td>고급/API/테스트</td><td>developer_advanced</td>', rendered)
+        self.assertNotIn('href="/api/admin-live-page-matrix"', rendered)
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
+        self.assertIn('href="/api/admin-live-page-matrix"', developer)
+
+        self.assertEqual(matrix["scope"], "admin_live_page_matrix")
+        self.assertTrue(matrix["dashboard_table_is_operator_safe"])
+        self.assertEqual(matrix["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(matrix["row_count"], len(matrix["rows"]))
+        self.assertEqual(rows_by_path["/"]["title"], "로그인 / 회원가입")
+        self.assertEqual(rows_by_path["/dashboard"]["group"], "operator")
+        self.assertEqual(rows_by_path["/developer"]["group"], "developer_advanced")
+        self.assertEqual(rows_by_path["/db-guide"]["wifi_url"], "http://32.192.196.129:9620/db-guide")
+        self.assertFalse(matrix["policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertTrue(matrix["policy"]["dashboard_renders_html_links_only"])
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("session_token", raw)
+
     def test_dashboard_at_a_glance_labels_are_visible_only_after_login_landing(self):
         landing = self.html("/")
         dashboard = self.html("/dashboard")
