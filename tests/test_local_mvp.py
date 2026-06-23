@@ -4062,6 +4062,30 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("session_token", raw)
 
+    def test_admin_pages_show_access_scope_without_breaking_operator_boundaries(self):
+        login = self.html("/")
+        dashboard = self.html("/dashboard")
+        db_guide = self.html("/db-guide")
+        developer = self.html("/developer")
+
+        for body in (login, dashboard, db_guide, developer):
+            self.assertIn("페이지별 접근 범위", body)
+            self.assertIn("<th>일반 운영자</th><th>매니저</th><th>고급/API</th>", body)
+            self.assertIn("정상 운영 화면은 업무 처리 중심이고, DB 조회 절차와 raw API 점검은 각각 전용 페이지로 분리합니다.", body)
+
+        self.assertIn("<strong>인증 시작</strong>", login)
+        self.assertIn("<td>로그인/회원가입 후 관리자 개요로 이동</td><td>필요 시 로그인 후 DB/작업 현황 확인</td><td>raw API는 표시하지 않음</td>", login)
+        self.assertIn("<strong>일반 운영</strong>", dashboard)
+        self.assertIn("<td>이 페이지에서 업무 처리</td><td>DB 직접 확인은 /db-guide로 이동</td><td>raw JSON/curl은 /developer로 이동</td>", dashboard)
+        self.assertIn("<strong>매니저 DB 확인</strong>", db_guide)
+        self.assertIn("<td>일반 운영자는 업무 페이지 사용</td><td>SQLite 읽기 전용 명령 확인</td><td>API 원문은 고급/API에서만 확인</td>", db_guide)
+        self.assertIn("<strong>개발자/매니저 고급</strong>", developer)
+        self.assertIn("<td>일반 운영자는 관리자 개요로 복귀</td><td>smoke, route, API 진단 확인</td><td>raw JSON/curl 링크 확인 가능</td>", developer)
+
+        for body in (login, dashboard):
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
         self.post_json(
             "/api/cameras",

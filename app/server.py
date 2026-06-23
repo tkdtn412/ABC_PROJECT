@@ -4351,6 +4351,45 @@ def _page_role_summary_html(active_path: str) -> str:
     )
 
 
+def _page_access_scope_html(active_path: str) -> str:
+    canonical_path = canonical_admin_page(active_path)
+    if canonical_path in {"/login", "/signup", "/logout"}:
+        user_scope = "인증 시작"
+        normal_action = "로그인/회원가입 후 관리자 개요로 이동"
+        manager_action = "필요 시 로그인 후 DB/작업 현황 확인"
+        advanced_action = "raw API는 표시하지 않음"
+    elif canonical_path == "/developer":
+        user_scope = "개발자/매니저 고급"
+        normal_action = "일반 운영자는 관리자 개요로 복귀"
+        manager_action = "smoke, route, API 진단 확인"
+        advanced_action = "raw JSON/curl 링크 확인 가능"
+    elif canonical_path == "/db-guide":
+        user_scope = "매니저 DB 확인"
+        normal_action = "일반 운영자는 업무 페이지 사용"
+        manager_action = "SQLite 읽기 전용 명령 확인"
+        advanced_action = "API 원문은 고급/API에서만 확인"
+    elif canonical_path == "/work-status":
+        user_scope = "매니저 작업 현황"
+        normal_action = "제품 운영은 9620 업무 페이지 사용"
+        manager_action = "9520/비용/Codex/worker 상태 확인"
+        advanced_action = "raw API 진단은 고급/API에서만 확인"
+    else:
+        user_scope = "일반 운영"
+        normal_action = "이 페이지에서 업무 처리"
+        manager_action = "DB 직접 확인은 /db-guide로 이동"
+        advanced_action = "raw JSON/curl은 /developer로 이동"
+    return (
+        '<section class="page-guide access-scope" aria-label="페이지별 접근 범위">'
+        '<div><span>페이지별 접근 범위</span>'
+        f"<strong>{html.escape(user_scope)}</strong>"
+        "<table><thead><tr><th>일반 운영자</th><th>매니저</th><th>고급/API</th></tr></thead><tbody>"
+        f"<tr><td>{html.escape(normal_action)}</td><td>{html.escape(manager_action)}</td><td>{html.escape(advanced_action)}</td></tr>"
+        "</tbody></table>"
+        '<p class="small">정상 운영 화면은 업무 처리 중심이고, DB 조회 절차와 raw API 점검은 각각 전용 페이지로 분리합니다.</p></div>'
+        "</section>"
+    )
+
+
 def _page_operator_handoff_html(active_path: str) -> str:
     canonical_path = canonical_admin_page(active_path)
     handoffs = {
@@ -4415,7 +4454,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
