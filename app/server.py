@@ -4642,6 +4642,13 @@ def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | N
  <section class="card"><div class="label">마지막 갱신 시각</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">서버 생성 시각 기준, 이후 30초마다 자동 갱신</p></section>
 </div>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
+<section class="card ok"><h2>접속 주소 안내</h2>
+<p class="small">운영자는 제품 관리자 화면을 9620에서 사용합니다. 같은 화면은 로컬 주소와 Wi-Fi 주소로 열 수 있으며, 작업자/비용/Codex 상태는 별도 작업 현황 화면에서 확인합니다.</p>
+<table><thead><tr><th>대상</th><th>로컬</th><th>Wi-Fi</th><th>용도</th></tr></thead><tbody>
+<tr><td>제품 관리자 9620</td><td><a class="button" href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a></td><td><a class="button" href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></td><td>로그인/회원가입, 카메라, 이벤트, 인증, 모델 운영</td></tr>
+<tr><td>작업 현황 9520</td><td><a class="button" href="{LOCAL_WORK_STATUS_URL}">{LOCAL_WORK_STATUS_URL}</a></td><td><a class="button" href="{WIFI_WORK_STATUS_URL}">{WIFI_WORK_STATUS_URL}</a></td><td>장기 작업, 비용, Codex 사용량, worker 상태 확인</td></tr>
+</tbody></table>
+<p class="small">API 원문과 curl smoke 링크는 이 표가 아니라 <code>/developer</code> 고급/API 전용 화면에서만 확인합니다.</p></section>
 <section class="card ok"><h2>첫 사용 완료 체크</h2>
 <p class="small">처음 들어온 운영자가 로그인/회원가입 후 이 개요 화면에서 바로 확인할 최소 업무입니다. 버튼은 모두 별도 관리자 페이지로 이동하며 raw API나 DB 직접 조회 명령을 열지 않습니다.</p>
 <table><thead><tr><th>완료 기준</th><th>확인 화면</th><th>운영자 판단</th></tr></thead><tbody>
