@@ -5423,6 +5423,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_model_fallback_smoke_is_dry_run_and_developer_only_raw_link(self):
+        before = self.get_json("/api/summary")["event_count"]
+        smoke = self.get_json("/api/model/fallback-smoke")["smoke"]
+        after = self.get_json("/api/summary")["event_count"]
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps(smoke, ensure_ascii=False)
+
+        self.assertEqual(smoke["scope"], "model_fallback_smoke")
+        self.assertEqual(smoke["mode"], "dry_run_no_db_write")
+        self.assertFalse(smoke["event_created"])
+        self.assertTrue(smoke["would_create_event"])
+        self.assertEqual(before, after)
+        self.assertEqual(smoke["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertEqual(smoke["detection"]["label"], "road_obstacle")
+        self.assertEqual(smoke["policy"]["status"], "emit")
+        self.assertTrue(smoke["detector"]["fallback_detector_active"])
+        self.assertFalse(smoke["detector"]["real_model_inference_active"])
+        self.assertEqual(smoke["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(smoke["normal_operator_page"], "/model")
+        self.assertEqual(smoke["operator_status_ko"], "fallback dry-run 통과")
+        self.assertIn("fallback dry-run smoke", model_html)
+        self.assertIn("DB 행을 만들지 않고 metadata→policy→event 후보 경로를 점검", model_html)
+        self.assertNotIn('href="/api/model/fallback-smoke"', model_html)
+        self.assertNotIn('href="/api/model/fallback-smoke"', dashboard_html)
+        self.assertIn('href="/api/model/fallback-smoke"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_operator_gate_endpoint_and_developer_link_are_advanced_only(self):
         gate = self.get_json("/api/model/operator-gate")["gate"]
         model_html = self.html("/model")
