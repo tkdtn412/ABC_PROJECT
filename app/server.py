@@ -4631,6 +4631,31 @@ def _admin_live_page_matrix_table() -> str:
     )
 
 
+def _overview_restart_smoke_url_table() -> str:
+    """Return dashboard-safe restart smoke URLs without raw JSON response links."""
+    checks = [
+        ("첫 화면", LOCAL_ADMIN_URL, WIFI_ADMIN_URL, "로그인/회원가입 먼저 표시"),
+        ("관리자 개요", f"{LOCAL_ADMIN_URL}dashboard", f"{WIFI_ADMIN_URL}dashboard", "한눈에 보기와 우선 조치"),
+        ("카메라 관리", f"{LOCAL_ADMIN_URL}cameras", f"{WIFI_ADMIN_URL}cameras", "카메라 상태 확인"),
+        ("이벤트 처리", f"{LOCAL_ADMIN_URL}events", f"{WIFI_ADMIN_URL}events", "new -> acknowledged -> resolved"),
+        ("모델/YOLO", f"{LOCAL_ADMIN_URL}model", f"{WIFI_ADMIN_URL}model", "모델 준비와 fallback 확인"),
+        ("Wi-Fi health", f"{LOCAL_ADMIN_URL}api/health", f"{WIFI_ADMIN_URL}api/health", "로컬 health 정상 시 Wi-Fi timeout은 네트워크 경로로 분리"),
+    ]
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(label)}</td>"
+        f"<td><code>{html.escape(local_url)}</code></td>"
+        f"<td><code>{html.escape(wifi_url)}</code></td>"
+        f"<td>{html.escape(check)}</td>"
+        "</tr>"
+        for label, local_url, wifi_url, check in checks
+    )
+    return (
+        "<table><thead><tr><th>확인</th><th>로컬 URL</th><th>Wi-Fi URL</th><th>판정</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
 def _admin_route_flow_rows() -> list[dict[str, Any]]:
     flow = [
         ("/login", "로그인/회원가입", "auth_first"),
@@ -8826,6 +8851,9 @@ def render_admin_page(
         content += f"""<section class="card ok"><h2>라이브 페이지 반영표</h2>
 <p class="small">로컬 9620과 Wi-Fi 9620에서 열어야 할 관리자 HTML route를 한 표로 보여줍니다. 이 표는 raw JSON 링크가 아니라 화면 확인용 HTML 링크만 제공합니다.</p>
 {_admin_live_page_matrix_table()}</section>"""
+        content += f"""<section class="card ok"><h2>재시작 후 확인 URL</h2>
+<p class="small">9620 반영 직후 비기술 사용자와 매니저가 브라우저나 터미널에서 확인할 최소 URL입니다. API 원문 버튼은 고급/API 화면에만 두고, 이 표는 복사용 URL과 판정 기준만 제공합니다.</p>
+{_overview_restart_smoke_url_table()}</section>"""
         content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
         content += _route_alias_notice_html()
         content += _operator_completion_summary_html()
