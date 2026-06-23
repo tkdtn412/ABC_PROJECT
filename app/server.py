@@ -6967,8 +6967,8 @@ refreshAuthSummary();
     if page == "/session":
         content = f"""<section class="hero"><h1>현재 세션</h1><p class="lead">로그인/회원가입 후 이 브라우저가 가진 로컬 mock 세션을 확인합니다. 정상 세션이면 사용자와 세션 요약만 표시하고, 토큰 원문과 해시는 표시하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">전체 로컬 사용자</div><div class="metric">{auth_summary['user_count']}</div></section><section class="card"><div class="label">전체 활성 세션</div><div class="metric">{auth_summary['active_session_count']}</div></section><section class="card"><div class="label">브라우저 세션</div><div class="metric" id="browser-session-state">확인 중</div></section></div>
-<section class="card ok"><h2>세션 확인 결과</h2><p class="small">진단: <span id="session-diagnostic-state">대기</span></p><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <button id="session-server-logout-button" type="button">현재 서버 세션 폐기</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
-<section class="card ok"><h2>세션 조치 기준</h2><p class="small">운영자가 세션 목록을 본 뒤 바로 판단할 수 있도록 조치 기준을 화면에 고정합니다. 이 표는 세션 원문이나 인증 검증값을 표시하지 않고, 버튼으로 수행할 수 있는 행동만 안내합니다.</p><table><thead><tr><th>상황</th><th>조치</th><th>사용 화면/버튼</th></tr></thead><tbody><tr><td>현재 브라우저를 더 쓰지 않음</td><td>현재 서버 세션을 폐기하고 브라우저 저장값 삭제</td><td>현재 서버 세션 폐기 또는 브라우저 로그아웃</td></tr><tr><td>다른 장치의 활성 세션이 남아 있음</td><td>내 세션 목록에서 해당 ID만 개별 폐기</td><td>개별 폐기 버튼</td></tr><tr><td>세션이 만료/폐기 완료 상태</td><td>추가 조치 없이 읽기 전용으로 확인</td><td>상태 열 확인</td></tr><tr><td>세션 상태가 불명확함</td><td>세션 다시 확인 후 필요 시 로그인 화면으로 복귀</td><td>세션 다시 확인 / 로그인 화면</td></tr></tbody></table></section>
+<section class="card ok"><h2>세션 확인 결과</h2><p class="small">진단: <span id="session-diagnostic-state">대기</span></p><p class="small">사용자: <span id="session-user">미확인</span></p><p class="small">내 활성 세션: <span id="session-active-count">0</span> / 전체: <span id="session-total-count">0</span></p><p class="small">마지막 확인: <span id="session-checked-at">대기</span></p><p><button id="session-refresh-button" type="button">세션 다시 확인</button> <button id="session-server-logout-button" type="button">현재 서버 세션 폐기</button> <button id="session-server-logout-all-button" type="button">내 모든 서버 세션 폐기</button> <a class="button" href="/logout">브라우저 로그아웃</a></p></section>
+<section class="card ok"><h2>세션 조치 기준</h2><p class="small">운영자가 세션 목록을 본 뒤 바로 판단할 수 있도록 조치 기준을 화면에 고정합니다. 이 표는 세션 원문이나 인증 검증값을 표시하지 않고, 버튼으로 수행할 수 있는 행동만 안내합니다.</p><table><thead><tr><th>상황</th><th>조치</th><th>사용 화면/버튼</th></tr></thead><tbody><tr><td>현재 브라우저를 더 쓰지 않음</td><td>현재 서버 세션을 폐기하고 브라우저 저장값 삭제</td><td>현재 서버 세션 폐기 또는 브라우저 로그아웃</td></tr><tr><td>다른 장치의 활성 세션이 남아 있음</td><td>내 세션 목록에서 해당 ID만 개별 폐기</td><td>개별 폐기 버튼</td></tr><tr><td>모든 장치에서 다시 로그인해야 함</td><td>내 계정의 활성 서버 세션을 한 번에 폐기</td><td>내 모든 서버 세션 폐기</td></tr><tr><td>세션이 만료/폐기 완료 상태</td><td>추가 조치 없이 읽기 전용으로 확인</td><td>상태 열 확인</td></tr><tr><td>세션 상태가 불명확함</td><td>세션 다시 확인 후 필요 시 로그인 화면으로 복귀</td><td>세션 다시 확인 / 로그인 화면</td></tr></tbody></table></section>
 <section class="card"><h2>내 세션 목록</h2><p class="small">현재 사용자에게 속한 세션만 안전한 ID/상태/시간으로 표시합니다. 현재 브라우저 세션은 별도 표시하고, 활성 행은 개별 폐기할 수 있으며, 폐기 완료/만료 행은 읽기 전용입니다.</p><table><thead><tr><th>ID</th><th>상태</th><th>현재 브라우저</th><th>생성</th><th>만료</th><th>처리</th></tr></thead><tbody id="session-list-body"><tr><td colspan="6">확인 중</td></tr></tbody></table></section>
 <section class="card warning"><h2>표시 제한</h2><p class="small">이 페이지는 브라우저 저장 여부와 안전한 사용자/세션 개수만 보여줍니다. 인증 검증값, 토큰 원문, 해시, 비밀번호 관련 값은 표시하지 않습니다.</p></section>
 <script>
@@ -7076,8 +7076,28 @@ async function revokeCurrentServerSession() {{
     renderSessionRows([]);
   }}
 }}
+async function revokeAllServerSessions() {{
+  const token = currentSessionToken();
+  const state = document.getElementById('browser-session-state');
+  if (!token) {{
+    state.textContent = '없음';
+    return;
+  }}
+  try {{
+    await fetch('/api/auth/logout-all', {{method: 'DELETE', headers: {{Authorization: `Bearer ${{token}}`}}}});
+  }} finally {{
+    localStorage.removeItem('abcRoadCctvSessionToken');
+    localStorage.removeItem('abcRoadSessionToken');
+    state.textContent = '모든 세션 폐기됨';
+    document.getElementById('session-user').textContent = '다시 로그인 필요';
+    document.getElementById('session-active-count').textContent = '0';
+    document.getElementById('session-total-count').textContent = '0';
+    renderSessionRows([]);
+  }}
+}}
 document.getElementById('session-refresh-button').addEventListener('click', refreshCurrentSession);
 document.getElementById('session-server-logout-button').addEventListener('click', revokeCurrentServerSession);
+document.getElementById('session-server-logout-all-button').addEventListener('click', revokeAllServerSessions);
 refreshCurrentSession();
 </script>"""
         return _admin_layout("현재 세션", "/session", content)
