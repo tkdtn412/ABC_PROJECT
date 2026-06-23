@@ -2454,7 +2454,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>", developer)
         self.assertIn("<tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>", developer)
         self.assertIn("<tr><td>필수 route 수</td><td>22</td></tr>", developer)
-        self.assertIn("<tr><td>smoke 대상 수</td><td>30</td></tr>", developer)
+        self.assertIn("<tr><td>smoke 대상 수</td><td>31</td></tr>", developer)
         self.assertIn("<tr><td>일반 운영 페이지 수</td><td>9</td></tr>", developer)
         self.assertIn("<tr><td>고급/API 전용 페이지</td><td>/developer, /api-tools</td></tr>", developer)
         self.assertIn("<tr><td>DB 안내 별칭 수</td><td>5</td></tr>", developer)
@@ -3676,6 +3676,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/admin-route-flow", manifest["required_smoke_paths"])
         self.assertIn("/api/admin-user-journey", manifest["required_smoke_paths"])
         self.assertIn("/api/admin-db-safety-check", manifest["required_smoke_paths"])
+        self.assertIn("/api/admin-role-start-map", manifest["required_smoke_paths"])
         self.assertIn("/overview", manifest["required_smoke_paths"])
         self.assertIn("/settings", manifest["required_smoke_paths"])
         self.assertIn("/api-tools", manifest["required_smoke_paths"])
@@ -3686,7 +3687,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/manager-db", manifest["required_smoke_paths"])
         self.assertIn("/work-status", manifest["required_smoke_paths"])
         self.assertEqual(manifest["route_diagnostics"]["required_route_count"], 22)
-        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 30)
+        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 31)
         self.assertIn("/signup", manifest["required_smoke_paths"])
         self.assertEqual(manifest["route_diagnostics"]["operator_page_count"], 9)
         self.assertEqual(manifest["route_diagnostics"]["advanced_page_count"], 2)
@@ -4821,6 +4822,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("adminSummary.raw_json_links_page", rendered)
         self.assertTrue(state["admin_ui"]["ok"])
         self.assertEqual(state["admin_ui"]["operator_text"]["status"], "다중 페이지 관리자 UI 사용 가능")
+        self.assertEqual(state["admin_ui"]["summary"]["route_audit_mode"], "fast_polling_contract")
         self.assertNotIn('href="/api/dashboard-state"', rendered)
 
     def test_developer_page_shows_admin_page_contract_without_leaking_to_operator_pages(self):
@@ -4894,6 +4896,40 @@ class LocalMvpHttpTests(unittest.TestCase):
         for body in (login, dashboard):
             self.assertNotIn('href="/api/dashboard-state"', body)
             self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+
+    def test_role_start_map_is_visible_as_html_routes_and_raw_link_is_developer_only(self):
+        landing = self.html("/")
+        dashboard = self.html("/dashboard")
+        developer = self.html("/developer")
+        role_map = self.get_json("/api/admin-role-start-map")
+        raw = json.dumps(role_map, ensure_ascii=False)
+        roles_by_name = {row["role"]: row for row in role_map["roles"]}
+
+        self.assertEqual(role_map["scope"], "admin_role_start_map")
+        self.assertTrue(role_map["visible_on_landing_and_overview"])
+        self.assertEqual(role_map["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(role_map["db_commands_visible_only_on"], "/db-guide")
+        self.assertIn("일반 운영자", roles_by_name)
+        self.assertEqual(roles_by_name["일반 운영자"]["post_login_route"], "/dashboard")
+        self.assertEqual(roles_by_name["카메라 담당"]["post_login_route"], "/cameras")
+        self.assertEqual(roles_by_name["실시간 관제 담당"]["post_login_route"], "/cctv-live")
+        self.assertEqual(roles_by_name["이벤트 담당"]["post_login_route"], "/events?unresolved_only=1")
+        self.assertEqual(roles_by_name["매니저"]["post_login_route"], "/db-guide")
+
+        for body in (landing, dashboard):
+            self.assertIn("역할별 시작 지도", body)
+            self.assertIn("<th>역할</th><th>첫 화면 로그인</th><th>로그인 후 페이지</th><th>첫 업무</th><th>다음 페이지</th>", body)
+            self.assertIn('href="/login?return_to=%2Fdashboard">로그인 시작</a>', body)
+            self.assertIn('href="/login?return_to=%2Fevents%3Funresolved_only%3D1">로그인 시작</a>', body)
+            self.assertIn('href="/cctv-live">CCTV 실시간 영상</a>', body)
+            self.assertNotIn('href="/api/admin-role-start-map"', body)
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+
+        self.assertIn('href="/api/admin-role-start-map"', developer)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
 
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
         self.post_json(
