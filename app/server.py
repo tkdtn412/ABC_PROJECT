@@ -3523,6 +3523,12 @@ def admin_landing_role_shortcuts() -> list[dict[str, str]]:
             "purpose": "online/stale/offline, heartbeat, probe/capture 상태 확인",
         },
         {
+            "role": "실시간 관제 담당",
+            "label": "CCTV 실시간 영상",
+            "return_to": "/cctv-live",
+            "purpose": "C920 실시간 수신, FPS, 지연, 중복 프레임 상태 확인",
+        },
+        {
             "role": "이벤트 담당",
             "label": "미해결 이벤트",
             "return_to": "/events?unresolved_only=1",
@@ -5191,7 +5197,7 @@ def _page_jump_control(control_id: str, *, default_path: str = "/dashboard") -> 
         ("/dashboard", "관리자 개요"),
         ("/overview", "관리자 개요 별칭"),
         ("/cameras", "카메라 관리"),
-    ("/cctv-live", "CCTV 실시간 영상"),
+        ("/cctv-live", "CCTV 실시간 영상"),
         ("/events", "이벤트/처리"),
         ("/operator-checklist", "운영 체크리스트"),
         ("/auth", "인증/세션 관리"),
@@ -5513,7 +5519,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <p class="lead">ABC 도로 CCTV 관리자 화면입니다. 처음 화면은 전체 대시보드가 아니라 로그인/회원가입 선택에서 시작합니다. 현재는 로컬 mock 인증 단계이며, 성공 후 관리자 개요로 이동합니다.</p></section>
 <section class="card ok"><h2>현재 선택: {html.escape(selected_mode)}</h2><p class="small"><code>{html.escape(active_path)}</code> 경로에서 시작했습니다. 로그인과 회원가입은 첫 화면에서 모두 가능하며, 성공 후 안전한 관리자 경로로 이동합니다.</p><p><a class="button" href="{html.escape(alternate_path)}">{html.escape(alternate_label)}</a> <a class="button" href="/dashboard">관리자 개요</a></p></section>
 <section class="card warning"><h2>인증 모드 안내</h2><p class="small">현재 9620 첫 화면은 외부 로그인 연동 전 단계의 <strong>로컬 mock 인증 모드</strong>입니다. 계정과 세션은 로컬 SQLite DB에 저장하고, 세션 원문과 인증 검증값은 화면에 표시하지 않습니다.</p></section>
-<section class="card ok"><h2>비기술 사용자 3단계 안내</h2><p class="small">처음 9620을 연 사용자는 아래 순서만 따라가면 됩니다. 이 안내는 로그인 첫 화면에 고정하고, raw API나 DB 명령은 표시하지 않습니다.</p><table><thead><tr><th>단계</th><th>해야 할 일</th><th>다음 화면</th></tr></thead><tbody><tr><td>1</td><td>로그인 또는 회원가입 선택</td><td><code>/login</code> 또는 <code>/signup</code></td></tr><tr><td>2</td><td>관리자 개요에서 전체 상태 확인</td><td><code>/dashboard</code></td></tr><tr><td>3</td><td>업무별 별도 페이지로 이동</td><td><code>/cameras</code>, <code>/events</code>, <code>/session</code>, <code>/model</code></td></tr></tbody></table></section>
+<section class="card ok"><h2>비기술 사용자 3단계 안내</h2><p class="small">처음 9620을 연 사용자는 아래 순서만 따라가면 됩니다. 이 안내는 로그인 첫 화면에 고정하고, raw API나 DB 명령은 표시하지 않습니다.</p><table><thead><tr><th>단계</th><th>해야 할 일</th><th>다음 화면</th></tr></thead><tbody><tr><td>1</td><td>로그인 또는 회원가입 선택</td><td><code>/login</code> 또는 <code>/signup</code></td></tr><tr><td>2</td><td>관리자 개요에서 전체 상태 확인</td><td><code>/dashboard</code></td></tr><tr><td>3</td><td>업무별 별도 페이지로 이동</td><td><code>/cameras</code>, <code>/cctv-live</code>, <code>/events</code>, <code>/session</code>, <code>/model</code></td></tr></tbody></table></section>
 <div class="grid">
  <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form id="landing-login-form"><p><input id="landing-login-email" type="email" name="email" placeholder="admin@example.local" aria-label="이메일" required></p><p><input id="landing-login-password" type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로컬 mock 로그인</button></form></section>
  <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
@@ -5525,11 +5531,12 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <tr><td>9620 health 확인 URL</td><td><code>{LOCAL_ADMIN_URL}api/health</code></td><td><code>{WIFI_ADMIN_URL}api/health</code></td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>성공 후 목적지 확인</h2><p class="small">이 화면에서 로그인/회원가입에 성공하면 아래 목적지로 이동합니다. 허용되지 않은 <code>return_to</code>, 외부 URL, <code>/api</code> 경로는 자동으로 <code>/dashboard</code>로 바꿉니다.</p><table><thead><tr><th>항목</th><th>현재 값</th></tr></thead><tbody><tr><td>요청된 목적지</td><td><code id="landing-requested-return-to">/dashboard</code></td></tr><tr><td>실제 이동 목적지</td><td><code id="landing-safe-return-to">/dashboard</code></td></tr><tr><td>목적지 정책</td><td>별도 관리자 HTML route만 허용, raw API는 고급/API 화면에서만 확인</td></tr></tbody></table></section>
-<section class="card ok"><h2>첫 화면 확인 기준</h2><p class="small">이 랜딩 화면은 관리자 전체 대시보드가 아니라 인증 시작점입니다. 로그인/회원가입 성공 뒤 기본 이동은 <code>/dashboard</code>이며, <code>return_to</code>는 허용된 관리자 route만 받습니다.</p><table><thead><tr><th>확인 항목</th><th>정책</th></tr></thead><tbody><tr><td>먼저 보이는 선택</td><td>로그인, 회원가입</td></tr><tr><td>기본 성공 이동</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>허용 이동</td><td><code>/dashboard</code>, <code>/cameras</code>, <code>/events</code>, <code>/session</code>, <code>/model</code>, <code>/settings</code>, <code>/db-guide</code>, <code>/work-status</code></td></tr><tr><td>차단 이동</td><td><code>/api</code> 경로, 외부 URL, 미등록 route</td></tr><tr><td>일반 화면 숨김</td><td>raw JSON 링크, 세션 원문, 인증 검증값</td></tr></tbody></table></section>
+<section class="card ok"><h2>첫 화면 확인 기준</h2><p class="small">이 랜딩 화면은 관리자 전체 대시보드가 아니라 인증 시작점입니다. 로그인/회원가입 성공 뒤 기본 이동은 <code>/dashboard</code>이며, <code>return_to</code>는 허용된 관리자 route만 받습니다.</p><table><thead><tr><th>확인 항목</th><th>정책</th></tr></thead><tbody><tr><td>먼저 보이는 선택</td><td>로그인, 회원가입</td></tr><tr><td>기본 성공 이동</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>허용 이동</td><td><code>/dashboard</code>, <code>/cameras</code>, <code>/cctv-live</code>, <code>/events</code>, <code>/session</code>, <code>/model</code>, <code>/settings</code>, <code>/db-guide</code>, <code>/work-status</code></td></tr><tr><td>차단 이동</td><td><code>/api</code> 경로, 외부 URL, 미등록 route</td></tr><tr><td>일반 화면 숨김</td><td>raw JSON 링크, 세션 원문, 인증 검증값</td></tr></tbody></table></section>
 <section class="card"><h2>페이지 찾기</h2><p class="small">로그인 후 열 관리자 화면을 미리 고를 수 있습니다. 운영 화면과 고급/API 화면은 각각 별도 경로로 이동합니다.</p>""" + _page_jump_control("landing-page-jump") + """</section>
 <section class="card"><h2>로그인 후 이동할 화면</h2><table><thead><tr><th>화면</th><th>경로</th><th>용도</th></tr></thead><tbody>
 <tr><td>관리자 개요</td><td><code>/dashboard</code></td><td>카메라/이벤트/인증/모델 상태를 한눈에 확인</td></tr>
 <tr><td>카메라 관리</td><td><code>/cameras</code></td><td>연결, heartbeat, stale, capture/probe 상태 확인</td></tr>
+<tr><td>CCTV 실시간 영상</td><td><code>/cctv-live</code></td><td>C920 실시간 수신, FPS, 지연, 중복 프레임 상태 확인</td></tr>
 <tr><td>이벤트/처리</td><td><code>/events</code></td><td>신규 위험 이벤트 확인 후 acknowledged/resolved 처리</td></tr>
 <tr><td>인증/세션</td><td><code>/auth</code>, <code>/session</code></td><td>로컬 mock 로그인과 현재 브라우저 세션 확인</td></tr>
 <tr><td>고급/API</td><td><code>/developer</code></td><td>개발자 전용 raw JSON, curl, smoke 링크 확인</td></tr>
@@ -5538,6 +5545,7 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <section class="card"><h2>사용자별 첫 이동</h2><p class="small">로그인/회원가입 후 담당 업무에 맞는 별도 관리자 페이지로 이동합니다. 이 표는 비전문 사용자가 긴 단일 화면을 훑지 않고 필요한 페이지를 바로 고르기 위한 안내입니다.</p><table><thead><tr><th>담당</th><th>먼저 열 페이지</th><th>확인 내용</th></tr></thead><tbody>
 <tr><td>운영 매니저</td><td><code>/dashboard</code></td><td>카메라 수, 미해결 이벤트, 인증/세션, 모델 준비 상태</td></tr>
 <tr><td>카메라 담당</td><td><code>/cameras</code></td><td>online/stale/offline, heartbeat, probe/capture 요약</td></tr>
+<tr><td>실시간 관제 담당</td><td><code>/cctv-live</code></td><td>C920 실시간 영상, 서버 수신 FPS, 지연, 중복 프레임 확인</td></tr>
 <tr><td>이벤트 담당</td><td><code>/events</code></td><td>new → acknowledged → resolved 처리 workflow</td></tr>
 <tr><td>비전/모델 담당</td><td><code>/model</code></td><td>YOLO 설정 여부, fallback detector, 실제 추론 준비 상태</td></tr>
 <tr><td>계정 담당</td><td><code>/auth</code>, <code>/session</code></td><td>로컬 mock 로그인과 현재 서버 세션 폐기</td></tr>
@@ -5547,23 +5555,24 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <section class="card"><h2>운영 화면 빠른 안내</h2><p class="small">로그인 후 처음 눌러야 할 화면을 업무 기준으로 다시 정리합니다. 여기에는 raw API 링크를 넣지 않고 사용자가 볼 관리자 route만 표시합니다.</p><table><thead><tr><th>해야 할 일</th><th>열 화면</th><th>보이는 정보</th></tr></thead><tbody>
 <tr><td>전체 상황 파악</td><td><a class="button" href="/dashboard">관리자 개요</a></td><td>카메라 온라인 현황, 신규/미해결 이벤트, 인증/세션, 모델 준비</td></tr>
 <tr><td>카메라 연결 확인</td><td><a class="button" href="/cameras">카메라 관리</a></td><td>online/stale/offline, heartbeat, probe/capture 상태</td></tr>
+<tr><td>실시간 영상 확인</td><td><a class="button" href="/cctv-live">CCTV 실시간 영상</a></td><td>C920 영상 수신, FPS, 지연, 중복 프레임 상태</td></tr>
 <tr><td>위험 이벤트 처리</td><td><a class="button" href="/events?unresolved_only=1">미해결 이벤트</a></td><td>new 확인, acknowledged 처리, resolved 완료</td></tr>
 <tr><td>세션 확인</td><td><a class="button" href="/session">현재 세션</a></td><td>브라우저 세션 유효성, 활성 세션 수, 개별 폐기</td></tr>
 </tbody></table><p class="small">DB 읽기 전용 명령은 <code>/db-guide</code>, raw JSON과 curl은 <code>/developer</code> 전용입니다.</p></section>
 <section class="card ok"><h2>운영/매니저/고급 경계</h2><p class="small">로그인 전 첫 화면에서도 어느 메뉴를 눌러야 하는지 구분합니다. 일반 운영자는 raw JSON 없이 업무 페이지를 사용하고, 매니저는 DB/작업 현황만 별도 확인하며, 개발자용 원문 API는 고급/API에만 둡니다.</p><table><thead><tr><th>메뉴 그룹</th><th>대표 경로</th><th>첫 사용 목적</th></tr></thead><tbody>
-<tr><td>일반 운영 메뉴</td><td><a href="/dashboard">/dashboard</a>, <a href="/cameras">/cameras</a>, <a href="/events">/events</a></td><td>카메라와 이벤트를 페이지별로 확인</td></tr>
+<tr><td>일반 운영 메뉴</td><td><a href="/dashboard">/dashboard</a>, <a href="/cameras">/cameras</a>, <a href="/cctv-live">/cctv-live</a>, <a href="/events">/events</a></td><td>카메라, 실시간 영상, 이벤트를 페이지별로 확인</td></tr>
 <tr><td>매니저 확인 메뉴</td><td><a href="/db-guide">/db-guide</a>, <a href="/work-status">/work-status</a></td><td>SQLite 읽기 전용 확인과 9520 작업 현황 확인</td></tr>
 <tr><td>고급/API 전용 메뉴</td><td><a href="/developer">/developer</a></td><td>raw JSON, curl, smoke 점검만 확인</td></tr>
 </tbody></table><p class="small">이 표에는 <code>/api</code> raw 링크를 넣지 않습니다. API 원문은 로그인 후 <code>/developer</code>에서만 확인합니다.</p></section>
-<section class="card ok"><h2>첫 화면 운영 원칙</h2><p class="small">비기술 운영자는 이 화면에서 로그인 또는 회원가입을 먼저 선택합니다. 로그인 후에는 <code>/dashboard</code>, <code>/cameras</code>, <code>/events</code> 같은 별도 관리자 페이지로 이동하며, API 원문 링크와 curl 예시는 <code>/developer</code> 고급/API 화면에서만 확인합니다.</p><table><thead><tr><th>사용자</th><th>첫 동작</th><th>다음 화면</th></tr></thead><tbody><tr><td>일반 운영자</td><td>로그인/회원가입</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>카메라 담당</td><td>로그인 후 카메라 확인</td><td><code>/cameras</code> 카메라 관리</td></tr><tr><td>매니저</td><td>필요 시 DB 절차 확인</td><td><code>/db-guide</code> 읽기 전용 안내</td></tr><tr><td>개발자</td><td>필요 시 고급 점검</td><td><code>/developer</code> raw JSON/API 전용</td></tr></tbody></table></section>
+<section class="card ok"><h2>첫 화면 운영 원칙</h2><p class="small">비기술 운영자는 이 화면에서 로그인 또는 회원가입을 먼저 선택합니다. 로그인 후에는 <code>/dashboard</code>, <code>/cameras</code>, <code>/cctv-live</code>, <code>/events</code> 같은 별도 관리자 페이지로 이동하며, API 원문 링크와 curl 예시는 <code>/developer</code> 고급/API 화면에서만 확인합니다.</p><table><thead><tr><th>사용자</th><th>첫 동작</th><th>다음 화면</th></tr></thead><tbody><tr><td>일반 운영자</td><td>로그인/회원가입</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>카메라 담당</td><td>로그인 후 카메라 확인</td><td><code>/cameras</code> 카메라 관리</td></tr><tr><td>실시간 관제 담당</td><td>로그인 후 영상 확인</td><td><code>/cctv-live</code> CCTV 실시간 영상</td></tr><tr><td>매니저</td><td>필요 시 DB 절차 확인</td><td><code>/db-guide</code> 읽기 전용 안내</td></tr><tr><td>개발자</td><td>필요 시 고급 점검</td><td><code>/developer</code> raw JSON/API 전용</td></tr></tbody></table></section>
 <section class="card ok"><h2>첫 화면 계약</h2><p class="small">관리자 앱의 첫 화면 계약은 단순합니다. <code>/</code>와 <code>/login</code>은 로그인/회원가입 선택을 먼저 보여주고, 성공 후 기본 목적지는 <code>/dashboard</code>입니다. 운영자는 raw JSON 없이 별도 관리자 페이지를 사용하며, 고급/API 진단은 별도 화면으로 분리됩니다.</p><table><thead><tr><th>계약 항목</th><th>사용자에게 보이는 결과</th></tr></thead><tbody><tr><td>처음 열기</td><td>로그인/회원가입 선택 먼저 표시</td></tr><tr><td>성공 후 이동</td><td><code>/dashboard</code> 관리자 개요</td></tr><tr><td>일반 운영</td><td>카메라, 이벤트, 인증, 모델을 각각 별도 페이지에서 확인</td></tr><tr><td>고급 분리</td><td>API 원문과 curl은 고급/API 화면에만 표시</td></tr></tbody></table></section>
-<section class="card ok"><h2>로그인 후 바로가기</h2><p class="small">로그인 또는 회원가입 성공 뒤 열 화면을 먼저 고릅니다. 아래 링크는 로그인 화면에 머물면서 안전한 <code>return_to</code> 목적지만 지정합니다.</p><p><a class="button" href="/login?return_to=/dashboard">관리자 개요로 로그인</a> <a class="button" href="/login?return_to=/cameras">카메라 관리로 로그인</a> <a class="button" href="/login?return_to=/events%3Funresolved_only%3D1">미해결 이벤트로 로그인</a> <a class="button" href="/login?return_to=/session">현재 세션으로 로그인</a> <a class="button" href="/login?return_to=/model">모델 상태로 로그인</a> <a class="button" href="/login?return_to=/settings">운영 설정으로 로그인</a> <a class="button" href="/login?return_to=/db-guide">DB 확인 안내로 로그인</a> <a class="button" href="/login?return_to=/work-status">작업 현황으로 로그인</a></p></section>
+<section class="card ok"><h2>로그인 후 바로가기</h2><p class="small">로그인 또는 회원가입 성공 뒤 열 화면을 먼저 고릅니다. 아래 링크는 로그인 화면에 머물면서 안전한 <code>return_to</code> 목적지만 지정합니다.</p><p><a class="button" href="/login?return_to=/dashboard">관리자 개요로 로그인</a> <a class="button" href="/login?return_to=/cameras">카메라 관리로 로그인</a> <a class="button" href="/login?return_to=/cctv-live">CCTV 실시간 영상으로 로그인</a> <a class="button" href="/login?return_to=/events%3Funresolved_only%3D1">미해결 이벤트로 로그인</a> <a class="button" href="/login?return_to=/session">현재 세션으로 로그인</a> <a class="button" href="/login?return_to=/model">모델 상태로 로그인</a> <a class="button" href="/login?return_to=/settings">운영 설정으로 로그인</a> <a class="button" href="/login?return_to=/db-guide">DB 확인 안내로 로그인</a> <a class="button" href="/login?return_to=/work-status">작업 현황으로 로그인</a></p></section>
 <script>
 const landingAuthResult = document.getElementById('landing-auth-result');
 function safeLandingReturnTo() {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get('return_to') || '/dashboard';
-  const allowed = new Set(['/dashboard', '/overview', '/cameras', '/events', '/operator-checklist', '/auth', '/session', '/model', '/settings', '/developer', '/api-tools', '/db-guide', '/db', '/database', '/database-guide', '/work-status']);
+  const allowed = new Set(['/dashboard', '/overview', '/cameras', '/cctv-live', '/events', '/operator-checklist', '/auth', '/session', '/model', '/settings', '/developer', '/api-tools', '/db-guide', '/db', '/database', '/database-guide', '/work-status']);
   if (!requested.startsWith('/') || requested.startsWith('//') || requested.startsWith('/api')) return '/dashboard';
   const route = requested.split('?')[0];
   return allowed.has(route) ? requested : '/dashboard';
