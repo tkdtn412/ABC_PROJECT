@@ -6044,6 +6044,32 @@ def _overview_attention_table(
     )
 
 
+def _priority_zero_dashboard_summary_html(db_path: Path) -> str:
+    """Render a compact operator-safe completion summary for the admin overview."""
+    acceptance = admin_priority_zero_acceptance(db_path)
+    checks = acceptance.get("checks", []) if isinstance(acceptance.get("checks"), list) else []
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(check.get('item', '')))}</td>"
+        f"<td>{html.escape('완료' if check.get('ok') else '확인 필요')}</td>"
+        f"<td>{html.escape(str(check.get('route', '')))}</td>"
+        f"<td>{html.escape(str(check.get('evidence', '')))}</td>"
+        "</tr>"
+        for check in checks
+    ) or "<tr><td colspan=4>점검 항목 없음</td></tr>"
+    status_text = "완료" if acceptance.get("ok") else "확인 필요"
+    visible_raw_link_page = str(acceptance.get("visible_raw_link_page") or "/developer")
+    return (
+        '<section class="card ok"><h2>Priority 0 완료 확인</h2>'
+        '<p class="small">로그인/회원가입 첫 화면, 별도 관리자 route, 고급/API 분리, DB 확인 안내, 작업 현황 분리를 운영자 화면에서 요약합니다. '
+        '이 표는 raw JSON 링크가 아니라 화면 상태만 보여줍니다.</p>'
+        f'<p class="small">현재 상태: <strong>{html.escape(status_text)}</strong> / raw JSON 전용 화면: '
+        f'<code>{html.escape(visible_raw_link_page)}</code></p>'
+        '<table><thead><tr><th>항목</th><th>상태</th><th>확인 route</th><th>증거</th></tr></thead>'
+        f"<tbody>{rows}</tbody></table></section>"
+    )
+
+
 def _operator_next_actions_table(db_path: Path, *, only_event: bool = False) -> str:
     next_actions = admin_operator_next_actions(db_path)
     actions = next_actions["actions"]
@@ -6364,6 +6390,7 @@ def render_admin_page(
 <tr><td>last refresh</td><td>{html.escape(last_refresh)}</td><td><a class="button" href="/dashboard">개요 새로고침</a></td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
+{_priority_zero_dashboard_summary_html(db_path)}
 <section class="card ok"><h2>접속 주소 안내</h2>
 <p class="small">운영자는 제품 관리자 화면을 9620에서 사용합니다. 같은 화면은 로컬 주소와 Wi-Fi 주소로 열 수 있으며, 작업자/비용/Codex 상태는 별도 작업 현황 화면에서 확인합니다.</p>
 <table><thead><tr><th>대상</th><th>로컬</th><th>Wi-Fi</th><th>용도</th></tr></thead><tbody>
