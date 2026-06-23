@@ -1906,7 +1906,7 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     frame_path = (safe_dir / file_name).resolve()
     if safe_dir not in frame_path.parents:
         raise ValueError("invalid_camera_id")
-    tmp_path = frame_path.with_suffix(".jpg.tmp")
+    tmp_path = frame_path.with_name(f".{frame_path.name}.{frame_count}.{time.time_ns()}.tmp")
     tmp_path.write_bytes(frame_bytes)
     tmp_path.replace(frame_path)
     elapsed = max(0.001, time.time() - started_at)
@@ -1921,7 +1921,7 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
         "source": "raw_mjpeg_stream_upload",
     }
     status_path = safe_dir / "live_status.json"
-    tmp_status_path = status_path.with_suffix(".json.tmp")
+    tmp_status_path = status_path.with_name(f".{status_path.name}.{frame_count}.{time.time_ns()}.tmp")
     tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     tmp_status_path.replace(status_path)
     return status
