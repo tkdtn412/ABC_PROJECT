@@ -5697,6 +5697,39 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("must-not-leak", raw)
 
+    def test_primary_camera_contract_is_one_camera_metadata_only(self):
+        contract = self.get_json("/api/cameras/primary")
+        cameras_html = self.html("/cameras")
+        developer_html = self.html("/developer")
+        raw = json.dumps(contract, ensure_ascii=False)
+
+        self.assertEqual(contract["scope"], "primary_camera_contract")
+        self.assertEqual(contract["camera"]["camera_id"], "c920-laptop-usb")
+        self.assertEqual(contract["target"]["camera_count_now"], 1)
+        self.assertEqual(contract["target"]["width"], 1920)
+        self.assertEqual(contract["target"]["height"], 1080)
+        self.assertEqual(contract["target"]["fps"], 30.0)
+        self.assertTrue(contract["target"]["multi_camera_future_ready"])
+        self.assertEqual(contract["operator_policy"]["current_user_approval"], "one_connected_notebook_camera")
+        self.assertFalse(contract["operator_policy"]["real_video_or_frame_files_public_ui"])
+        self.assertFalse(contract["operator_policy"]["contains_stream_url"])
+        self.assertFalse(contract["operator_policy"]["contains_private_paths"])
+        self.assertFalse(contract["operator_policy"]["contains_auth_secrets"])
+        self.assertTrue(contract["sender_config"]["policy"]["sender_may_apply"])
+        self.assertIn("--camera-id c920-laptop-usb --dev-camera-check", contract["sender_hint"]["local_command"])
+
+        self.assertIn("주 카메라 계약", cameras_html)
+        self.assertIn("현재 승인된 운영 범위는 연결된 노트북 카메라 1대입니다.", cameras_html)
+        self.assertIn("<td>카메라 ID</td><td><code>c920-laptop-usb</code></td>", cameras_html)
+        self.assertIn("<td>목표 해상도/FPS</td><td>1920×1080 / 30.0fps</td>", cameras_html)
+        self.assertNotIn('href="/api/cameras/primary"', cameras_html)
+        self.assertIn('href="/api/cameras/primary"', developer_html)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn('"private_path"', raw)
+        self.assertNotIn("/home/", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("session_token", raw)
+
     def test_camera_heartbeat_unavailable_creates_health_event(self):
         heartbeat = self.post_json(
             "/api/cameras/heartbeat",
