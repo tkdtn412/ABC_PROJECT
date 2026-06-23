@@ -2419,6 +2419,13 @@ def network_health_summary() -> dict[str, Any]:
             "expected": "reachable from same network when firewall/routing allows",
             "timeout_note": links["wifi"]["note"],
         },
+        "wifi_interpretation": {
+            "required_url": links["wifi"]["health_url"],
+            "local_health_is_primary_evidence": True,
+            "timeout_category_when_local_ok": "network_path_or_firewall",
+            "do_not_block_local_live_reflection_on_wifi_timeout": True,
+            "operator_message_ko": "로컬 9620 health가 정상이면 Wi-Fi health timeout은 앱 장애가 아니라 네트워크 경로/방화벽 문제로 먼저 분리합니다.",
+        },
         "operator_steps": [
             "open_login_signup_first_screen",
             "check_local_health_before_wifi",
@@ -8255,6 +8262,12 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <tr><td>1</td><td>{html.escape(network_summary['primary_check']['label'])}</td><td><code>{html.escape(network_summary['primary_check']['command'])}</code></td><td>{html.escape(network_summary['primary_check']['expected'])}</td></tr>
 <tr><td>2</td><td>{html.escape(network_summary['wifi_check']['label'])}</td><td><code>{html.escape(network_summary['wifi_check']['command'])}</code></td><td>{html.escape(network_summary['wifi_check']['timeout_note'])}</td></tr>
 <tr><td>3</td><td>운영 화면 확인</td><td><a class="button" href="/">로그인/회원가입</a> <a class="button" href="/dashboard">관리자 개요</a></td><td>첫 화면은 로그인/회원가입, 이후 별도 페이지</td></tr>
+</tbody></table></section>
+<section class="card warning"><h2>Wi-Fi health 판정 기준</h2><p class="small">{html.escape(network_summary['wifi_interpretation']['operator_message_ko'])}</p><table><tbody>
+<tr><td>필수 Wi-Fi health URL</td><td><code>{html.escape(network_summary['wifi_interpretation']['required_url'])}</code></td></tr>
+<tr><td>로컬 health 우선 증거</td><td>{html.escape(str(network_summary['wifi_interpretation']['local_health_is_primary_evidence']).lower())}</td></tr>
+<tr><td>로컬 정상 시 Wi-Fi timeout 분류</td><td>{html.escape(network_summary['wifi_interpretation']['timeout_category_when_local_ok'])}</td></tr>
+<tr><td>라이브 반영 차단 여부</td><td>{html.escape(str(network_summary['wifi_interpretation']['do_not_block_local_live_reflection_on_wifi_timeout']).lower())}</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>재시작 후 필수 smoke</h2><p class="small">9620 반영 직후에는 로컬 health, summary, dashboard-state, status를 먼저 확인하고 Wi-Fi health는 네트워크 경로 이슈와 분리합니다. 이 표는 명령만 제공하며 raw JSON 본문 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>확인</th><th>명령</th><th>판정</th></tr></thead><tbody>{post_restart_rows}</tbody></table></section>
 <section class="card ok"><h2>필수 HTML route smoke</h2><p class="small">다중 페이지 관리자 UI가 실제 별도 HTML route로 살아 있는지 재시작 직후 확인합니다. 이 표는 페이지 렌더링 확인용이며 raw API 원문은 <code>/developer</code>에서만 확인합니다.</p><table><thead><tr><th>화면</th><th>명령</th><th>기대 결과</th></tr></thead><tbody>{html_smoke_rows}</tbody></table></section>
