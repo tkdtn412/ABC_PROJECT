@@ -134,7 +134,7 @@ def configured_ports() -> list[int]:
     checkout. Do not probe them by default, because that would make this
     dashboard look influenced by the wrong project.
     """
-    ports = [int(os.getenv("ABC_STATUS_DASHBOARD_PORT", DEFAULT_PORT))]
+    ports = [int(os.getenv("ABC_STATUS_DASHBOARD_PORT", DEFAULT_PORT)), 9620]
     extra = os.getenv("ABC_ROAD_CCTV_EXTRA_PORTS", "")
     for raw in extra.split(","):
         raw = raw.strip()
@@ -569,6 +569,9 @@ def project_checklist_items(project: dict[str, Any], feature_worker: dict[str, A
     for action in project.get("next_actions") or []:
         items.append({"label": action, "checked": False, "status": "대기", "tone": "neutral"})
     for blocker in project.get("blockers") or []:
+        blocker_text = str(blocker)
+        if "9520" in blocker_text and (camera_gate is not None):
+            continue
         items.append({"label": blocker, "checked": False, "status": "막힘/확인 필요", "tone": "warn"})
     return items[:18]
 

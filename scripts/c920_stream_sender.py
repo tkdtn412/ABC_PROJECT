@@ -96,7 +96,7 @@ def write_status(path: Path, payload: dict) -> None:
 
 def run_once(args: argparse.Namespace) -> int:
     cmd = build_ffmpeg_cmd(args)
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert proc.stdout is not None
     sock = open_stream_socket(args)
     started = time.time()

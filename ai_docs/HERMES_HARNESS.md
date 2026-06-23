@@ -33,6 +33,8 @@ runnable project dashboard code: not found in this root yet
 
 Server-first rule: unless the user explicitly requests laptop/local mode, the Slack-facing `manager` gateway, cron jobs, watchdogs, dashboards/APIs, and autonomous workers must run on an always-on server. Laptop/WSL runs are only temporary exceptions for direct camera hardware tests or emergency diagnostics, and reports must label them as laptop-dependent.
 
+Server-manager orchestration rule: the background server `manager` owns progress 관제, control instructions, file edits/creation, tests, and GitHub handoff. Notebook processors, camera sender notebooks, and GPU workers are execution-only nodes: they run camera capture/sender/inference commands from server-issued control files or GitHub versions, but do not independently modify project files. For camera work, the manager must keep the real user-view loop running until `1920×1080 / 30fps / duplicate 0 / latency <= 100ms` passes repeatedly, then announce the next work segment as started.
+
 1. Manager reads `AGENTS.md` and `ai_docs/00_README_FOR_HERMES.md`.
 2. Manager picks one small task.
 3. If coding is needed, manager assigns one worker role only.
@@ -84,6 +86,8 @@ runtime/project_status.json        # dashboard/report source of truth
 runtime/worker_status.json         # worker heartbeat/state
 runtime/cost_status.json           # server cost/status snapshot
 runtime/codex_usage_status.json    # Codex remaining usage snapshot
+runtime/manager_orchestration_status.json  # manager-side server/notebook/GPU control-loop state
+runtime/c920_sender_control.json   # current notebook camera sender instruction
 ```
 
 Dashboard must not hardcode `working`. It must read the source of truth. If no fresh worker heartbeat exists, show `idle` or `unknown`.

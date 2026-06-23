@@ -34,6 +34,13 @@ When laptop mode is used, reports must label it as `LAPTOP_EXCEPTION` and must n
 | Autonomous feature worker | always-on server | tmux/Codex loop should not depend on laptop power |
 | Camera capture | laptop exception | Windows camera path only when user asks for real laptop camera testing |
 
+## Server edits / edge nodes execute rule
+
+- The background server manager creates and edits project files, tests, docs, runtime control files, and GitHub changes.
+- Notebook processors, GPU servers, and camera sender notebooks only execute approved sender/inference commands and consume server-produced GitHub/control updates.
+- Camera sender notebooks should not make local code changes as the source of truth; fixes must be made on the background server, pushed/handed off, then pulled or copied into the sender runtime.
+- The manager background loop observes both server and notebook progress and refreshes `runtime/c920_sender_control.json` until the camera target loop passes.
+
 ## Safe next implementation path
 
 1. Verify the server is reachable and identify current public IP/SSH access.
@@ -50,6 +57,7 @@ When laptop mode is used, reports must label it as `LAPTOP_EXCEPTION` and must n
 - Do not publish a public dashboard URL.
 - Do not store real video by default.
 - Do not let routine Slack gateway/cron/worker operation depend on notebook power unless the user explicitly asks for laptop mode.
+- Do not allow notebook/GPU/camera sender nodes to become source-of-truth development machines; they are execution-only nodes unless the user explicitly grants an emergency exception.
 - Do not treat the older `/home/jjy_laptop/hrd/ABC_PROJECT/project_file` processes, ports, tunnels, or dashboard as part of this harness.
 - Do not use legacy ports `9510`/`9511` as health evidence unless this repo explicitly starts and owns them.
 

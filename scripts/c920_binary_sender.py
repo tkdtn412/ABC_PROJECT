@@ -91,7 +91,7 @@ def main() -> int:
     ap.add_argument('--status-file', default='runtime/c920_binary_sender_status.json')
     args = ap.parse_args()
 
-    proc = subprocess.Popen(build_ffmpeg_cmd(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(build_ffmpeg_cmd(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert proc.stdout is not None
     started_at = time.time()
     captured = uploaded = errors = dropped = 0

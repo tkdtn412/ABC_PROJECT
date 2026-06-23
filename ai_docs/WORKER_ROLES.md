@@ -4,7 +4,8 @@
 
 Owns: project routing, Slack reports, user approval, cost gates, worker review.
 Must read: `AGENTS.md`, `00_README_FOR_HERMES.md`, `HERMES_HARNESS.md`, `SLACK_REPORTING.md`.
-Do not: silently start paid resources or push/deploy.
+Also owns: server-side file edits/creation, runtime control files, GitHub handoff, and background 관제 of server/notebook/GPU/camera-sender progress.
+Do not: silently start paid resources or push/deploy; do not let notebook/GPU/sender nodes become source-of-truth development machines.
 
 ## backendworker
 
@@ -16,6 +17,7 @@ Must avoid: hardcoded camera IDs, URLs, ROI, model policy.
 Owns: C920/Windows camera sender, OpenCV, YOLO, ROI filtering, FPS tests.
 Must verify: real camera path when feasible.
 Must avoid: stale overlays and virtual-only final claims.
+Execution boundary: camera sender notebooks execute manager-issued sender commands and report metadata/health/FPS only; code/config fixes are made on the background server and handed off through GitHub or server control files.
 
 ## dashboardworker
 
@@ -27,6 +29,7 @@ Must avoid: hardcoded `working` status.
 
 Owns: AWS status, ports, process scripts, environment, deployment checklist.
 Must ask approval before paid resources.
+Must maintain: server-manager as source of truth; edge nodes pull/use server-approved code rather than editing locally.
 
 ## qaworker
 

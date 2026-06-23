@@ -1117,6 +1117,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/cctv/stream.mjpg?fps=30&no_repeat=1", cctv_html)
         self.assertIn("서버 메모리 최신 프레임 relay", cctv_html)
         self.assertIn("frame_id 중복 방지", cctv_html)
+        self.assertIn("CCTV_STREAM_WATCHDOG_MS", cctv_html)
+        self.assertIn("restartCctvStream('periodic-stall-prevention')", cctv_html)
+        self.assertIn("visibilitychange", cctv_html)
+        self.assertIn("setInterval(watchdogCctvStream, 5000)", cctv_html)
+        self.assertIn("watchdog=1", cctv_html)
         self.assertNotIn("AWS fallback stream", cctv_html)
         self.assertNotIn("loadLatestCctvStill", cctv_html)
 
@@ -1263,6 +1268,22 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn('href="#overview"', body)
             self.assertNotIn('href="#cameras"', body)
             self.assertNotIn('href="#api-tests"', body)
+
+    def test_dashboard_explains_safe_html_route_aliases_without_raw_api_links(self):
+        body = self.html("/dashboard")
+
+        self.assertIn("별칭 route 안내", body)
+        self.assertIn("자주 쓰는 별칭도 실제 HTML route로 열립니다.", body)
+        self.assertIn('<a class="button" href="/overview">/overview</a>', body)
+        self.assertIn('<td><code>/dashboard</code></td><td>관리자 개요 별칭</td>', body)
+        self.assertIn('<a class="button" href="/api-tools">/api-tools</a>', body)
+        self.assertIn('<td><code>/developer</code></td><td>고급/API 별칭</td>', body)
+        self.assertIn('<option value="/api-tools">고급/API 별칭 - /api-tools</option>', body)
+        self.assertNotIn('href="/api/dashboard-state"', body)
+        self.assertNotIn('href="/api/status"', body)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+        self.assertNotIn("token_hash", body)
+        self.assertNotIn("password_hash", body)
 
     def test_db_guide_aliases_render_safe_read_only_page_without_api_buttons(self):
         for path in ("/db", "/database", "/database-guide", "/manager-db"):
@@ -4840,8 +4861,8 @@ class LocalMvpHttpTests(unittest.TestCase):
             "dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합",
             worker_task_text("dashboardworker", {"state": "running", "task": "dashboard UI integrated into backend feature iteration"}),
         )
-        self.assertIn("dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합", timeline_text)
-        self.assertIn("qaworker는 별도 장기 프로세스가 아니라 py_compile·unittest·smoke", timeline_text)
+        self.assertIn("dashboardworker는 별도 장기 프로세스가 아니라 매니저 관제에 통합", timeline_text)
+        self.assertIn("qaworker는 별도 장기 프로세스가 아니라 테스트·smoke·브라우저 검증", timeline_text)
 
     def test_status_dashboard_uses_checklist_instead_of_progress_percent_ui(self):
         from scripts.status_dashboard import render_html

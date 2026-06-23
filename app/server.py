@@ -570,6 +570,46 @@ def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> 
 </div>
 <section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">운영 화면 아래의 매니저용 참고입니다. 1단계 관제형은 프레임별 POST가 아니라 장기 MJPEG 업로드 연결을 사용합니다. USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다.</p><pre>python3 scripts/c920_stream_sender.py --server-host 32.192.196.129 --server-port 9620 --camera-id {html.escape(C920_CAMERA_ID)} --name \"{html.escape(C920_CAMERA_NAME)}\" --windows-device-name \"HD Pro Webcam C920\" --width 1920 --height 1080 --fps 30 --copy-camera-mjpeg</pre></section>
 <script>
+const CCTV_STREAM_WATCHDOG_MS = 45000;
+const CCTV_STREAM_IDLE_RESTART_MS = 8000;
+let cctvStreamRestartedAt = 0;
+let cctvLastLiveFrameId = 0;
+let cctvLastFrameAdvancedAt = Date.now();
+function restartCctvStream(reason) {{
+  const img = document.getElementById('cctv-live-img');
+  const source = document.getElementById('cctv-live-source');
+  if (!img) return;
+  const now = Date.now();
+  img.dataset.streamStarted = '1';
+  img.dataset.streamRestartReason = reason || 'watchdog';
+  cctvStreamRestartedAt = now;
+  img.src = `/api/cctv/stream.mjpg?fps=30&no_repeat=1&watchdog=1&reason=${{encodeURIComponent(reason || 'watchdog')}}&t=${{now}}`;
+  if (source) source.textContent = `표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg), frame_id 중복 방지, 자동 복구 watchdog 동작 중 (${{reason || 'watchdog'}})`;
+}}
+function startOrKeepCctvStream() {{
+  const img = document.getElementById('cctv-live-img');
+  if (!img) return;
+  if (img.dataset.streamStarted !== '1') {{
+    restartCctvStream('initial-start');
+  }}
+}}
+function watchdogCctvStream() {{
+  const img = document.getElementById('cctv-live-img');
+  if (!img || img.style.display === 'none') return;
+  const now = Date.now();
+  if (document.hidden) return;
+  if (img.dataset.streamStarted !== '1') {{
+    restartCctvStream('not-started');
+    return;
+  }}
+  if (now - cctvStreamRestartedAt > CCTV_STREAM_WATCHDOG_MS && now - cctvLastFrameAdvancedAt < CCTV_STREAM_IDLE_RESTART_MS) {{
+    restartCctvStream('periodic-stall-prevention');
+  }}
+}}
+window.addEventListener('focus', () => restartCctvStream('window-focus'));
+window.addEventListener('pageshow', () => restartCctvStream('pageshow'));
+window.addEventListener('online', () => restartCctvStream('network-online'));
+document.addEventListener('visibilitychange', () => {{ if (!document.hidden) restartCctvStream('visible-again'); }});
 async function refreshCctvLive() {{
   const status = document.getElementById('cctv-live-status');
   try {{
@@ -592,6 +632,11 @@ async function refreshCctvLive() {{
     const latency = document.getElementById('cctv-live-latency');
     const duplicates = document.getElementById('cctv-live-duplicates');
     const metrics = data.live_metrics || {{}};
+    const liveFrameId = Number((latest && latest.frame_count) || metrics.latest_frame_id || 0);
+    if (liveFrameId && liveFrameId !== cctvLastLiveFrameId) {{
+      cctvLastLiveFrameId = liveFrameId;
+      cctvLastFrameAdvancedAt = Date.now();
+    }}
     if (ingressFps) ingressFps.textContent = `${{metrics.actual_ingress_fps || 0}} / 30 fps`;
     const fpsValue = Number(metrics.actual_ingress_fps || (latest ? latest.received_fps : 0) || 0);
     if (displayFps) displayFps.textContent = latest ? `${{fpsValue}} / 30 fps` : '수신 전';
@@ -602,12 +647,8 @@ async function refreshCctvLive() {{
     if (latency) latency.textContent = latest ? `${{Math.round((latest.age_seconds || 0) * 1000)}} ms` : '수신 전';
     if (duplicates) duplicates.textContent = `${{metrics.duplicate_count || 0}}`;
     if (latest && latest.file_name) {{
-      if (img.dataset.streamStarted !== '1') {{
-        img.src = `/api/cctv/stream.mjpg?fps=30&no_repeat=1&t=${{Date.now()}}`;
-        img.dataset.streamStarted = '1';
-        if (source) source.textContent = '표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg), frame_id 중복 방지';
-        img.onerror = () => {{ img.dataset.streamStarted = '0'; setTimeout(refreshCctvLive, 500); }};
-      }}
+      startOrKeepCctvStream();
+      img.onerror = () => {{ img.dataset.streamStarted = '0'; setTimeout(() => restartCctvStream('img-error'), 500); }};
       img.style.display = 'block';
       empty.style.display = 'none';
     }} else {{
@@ -622,6 +663,7 @@ async function refreshCctvLive() {{
 }}
 refreshCctvLive();
 setInterval(refreshCctvLive, 1000);
+setInterval(watchdogCctvStream, 5000);
 </script>"""
 
 def public_event(event: dict[str, Any]) -> dict[str, Any]:
@@ -6500,6 +6542,7 @@ def _page_jump_control(control_id: str, *, default_path: str = "/dashboard") -> 
         ("/db-guide", "DB 확인 안내"),
         ("/work-status", "작업 현황"),
         ("/developer", "고급/API/테스트"),
+        ("/api-tools", "고급/API 별칭"),
     ]
     option_html = "".join(
         f'<option value="{html.escape(path)}"{" selected" if path == default_path else ""}>{html.escape(label)} - {html.escape(path)}</option>'
@@ -6518,6 +6561,31 @@ document.getElementById('{safe_id}').addEventListener('submit', (event) => {{
   window.location.href = route;
 }});
 </script>"""
+
+
+def _route_alias_notice_html() -> str:
+    """Show human-facing route aliases without exposing raw API shortcuts."""
+    aliases = [
+        ("/overview", "/dashboard", "관리자 개요 별칭"),
+        ("/api-tools", "/developer", "고급/API 별칭"),
+        ("/db", "/db-guide", "DB 확인 짧은 별칭"),
+        ("/database", "/db-guide", "DB 확인 별칭"),
+    ]
+    rows = "".join(
+        "<tr>"
+        f'<td><a class="button" href="{html.escape(alias)}">{html.escape(alias)}</a></td>'
+        f"<td><code>{html.escape(target)}</code></td>"
+        f"<td>{html.escape(label)}</td>"
+        "</tr>"
+        for alias, target, label in aliases
+    )
+    return (
+        '<section class="card ok"><h2>별칭 route 안내</h2>'
+        '<p class="small">자주 쓰는 별칭도 실제 HTML route로 열립니다. '
+        '운영 화면에서는 API 원문 링크를 열지 않고, 별칭도 목적지 화면으로만 이동합니다.</p>'
+        f"<table><thead><tr><th>별칭</th><th>열리는 화면</th><th>용도</th></tr></thead><tbody>{rows}</tbody></table>"
+        "</section>"
+    )
 
 
 def _landing_role_shortcuts_html() -> str:
@@ -7618,6 +7686,7 @@ def render_admin_page(
 <p class="small">로컬 9620과 Wi-Fi 9620에서 열어야 할 관리자 HTML route를 한 표로 보여줍니다. 이 표는 raw JSON 링크가 아니라 화면 확인용 HTML 링크만 제공합니다.</p>
 {_admin_live_page_matrix_table()}</section>"""
         content += f"""<section class="card"><h2>페이지 찾기</h2><p class="small">목적에 맞는 별도 관리자 페이지로 바로 이동합니다. raw JSON 확인은 고급/API 전용입니다.</p>{_page_jump_control("overview-page-jump")}</section>"""
+        content += _route_alias_notice_html()
         content += _operator_completion_summary_html()
         content += _operator_readiness_html(db_path)
         content += f"""<section class="card"><h2>현재 주의 항목</h2>

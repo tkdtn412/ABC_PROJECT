@@ -103,14 +103,14 @@ def main() -> int:
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--status-file", default="runtime/c920_frame_uploader_status.json")
     ap.add_argument("--log-every", type=int, default=30)
-    ap.add_argument("--workers", type=int, default=12)
-    ap.add_argument("--max-inflight", type=int, default=24)
+    ap.add_argument("--workers", type=int, default=1)
+    ap.add_argument("--max-inflight", type=int, default=1)
     args = ap.parse_args()
 
     status_path = Path(args.status_file)
     status_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_ffmpeg_cmd(args)
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert proc.stdout is not None
     started = time.time()
     captured = 0
