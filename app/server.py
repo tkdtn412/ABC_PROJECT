@@ -1971,18 +1971,17 @@ def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | No
     """Read the freshest CCTV frame; avoid stale live_status after sender switches."""
     now = time.time()
     live_status = read_live_cctv_status(capture_dir)
-    live_candidate = None
     if live_status and float(live_status.get("age_seconds") or 999.0) <= 2.0:
-        live_candidate = _read_safe_frame(capture_dir, str(live_status.get("file_name") or ""))
+        body, content_type, file_name, _mtime = _read_safe_frame(capture_dir, str(live_status.get("file_name") or ""))
+        if body is not None:
+            return body, content_type, file_name
+    # Fallback only when the live latest-frame path is absent/stale. Reading the
+    # manifest on every MJPEG frame is too slow and creates visible buffering.
     summary = list_local_capture_records(capture_dir, limit=1)
     records = summary.get("records", []) if isinstance(summary, dict) else []
-    manifest_candidate = None
-    if records:
-        manifest_candidate = _read_safe_frame(capture_dir, str(records[0].get("file_name") or ""))
-    candidates = [c for c in (live_candidate, manifest_candidate) if c and c[0] is not None]
-    if not candidates:
+    if not records:
         return None, None, None
-    body, content_type, file_name, _mtime = max(candidates, key=lambda item: item[3])
+    body, content_type, file_name, _mtime = _read_safe_frame(capture_dir, str(records[0].get("file_name") or ""))
     return body, content_type, file_name
 
 
@@ -6184,7 +6183,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 if frame is None:
                     time.sleep(min(0.1, frame_interval))
                     continue
-                signature = (file_name, len(frame), frame[:32], frame[-32:])
+                signature = (file_name, len(frame), binascii.crc32(frame))
                 now = time.time()
                 if signature == last_signature and now - last_send_at < 0.5:
                     time.sleep(min(0.02, frame_interval))
