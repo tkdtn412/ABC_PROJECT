@@ -1643,6 +1643,54 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)
 
+    def test_operator_start_check_is_visible_on_overview_and_raw_link_is_advanced_only(self):
+        upsert_camera(
+            self.db_path,
+            camera_id="operator-start-offline",
+            name="운영 시작 오프라인",
+            location="unit",
+            status="offline",
+        )
+        dashboard = self.html("/dashboard")
+        developer = self.html("/developer")
+        cameras = self.html("/cameras")
+        start_check = self.get_json("/api/admin-operator-start-check")
+        raw = json.dumps(start_check, ensure_ascii=False)
+        checks_by_key = {check["key"]: check for check in start_check["checks"]}
+
+        self.assertEqual(start_check["scope"], "admin_operator_start_check")
+        self.assertEqual(start_check["normal_operator_page"], "/dashboard")
+        self.assertEqual(start_check["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(start_check["policy"]["dashboard_renders_html_route_links_only"])
+        self.assertFalse(start_check["policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertFalse(start_check["policy"]["db_commands_rendered"])
+        self.assertIn("camera_connection", checks_by_key)
+        self.assertIn("event_workflow", checks_by_key)
+        self.assertIn("session_check", checks_by_key)
+        self.assertIn("model_readiness", checks_by_key)
+        self.assertEqual(checks_by_key["camera_connection"]["route"], "/cameras")
+        self.assertEqual(checks_by_key["event_workflow"]["route"], "/events?unresolved_only=1")
+        self.assertEqual(checks_by_key["session_check"]["route"], "/session")
+        self.assertEqual(checks_by_key["model_readiness"]["route"], "/model")
+        self.assertFalse(checks_by_key["camera_connection"]["ok"])
+        self.assertIn("offline 1대", checks_by_key["camera_connection"]["detail_ko"])
+
+        self.assertIn("로그인 후 운영 시작 체크", dashboard)
+        self.assertIn("<th>시작 체크</th><th>상태</th><th>확인 화면</th><th>운영자 행동</th><th>현재 근거</th>", dashboard)
+        self.assertIn("<td>카메라 연결 상태</td>", dashboard)
+        self.assertIn("<td>미해결 이벤트 처리</td>", dashboard)
+        self.assertIn("<td>현재 세션 확인</td>", dashboard)
+        self.assertIn("<td>모델 준비 상태</td>", dashboard)
+        self.assertIn('href="/events?unresolved_only=1">/events?unresolved_only=1</a>', dashboard)
+        self.assertNotIn('href="/api/admin-operator-start-check"', dashboard)
+        self.assertNotIn('href="/api/admin-operator-start-check"', cameras)
+        self.assertIn('href="/api/admin-operator-start-check"', developer)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", dashboard)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("stream_url", raw)
+
     def test_auth_page_separates_login_forms_from_current_session_workflow(self):
         rendered = self.html("/auth")
 
