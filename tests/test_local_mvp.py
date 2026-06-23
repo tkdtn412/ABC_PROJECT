@@ -1490,6 +1490,33 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('href="/api/dashboard-state"', dashboard)
         self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", dashboard)
 
+    def test_overview_at_a_glance_api_matches_dashboard_labels_and_stays_advanced_only(self):
+        dashboard = self.html("/dashboard")
+        developer = self.html("/developer")
+        landing = self.html("/")
+        overview = self.get_json("/api/admin-overview-at-a-glance")
+        raw = json.dumps(overview, ensure_ascii=False)
+        cards_by_key = {card["key"]: card for card in overview["cards"]}
+
+        self.assertEqual(overview["scope"], "admin_overview_at_a_glance")
+        self.assertEqual(overview["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(overview["policy"]["labels_match_dashboard"])
+        self.assertFalse(overview["policy"]["raw_json_links_rendered_on_operator_pages"])
+        self.assertEqual(len(overview["cards"]), 5)
+        self.assertEqual(cards_by_key["camera_count_online"]["label_ko"], "카메라 수/온라인")
+        self.assertEqual(cards_by_key["event_count_new_unresolved"]["label_ko"], "이벤트 수/신규/미해결")
+        self.assertEqual(cards_by_key["auth_session_status"]["label_ko"], "인증/세션 상태")
+        self.assertEqual(cards_by_key["detector_model_readiness"]["label_ko"], "탐지기/모델 준비")
+        self.assertEqual(cards_by_key["last_refresh"]["label_ko"], "마지막 갱신 시각")
+        self.assertIn("/events?unresolved_only=1", overview["operator_routes"])
+        self.assertIn("카메라 수/온라인", dashboard)
+        self.assertIn('href="/api/admin-overview-at-a-glance"', developer)
+        self.assertNotIn('href="/api/admin-overview-at-a-glance"', dashboard)
+        self.assertNotIn('href="/api/admin-overview-at-a-glance"', landing)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
+
     def test_auth_page_separates_login_forms_from_current_session_workflow(self):
         rendered = self.html("/auth")
 
