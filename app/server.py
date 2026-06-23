@@ -438,6 +438,21 @@ def public_c920_sender_control() -> dict[str, Any]:
         except Exception:
             status_age_seconds = None
     safe_control = dict(control)
+    safe_control["required_sender"] = "scripts/c920_stream_sender.py"
+    safe_control["required_ingest_path"] = "/api/cctv/mjpeg-upload"
+    safe_args = safe_control.get("sender_args") if isinstance(safe_control.get("sender_args"), dict) else {}
+    safe_args.update(
+        {
+            "server_host": safe_args.get("server_host") or "54.87.186.216",
+            "server_port": int(safe_args.get("server_port") or 9620),
+            "camera_id": safe_args.get("camera_id") or C920_CAMERA_ID,
+            "width": int(safe_args.get("width") or C920_TARGET_WIDTH),
+            "height": int(safe_args.get("height") or C920_TARGET_HEIGHT),
+            "fps": int(safe_args.get("fps") or C920_TARGET_FPS),
+            "copy_camera_mjpeg": True,
+        }
+    )
+    safe_control["sender_args"] = safe_args
     safe_control["control_transport"] = {
         "http_pull_endpoint": "/api/cctv/sender-control",
         "ssh_required": False,

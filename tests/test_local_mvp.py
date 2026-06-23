@@ -884,6 +884,21 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("작업 현황", work_status)
         self.assertIn("dashboardworker와 qaworker는 통합 작업/자동 검증에 포함될 수 있습니다.", work_status)
 
+    def test_landing_shows_local_wifi_entry_points_without_raw_api_buttons(self):
+        landing = self.html("/")
+
+        self.assertIn("접속 주소", landing)
+        self.assertIn("9620은 제품 관리자 화면이고 9520은 작업 현황 화면입니다.", landing)
+        self.assertIn('<a href="http://127.0.0.1:9620/">http://127.0.0.1:9620/</a>', landing)
+        self.assertIn('<a href="http://32.192.196.129:9620/">http://32.192.196.129:9620/</a>', landing)
+        self.assertIn('<a href="http://127.0.0.1:9520/">http://127.0.0.1:9520/</a>', landing)
+        self.assertIn('<a href="http://32.192.196.129:9520/">http://32.192.196.129:9520/</a>', landing)
+        self.assertIn("<code>http://127.0.0.1:9620/api/health</code>", landing)
+        self.assertIn("<code>http://32.192.196.129:9620/api/health</code>", landing)
+        self.assertNotIn('href="/api/health"', landing)
+        self.assertNotIn('href="/api/dashboard-state"', landing)
+        self.assertNotIn("API raw JSON 링크", landing)
+
     def test_priority_zero_acceptance_endpoint_matches_visible_admin_surfaces(self):
         acceptance = self.get_json("/api/admin-priority-zero-acceptance")
         landing = self.html("/")
@@ -972,9 +987,9 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertEqual(control["action"], "start_sender")
         self.assertEqual(control["command"], "start_camera_loop")
-        self.assertEqual(control["required_sender"], "scripts/c920_frame_uploader.py")
-        self.assertEqual(control["required_ingest_path"], "/api/cctv/frame-upload")
-        self.assertEqual(control["sender_args"]["server_url"], "http://54.87.186.216:9620")
+        self.assertEqual(control["required_sender"], "scripts/c920_stream_sender.py")
+        self.assertEqual(control["required_ingest_path"], "/api/cctv/mjpeg-upload")
+        self.assertEqual(control["sender_args"]["server_host"], "54.87.186.216")
         self.assertFalse(control["control_transport"]["ssh_required"])
         self.assertEqual(control["control_transport"]["http_pull_endpoint"], "/api/cctv/sender-control")
         self.assertIn("server_observed_sender_status", control)
