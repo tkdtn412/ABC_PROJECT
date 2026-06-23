@@ -1015,6 +1015,26 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn('"private_path"', raw)
 
+    def test_cctv_live_wireframe_is_operator_first_not_route_documentation(self):
+        html = self.html("/cctv-live")
+
+        self.assertIn("CCTV 실시간 관제", html)
+        self.assertIn("관제 핵심 상태", html)
+        self.assertIn("CCTV 관제 화면", html)
+        self.assertIn("관제 조치 패널", html)
+        self.assertIn("운영자 즉시 판단", html)
+        self.assertIn("처리 버튼", html)
+        self.assertIn("미처리 이벤트", html)
+        self.assertIn("프레임 끊김 체감 가능", html)
+        self.assertIn("cctv-video-shell", html)
+        self.assertNotIn("관리자 route 흐름", html)
+        self.assertNotIn("현재 route 식별", html)
+        self.assertNotIn("페이지 경계 정책", html)
+        self.assertNotIn("다중 페이지 분리 상태", html)
+        self.assertNotIn("페이지 역할 요약", html)
+        self.assertNotIn("페이지별 접근 범위", html)
+        self.assertNotIn("로그인/회원가입 먼저 진행합니다", html)
+
     def test_cctv_sender_control_endpoint_provides_ssh_independent_command(self):
         control = self.get_json("/api/cctv/sender-control")["sender_control"]
         alias = self.get_json("/api/c920/sender-control")["sender_control"]
@@ -4775,6 +4795,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         translated = ko_text("continuous feature coding: auth DB API camera YOLO status")
         cards = worker_cards(
             {
+                "backendworker": {"state": "covered_by_manager", "task": None, "last_heartbeat": None},
                 "dashboardworker": {"state": "offline", "task": None, "last_heartbeat": None},
                 "qaworker": {"state": "idle", "task": None, "last_heartbeat": None},
             }
@@ -4792,7 +4813,8 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("dashboardworker UI 반영", translated)
         self.assertIn("qaworker 자동 테스트", translated)
-        self.assertIn("dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합", by_name["dashboardworker"]["task"])
+        self.assertIn("backendworker 역할은 현재 Codex 기능 개발 프로세스와 매니저 검증 루프에 통합", by_name["backendworker"]["task"])
+        self.assertIn("dashboardworker는 별도 장기 프로세스", by_name["dashboardworker"]["task"])
         self.assertIn("qaworker는 별도 장기 프로세스가 아니라 py_compile·unittest·smoke", by_name["qaworker"]["task"])
         self.assertIn(
             "dashboardworker는 별도 장기 프로세스가 아니라 현재 기능 개발/매니저 관제에 통합",
@@ -4900,6 +4922,42 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("프로젝트 격리 상태", html)
         self.assertNotIn('role="progressbar"', html)
         self.assertNotIn(">85%</div>", html)
+
+    def test_status_dashboard_prefers_real_camera_gate_and_integrated_processor_status(self):
+        from scripts.status_dashboard import render_html, worker_cards
+
+        cards = worker_cards(
+            {
+                "backendworker": {"state": "covered_by_active_coding", "task": "현재 Codex 기능 개발 프로세스에 통합", "last_heartbeat": "2026-06-23T15:52:00+00:00"},
+                "visionworker": {"state": "integrated_verification", "task": "실제 화면 검증에 포함", "last_heartbeat": "2026-06-23T15:52:00+00:00"},
+                "dashboardworker": {"state": "integrated_verification", "task": "실제 렌더 route 기준", "last_heartbeat": "2026-06-23T15:52:00+00:00"},
+                "qaworker": {"state": "integrated_verification", "task": "브라우저 화면 smoke 포함", "last_heartbeat": "2026-06-23T15:52:00+00:00"},
+            }
+        )
+        html = render_html(
+            {
+                "generated_at_display": "2026/06/24 00:52:00",
+                "root": "/tmp/project",
+                "project": {"overall_status": "working", "phase": "camera-user-view-gate-verification", "last_3h_achievements": [], "next_actions": [], "blockers": []},
+                "feature_worker": {"state": "running", "message": "iteration 39 coding"},
+                "camera_gate": {"ingress_fps": 24.5, "display_fps": 25.11, "duplicate_count": 0, "out_of_order_count": 0, "max_latency_ms": 31, "blocking_reasons": ["ingress_fps 24.5"]},
+                "codex": {},
+                "cost": {},
+                "ports": {},
+                "process_details": [],
+                "worker_cards": cards,
+                "timeline": [],
+            }
+        ).decode("utf-8")
+
+        self.assertIn("실제 대시보드 화면 기준 카메라 프레임/FPS/지연 게이트 검증", html)
+        self.assertIn("수신 24.5fps", html)
+        self.assertIn("표시 25.11fps", html)
+        self.assertIn("순서역전 0", html)
+        self.assertIn("지연최대 31ms", html)
+        self.assertIn("통합 작업에 포함", html)
+        self.assertIn("통합 검증", html)
+        self.assertNotIn("iteration 39 coding</p><p class=\"summary-text\">iteration 39 coding", html)
 
     def test_background_processor_collects_real_codex_rate_limits_and_hourly_usage(self):
         from scripts.background_processor import collect_codex_usage_status
@@ -5040,6 +5098,23 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("real_model_loader_not_enabled", readiness["warnings"])
         self.assertNotIn(str(model_path), raw)
         self.assertNotIn(str(model_path.parent), raw)
+
+    def test_model_page_shows_operator_readiness_table_without_private_paths_or_raw_api_links(self):
+        rendered = self.html("/model")
+
+        self.assertIn("모델/YOLO 상태", rendered)
+        self.assertIn("운영자 모델 판정표", rendered)
+        self.assertIn("모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다.", rendered)
+        self.assertIn("<th>항목</th><th>현재 값</th><th>운영자 판단</th>", rendered)
+        self.assertIn("<td>YOLO 설정 여부</td><td>미설정</td><td>필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정</td>", rendered)
+        self.assertIn("<td>모델 파일 존재</td><td>없음</td><td>대형 모델 다운로드 없이 파일 준비 상태만 확인</td>", rendered)
+        self.assertIn("<td>실제 추론 활성</td><td>비활성</td><td>metadata fallback으로 MVP 기능 유지</td>", rendered)
+        self.assertIn("<td>다음 조치</td><td>set_ABC_DETECTOR_MODEL_PATH_to_local_model_file</td><td>유료 GPU 생성, 대형 모델 다운로드, 비공개 경로 노출 없이 진행</td>", rendered)
+        self.assertNotIn('href="/api/model/status"', rendered)
+        self.assertNotIn('href="/api/dashboard-state"', rendered)
+        self.assertNotIn("/home/jjy_laptop", rendered)
+        self.assertNotIn("/home/ubuntu", rendered)
+        self.assertNotIn("token_hash", rendered)
 
     def test_dashboard_state_is_privacy_safe_for_polling(self):
         self.post_json(

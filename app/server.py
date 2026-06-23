@@ -551,21 +551,24 @@ def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> 
     quality = state.get("current_frame_quality") or {}
     quality_grade = quality.get("grade_ko") or "수신 전"
     quality_detail = quality.get("detail_ko") or "실제 프레임 수신 후 자동 표시"
-    return f"""<section class=\"hero\"><h1>CCTV 실시간 영상</h1><p class=\"lead\">현재는 임시 테스트 경로로 노트북 C920 영상을 백그라운드 서버에 즉시 연결합니다. 목표 화질은 1920×1080, 30fps입니다.</p></section>
-<div class=\"grid\">
- <section class=\"card\"><div class=\"label\">카메라</div><div class=\"metric\">{html.escape(str(cam.get('name')))}</div><p class=\"small\">고정 ID: <code>{html.escape(str(cam.get('camera_id')))}</code></p></section>
- <section class=\"card\"><div class=\"label\">목표 해상도/FPS</div><div class=\"metric\">{int(target['width'])}×{int(target['height'])}</div><p class=\"small\">{target['fps']} fps</p></section>
- <section class=\"card\"><div class=\"label\">연결 상태</div><div class=\"metric\" id=\"cctv-live-health\">{html.escape(str(cam.get('health', {}).get('health_status')))}</div><p class=\"small\" id=\"cctv-live-connection\">{html.escape(str(cam.get('connection', {}).get('status')))}</p></section>
- <section class=\"card\"><div class=\"label\">마지막 프레임</div><div class=\"metric\" id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</div><p class=\"small\">DB/manifest에 있는 실제 수신 기록만 표시</p></section>
- <section class=\"card\"><div class=\"label\">실시간 프레임 화질</div><div class=\"metric\" id=\"cctv-live-quality-grade\">{html.escape(str(quality_grade))}</div><p class=\"small\" id=\"cctv-live-quality-detail\">{html.escape(str(quality_detail))}</p></section>
- <section class=\"card\"><div class=\"label\">서버 수신 FPS</div><div class=\"metric\" id=\"cctv-live-ingress-fps\">측정 중</div><p class=\"small\">서버가 실제 받은 프레임 기준</p></section>
- <section class=\"card\"><div class=\"label\">표시 FPS</div><div class=\"metric\" id=\"cctv-live-display-fps\">측정 중</div><p class=\"small\">브라우저가 실제 받은 MJPEG 프레임 기준</p></section>
- <section class=\"card\"><div class=\"label\">지연</div><div class=\"metric\" id=\"cctv-live-latency\">측정 중</div><p class=\"small\">오래된 프레임은 버리고 최신 프레임 우선</p></section>
- <section class=\"card\"><div class=\"label\">중복 프레임</div><div class=\"metric\" id=\"cctv-live-duplicates\">0</div><p class=\"small\">frame_id 기준 중복 표시 방지</p></section>
+    return f"""<section class=\"hero\"><h1>CCTV 실시간 관제</h1><p class=\"lead\">실제 관제 직원용 화면입니다. 영상, FPS, 지연, 미처리 이벤트, 처리 버튼을 첫 화면에 우선 배치하고 route/API/DB 설명은 숨겼습니다. 목표 화질은 1920×1080, 30fps입니다.</p></section>
+<div class=\"cctv-status-bar\" aria-label=\"관제 핵심 상태\">
+ <section class=\"cctv-status-card good\"><div class=\"label\">연결 상태</div><strong id=\"cctv-live-health\">{html.escape(str(cam.get('health', {}).get('health_status')))}</strong><span class=\"small\" id=\"cctv-live-connection\">{html.escape(str(cam.get('connection', {}).get('status')))}</span></section>
+ <section class=\"cctv-status-card\"><div class=\"label\">서버 수신 FPS</div><strong id=\"cctv-live-ingress-fps\">측정 중</strong><span class=\"small\">목표 30fps</span></section>
+ <section class=\"cctv-status-card warn\"><div class=\"label\">표시 FPS</div><strong id=\"cctv-live-display-fps\">측정 중</strong><span class=\"small\" id=\"cctv-live-fps-warning\">30fps 미달 시 주의</span></section>
+ <section class=\"cctv-status-card\"><div class=\"label\">지연</div><strong id=\"cctv-live-latency\">측정 중</strong><span class=\"small\">목표 100ms 이하</span></section>
+ <section class=\"cctv-status-card good\"><div class=\"label\">중복 프레임</div><strong id=\"cctv-live-duplicates\">0</strong><span class=\"small\">frame_id 기준</span></section>
 </div>
-<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 서버 메모리에 있는 최신 C920 1920×1080 30fps 프레임만 표시합니다. 느린 브라우저에서는 오래된 프레임을 쌓지 않고 버려서 관제 지연을 줄입니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p><p class=\"small\" id=\"cctv-live-source\">표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)</p></section>
-<section class=\"card ok\"><h2>현재/추후 전송 경로</h2><table><thead><tr><th>구분</th><th>경로</th><th>상태</th></tr></thead><tbody><tr><td>지금</td><td>노트북 C920 → 백그라운드 서버 즉시 전송</td><td>테스트용 직접 연결</td></tr><tr><td>추후</td><td>노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</td><td>파이프라인 확장 예정</td></tr></tbody></table></section>
-<section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">1단계 관제형은 프레임별 POST가 아니라 장기 MJPEG 업로드 연결을 사용합니다. USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다.</p><pre>python3 scripts/c920_stream_sender.py --server-host 32.192.196.129 --server-port 9620 --camera-id {html.escape(C920_CAMERA_ID)} --name "{html.escape(C920_CAMERA_NAME)}" --windows-device-name "HD Pro Webcam C920" --width 1920 --height 1080 --fps 30 --copy-camera-mjpeg</pre></section>
+<div class=\"cctv-control-room\" aria-label=\"CCTV 관제 화면\">
+ <section class=\"card cctv-video-card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">관제 화면의 주 영역입니다. 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)만 표시하고 오래된 프레임은 버립니다.</p><div class=\"cctv-video-shell\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p><p class=\"small\" id=\"cctv-live-source\">표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg)</p></section>
+ <aside class=\"cctv-side-panel\" aria-label=\"관제 조치 패널\">
+  <section class=\"card warning\"><h2>운영자 즉시 판단</h2><p class=\"small\">30fps 미달이면 화면 끊김/멈춤 체감 가능성이 있어 주의 상태로 봅니다.</p><div class=\"metric\" id=\"cctv-live-operator-verdict\">확인 중</div><p class=\"small\" id=\"cctv-live-quality-detail\">{html.escape(str(quality_detail))}</p></section>
+  <section class=\"card\"><h2>카메라 정보</h2><p><strong>{html.escape(str(cam.get('name')))}</strong></p><p class=\"small\">ID <code>{html.escape(str(cam.get('camera_id')))}</code> · 목표 {int(target['width'])}×{int(target['height'])} / {target['fps']}fps</p><p class=\"small\">마지막 프레임: <span id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</span></p><p class=\"small\">실시간 프레임 화질: <strong id=\"cctv-live-quality-grade\">{html.escape(str(quality_grade))}</strong></p></section>
+  <section class=\"card ok\"><h2>처리 버튼</h2><div class=\"action-row\"><a class=\"button danger\" href=\"/events?unresolved_only=1\">미처리 이벤트</a><a class=\"button\" href=\"/cameras\">카메라 목록</a><a class=\"button neutral\" href=\"/work-status\">작업 현황</a></div><p class=\"small\">운영자는 영상 확인 → 미처리 이벤트 확인 → 카메라 상태 확인 순서로 처리합니다.</p></section>
+  <section class=\"operator-note\"><strong>현재 전송 경로</strong><p class=\"small\">지금: 노트북 C920 → 백그라운드 서버 즉시 전송</p><p class=\"small\">추후: 노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</p></section>
+ </aside>
+</div>
+<section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">운영 화면 아래의 매니저용 참고입니다. 1단계 관제형은 프레임별 POST가 아니라 장기 MJPEG 업로드 연결을 사용합니다. USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다.</p><pre>python3 scripts/c920_stream_sender.py --server-host 32.192.196.129 --server-port 9620 --camera-id {html.escape(C920_CAMERA_ID)} --name \"{html.escape(C920_CAMERA_NAME)}\" --windows-device-name \"HD Pro Webcam C920\" --width 1920 --height 1080 --fps 30 --copy-camera-mjpeg</pre></section>
 <script>
 async function refreshCctvLive() {{
   const status = document.getElementById('cctv-live-status');
@@ -590,7 +593,12 @@ async function refreshCctvLive() {{
     const duplicates = document.getElementById('cctv-live-duplicates');
     const metrics = data.live_metrics || {{}};
     if (ingressFps) ingressFps.textContent = `${{metrics.actual_ingress_fps || 0}} / 30 fps`;
-    if (displayFps) displayFps.textContent = latest ? `${{metrics.actual_ingress_fps || latest.received_fps || 0}} / 30 fps` : '수신 전';
+    const fpsValue = Number(metrics.actual_ingress_fps || (latest ? latest.received_fps : 0) || 0);
+    if (displayFps) displayFps.textContent = latest ? `${{fpsValue}} / 30 fps` : '수신 전';
+    const verdict = document.getElementById('cctv-live-operator-verdict');
+    const fpsWarning = document.getElementById('cctv-live-fps-warning');
+    if (verdict) verdict.textContent = !latest ? '수신 전' : (fpsValue >= 29.5 ? '정상' : '주의: 30fps 미달');
+    if (fpsWarning) fpsWarning.textContent = !latest ? '실제 프레임 대기' : (fpsValue >= 29.5 ? '목표 근접' : '프레임 끊김 체감 가능');
     if (latency) latency.textContent = latest ? `${{Math.round((latest.age_seconds || 0) * 1000)}} ms` : '수신 전';
     if (duplicates) duplicates.textContent = `${{metrics.duplicate_count || 0}}`;
     if (latest && latest.file_name) {{
@@ -6355,6 +6363,7 @@ button,input{border-radius:8px;border:1px solid #334155;background:#101827;color
 select{border-radius:8px;border:1px solid #334155;background:#101827;color:#fff;padding:8px 10px}.page-jump-form{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.page-jump-form label{color:#9fd3ff;font-weight:700}
 pre{background:#0b1220;border:1px solid #263244;border-radius:8px;padding:12px;overflow:auto;color:#dbeafe}.warning{border-left:4px solid #f59e0b;background:#241b0f}.ok{border-left:4px solid #22c55e;background:#102017}
 .auth-gate{border:1px solid #f59e0b;background:#241b0f;border-radius:8px;padding:12px;margin:0 0 16px;color:#fde68a}
+.operator-top .top-inner{align-items:center}.operator-top .brand{padding-top:0}.operator-nav{display:flex;gap:8px;flex-wrap:wrap}.operator-nav a{border:1px solid #334155;border-radius:999px;padding:10px 14px;background:#172033;font-weight:800}.operator-nav a.active{background:#2563eb;border-color:#93c5fd}.operator-nav a.manager-link{background:#111827;color:#cbd5e1}.operator-page{width:min(1440px,100%);padding-top:14px}.cctv-control-room{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(320px,.8fr);gap:16px;align-items:start}.cctv-video-card{margin:0}.cctv-video-shell{background:#020617;border:1px solid #334155;border-radius:14px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden}.cctv-video-shell img{width:100%;height:100%;object-fit:contain;background:#000}.cctv-status-bar{display:grid;grid-template-columns:repeat(5,minmax(120px,1fr));gap:10px;margin:12px 0}.cctv-status-card{background:#111827;border:1px solid #334155;border-radius:12px;padding:12px}.cctv-status-card strong{display:block;font-size:24px;margin-top:4px}.cctv-status-card.warn{border-color:#f59e0b;background:#261b0b}.cctv-status-card.good{border-color:#22c55e;background:#0d1f15}.cctv-side-panel{display:grid;gap:12px}.action-row{display:flex;gap:8px;flex-wrap:wrap}.action-row .danger{background:#b91c1c;border-color:#ef4444}.action-row .neutral{background:#334155;border-color:#64748b}.operator-note{border:1px solid #334155;background:#0f172a;border-radius:12px;padding:12px;color:#cbd5e1}.visually-muted{color:#94a3b8}@media(max-width:980px){.cctv-control-room{grid-template-columns:1fr}.cctv-status-bar{grid-template-columns:repeat(2,1fr)}}
 """
 
 
@@ -6421,7 +6430,7 @@ def _admin_nav_html(active_path: str) -> str:
 
 
 def _admin_auth_gate_script(active_path: str) -> str:
-    if active_path in {"/login", "/signup", "/logout"}:
+    if active_path in {"/login", "/signup", "/logout", "/cctv-live"}:
         return ""
     return """
 <script>
@@ -6795,6 +6804,29 @@ def _admin_surface_notice_html(active_path: str) -> str:
         '<p class="small">일반 운영자는 업무별 관리자 route를 사용하고, raw JSON은 고급/API에서만 확인합니다.</p></div>'
         "</section>"
     )
+
+
+def _cctv_operator_nav_html() -> str:
+    links = [
+        ("/cctv-live", "실시간 관제", ""),
+        ("/events?unresolved_only=1", "미처리 이벤트", ""),
+        ("/cameras", "카메라", ""),
+        ("/operator-checklist", "처리 체크", ""),
+        ("/work-status", "작업 현황", "manager-link"),
+    ]
+    return '<nav class="operator-nav" aria-label="CCTV 관제 메뉴">' + "".join(
+        f'<a class="{html.escape(("active" if href == "/cctv-live" else "") + (" " + klass if klass else ""))}" href="{html.escape(href)}">{html.escape(label)}</a>'
+        for href, label, klass in links
+    ) + '</nav>'
+
+
+def _cctv_operator_layout(title: str, active_path: str, content: str) -> bytes:
+    body = f"""<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
+<body data-page-route="{html.escape(active_path)}"><header class="top operator-top"><div class="top-inner"><a class="brand" href="/cctv-live">{PROJECT_NAME}</a>{_cctv_operator_nav_html()}</div></header>
+<main class="page operator-page">{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+    return body.encode("utf-8")
 
 
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
@@ -7625,7 +7657,7 @@ setInterval(refreshOverviewCards, 30000);
         return _admin_layout("관리자 개요", "/dashboard", content)
 
     if page == "/cctv-live":
-        return _admin_layout("CCTV 실시간 영상", "/cctv-live", _cctv_live_content(db_path, capture_dir))
+        return _cctv_operator_layout("CCTV 실시간 관제", "/cctv-live", _cctv_live_content(db_path, capture_dir))
 
     if page == "/cameras":
         camera_counts = _camera_counts(cameras)
@@ -7970,6 +8002,12 @@ refreshCurrentSession();
     if page == "/model":
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
 <div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('model_status')))}</div></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('next_step') or 'monitor'))}</p></section></div>
+<section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>
+<tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
+<tr><td>모델 파일 존재</td><td>{'있음' if detector.get('model_file_present') else '없음'}</td><td>{'CPU 안전 로더 활성 조건 확인' if detector.get('model_file_present') else '대형 모델 다운로드 없이 파일 준비 상태만 확인'}</td></tr>
+<tr><td>실제 추론 활성</td><td>{'활성' if detector.get('real_model_inference_active') else '비활성'}</td><td>{'실제 모델 경로로 전환 가능' if detector.get('real_model_inference_active') else 'metadata fallback으로 MVP 기능 유지'}</td></tr>
+<tr><td>다음 조치</td><td>{html.escape(str(detector.get('next_step') or 'monitor'))}</td><td>유료 GPU 생성, 대형 모델 다운로드, 비공개 경로 노출 없이 진행</td></tr>
+</tbody></table></section>
 <section class="card"><h2>계약</h2><p class="small">입력: {html.escape(str(detector.get('contract', {}).get('accepted_input')))} / 버전: {html.escape(str(detector.get('contract', {}).get('version')))}</p></section>"""
         return _admin_layout("모델/YOLO 상태", "/model", content)
 
