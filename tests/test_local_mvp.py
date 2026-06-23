@@ -2454,7 +2454,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>", developer)
         self.assertIn("<tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>", developer)
         self.assertIn("<tr><td>필수 route 수</td><td>22</td></tr>", developer)
-        self.assertIn("<tr><td>smoke 대상 수</td><td>31</td></tr>", developer)
+        self.assertIn("<tr><td>smoke 대상 수</td><td>32</td></tr>", developer)
         self.assertIn("<tr><td>일반 운영 페이지 수</td><td>9</td></tr>", developer)
         self.assertIn("<tr><td>고급/API 전용 페이지</td><td>/developer, /api-tools</td></tr>", developer)
         self.assertIn("<tr><td>DB 안내 별칭 수</td><td>5</td></tr>", developer)
@@ -3677,6 +3677,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/admin-user-journey", manifest["required_smoke_paths"])
         self.assertIn("/api/admin-db-safety-check", manifest["required_smoke_paths"])
         self.assertIn("/api/admin-role-start-map", manifest["required_smoke_paths"])
+        self.assertIn("/api/admin-safe-return-targets", manifest["required_smoke_paths"])
         self.assertIn("/overview", manifest["required_smoke_paths"])
         self.assertIn("/settings", manifest["required_smoke_paths"])
         self.assertIn("/api-tools", manifest["required_smoke_paths"])
@@ -3687,7 +3688,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/manager-db", manifest["required_smoke_paths"])
         self.assertIn("/work-status", manifest["required_smoke_paths"])
         self.assertEqual(manifest["route_diagnostics"]["required_route_count"], 22)
-        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 31)
+        self.assertEqual(manifest["route_diagnostics"]["required_smoke_count"], 32)
         self.assertIn("/signup", manifest["required_smoke_paths"])
         self.assertEqual(manifest["route_diagnostics"]["operator_page_count"], 9)
         self.assertEqual(manifest["route_diagnostics"]["advanced_page_count"], 2)
@@ -4930,6 +4931,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("session_token", raw)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
+
+    def test_safe_return_targets_api_is_developer_only_and_blocks_api_redirects(self):
+        landing = self.html("/")
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        developer = self.html("/developer")
+        targets = self.get_json("/api/admin-safe-return-targets")
+        raw = json.dumps(targets, ensure_ascii=False)
+        by_path = {row["path"]: row for row in targets["targets"]}
+
+        self.assertEqual(targets["scope"], "admin_safe_return_targets")
+        self.assertEqual(targets["landing_routes"], ["/", "/login", "/signup"])
+        self.assertEqual(targets["post_login_default"], "/dashboard")
+        self.assertEqual(targets["fallback_route"], "/dashboard")
+        self.assertEqual(targets["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(targets["normal_operator_pages_show_link"])
+        self.assertIn("/api/*", targets["blocked_return_to_patterns"])
+        self.assertFalse(targets["policy"]["external_redirects_allowed"])
+        self.assertFalse(targets["policy"]["api_routes_allowed"])
+        self.assertTrue(targets["policy"]["html_routes_only"])
+        self.assertTrue(by_path["/dashboard"]["default"])
+        self.assertEqual(by_path["/events?unresolved_only=1"]["title"], "미해결 이벤트")
+        self.assertEqual(by_path["/db-guide"]["group"], "manager")
+
+        self.assertIn('href="/api/admin-safe-return-targets"', developer)
+        for body in (landing, dashboard, cameras):
+            self.assertNotIn('href="/api/admin-safe-return-targets"', body)
+            self.assertNotIn('href="/api/dashboard-state"', body)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
 
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
         self.post_json(
