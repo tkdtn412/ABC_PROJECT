@@ -51,6 +51,7 @@ from app.event_policy import apply_event_policy
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = ROOT / "local_storage" / "abc_road_cctv.db"
 CAPTURE_DIR = ROOT / "local_storage" / "camera_frames"
+LIVE_STATUS_PATH = CAPTURE_DIR / "live_status.json"
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 RUNTIME_MODE = "server-first-always-on"
 LOCAL_ADMIN_URL = "http://127.0.0.1:9620/"
@@ -77,6 +78,17 @@ SENSITIVE_DB_COLUMNS = {
     "details_json",
     "metadata_json",
 }
+
+
+def capture_dir_for_db(db_path: str | Path) -> Path:
+    """Use real local storage for the default DB and isolated storage for test DBs."""
+    db = Path(db_path)
+    try:
+        if db.resolve() == DEFAULT_DB_PATH.resolve():
+            return CAPTURE_DIR
+    except OSError:
+        pass
+    return db.parent / "local_storage" / "camera_frames"
 
 
 def json_bytes(data: Any) -> bytes:
@@ -267,11 +279,15 @@ def ensure_c920_camera(db_path: Path) -> dict[str, Any]:
     )
 
 
-def cctv_live_state(db_path: Path) -> dict[str, Any]:
+def cctv_live_state(db_path: Path, capture_dir: str | Path | None = None) -> dict[str, Any]:
     camera = ensure_c920_camera(db_path)
     public = public_camera(camera)
-    latest_capture_summary = list_local_capture_records(limit=1)
+    effective_capture_dir = Path(capture_dir) if capture_dir is not None else CAPTURE_DIR
+    live_latest = read_live_cctv_status(effective_capture_dir)
+    latest_capture_summary = list_local_capture_records(effective_capture_dir, limit=1)
     latest_capture = latest_capture_summary.get("records", []) if isinstance(latest_capture_summary, dict) else []
+    latest_record = live_latest or (latest_capture[0] if latest_capture else None)
+    current_quality = latest_record.get("frame_quality") if isinstance(latest_record, dict) and latest_record.get("frame_quality") else frame_quality_summary(None)
     return {
         "camera": public,
         "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
@@ -285,7 +301,8 @@ def cctv_live_state(db_path: Path) -> dict[str, Any]:
             "usb_disconnect_reconnect": "same camera_id is re-upserted by server/sender",
             "server_ensures_record_on_start": True,
         },
-        "latest_capture": latest_capture[0] if latest_capture else None,
+        "latest_capture": latest_record,
+        "current_frame_quality": current_quality,
         "data_policy": {
             "db_uses_real_records_only": True,
             "synthetic_db_rows_for_cctv_live": False,
@@ -295,18 +312,22 @@ def cctv_live_state(db_path: Path) -> dict[str, Any]:
     }
 
 
-def _cctv_live_content(db_path: Path) -> str:
-    state = cctv_live_state(db_path)
+def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> str:
+    state = cctv_live_state(db_path, capture_dir)
     cam = state["camera"]
     target = state["target"]
     latest = state.get("latest_capture") or {}
     latest_text = latest.get("file_name") or "아직 수신된 프레임 없음"
-    return f"""<section class=\"hero\"><h1>CCTV 실시간 영상</h1><p class=\"lead\">현재는 임시 테스트 경로로 노트북 C920 영상을 백그라운드 서버에 즉시 연결합니다. 목표 보기 품질은 1920×1080, 30fps입니다.</p></section>
+    quality = state.get("current_frame_quality") or {}
+    quality_grade = quality.get("grade_ko") or "수신 전"
+    quality_detail = quality.get("detail_ko") or "실제 프레임 수신 후 자동 표시"
+    return f"""<section class=\"hero\"><h1>CCTV 실시간 영상</h1><p class=\"lead\">현재는 임시 테스트 경로로 노트북 C920 영상을 백그라운드 서버에 즉시 연결합니다. 목표 화질은 1920×1080, 30fps입니다.</p></section>
 <div class=\"grid\">
  <section class=\"card\"><div class=\"label\">카메라</div><div class=\"metric\">{html.escape(str(cam.get('name')))}</div><p class=\"small\">고정 ID: <code>{html.escape(str(cam.get('camera_id')))}</code></p></section>
  <section class=\"card\"><div class=\"label\">목표 해상도/FPS</div><div class=\"metric\">{int(target['width'])}×{int(target['height'])}</div><p class=\"small\">{target['fps']} fps</p></section>
  <section class=\"card\"><div class=\"label\">연결 상태</div><div class=\"metric\" id=\"cctv-live-health\">{html.escape(str(cam.get('health', {}).get('health_status')))}</div><p class=\"small\" id=\"cctv-live-connection\">{html.escape(str(cam.get('connection', {}).get('status')))}</p></section>
  <section class=\"card\"><div class=\"label\">마지막 프레임</div><div class=\"metric\" id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</div><p class=\"small\">DB/manifest에 있는 실제 수신 기록만 표시</p></section>
+ <section class=\"card\"><div class=\"label\">실시간 프레임 화질</div><div class=\"metric\" id=\"cctv-live-quality-grade\">{html.escape(str(quality_grade))}</div><p class=\"small\" id=\"cctv-live-quality-detail\">{html.escape(str(quality_detail))}</p></section>
 </div>
 <section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 서버가 받은 최신 1920×1080 프레임을 MJPEG로 30fps 송출하는 대시보드 스트림입니다. 전체 로컬 경로와 민감한 stream URL은 화면에 표시하지 않습니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p></section>
 <section class=\"card ok\"><h2>현재/추후 전송 경로</h2><table><thead><tr><th>구분</th><th>경로</th><th>상태</th></tr></thead><tbody><tr><td>지금</td><td>노트북 C920 → 백그라운드 서버 즉시 전송</td><td>테스트용 직접 연결</td></tr><tr><td>추후</td><td>노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</td><td>파이프라인 확장 예정</td></tr></tbody></table></section>
@@ -320,9 +341,12 @@ async function refreshCctvLive() {{
     if (!response.ok) throw new Error(data.error || `HTTP ${{response.status}}`);
     const camera = data.camera || {{}};
     const latest = data.latest_capture || null;
+    const quality = data.current_frame_quality || (latest ? latest.frame_quality : null) || {{}};
     document.getElementById('cctv-live-health').textContent = (camera.health || {{}}).health_status || 'unknown';
     document.getElementById('cctv-live-connection').textContent = (camera.connection || {{}}).status || 'unknown';
     document.getElementById('cctv-live-frame-name').textContent = latest ? latest.file_name : '아직 수신된 프레임 없음';
+    document.getElementById('cctv-live-quality-grade').textContent = quality.grade_ko || '수신 전';
+    document.getElementById('cctv-live-quality-detail').textContent = quality.detail_ko || '실제 프레임 수신 후 자동 표시';
     const img = document.getElementById('cctv-live-img');
     const empty = document.getElementById('cctv-live-empty');
     if (latest && latest.file_name) {{
@@ -1666,6 +1690,81 @@ def admin_live_smoke_result(base_url: str, *, include_wifi: bool = False) -> dic
     }
 
 
+def image_dimensions_from_bytes(frame_bytes: bytes, content_type: str) -> tuple[int | None, int | None]:
+    """Best-effort JPEG/PNG dimension parser using only headers; never returns pixels."""
+    if content_type == "image/png" and len(frame_bytes) >= 24 and frame_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return int.from_bytes(frame_bytes[16:20], "big"), int.from_bytes(frame_bytes[20:24], "big")
+    if content_type != "image/jpeg" or not frame_bytes.startswith(b"\xff\xd8"):
+        return None, None
+    offset = 2
+    while offset + 9 < len(frame_bytes):
+        if frame_bytes[offset] != 0xFF:
+            offset += 1
+            continue
+        while offset < len(frame_bytes) and frame_bytes[offset] == 0xFF:
+            offset += 1
+        if offset >= len(frame_bytes):
+            break
+        marker = frame_bytes[offset]
+        offset += 1
+        if marker in {0xD8, 0xD9, 0x01} or 0xD0 <= marker <= 0xD7:
+            continue
+        if offset + 2 > len(frame_bytes):
+            break
+        segment_length = int.from_bytes(frame_bytes[offset : offset + 2], "big")
+        if segment_length < 2 or offset + segment_length > len(frame_bytes):
+            break
+        if marker in {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF} and segment_length >= 7:
+            height = int.from_bytes(frame_bytes[offset + 3 : offset + 5], "big")
+            width = int.from_bytes(frame_bytes[offset + 5 : offset + 7], "big")
+            return width, height
+        offset += segment_length
+    return None, None
+
+
+def frame_quality_summary(record: dict[str, Any] | None) -> dict[str, Any]:
+    """Return Korean-first quality metadata for the newest frame, without paths or pixels."""
+    if not record:
+        return {
+            "status": "waiting",
+            "grade_ko": "수신 전",
+            "detail_ko": "실제 프레임 수신 후 자동 표시",
+            "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
+        }
+    width = record.get("width") if isinstance(record.get("width"), int) else None
+    height = record.get("height") if isinstance(record.get("height"), int) else None
+    size_bytes = int(record.get("size_bytes") or 0)
+    content_type = str(record.get("content_type") or "")
+    target_pixels = C920_TARGET_WIDTH * C920_TARGET_HEIGHT
+    actual_pixels = int(width or 0) * int(height or 0)
+    if width and height:
+        ratio = actual_pixels / target_pixels if target_pixels else 0
+        target_match = width >= C920_TARGET_WIDTH and height >= C920_TARGET_HEIGHT
+        status = "target_met" if target_match else "below_target"
+        grade_ko = "목표 화질" if target_match else "목표보다 낮음"
+        resolution_text = f"{width}×{height}"
+        detail_ko = f"{resolution_text} / 목표 1920×1080 대비 {round(ratio * 100)}% / {size_bytes:,} bytes"
+    else:
+        ratio = None
+        target_match = False
+        status = "metadata_only"
+        grade_ko = "해상도 확인 전"
+        resolution_text = "확인 전"
+        detail_ko = f"프레임 크기 {size_bytes:,} bytes / 다음 실제 헤더에서 해상도 표시"
+    return {
+        "status": status,
+        "grade_ko": grade_ko,
+        "detail_ko": detail_ko,
+        "resolution": {"width": width, "height": height, "text": resolution_text},
+        "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
+        "target_match": target_match,
+        "target_pixel_ratio": round(ratio, 4) if isinstance(ratio, float) else None,
+        "content_type": content_type,
+        "size_bytes": size_bytes,
+        "privacy": "metadata_only_no_pixels_no_paths",
+    }
+
+
 def list_local_capture_records(capture_dir: str | Path | None = None, *, limit: int = 10) -> dict[str, Any]:
     """Return recent local capture metadata without exposing private paths or pixels."""
     manifest_path = Path(capture_dir or CAPTURE_DIR) / "capture_manifest.jsonl"
@@ -1681,15 +1780,18 @@ def list_local_capture_records(capture_dir: str | Path | None = None, *, limit: 
                 continue
             if not isinstance(raw, dict):
                 continue
-            records.append(
-                {
-                    "camera_id": str(raw.get("camera_id") or ""),
-                    "captured_at": str(raw.get("captured_at") or ""),
-                    "file_name": Path(str(raw.get("file_name") or "")).name,
-                    "size_bytes": int(raw.get("size_bytes") or 0),
-                    "privacy": "local_private_frame_storage_manifest_only",
-                }
-            )
+            record = {
+                "camera_id": str(raw.get("camera_id") or ""),
+                "captured_at": str(raw.get("captured_at") or ""),
+                "file_name": Path(str(raw.get("file_name") or "")).name,
+                "size_bytes": int(raw.get("size_bytes") or 0),
+                "content_type": str(raw.get("content_type") or ""),
+                "width": int(raw["width"]) if isinstance(raw.get("width"), int) else None,
+                "height": int(raw["height"]) if isinstance(raw.get("height"), int) else None,
+                "privacy": "local_private_frame_storage_manifest_only",
+            }
+            record["frame_quality"] = frame_quality_summary(record)
+            records.append(record)
             if len(records) >= max(1, int(limit)):
                 break
     return {
@@ -1743,22 +1845,96 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
         raise ValueError("invalid_file_name")
     frame_path.write_bytes(frame_bytes)
     captured_at = str(payload.get("captured_at") or utc_now())
+    width, height = image_dimensions_from_bytes(frame_bytes, content_type)
     record = {
         "camera_id": camera_id,
         "captured_at": captured_at,
         "file_name": frame_path.name,
         "size_bytes": frame_path.stat().st_size,
         "content_type": content_type,
+        "width": width,
+        "height": height,
         "privacy": "server_private_frame_storage_manifest_only",
     }
+    record["frame_quality"] = frame_quality_summary(record)
     manifest_path = safe_dir / "capture_manifest.jsonl"
     with manifest_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
     return record
 
 
+def _safe_camera_file_stem(camera_id: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(camera_id or "camera"))[:80] or "camera"
+
+
+def read_live_cctv_status(capture_dir: Path = CAPTURE_DIR) -> dict[str, Any] | None:
+    status_path = capture_dir / "live_status.json"
+    try:
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(status, dict):
+        return None
+    file_name = Path(str(status.get("file_name") or "")).name
+    if not file_name.lower().endswith((".jpg", ".jpeg")):
+        return None
+    frame_path = (capture_dir / file_name).resolve()
+    try:
+        safe_dir = capture_dir.resolve()
+    except OSError:
+        return None
+    if safe_dir not in frame_path.parents or not frame_path.exists():
+        return None
+    return {
+        "camera_id": str(status.get("camera_id") or C920_CAMERA_ID),
+        "captured_at": str(status.get("captured_at") or utc_now()),
+        "file_name": file_name,
+        "size_bytes": frame_path.stat().st_size,
+        "frame_count": int(status.get("frame_count") or 0),
+        "received_fps": float(status.get("received_fps") or 0.0),
+        "target": status.get("target") if isinstance(status.get("target"), dict) else {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
+        "privacy": "server_private_live_latest_frame_only",
+    }
+
+
+def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int, started_at: float, capture_dir: Path = CAPTURE_DIR) -> dict[str, Any]:
+    if not frame_bytes.startswith(b"\xff\xd8") or not frame_bytes.endswith(b"\xff\xd9"):
+        raise ValueError("invalid_jpeg_frame")
+    safe_dir = capture_dir.resolve()
+    safe_dir.mkdir(parents=True, exist_ok=True)
+    file_name = f"{_safe_camera_file_stem(camera_id)}_live.jpg"
+    frame_path = (safe_dir / file_name).resolve()
+    if safe_dir not in frame_path.parents:
+        raise ValueError("invalid_camera_id")
+    tmp_path = frame_path.with_suffix(".jpg.tmp")
+    tmp_path.write_bytes(frame_bytes)
+    tmp_path.replace(frame_path)
+    elapsed = max(0.001, time.time() - started_at)
+    status = {
+        "camera_id": camera_id,
+        "captured_at": utc_now(),
+        "file_name": file_name,
+        "size_bytes": len(frame_bytes),
+        "frame_count": frame_count,
+        "received_fps": round(frame_count / elapsed, 2),
+        "target": {"width": C920_TARGET_WIDTH, "height": C920_TARGET_HEIGHT, "fps": C920_TARGET_FPS},
+        "source": "raw_mjpeg_stream_upload",
+    }
+    status_path = safe_dir / "live_status.json"
+    tmp_status_path = status_path.with_suffix(".json.tmp")
+    tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    tmp_status_path.replace(status_path)
+    return status
+
+
 def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | None, str | None, str | None]:
-    """Read the newest uploaded CCTV frame for MJPEG dashboard streaming."""
+    """Read the newest live/uploaded CCTV frame for MJPEG dashboard streaming."""
+    live_status = read_live_cctv_status(capture_dir)
+    if live_status:
+        file_name = Path(str(live_status.get("file_name") or "")).name
+        frame_path = (capture_dir / file_name).resolve()
+        body = frame_path.read_bytes()
+        return body, "image/jpeg", file_name
     summary = list_local_capture_records(capture_dir, limit=1)
     records = summary.get("records", []) if isinstance(summary, dict) else []
     if not records:
@@ -1774,7 +1950,7 @@ def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | No
     return body, content_type, file_name
 
 
-def dashboard_state(db_path: Path) -> dict[str, Any]:
+def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dict[str, Any]:
     """Return a privacy-safe state bundle for frequent dashboard polling."""
     cameras = list_cameras(db_path)
     events = list_events(db_path, limit=20)
@@ -1792,7 +1968,7 @@ def dashboard_state(db_path: Path) -> dict[str, Any]:
         "readiness": readiness_status(db_path),
         "auth": get_auth_summary(db_path),
         "detector": public_detector_summary(),
-        "captures": list_local_capture_records(limit=5),
+        "captures": list_local_capture_records(capture_dir, limit=5),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
         "camera_event_summary": public_camera_event_summary(db_path),
         "event_workflow": event_workflow_summary(db_path),
@@ -5085,7 +5261,12 @@ def _runtime_worker_table(summary: dict[str, Any]) -> str:
     return f"<table><thead><tr><th>작업자</th><th>상태</th><th>현재 역할/요약</th><th>heartbeat</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
-def render_admin_page(db_path: Path, page: str, params: dict[str, list[str]] | None = None) -> bytes:
+def render_admin_page(
+    db_path: Path,
+    page: str,
+    params: dict[str, list[str]] | None = None,
+    capture_dir: str | Path | None = None,
+) -> bytes:
     params = params or {}
     summary = public_summary(db_path)
     auth_summary = get_auth_summary(db_path)
@@ -5221,7 +5402,7 @@ setInterval(refreshOverviewCards, 30000);
         return _admin_layout("관리자 개요", "/dashboard", content)
 
     if page == "/cctv-live":
-        return _admin_layout("CCTV 실시간 영상", "/cctv-live", _cctv_live_content(db_path))
+        return _admin_layout("CCTV 실시간 영상", "/cctv-live", _cctv_live_content(db_path, capture_dir))
 
     if page == "/cameras":
         camera_counts = _camera_counts(cameras)
@@ -5744,6 +5925,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 
 class LocalMvpHandler(BaseHTTPRequestHandler):
     db_path: Path
+    capture_dir: Path
 
     def send_common_security_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")
@@ -5807,7 +5989,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 if path == "/project"
                 else path
             )
-            self.send_html(render_admin_page(self.db_path, page, params))
+            self.send_html(render_admin_page(self.db_path, page, params, self.capture_dir))
         elif path == "/api/admin-first-screen":
             self.send_json(admin_first_screen_contract())
         elif path == "/api/admin-login-flow":
@@ -5873,11 +6055,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/summary":
             self.send_json(public_summary(self.db_path))
         elif path == "/api/dashboard-state":
-            self.send_json(dashboard_state(self.db_path))
+            self.send_json(dashboard_state(self.db_path, self.capture_dir))
         elif path == "/api/network/health-links":
             self.send_json(network_health_links())
         elif path == "/api/captures/recent":
-            self.send_json(list_local_capture_records(limit=int(params.get("limit", ["10"])[0] or 10)))
+            self.send_json(list_local_capture_records(self.capture_dir, limit=int(params.get("limit", ["10"])[0] or 10)))
         elif path in ("/api/public-status", "/api/status"):
             self.send_json(public_status(self.db_path))
         elif path == "/api/readiness":
@@ -5889,7 +6071,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/db/inspection":
             self.send_json(public_db_inspection(self.db_path))
         elif path == "/api/cctv/live-state":
-            state = cctv_live_state(self.db_path)
+            state = cctv_live_state(self.db_path, self.capture_dir)
             state["generated_at"] = utc_now()
             self.send_json(state)
         elif path == "/api/cctv/stream.mjpg":
@@ -5908,7 +6090,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             frame_interval = 1.0 / stream_fps
             # Keep one browser stream open. Repeat the newest received 1080p frame at target fps.
             while True:
-                frame, content_type, file_name = latest_cctv_frame_bytes()
+                frame, content_type, file_name = latest_cctv_frame_bytes(self.capture_dir)
                 if frame is None:
                     time.sleep(frame_interval)
                     continue
@@ -5929,8 +6111,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if not file_name.lower().endswith((".jpg", ".jpeg", ".png")):
                 self.send_json({"error": "invalid_file_name"}, status=400)
                 return
-            frame_path = (CAPTURE_DIR / file_name).resolve()
-            if CAPTURE_DIR.resolve() not in frame_path.parents or not frame_path.exists():
+            frame_path = (self.capture_dir / file_name).resolve()
+            if self.capture_dir.resolve() not in frame_path.parents or not frame_path.exists():
                 self.send_json({"error": "frame_not_found"}, status=404)
                 return
             body = frame_path.read_bytes()
@@ -6281,9 +6463,85 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     },
                 }
             )
+        elif path == "/api/cctv/mjpeg-upload":
+            camera_id = str(params.get("camera_id", [C920_CAMERA_ID])[0] or C920_CAMERA_ID).strip()[:80]
+            if not camera_id:
+                camera_id = C920_CAMERA_ID
+            name = str(params.get("name", [C920_CAMERA_NAME])[0] or C920_CAMERA_NAME)[:120]
+            location = str(params.get("location", [C920_CAMERA_LOCATION])[0] or C920_CAMERA_LOCATION)[:160]
+            camera = update_camera_heartbeat(self.db_path, camera_id=camera_id, status="online")
+            if camera is None:
+                camera = upsert_camera(self.db_path, camera_id=camera_id, name=name, location=location, status="online")
+                camera = update_camera_heartbeat(self.db_path, camera_id=camera_id, status="online") or camera
+            report = sanitize_probe_report(
+                {
+                    "source": "raw_mjpeg_stream_upload",
+                    "probe": {"available": True, "backend": "raw_mjpeg_stream"},
+                    "capture": {"available": True, "captured": True, "frame_saved": True, "backend": "raw_mjpeg_stream"},
+                }
+            )
+            update_camera_settings(self.db_path, camera_id=camera_id, settings={"last_probe": report})
+            started_at = time.time()
+            frame_count = 0
+            byte_count = 0
+            buffer = bytearray()
+            max_buffer = 16 * 1024 * 1024
+            self.connection.settimeout(10)
+            try:
+                while True:
+                    chunk = self.rfile.read(65536)
+                    if not chunk:
+                        break
+                    byte_count += len(chunk)
+                    buffer.extend(chunk)
+                    while True:
+                        start = buffer.find(b"\xff\xd8")
+                        if start < 0:
+                            if len(buffer) > max_buffer:
+                                del buffer[:-2]
+                            break
+                        end = buffer.find(b"\xff\xd9", start + 2)
+                        if end < 0:
+                            if start > 0:
+                                del buffer[:start]
+                            if len(buffer) > max_buffer:
+                                del buffer[:-2]
+                            break
+                        frame = bytes(buffer[start : end + 2])
+                        del buffer[: end + 2]
+                        frame_count += 1
+                        live_status = save_live_cctv_frame(camera_id, frame, frame_count=frame_count, started_at=started_at)
+                        if frame_count == 1 or frame_count % 30 == 0:
+                            heartbeat_record = record_camera_heartbeat(
+                                self.db_path,
+                                camera_id=camera_id,
+                                status="online",
+                                available=True,
+                                source="raw_mjpeg_stream_upload",
+                                metadata=sanitize_heartbeat_metadata(
+                                    {
+                                        "source": "raw_mjpeg_stream_upload",
+                                        "capture": {"available": True, "captured": True, "backend": "raw_mjpeg_stream", "file_name": live_status.get("file_name"), "size_bytes": live_status.get("size_bytes")},
+                                        "received_fps": live_status.get("received_fps"),
+                                    }
+                                ),
+                            )
+            except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
+                pass
+            elapsed = max(0.001, time.time() - started_at)
+            self.send_json(
+                {
+                    "uploaded_stream": True,
+                    "camera_id": camera_id,
+                    "frames_received": frame_count,
+                    "bytes_received": byte_count,
+                    "received_fps": round(frame_count / elapsed, 2),
+                    "policy": {"actual_frame_pixels_stored_on_server": True, "latest_frame_only": True, "api_response_contains_pixels": False},
+                }
+            )
         elif path == "/api/cctv/frame-upload":
             try:
-                frame = save_uploaded_cctv_frame(payload)
+                frame = save_uploaded_cctv_frame(payload, capture_dir=self.capture_dir)
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, status=400)
                 return
@@ -6678,6 +6936,7 @@ def create_server(host: str, port: int, db_path: str | Path) -> ThreadingHTTPSer
         pass
 
     Handler.db_path = db
+    Handler.capture_dir = capture_dir_for_db(db)
     return ThreadingHTTPServer((host, port), Handler)
 
 

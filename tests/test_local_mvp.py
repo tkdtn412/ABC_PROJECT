@@ -884,7 +884,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('"private_path"', raw)
 
     def test_cctv_frame_upload_makes_latest_real_frame_visible(self):
-        jpeg_bytes = b"\xff\xd8abc-road-c920-frame\xff\xd9"
+        jpeg_bytes = (
+            b"\xff\xd8"
+            b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            b"\xff\xc0\x00\x11\x08\x04\x38\x07\x80\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+            b"\xff\xd9"
+        )
         uploaded = self.post_json(
             "/api/cctv/frame-upload",
             {
@@ -898,7 +903,12 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertTrue(uploaded["uploaded"])
         self.assertEqual(uploaded["frame"]["file_name"], "c920-test-live.jpg")
+        self.assertEqual(uploaded["frame"]["width"], 1920)
+        self.assertEqual(uploaded["frame"]["height"], 1080)
+        self.assertEqual(uploaded["frame"]["frame_quality"]["grade_ko"], "목표 화질")
         self.assertEqual(state["latest_capture"]["file_name"], "c920-test-live.jpg")
+        self.assertEqual(state["current_frame_quality"]["grade_ko"], "목표 화질")
+        self.assertIn("1920×1080", state["current_frame_quality"]["detail_ko"])
         self.assertEqual(state["camera"]["connection"]["status"], "capture_ready")
         self.assertNotIn("image_base64", json.dumps(uploaded, ensure_ascii=False))
         self.assertNotIn("frame_path", json.dumps(uploaded, ensure_ascii=False))
@@ -923,6 +933,9 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn(b"Content-Type: image/jpeg", chunk)
 
         cctv_html = self.html("/cctv-live")
+        self.assertIn("실시간 프레임 화질", cctv_html)
+        self.assertIn("목표 화질", cctv_html)
+        self.assertIn("cctv-live-quality-grade", cctv_html)
         self.assertIn("/api/cctv/stream.mjpg?fps=30", cctv_html)
         self.assertNotIn("/api/cctv/latest-frame?file_name=", cctv_html)
 
