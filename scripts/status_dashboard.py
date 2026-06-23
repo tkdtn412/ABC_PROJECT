@@ -1020,6 +1020,7 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
   <article class="card"><h2>작업 체크리스트</h2><p class="muted">완료만 체크(✓)하고, 진행 중은 ▶, 대기는 ○, 막힘/확인 필요는 !로 구분합니다.</p>{checklist_html(project_checks)}</article>
   <article class="card"><h2>시간별 작업 기록</h2><p class="muted">최근 실제 로그·완료·작업자 heartbeat만 최신순으로 요약합니다.</p><ol class="timeline">{timeline_html((data.get('timeline') or [])[:12])}</ol></article>
 </section>
+<section class="card"><h2>통합 역할 안내</h2><p class="muted">dashboardworker와 qaworker는 별도 장기 프로세스가 없더라도 오프라인 실패가 아닙니다. 현재 반복에서는 통합 작업에 포함되어 9620/9520 실제 화면 반영, py_compile, unittest, smoke, 브라우저 기준 자동 검증으로 처리됩니다.</p></section>
 <section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>
 <section class="card"><h2>핵심 프로세스 상태</h2><p class="muted">불필요한 전체 프로세스 탐색은 하지 않고, 9520 대시보드·9620 앱·카메라 게이트 관제·상태 heartbeat처럼 현재 운영에 필요한 항목만 표시합니다. 대기/별도 없음 worker는 화면에서 제거했습니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>
 <section class="grid">

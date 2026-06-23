@@ -5271,6 +5271,30 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("통합 검증", html)
         self.assertNotIn("iteration 39 coding</p><p class=\"summary-text\">iteration 39 coding", html)
 
+    def test_status_dashboard_always_explains_integrated_dashboard_and_qa_roles(self):
+        from scripts.status_dashboard import render_html
+
+        html = render_html(
+            {
+                "generated_at_display": "2026/06/24 00:52:00",
+                "root": "/tmp/project",
+                "project": {"overall_status": "working", "phase": "status-role-wording", "last_3h_achievements": [], "next_actions": [], "blockers": []},
+                "feature_worker": {"state": "running", "message": "iteration coding"},
+                "camera_gate": {},
+                "codex": {},
+                "cost": {},
+                "ports": {},
+                "process_details": [],
+                "worker_cards": [],
+                "timeline": [],
+            }
+        ).decode("utf-8")
+
+        self.assertIn("통합 역할 안내", html)
+        self.assertIn("dashboardworker와 qaworker는 별도 장기 프로세스가 없더라도 오프라인 실패가 아닙니다.", html)
+        self.assertIn("통합 작업에 포함", html)
+        self.assertIn("자동 검증", html)
+
     def test_background_processor_collects_real_codex_rate_limits_and_hourly_usage(self):
         from scripts.background_processor import collect_codex_usage_status
 
@@ -5612,8 +5636,10 @@ class LocalMvpHttpTests(unittest.TestCase):
             },
         )
         state = self.get_json("/api/dashboard-state")
+        direct_generation = self.get_json("/api/model/event-generation")
         generation = state["model_event_generation"]
         model_html = self.html("/model")
+        developer_html = self.html("/developer")
         raw = json.dumps(generation, ensure_ascii=False)
 
         self.assertEqual(detected["event"]["label"], "road_obstacle")
@@ -5630,12 +5656,18 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(generation["raw_json_link_visible_only_on"], "/developer")
         self.assertEqual(generation["normal_operator_page"], "/model")
         self.assertTrue(generation["privacy"]["metadata_only"])
+        self.assertEqual(direct_generation["generation"]["latest_detector_event"]["event"]["id"], detected["event"]["id"])
+        self.assertEqual(direct_generation["generation"]["fallback_detector_event_count"], 1)
+        invalid_limit = self.get_json_error("/api/model/event-generation?limit=bad", expected_status=400)
+        self.assertEqual(invalid_limit["error"], "invalid_limit")
 
         self.assertIn("최근 fallback 이벤트 생성", model_html)
         self.assertIn("<tr><td>최근 detector 이벤트</td><td>1건</td><td>최근 metadata fallback 이벤트 생성 확인됨</td></tr>", model_html)
         self.assertIn("<tr><td>fallback 생성 이벤트</td><td>1건</td><td>모델 파일 없이 metadata fallback 경로가 이벤트 DB까지 연결됨</td></tr>", model_html)
         self.assertIn("<tr><td>실제 추론 이벤트</td><td>0건</td><td>0건이면 실제 YOLO 완료로 주장하지 않음</td></tr>", model_html)
         self.assertNotIn('href="/api/dashboard-state"', model_html)
+        self.assertNotIn('href="/api/model/event-generation"', model_html)
+        self.assertIn('href="/api/model/event-generation"', developer_html)
         self.assertNotIn("/home/jjy_laptop", raw)
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
