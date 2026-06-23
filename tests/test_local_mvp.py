@@ -5588,6 +5588,36 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_readiness_matrix_endpoint_summarizes_yolo_gates_for_developer_only(self):
+        matrix = self.get_json("/api/model/readiness-matrix")["matrix"]
+        model_html = self.html("/model")
+        dashboard_html = self.html("/dashboard")
+        developer_html = self.html("/developer")
+        raw = json.dumps(matrix, ensure_ascii=False)
+        rows = {row["key"]: row for row in matrix["rows"]}
+
+        self.assertEqual(matrix["scope"], "model_readiness_matrix")
+        self.assertEqual(matrix["normal_operator_page"], "/model")
+        self.assertEqual(matrix["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(matrix["completion_claim_allowed"])
+        self.assertIn("완료로 주장하지 않습니다", matrix["operator_summary_ko"])
+        self.assertEqual(set(rows), {"model_path", "model_file", "dependency", "fallback_event_pipeline", "real_inference", "camera_quality_gate"})
+        self.assertEqual(rows["model_path"]["state_ko"], "미설정")
+        self.assertEqual(rows["fallback_event_pipeline"]["state_ko"], "활성")
+        self.assertEqual(rows["real_inference"]["state_ko"], "비활성")
+        self.assertEqual(rows["camera_quality_gate"]["state_ko"], "미통과")
+        self.assertFalse(matrix["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(matrix["privacy"]["contains_private_paths"])
+        self.assertFalse(matrix["privacy"]["contains_secret_values"])
+        self.assertFalse(matrix["privacy"]["contains_frame_pixels"])
+        self.assertNotIn('href="/api/model/readiness-matrix"', model_html)
+        self.assertNotIn('href="/api/model/readiness-matrix"', dashboard_html)
+        self.assertIn('href="/api/model/readiness-matrix"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_fallback_smoke_is_dry_run_and_developer_only_raw_link(self):
         before = self.get_json("/api/summary")["event_count"]
         smoke = self.get_json("/api/model/fallback-smoke")["smoke"]
