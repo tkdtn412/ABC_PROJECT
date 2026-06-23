@@ -922,6 +922,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("dependency_status", model_status)
         self.assertIn("operator_state_ko", model_status["dependency_status"])
         self.assertIn("next_step_ko", model_status["dependency_status"])
+        self.assertEqual(model_status["configuration"]["model_path_env_keys"], ["ABC_DETECTOR_MODEL_PATH", "ABC_YOLO11_MODEL"])
+        self.assertIsNone(model_status["configuration"]["selected_model_path_env_key"])
+        self.assertFalse(model_status["configuration"]["model_path_value_exposed"])
+        self.assertEqual(model_status["configuration"]["operator_config_status_ko"], "모델 경로 env 미설정")
         self.assertIn("operator_gate_checklist", model_status)
         self.assertIn("model_operator_gate", model_status)
         self.assertIn("유료 GPU", model_html)
@@ -954,6 +958,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(checklist["real_inference_active"]["state_ko"], "비활성")
         self.assertEqual(checklist["camera_quality_gate"]["state_ko"], "미통과")
         self.assertEqual(dashboard_state["detector"]["public_state"], model_status["public_state"])
+        self.assertEqual(dashboard_state["detector"]["configuration"]["operator_config_status_ko"], "모델 경로 env 미설정")
         self.assertEqual(public_status["detector"]["operator_next_step_ko"], model_status["operator_next_step_ko"])
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
         self.assertNotIn("token_hash", raw)
@@ -5444,6 +5449,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("운영자 모델 판정표", rendered)
         self.assertIn("모델 운영 게이트 요약", rendered)
         self.assertIn("fallback 이벤트 파이프라인", rendered)
+        self.assertIn("모델 설정 원천", rendered)
+        self.assertIn("<tr><td>허용 env 키</td><td><code>ABC_DETECTOR_MODEL_PATH, ABC_YOLO11_MODEL</code></td><td>둘 중 하나에 로컬 YOLO11 모델 파일 경로를 설정</td></tr>", rendered)
+        self.assertIn("<tr><td>선택된 env 키</td><td>없음</td><td>모델 경로 env 미설정</td></tr>", rendered)
+        self.assertIn("<tr><td>경로값 공개</td><td>아니오</td><td>절대경로/비공개 파일 위치는 화면에 렌더링하지 않음</td></tr>", rendered)
         self.assertIn("실제 추론 완료와 카메라 게이트 통과를 분리해서 표시합니다. 하나라도 대기 상태이면 완료로 주장하지 않습니다.", rendered)
         self.assertIn("<th>게이트</th><th>현재 상태</th><th>판정</th><th>다음 조치</th>", rendered)
         self.assertIn("<td>모델 경로 설정</td><td>미설정</td><td>대기</td><td>ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL을 로컬 모델 파일로 설정하세요.</td>", rendered)
@@ -5477,6 +5486,25 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/jjy_laptop", rendered)
         self.assertNotIn("/home/ubuntu", rendered)
         self.assertNotIn("token_hash", rendered)
+
+    def test_model_configuration_reports_selected_env_key_without_path_value(self):
+        missing_model = str(Path(self.tmp.name) / "private" / "missing-yolo11.pt")
+
+        with patch.dict(os.environ, {"ABC_YOLO11_MODEL": missing_model, "ABC_DETECTOR_MODEL_PATH": ""}, clear=False):
+            status = self.get_json("/api/model/status")["detector"]
+            state = self.get_json("/api/dashboard-state")
+            rendered = self.html("/model")
+        raw = json.dumps({"status": status, "state": state}, ensure_ascii=False)
+
+        self.assertEqual(status["configuration"]["selected_model_path_env_key"], "ABC_YOLO11_MODEL")
+        self.assertEqual(status["configuration"]["operator_config_status_ko"], "ABC_YOLO11_MODEL 설정됨")
+        self.assertFalse(status["configuration"]["model_path_value_exposed"])
+        self.assertEqual(state["detector"]["configuration"]["selected_model_path_env_key"], "ABC_YOLO11_MODEL")
+        self.assertIn("<tr><td>선택된 env 키</td><td>ABC_YOLO11_MODEL</td><td>ABC_YOLO11_MODEL 설정됨</td></tr>", rendered)
+        self.assertNotIn(missing_model, raw)
+        self.assertNotIn(str(Path(missing_model).parent), raw)
+        self.assertNotIn(missing_model, rendered)
+        self.assertNotIn(str(Path(missing_model).parent), rendered)
 
     def test_model_event_pipeline_endpoint_and_developer_link_are_advanced_only(self):
         pipeline = self.get_json("/api/model/event-pipeline")["pipeline"]
