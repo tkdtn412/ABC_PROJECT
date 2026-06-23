@@ -7,9 +7,11 @@ import html
 import json
 import os
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -68,6 +70,8 @@ C920_CAMERA_LOCATION = os.getenv("ABC_C920_CAMERA_LOCATION", "현재 노트북 U
 C920_TARGET_WIDTH = 1920
 C920_TARGET_HEIGHT = 1080
 C920_TARGET_FPS = 30.0
+LIVE_FRAME_LOCK = threading.Lock()
+LIVE_FRAME_CACHE: dict[str, Any] = {}
 EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
     "password_hash",
@@ -330,7 +334,7 @@ def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> 
  <section class=\"card\"><div class=\"label\">마지막 프레임</div><div class=\"metric\" id=\"cctv-live-frame-name\">{html.escape(str(latest_text))}</div><p class=\"small\">DB/manifest에 있는 실제 수신 기록만 표시</p></section>
  <section class=\"card\"><div class=\"label\">실시간 프레임 화질</div><div class=\"metric\" id=\"cctv-live-quality-grade\">{html.escape(str(quality_grade))}</div><p class=\"small\" id=\"cctv-live-quality-detail\">{html.escape(str(quality_detail))}</p></section>
 </div>
-<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 서버가 받은 최신 1920×1080 프레임을 MJPEG로 30fps 송출하는 대시보드 스트림입니다. 전체 로컬 경로와 민감한 stream URL은 화면에 표시하지 않습니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p></section>
+<section class=\"card ok\"><h2>실시간 영상 영역</h2><p class=\"small\">아래 이미지는 노트북에서 직접 송출하는 1920×1080 30fps 로컬 스트림을 우선 표시합니다. 로컬 스트림이 열리지 않는 원격 브라우저에서는 AWS 보조 스트림으로 자동 fallback합니다.</p><div style=\"background:#05070a;border:1px solid #334155;border-radius:8px;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;overflow:hidden\"><img id=\"cctv-live-img\" alt=\"C920 CCTV 실시간 영상\" style=\"max-width:100%;max-height:100%;display:none\"><span id=\"cctv-live-empty\" class=\"small\">수신된 실제 프레임 대기 중</span></div><p class=\"small\" id=\"cctv-live-status\">실시간 갱신 준비</p><p class=\"small\" id=\"cctv-live-source\">표시 경로 확인 중</p></section>
 <section class=\"card ok\"><h2>현재/추후 전송 경로</h2><table><thead><tr><th>구분</th><th>경로</th><th>상태</th></tr></thead><tbody><tr><td>지금</td><td>노트북 C920 → 백그라운드 서버 즉시 전송</td><td>테스트용 직접 연결</td></tr><tr><td>추후</td><td>노트북 → GPU 서버 → 분석결과+오버레이+카메라 → 백그라운드 서버</td><td>파이프라인 확장 예정</td></tr></tbody></table></section>
 <section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다. 장치명이 다르면 <code>--windows-device-name</code>만 C920 실제 이름으로 바꾸면 됩니다.</p><pre>python3 scripts/camera_sender.py --server-url http://127.0.0.1:9620 --camera-id {html.escape(C920_CAMERA_ID)} --name "{html.escape(C920_CAMERA_NAME)}" --windows-dshow --windows-device-name "Logitech HD Pro Webcam C920" --probe-camera --capture-frame --probe-report --heartbeat --sync-settings</pre></section>
 <script>
@@ -350,11 +354,24 @@ async function refreshCctvLive() {{
     document.getElementById('cctv-live-quality-detail').textContent = quality.detail_ko || '실제 프레임 수신 후 자동 표시';
     const img = document.getElementById('cctv-live-img');
     const empty = document.getElementById('cctv-live-empty');
+    const source = document.getElementById('cctv-live-source');
     if (latest && latest.file_name) {{
       if (img.dataset.streamStarted !== '1') {{
-        img.src = `/api/cctv/stream.mjpg?fps=30&t=${{Date.now()}}`;
+        const localDirect = `http://127.0.0.1:9786/stream.mjpg?fps=30&t=${{Date.now()}}`;
+        const awsFallback = `/api/cctv/stream.mjpg?fps=30&t=${{Date.now()}}`;
+        img.dataset.fallbackSrc = awsFallback;
+        img.src = localDirect;
         img.dataset.streamStarted = '1';
-        img.onerror = () => {{ img.dataset.streamStarted = '0'; setTimeout(refreshCctvLive, 500); }};
+        if (source) source.textContent = '표시 경로: 노트북 로컬 직접 스트림 우선 (127.0.0.1:9786), 실패 시 AWS fallback';
+        img.onerror = () => {{
+          if (img.dataset.fallbackSrc && img.src !== new URL(img.dataset.fallbackSrc, window.location.href).href) {{
+            img.src = img.dataset.fallbackSrc;
+            if (source) source.textContent = '표시 경로: AWS fallback stream';
+          }} else {{
+            img.dataset.streamStarted = '0';
+            setTimeout(refreshCctvLive, 500);
+          }}
+        }};
       }}
       img.style.display = 'block';
       empty.style.display = 'none';
@@ -1878,6 +1895,18 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
         tmp_status_path = status_path.with_name(f".{status_path.name}.upload.{time.time_ns()}.tmp")
         tmp_status_path.write_text(json.dumps(live_status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
         tmp_status_path.replace(status_path)
+        with LIVE_FRAME_LOCK:
+            LIVE_FRAME_CACHE.clear()
+            LIVE_FRAME_CACHE.update(
+                {
+                    "body": frame_bytes,
+                    "content_type": content_type,
+                    "file_name": frame_path.name,
+                    "mtime": time.time(),
+                    "frame_count": live_status["frame_count"],
+                    "source": "frame_upload",
+                }
+            )
     manifest_path = safe_dir / "capture_manifest.jsonl"
     with manifest_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
@@ -1950,6 +1979,18 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     tmp_status_path = status_path.with_name(f".{status_path.name}.{frame_count}.{time.time_ns()}.tmp")
     tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     tmp_status_path.replace(status_path)
+    with LIVE_FRAME_LOCK:
+        LIVE_FRAME_CACHE.clear()
+        LIVE_FRAME_CACHE.update(
+            {
+                "body": frame_bytes,
+                "content_type": "image/jpeg",
+                "file_name": file_name,
+                "mtime": time.time(),
+                "frame_count": frame_count,
+                "source": status["source"],
+            }
+        )
     return status
 
 
@@ -1968,21 +2009,32 @@ def _read_safe_frame(capture_dir: Path, file_name: str) -> tuple[bytes | None, s
 
 
 def latest_cctv_frame_bytes(capture_dir: Path = CAPTURE_DIR) -> tuple[bytes | None, str | None, str | None]:
-    """Read the freshest CCTV frame; avoid stale live_status after sender switches."""
-    now = time.time()
+    """Read the freshest CCTV frame without manifest scans on the hot MJPEG path."""
+    with LIVE_FRAME_LOCK:
+        cached_body = LIVE_FRAME_CACHE.get("body")
+        cached_mtime = float(LIVE_FRAME_CACHE.get("mtime") or 0.0)
+        if isinstance(cached_body, bytes) and time.time() - cached_mtime <= 2.0:
+            return (
+                cached_body,
+                str(LIVE_FRAME_CACHE.get("content_type") or "image/jpeg"),
+                str(LIVE_FRAME_CACHE.get("file_name") or "live.jpg"),
+            )
+
     live_status = read_live_cctv_status(capture_dir)
     if live_status and float(live_status.get("age_seconds") or 999.0) <= 2.0:
         body, content_type, file_name, _mtime = _read_safe_frame(capture_dir, str(live_status.get("file_name") or ""))
         if body is not None:
             return body, content_type, file_name
-    # Fallback only when the live latest-frame path is absent/stale. Reading the
-    # manifest on every MJPEG frame is too slow and creates visible buffering.
+
+    # Manifest lookup can touch a growing jsonl file. Keep it out of the normal live
+    # streaming loop and use it only as a stale/no-live fallback.
     summary = list_local_capture_records(capture_dir, limit=1)
     records = summary.get("records", []) if isinstance(summary, dict) else []
-    if not records:
-        return None, None, None
-    body, content_type, file_name, _mtime = _read_safe_frame(capture_dir, str(records[0].get("file_name") or ""))
-    return body, content_type, file_name
+    if records:
+        body, content_type, file_name, _mtime = _read_safe_frame(capture_dir, str(records[0].get("file_name") or ""))
+        if body is not None:
+            return body, content_type, file_name
+    return None, None, None
 
 
 def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dict[str, Any]:
@@ -3345,12 +3397,14 @@ def admin_smoke_plan() -> dict[str, Any]:
             "local": {
                 "landing": LOCAL_ADMIN_URL,
                 "health": f"{LOCAL_ADMIN_URL}api/health",
+                "summary": f"{LOCAL_ADMIN_URL}api/summary",
                 "dashboard_state": f"{LOCAL_ADMIN_URL}api/dashboard-state",
                 "status": f"{LOCAL_ADMIN_URL}api/status",
             },
             "wifi": {
                 "landing": WIFI_ADMIN_URL,
                 "health": f"{WIFI_ADMIN_URL}api/health",
+                "summary": f"{WIFI_ADMIN_URL}api/summary",
                 "dashboard_state": f"{WIFI_ADMIN_URL}api/dashboard-state",
                 "status": f"{WIFI_ADMIN_URL}api/status",
             },
@@ -3395,6 +3449,7 @@ def admin_smoke_plan() -> dict[str, Any]:
         ],
         "manual_commands": [
             "curl -fsS http://127.0.0.1:9620/api/health",
+            "curl -fsS http://127.0.0.1:9620/api/summary",
             "curl -fsS http://127.0.0.1:9620/api/dashboard-state",
             "curl -fsS http://127.0.0.1:9620/api/admin-first-screen",
             "curl -fsS http://127.0.0.1:9620/api/admin-login-flow",
@@ -3434,6 +3489,7 @@ def admin_operator_smoke_commands() -> list[dict[str, str]]:
     return [
         {"label": "첫 화면 로그인/회원가입", "command": "curl -fsS http://127.0.0.1:9620/ | head"},
         {"label": "local health", "command": "curl -fsS http://127.0.0.1:9620/api/health"},
+        {"label": "local summary", "command": "curl -fsS http://127.0.0.1:9620/api/summary"},
         {"label": "첫 화면 계약", "command": "curl -fsS http://127.0.0.1:9620/api/admin-first-screen"},
         {"label": "로그인 흐름 계약", "command": "curl -fsS http://127.0.0.1:9620/api/admin-login-flow"},
         {"label": "랜딩 세션 정책", "command": "curl -fsS http://127.0.0.1:9620/api/admin-landing-session-policy"},
@@ -4792,26 +4848,6 @@ def _admin_surface_notice_html(active_path: str) -> str:
     )
 
 
-def _live_reflection_notice_html(active_path: str) -> str:
-    canonical_path = canonical_admin_page(active_path)
-    if canonical_path == "/developer":
-        advanced_note = "이 화면에서 raw JSON, curl, smoke 결과를 직접 확인할 수 있습니다."
-    else:
-        advanced_note = "raw JSON, curl, smoke 결과는 고급/API 화면에서만 확인합니다."
-    return (
-        '<section class="page-guide live-reflection" aria-label="라이브 반영 확인">'
-        '<div><span>라이브 반영 확인</span>'
-        "<strong>9620 제품 관리자 화면은 로컬/Wi-Fi 주소로 같은 route를 확인합니다.</strong>"
-        "<table><thead><tr><th>확인 대상</th><th>열 위치</th><th>판정 방식</th></tr></thead><tbody>"
-        f'<tr><td>로컬 9620</td><td><a href="{LOCAL_ADMIN_URL}">{LOCAL_ADMIN_URL}</a></td><td>현재 관리자 UI가 즉시 반영되는 기준</td></tr>'
-        f'<tr><td>Wi-Fi 9620</td><td><a href="{WIFI_ADMIN_URL}">{WIFI_ADMIN_URL}</a></td><td>네트워크 경로가 열려 있으면 같은 화면 확인</td></tr>'
-        '<tr><td>작업 현황 9520</td><td><a href="/work-status">/work-status</a></td><td>worker/비용/Codex 상태는 제품 화면과 분리</td></tr>'
-        "</tbody></table>"
-        f'<p class="small">{html.escape(advanced_note)}</p></div>'
-        "</section>"
-    )
-
-
 def _admin_layout(title: str, active_path: str, content: str) -> bytes:
     nav = _admin_nav_html(active_path)
     page_badge = (
@@ -4827,7 +4863,7 @@ def _admin_layout(title: str, active_path: str, content: str) -> bytes:
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(PROJECT_NAME)} {html.escape(title)}</title><style>{_admin_css()}</style></head>
 <body data-page-route="{html.escape(active_path)}"><header class="top"><div class="top-inner"><a class="brand" href="/dashboard">{PROJECT_NAME}</a>{nav}</div></header>
-<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_live_reflection_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
+<main class="page"><p class="small route-chip">현재 페이지: <code>{html.escape(active_path)}</code> / 페이지 구분: {html.escape(page_badge)}</p>{_admin_breadcrumb_html(active_path, title)}{_route_flow_controls(active_path)}{_page_task_guide_html(active_path)}{_page_route_identity_html(active_path)}{_page_operator_handoff_html(active_path)}{_admin_surface_notice_html(active_path)}{_page_boundary_notice_html(active_path)}{_page_split_status_html(active_path)}{_page_role_summary_html(active_path)}{_page_access_scope_html(active_path)}{content}</main>{_admin_auth_gate_script(active_path)}</body></html>"""
     return body.encode("utf-8")
 
 
@@ -5946,6 +5982,7 @@ refreshCurrentSession();
 <section class="card"><h2>라이브 smoke URL 표</h2><table><thead><tr><th>대상</th><th>로컬</th><th>Wi-Fi</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><a href="{html.escape(smoke['local']['landing'])}">{html.escape(smoke['local']['landing'])}</a></td><td><a href="{html.escape(smoke['wifi']['landing'])}">{html.escape(smoke['wifi']['landing'])}</a></td></tr>
 <tr><td>health</td><td><a href="{html.escape(smoke['local']['health'])}">{html.escape(smoke['local']['health'])}</a></td><td><a href="{html.escape(smoke['wifi']['health'])}">{html.escape(smoke['wifi']['health'])}</a></td></tr>
+<tr><td>summary</td><td><a href="{html.escape(smoke['local']['summary'])}">{html.escape(smoke['local']['summary'])}</a></td><td><a href="{html.escape(smoke['wifi']['summary'])}">{html.escape(smoke['wifi']['summary'])}</a></td></tr>
 <tr><td>dashboard-state</td><td><a href="{html.escape(smoke['local']['dashboard_state'])}">{html.escape(smoke['local']['dashboard_state'])}</a></td><td><a href="{html.escape(smoke['wifi']['dashboard_state'])}">{html.escape(smoke['wifi']['dashboard_state'])}</a></td></tr>
 <tr><td>status</td><td><a href="{html.escape(smoke['local']['status'])}">{html.escape(smoke['local']['status'])}</a></td><td><a href="{html.escape(smoke['wifi']['status'])}">{html.escape(smoke['wifi']['status'])}</a></td></tr>
 </tbody></table><p class="small">이 표는 고급/API 전용이며, 일반 운영 페이지에는 raw JSON/API smoke 링크를 표시하지 않습니다.</p></section>
@@ -6183,7 +6220,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 if frame is None:
                     time.sleep(min(0.1, frame_interval))
                     continue
-                signature = (file_name, len(frame), binascii.crc32(frame))
+                signature = (file_name, len(frame), zlib.crc32(frame))
                 now = time.time()
                 if signature == last_signature and now - last_send_at < 0.5:
                     time.sleep(min(0.02, frame_interval))

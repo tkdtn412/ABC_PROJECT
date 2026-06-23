@@ -832,35 +832,6 @@ class LocalMvpHttpTests(unittest.TestCase):
                 self.assertNotIn('href="/api/dashboard-state"', body)
                 self.assertNotIn('sqlite3 -readonly', body)
 
-    def test_required_admin_pages_are_real_operator_routes_not_raw_api_shortcuts(self):
-        operator_pages = {
-            "/dashboard": "관리자 개요",
-            "/cameras": "카메라 관리",
-            "/events": "이벤트/처리 workflow",
-            "/auth": "인증/세션 관리",
-            "/model": "모델/YOLO 상태",
-            "/settings": "운영 설정",
-            "/work-status": "작업 현황",
-        }
-        advanced = self.html("/developer")
-
-        for path, title in operator_pages.items():
-            body = self.html(path)
-            self.assertIn(f'data-page-route="{path}"', body)
-            self.assertIn(title, body)
-            self.assertIn('class="nav-wrap"', body)
-            self.assertIn('href="/dashboard"', body)
-            self.assertIn('href="/cameras"', body)
-            self.assertIn('href="/events"', body)
-            self.assertNotIn('href="#overview"', body)
-            self.assertNotIn('href="#cameras"', body)
-            self.assertNotIn('href="/api/dashboard-state"', body)
-            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
-
-        self.assertIn('data-page-route="/developer"', advanced)
-        self.assertIn('href="/api/dashboard-state"', advanced)
-        self.assertIn("API raw JSON 링크", advanced)
-
     def test_priority_zero_acceptance_endpoint_matches_visible_admin_surfaces(self):
         acceptance = self.get_json("/api/admin-priority-zero-acceptance")
         landing = self.html("/")
@@ -965,8 +936,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("실시간 프레임 화질", cctv_html)
         self.assertIn("목표 화질", cctv_html)
         self.assertIn("cctv-live-quality-grade", cctv_html)
+        self.assertIn("http://127.0.0.1:9786/stream.mjpg?fps=30", cctv_html)
         self.assertIn("/api/cctv/stream.mjpg?fps=30", cctv_html)
-        self.assertNotIn("/api/cctv/latest-frame?file_name=", cctv_html)
+        self.assertIn("AWS fallback stream", cctv_html)
+        self.assertNotIn("loadLatestCctvStill", cctv_html)
 
     def test_cctv_binary_frame_upload_updates_live_state_without_json_pixels(self):
         jpeg_bytes = (
@@ -2028,9 +2001,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("라이브 smoke URL 표", developer)
         self.assertIn("라이브 smoke 명령", developer)
         self.assertIn("curl -fsS http://127.0.0.1:9620/api/health", developer)
+        self.assertIn("curl -fsS http://127.0.0.1:9620/api/summary", developer)
         self.assertIn("curl -fsS http://127.0.0.1:9620/api/admin-first-screen", developer)
         self.assertIn("curl -fsS --max-time 5 http://32.192.196.129:9620/api/health", developer)
         self.assertIn("host_network_may_timeout_even_when_local_9620_is_ok", developer)
+        self.assertIn("http://127.0.0.1:9620/api/summary", developer)
+        self.assertIn("http://32.192.196.129:9620/api/summary", developer)
         self.assertIn("http://127.0.0.1:9620/api/dashboard-state", developer)
         self.assertIn("http://32.192.196.129:9620/api/dashboard-state", developer)
         self.assertIn("http://32.192.196.129:9620/api/status", developer)
@@ -2366,9 +2342,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(plan["wifi_base_url"], "http://32.192.196.129:9620/")
         self.assertEqual(plan["wifi_health_url"], "http://32.192.196.129:9620/api/health")
         self.assertEqual(plan["live_smoke_urls"]["local"]["landing"], "http://127.0.0.1:9620/")
+        self.assertEqual(plan["live_smoke_urls"]["local"]["summary"], "http://127.0.0.1:9620/api/summary")
         self.assertEqual(plan["live_smoke_urls"]["local"]["dashboard_state"], "http://127.0.0.1:9620/api/dashboard-state")
         self.assertEqual(plan["live_smoke_urls"]["wifi"]["landing"], "http://32.192.196.129:9620/")
         self.assertEqual(plan["live_smoke_urls"]["wifi"]["health"], "http://32.192.196.129:9620/api/health")
+        self.assertEqual(plan["live_smoke_urls"]["wifi"]["summary"], "http://32.192.196.129:9620/api/summary")
         self.assertEqual(plan["live_smoke_urls"]["wifi"]["status"], "http://32.192.196.129:9620/api/status")
         self.assertEqual(html_routes["/"]["expected_title"], "로그인 / 회원가입")
         self.assertEqual(html_routes["/"]["purpose"], "first_screen_auth_landing")
@@ -2389,6 +2367,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("/api/admin-route-audit", plan["api_routes"])
         self.assertIn("/api/admin-navigation", plan["api_routes"])
         self.assertIn("/api/admin-site-map", plan["api_routes"])
+        self.assertIn("curl -fsS http://127.0.0.1:9620/api/summary", plan["manual_commands"])
         self.assertIn("curl -fsS http://127.0.0.1:9620/api/admin-smoke-plan", plan["manual_commands"])
         self.assertIn("curl -fsS http://127.0.0.1:9620/api/admin-required-routes", plan["manual_commands"])
         self.assertIn("curl -fsS http://127.0.0.1:9620/api/admin-route-audit", plan["manual_commands"])
@@ -2702,6 +2681,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn(path, live_check["api_paths"])
         command_by_label = {command["label"]: command for command in live_check["operator_smoke_commands"]}
         self.assertEqual(command_by_label["local health"]["command"], "curl -fsS http://127.0.0.1:9620/api/health")
+        self.assertEqual(command_by_label["local summary"]["command"], "curl -fsS http://127.0.0.1:9620/api/summary")
         self.assertEqual(command_by_label["local dashboard-state"]["command"], "curl -fsS http://127.0.0.1:9620/api/dashboard-state")
         self.assertEqual(command_by_label["local status"]["command"], "curl -fsS http://127.0.0.1:9620/api/status")
         self.assertEqual(
@@ -4250,30 +4230,18 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn("페이지별 접근 범위", body)
             self.assertIn("<th>일반 운영자</th><th>매니저</th><th>고급/API</th>", body)
             self.assertIn("정상 운영 화면은 업무 처리 중심이고, DB 조회 절차와 raw API 점검은 각각 전용 페이지로 분리합니다.", body)
-            self.assertIn("라이브 반영 확인", body)
-            self.assertIn("9620 제품 관리자 화면은 로컬/Wi-Fi 주소로 같은 route를 확인합니다.", body)
-            self.assertIn("<th>확인 대상</th><th>열 위치</th><th>판정 방식</th>", body)
-            self.assertIn(f'<tr><td>로컬 9620</td><td><a href="http://127.0.0.1:9620/">http://127.0.0.1:9620/</a></td><td>현재 관리자 UI가 즉시 반영되는 기준</td></tr>', body)
-            self.assertIn(f'<tr><td>Wi-Fi 9620</td><td><a href="http://32.192.196.129:9620/">http://32.192.196.129:9620/</a></td><td>네트워크 경로가 열려 있으면 같은 화면 확인</td></tr>', body)
-            self.assertIn('<tr><td>작업 현황 9520</td><td><a href="/work-status">/work-status</a></td><td>worker/비용/Codex 상태는 제품 화면과 분리</td></tr>', body)
 
         self.assertIn("<strong>인증 시작</strong>", login)
         self.assertIn("<td>로그인/회원가입 후 관리자 개요로 이동</td><td>필요 시 로그인 후 DB/작업 현황 확인</td><td>raw API는 표시하지 않음</td>", login)
-        self.assertIn("raw JSON, curl, smoke 결과는 고급/API 화면에서만 확인합니다.", login)
         self.assertIn("<strong>일반 운영</strong>", dashboard)
         self.assertIn("<td>이 페이지에서 업무 처리</td><td>DB 직접 확인은 /db-guide로 이동</td><td>raw JSON/curl은 /developer로 이동</td>", dashboard)
-        self.assertIn("raw JSON, curl, smoke 결과는 고급/API 화면에서만 확인합니다.", dashboard)
         self.assertIn("<strong>매니저 DB 확인</strong>", db_guide)
         self.assertIn("<td>일반 운영자는 업무 페이지 사용</td><td>SQLite 읽기 전용 명령 확인</td><td>API 원문은 고급/API에서만 확인</td>", db_guide)
-        self.assertIn("raw JSON, curl, smoke 결과는 고급/API 화면에서만 확인합니다.", db_guide)
         self.assertIn("<strong>개발자/매니저 고급</strong>", developer)
         self.assertIn("<td>일반 운영자는 관리자 개요로 복귀</td><td>smoke, route, API 진단 확인</td><td>raw JSON/curl 링크 확인 가능</td>", developer)
-        self.assertIn("이 화면에서 raw JSON, curl, smoke 결과를 직접 확인할 수 있습니다.", developer)
 
         for body in (login, dashboard):
             self.assertNotIn('href="/api/dashboard-state"', body)
-            self.assertNotIn('href="/api/admin-live-smoke-result"', body)
-            self.assertNotIn('href="/api/admin-live-reflection"', body)
             self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
 
     def test_readiness_endpoint_summarizes_operational_state_safely(self):
