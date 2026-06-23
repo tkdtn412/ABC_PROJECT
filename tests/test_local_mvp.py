@@ -5485,6 +5485,59 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/jjy_laptop/private", raw)
         self.assertNotIn('"private_path"', raw)
 
+    def test_camera_attention_queue_lists_stale_or_offline_without_private_fields(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "queue-stale-cam",
+                "name": "지연 카메라",
+                "location": "local",
+                "status": "online",
+                "stream_url": "http://127.0.0.1:9621/private-video",
+                "settings": {"private_path": "/home/jjy_laptop/private/frame.jpg"},
+                "heartbeat_interval_seconds": 5,
+            },
+        )
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "queue-offline-cam",
+                "name": "오프라인 카메라",
+                "location": "local",
+                "status": "offline",
+                "stream_url": "rtsp://private.local/camera",
+            },
+        )
+        old_seen = (datetime.now(timezone.utc) - timedelta(seconds=20)).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("update cameras set last_seen_at=? where camera_id='queue-stale-cam'", (old_seen,))
+            conn.commit()
+
+        queue = self.get_json("/api/cameras/attention-queue")
+        invalid_limit = self.get_json_error("/api/cameras/attention-queue?limit=bad", expected_status=400)
+        cameras_html = self.html("/cameras")
+        developer_html = self.html("/developer")
+        raw = json.dumps({"queue": queue, "invalid": invalid_limit}, ensure_ascii=False)
+        by_id = {camera["camera_id"]: camera for camera in queue["cameras"]}
+
+        self.assertEqual(queue["operator_page"], "/cameras")
+        self.assertEqual(queue["developer_raw_json_page"], "/developer")
+        self.assertIn("queue-stale-cam", by_id)
+        self.assertIn("queue-offline-cam", by_id)
+        self.assertEqual(by_id["queue-stale-cam"]["health_status"], "stale")
+        self.assertEqual(by_id["queue-offline-cam"]["health_status"], "offline")
+        self.assertIn("recommended_action", by_id["queue-stale-cam"])
+        self.assertEqual(invalid_limit["error"], "invalid_limit")
+        self.assertIn("조치 필요 카메라", cameras_html)
+        self.assertIn('href="/cameras?health=stale"', cameras_html)
+        self.assertNotIn('href="/api/cameras/attention-queue"', cameras_html)
+        self.assertIn('href="/api/cameras/attention-queue"', developer_html)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("private-video", raw)
+        self.assertNotIn("rtsp://private.local", raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"private_path"', raw)
+
     def test_recent_capture_manifest_api_is_local_metadata_only(self):
         from app import server
         from scripts.camera_sender import write_capture_manifest

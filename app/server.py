@@ -1828,6 +1828,57 @@ def public_camera_health_status(db_path: Path) -> dict[str, Any]:
     }
 
 
+def public_camera_attention_queue(db_path: Path, *, limit: int = 20) -> dict[str, Any]:
+    """Return stale/offline cameras that need operator attention, without private fields."""
+    now = datetime.now(timezone.utc)
+    cameras = [public_camera(camera, now=now) for camera in list_cameras(db_path)]
+    attention = []
+    for camera in cameras:
+        health = camera.get("health", {}) if isinstance(camera.get("health"), dict) else {}
+        connection = camera.get("connection", {}) if isinstance(camera.get("connection"), dict) else {}
+        health_status = str(health.get("health_status") or "unknown")
+        if health_status not in {"stale", "offline"}:
+            continue
+        priority = 1 if health_status == "offline" else 2
+        attention.append(
+            {
+                "camera_id": camera.get("camera_id", ""),
+                "name": camera.get("name", ""),
+                "status": camera.get("status", "unknown"),
+                "health_status": health_status,
+                "last_seen_at": camera.get("last_seen_at"),
+                "seconds_since_seen": health.get("seconds_since_seen"),
+                "stale_after_seconds": health.get("stale_after_seconds"),
+                "connection_status": connection.get("status", "unknown"),
+                "priority": priority,
+                "recommended_action": (
+                    "카메라 전원/프로세스와 heartbeat sender를 즉시 확인"
+                    if health_status == "offline"
+                    else "heartbeat sender 지연 여부와 네트워크/캡처 루프 확인"
+                ),
+            }
+        )
+    attention.sort(key=lambda row: (int(row["priority"]), -(int(row.get("seconds_since_seen") or 0)), str(row["camera_id"])))
+    attention = attention[: max(1, min(100, limit))]
+    return {
+        "generated_at": utc_now(),
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "queue_count": len(attention),
+        "attention_statuses": ["offline", "stale"],
+        "cameras": attention,
+        "operator_page": "/cameras",
+        "developer_raw_json_page": "/developer",
+        "privacy": {
+            "metadata_only": True,
+            "contains_stream_urls": False,
+            "contains_private_paths": False,
+            "contains_real_camera_pixels": False,
+            "contains_auth_hashes": False,
+        },
+    }
+
+
 def readiness_status(db_path: Path) -> dict[str, Any]:
     """Return a product-readiness summary without secrets, paths, or pixels."""
     camera_health = public_camera_health_status(db_path)
@@ -6606,6 +6657,7 @@ setInterval(refreshOverviewCards, 30000);
 <tr><td>연결 상태</td><td>{html.escape(str(primary_camera.get('connection', {}).get('status')))}</td></tr>
 </tbody></table><p class="small">운영 화면에는 raw JSON 링크를 두지 않습니다. 주 카메라 계약 원문 확인은 <code>/developer</code> 고급/API에서만 진행합니다.</p></section>
 <section class="card"><h2>카메라 목록</h2>{_camera_table(filtered_cameras)}</section>
+<section class="card warning"><h2>조치 필요 카메라</h2><p class="small">stale/offline 카메라는 상태 필터로 바로 확인합니다. 원문 JSON은 일반 운영 화면에 표시하지 않고 고급/API 화면에서만 확인합니다.</p><p><a class="button" href="/cameras?health=stale">stale 카메라 보기</a> <a class="button" href="/cameras?health=offline">offline 카메라 보기</a></p></section>
 <section class="card"><h2>카메라별 이벤트 요약</h2><p class="small">카메라별 신규/확인/해결 workload를 민감 detail 없이 집계합니다.</p>{_camera_event_summary_table(camera_events)}</section>
 <section class="card"><h2>카메라 연결/capture 상태</h2><p class="small">현재 capture는 개발용 로컬 저장만 허용되며, 화면에는 파일명/상태 metadata만 표시합니다. 실제 프레임/영상은 일반 UI에서 노출하지 않습니다.</p></section>
 <section class="card ok"><h2>한 대 카메라 개발 점검</h2>
@@ -7105,7 +7157,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
@@ -7434,6 +7486,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif path == "/api/cameras/health":
             self.send_json(public_camera_health_status(self.db_path))
+        elif path == "/api/cameras/attention-queue":
+            try:
+                limit = max(1, min(100, int(params.get("limit", ["20"])[0] or 20)))
+            except ValueError:
+                self.send_json({"error": "invalid_limit"}, status=400)
+                return
+            self.send_json(public_camera_attention_queue(self.db_path, limit=limit))
         elif path == "/api/cameras/event-summary":
             self.send_json(public_camera_event_summary(self.db_path))
         elif path == "/api/cameras/heartbeats":
