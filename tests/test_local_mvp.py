@@ -6874,6 +6874,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn(token, raw)
 
+    def test_auth_logout_policy_is_developer_only_and_privacy_safe(self):
+        policy = self.get_json("/api/auth/logout-policy")
+        developer = self.html("/developer")
+        session_page = self.html("/session")
+        auth_page = self.html("/auth")
+        dashboard = self.html("/dashboard")
+        raw = json.dumps(policy, ensure_ascii=False)
+        by_path = {endpoint["path"]: endpoint for endpoint in policy["endpoints"]}
+
+        self.assertEqual(policy["scope"], "auth_logout_policy")
+        self.assertEqual(policy["operator_page"], "/session")
+        self.assertEqual(policy["browser_clear_page"], "/logout")
+        self.assertEqual(policy["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(by_path["/api/auth/logout"]["methods"], ["POST", "DELETE"])
+        self.assertEqual(by_path["/api/auth/logout-all"]["methods"], ["POST", "DELETE"])
+        self.assertEqual(by_path["/api/auth/sessions/revoke"]["methods"], ["POST", "DELETE"])
+        self.assertIn("authorization_bearer", by_path["/api/auth/logout"]["accepted_auth_sources"])
+        self.assertIn("json_body", by_path["/api/auth/logout"]["accepted_auth_sources"])
+        self.assertFalse(policy["ui_policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertTrue(policy["ui_policy"]["session_page_uses_buttons"])
+        self.assertTrue(policy["ui_policy"]["logout_page_clears_browser_storage"])
+        self.assertFalse(policy["privacy"]["contains_session_values"])
+        self.assertFalse(policy["privacy"]["contains_auth_hashes"])
+
+        self.assertIn('href="/api/auth/logout-policy"', developer)
+        self.assertNotIn('href="/api/auth/logout-policy"', session_page)
+        self.assertNotIn('href="/api/auth/logout-policy"', auth_page)
+        self.assertNotIn('href="/api/auth/logout-policy"', dashboard)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("session_token", raw)
+
     def test_auth_session_check_is_safe_for_missing_valid_and_revoked_sessions(self):
         missing = self.get_json("/api/auth/session-check")
         self.post_json(
