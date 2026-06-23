@@ -1038,6 +1038,20 @@ def public_detector_summary() -> dict[str, Any]:
             "frame_bytes_allowed": raw_contract.get("frame_bytes_allowed"),
         },
     }
+    fallback_event_generation_active = bool(status.get("fallback_detector_active"))
+    model_operator_gate = {
+        "fallback_event_generation_active": fallback_event_generation_active,
+        "event_generation_endpoint": "/api/detect-metadata",
+        "real_inference_active": bool(status.get("real_model_inference_active")),
+        "real_inference_claim_allowed": bool(status.get("real_model_inference_active")),
+        "camera_quality_gate_passed": False,
+        "camera_quality_required_metrics": ["display_fps", "frame_id_monotonic", "duplicate_count", "max_latency_ms"],
+        "operator_claim_ko": (
+            "fallback metadata 이벤트 생성은 사용 가능하지만, 실제 YOLO 추론과 카메라 품질 게이트는 아직 별도 통과가 필요합니다."
+            if fallback_event_generation_active and not bool(status.get("real_model_inference_active"))
+            else "실제 YOLO 추론은 활성 상태입니다. 최종 완료 주장은 카메라 품질 게이트 실측 후에만 가능합니다."
+        ),
+    }
     return {
         "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
         "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
@@ -1067,6 +1081,11 @@ def public_detector_summary() -> dict[str, Any]:
         }[public_state],
         "camera_gate_passed": False,
         "camera_gate_note_ko": "카메라 게이트는 별도 실측 기준(display FPS, frame_id 단조 증가, duplicate, latency)으로 통과해야 합니다.",
+        "event_pipeline_ready": fallback_event_generation_active or bool(status.get("real_model_inference_active")),
+        "fallback_event_generation_active": fallback_event_generation_active,
+        "event_generation_endpoint": "/api/detect-metadata",
+        "real_inference_claim_allowed": bool(status.get("real_model_inference_active")),
+        "model_operator_gate": model_operator_gate,
         "contract": contract,
         "config_source": status.get("config_source"),
         "safe_to_publish": status.get("safe_to_publish"),
@@ -1118,6 +1137,12 @@ def public_model_event_pipeline() -> dict[str, Any]:
             "cooldown_enabled_when_camera_settings_event_cooldown_seconds_exists": True,
             "event_status_default": "new",
             "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES),
+        },
+        "camera_gate_dependency": {
+            "gate_passed": False,
+            "required_before_claiming_camera_or_yolo_complete": True,
+            "required_metrics": ["display_fps", "frame_id_monotonic", "duplicate_count", "max_latency_ms"],
+            "note_ko": "fallback 이벤트 생성 가능 상태와 카메라 1080p/30fps 품질 게이트 통과는 별도입니다.",
         },
         "operator_state_ko": "metadata fallback 이벤트 생성 가능" if fallback_active and not real_active else "실제 모델 이벤트 생성 가능" if real_active else "이벤트 생성 경로 점검 필요",
         "next_step_ko": (
@@ -8683,8 +8708,10 @@ refreshCurrentSession();
 <tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
 <tr><td>모델 파일 존재</td><td>{'있음' if detector.get('model_file_present') else '없음'}</td><td>{'CPU 안전 로더 활성 조건 확인' if detector.get('model_file_present') else '대형 모델 다운로드 없이 파일 준비 상태만 확인'}</td></tr>
 <tr><td>실제 추론 활성</td><td>{'활성' if detector.get('real_model_inference_active') else '비활성'}</td><td>{'실제 모델 경로로 전환 가능' if detector.get('real_model_inference_active') else 'metadata fallback으로 MVP 기능 유지'}</td></tr>
+<tr><td>이벤트 발생 준비</td><td>{'준비됨' if detector.get('event_pipeline_ready') else '점검 필요'}</td><td>{html.escape(str(detector.get('model_operator_gate', {}).get('operator_claim_ko') or 'fallback 이벤트 경로 확인 필요'))}</td></tr>
 <tr><td>다음 조치</td><td>{html.escape(str(detector.get('next_step') or 'monitor'))}</td><td>유료 GPU 생성, 대형 모델 다운로드, 비공개 경로 노출 없이 진행</td></tr>
 <tr><td>카메라 게이트</td><td>{'통과' if detector.get('camera_gate_passed') else '미통과/별도 확인'}</td><td>{html.escape(str(detector.get('camera_gate_note_ko') or '실제 화면 품질 지표를 별도로 확인'))}</td></tr>
+<tr><td>완료 주장 기준</td><td>{'허용' if detector.get('real_inference_claim_allowed') and detector.get('camera_gate_passed') else '아직 불가'}</td><td>실제 YOLO 추론 활성과 카메라 display FPS/frame_id/duplicate/latency 실측을 모두 확인해야 합니다.</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>fallback 이벤트 파이프라인</h2><p class="small">모델 파일이 없어도 최신 카메라 metadata가 들어오면 CPU-safe fallback detector와 ROI/중복 정책을 거쳐 도로 위험 이벤트를 만들 수 있습니다. 이 화면은 경로와 상태만 보여주며 raw JSON 링크는 고급/API에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>이벤트 생성 경로</td><td><code>{html.escape(str(pipeline['event_generation_endpoint']))}</code></td><td>camera_id와 metadata_json_only 입력</td></tr>
