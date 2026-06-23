@@ -4722,11 +4722,15 @@ class LocalMvpHttpTests(unittest.TestCase):
 
     def test_admin_route_health_is_developer_only_and_dashboard_state_safe(self):
         route_health = self.get_json("/api/admin-route-health")
+        route_readiness = self.get_json("/api/admin-route-readiness")
         reflection = self.get_json("/api/admin-live-reflection")
         developer = self.html("/developer")
         dashboard = self.html("/dashboard")
         landing = self.html("/")
-        raw = json.dumps({"route_health": route_health, "reflection": reflection}, ensure_ascii=False)
+        raw = json.dumps(
+            {"route_health": route_health, "route_readiness": route_readiness, "reflection": reflection},
+            ensure_ascii=False,
+        )
 
         self.assertEqual(route_health["scope"], "admin_route_health_summary")
         self.assertTrue(route_health["ok"])
@@ -4740,7 +4744,22 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(route_health["policy"]["normal_operator_pages_show_raw_json_links"])
         self.assertEqual(reflection["route_health"]["scope"], "admin_route_health_summary")
         self.assertTrue(reflection["route_health"]["ok"])
+        self.assertEqual(route_readiness["scope"], "admin_route_readiness_matrix")
+        self.assertTrue(route_readiness["ok"])
+        self.assertEqual(route_readiness["missing_paths"], [])
+        self.assertEqual(route_readiness["visible_raw_link_page"], "/developer")
+        self.assertEqual(route_readiness["visible_db_command_page"], "/db-guide")
+        readiness_by_path = {row["path"]: row for row in route_readiness["rows"]}
+        self.assertEqual(readiness_by_path["/"]["title"], "로그인/회원가입")
+        self.assertEqual(readiness_by_path["/dashboard"]["group"], "operator")
+        self.assertEqual(readiness_by_path["/developer"]["group"], "developer_advanced")
+        self.assertTrue(readiness_by_path["/developer"]["raw_json_links_allowed"])
+        self.assertTrue(readiness_by_path["/db-guide"]["db_read_only_commands_allowed"])
+        self.assertIn("필수 route readiness", developer)
+        self.assertIn('href="/api/admin-route-readiness"', developer)
         self.assertIn('href="/api/admin-route-health"', developer)
+        self.assertNotIn('href="/api/admin-route-readiness"', dashboard)
+        self.assertNotIn('href="/api/admin-route-readiness"', landing)
         self.assertNotIn('href="/api/admin-route-health"', dashboard)
         self.assertNotIn('href="/api/admin-route-health"', landing)
         self.assertNotIn("session_token", raw)
