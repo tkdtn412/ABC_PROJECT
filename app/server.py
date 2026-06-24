@@ -7964,7 +7964,7 @@ def admin_rendered_route_audit(db_path: Path, capture_dir: Path) -> dict[str, An
     }
 
 
-def public_status(db_path: Path) -> dict[str, Any]:
+def public_status(db_path: Path, capture_dir: str | Path | None = None) -> dict[str, Any]:
     """Return safe status for product/admin clients without secrets or private paths."""
     now = datetime.now(timezone.utc)
     cameras = [public_camera(camera, now=now) for camera in list_cameras(db_path)]
@@ -7983,16 +7983,17 @@ def public_status(db_path: Path) -> dict[str, Any]:
         "model_overview_badge": public_model_overview_badge(),
         "model_overlay_contract": public_model_overlay_contract(),
         "model_frame_processing_policy": public_model_frame_processing_policy(),
-        "model_operator_brief": public_model_operator_brief(),
-        "model_current_operator_step": public_model_current_operator_step(),
-        "model_operator_status_card": public_model_operator_status_card(db_path),
-        "model_operator_decision_summary": public_model_operator_decision_summary(db_path),
+        "model_operator_brief": public_model_operator_brief(capture_dir),
+        "model_current_operator_step": public_model_current_operator_step(capture_dir),
+        "model_operator_gate": public_model_operator_gate(capture_dir),
+        "model_operator_status_card": public_model_operator_status_card(db_path, capture_dir),
+        "model_operator_decision_summary": public_model_operator_decision_summary(db_path, capture_dir),
         "model_safe_start_checklist": public_model_safe_start_checklist(),
-        "model_next_safe_work": public_model_next_safe_work(),
-        "model_operator_next_queue": public_model_operator_next_queue(db_path),
+        "model_next_safe_work": public_model_next_safe_work(capture_dir),
+        "model_operator_next_queue": public_model_operator_next_queue(db_path, capture_dir),
         "model_dependency_runbook": public_model_dependency_runbook(),
         "model_environment_safety_check": public_model_environment_safety_check(),
-        "model_completion_claim_check": public_model_completion_claim_check(),
+        "model_completion_claim_check": public_model_completion_claim_check(capture_dir),
         "model_camera_fallback_readiness": public_model_camera_fallback_readiness(db_path),
         "model_fallback_ingestion_checklist": public_model_fallback_ingestion_checklist(db_path),
         "model_event_candidate_preview": public_model_event_candidate_preview(db_path),
@@ -8000,7 +8001,7 @@ def public_status(db_path: Path) -> dict[str, Any]:
         "model_fallback_decision_matrix": public_model_fallback_decision_matrix(db_path),
         "model_fallback_decision_trace": public_model_fallback_decision_trace(db_path),
         "model_fallback_write_receipt": public_model_fallback_write_receipt(db_path),
-        "model_privacy_self_check": public_model_privacy_self_check(db_path),
+        "model_privacy_self_check": public_model_privacy_self_check(db_path, capture_dir),
         "privacy": {
             "metadata_only": True,
             "contains_real_camera_pixels": False,
@@ -16497,7 +16498,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/captures/recent":
             self.send_json(list_local_capture_records(self.capture_dir, limit=int(params.get("limit", ["10"])[0] or 10)))
         elif path in ("/api/public-status", "/api/status"):
-            self.send_json(public_status(self.db_path))
+            self.send_json(public_status(self.db_path, self.capture_dir))
         elif path == "/api/cameras/primary":
             self.send_json(primary_camera_contract(self.db_path))
         elif path == "/api/readiness":
@@ -16719,7 +16720,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/model/operator-decision-summary":
             self.send_json({"summary": public_model_operator_decision_summary(self.db_path, capture_dir_for_db(self.db_path))})
         elif path == "/api/model/operator-gate":
-            self.send_json({"gate": public_model_operator_gate()})
+            self.send_json({"gate": public_model_operator_gate(self.capture_dir)})
         elif path == "/api/model/claim-guard":
             self.send_json({"guard": public_model_claim_guard(capture_dir_for_db(self.db_path))})
         elif path == "/api/model/field-acceptance-checklist":

@@ -826,6 +826,45 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assert_no_store_security_headers(self.error_response_headers("/api/auth/me", expected_status=401))
 
+    def test_status_and_model_gate_use_active_server_capture_dir(self):
+        capture_dir = self.httpd.RequestHandlerClass.capture_dir
+        capture_dir.mkdir(parents=True, exist_ok=True)
+        frame_name = "active-runtime-live.jpg"
+        frame_path = capture_dir / frame_name
+        frame_path.write_bytes(b"\xff\xd8\xff\xd9")
+        now = time.time()
+        os.utime(frame_path, (now, now))
+        (capture_dir / "live_status.json").write_text(
+            json.dumps(
+                {
+                    "camera_id": "laptop-cam-1",
+                    "captured_at": datetime.now(timezone.utc).isoformat(),
+                    "file_name": frame_name,
+                    "frame_count": 42,
+                    "received_fps": 31.25,
+                    "source": "unit_test_active_capture_dir",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        dashboard_state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        operator_gate = self.get_json("/api/model/operator-gate")["gate"]
+
+        dashboard_fps = dashboard_state["camera_quality_gate"]["current_metrics"]["server_ingress_fps"]
+        status_fps = public_status["model_operator_gate"]["camera_quality_gate_evidence"]["current_metrics"]["server_ingress_fps"]
+        gate_fps = operator_gate["camera_quality_gate_evidence"]["current_metrics"]["server_ingress_fps"]
+
+        self.assertEqual(dashboard_fps, 31.25)
+        self.assertEqual(status_fps, dashboard_fps)
+        self.assertEqual(gate_fps, dashboard_fps)
+        self.assertFalse(public_status["model_operator_gate"]["camera_quality_gate_evidence"]["gate_passed"])
+        raw = json.dumps(public_status, ensure_ascii=False)
+        self.assertNotIn(str(capture_dir), raw)
+        self.assertNotIn("active-runtime-live.jpg", raw)
+
     def test_priority_zero_required_html_routes_return_pages_over_http(self):
         required_pages = {
             "/": "로그인 / 회원가입",
