@@ -4913,6 +4913,70 @@ def _privacy_findings(value: Any) -> set[str]:
     return findings
 
 
+def public_model_privacy_self_check(db_path: Path, capture_dir: str | Path | None = None) -> dict[str, Any]:
+    """Check model/Yolo public contracts for private path, pixel, stream, and auth leaks."""
+    checked_payloads = {
+        "detector_summary": public_detector_summary(),
+        "model_overlay_contract": public_model_overlay_contract(),
+        "model_frame_processing_policy": public_model_frame_processing_policy(),
+        "model_fallback_contract": public_model_fallback_contract(),
+        "model_operator_status_card": public_model_operator_status_card(db_path, capture_dir),
+        "model_fallback_ingestion_checklist": public_model_fallback_ingestion_checklist(db_path),
+        "model_event_candidate_preview": public_model_event_candidate_preview(db_path),
+        "model_fallback_decision_matrix": public_model_fallback_decision_matrix(db_path),
+        "model_operator_next_queue": public_model_operator_next_queue(db_path, capture_dir),
+    }
+    checks = []
+    failed_categories: set[str] = set()
+    for name, payload in checked_payloads.items():
+        categories = sorted(_privacy_findings(payload))
+        failed_categories.update(categories)
+        checks.append(
+            {
+                "name": name,
+                "ok": not categories,
+                "failed_categories": categories,
+            }
+        )
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "model_privacy_self_check",
+        "generated_at": utc_now(),
+        "ok": not failed_categories,
+        "checked_count": len(checks),
+        "checks": checks,
+        "failed_categories": sorted(failed_categories),
+        "normal_operator_page": "/model",
+        "raw_json_link_visible_only_on": "/developer",
+        "operator_status_ko": (
+            "모델 공개 payload 안전"
+            if not failed_categories
+            else "모델 공개 payload 점검 필요"
+        ),
+        "next_step_ko": (
+            "모델 경로, 프레임 픽셀, stream 참조, 인증 값이 공개 payload에 섞이지 않았습니다."
+            if not failed_categories
+            else "고급/API에서 실패 category만 확인하고 값 자체는 출력하지 마세요."
+        ),
+        "policy": {
+            "category_only_failures": True,
+            "does_not_echo_sensitive_values": True,
+            "model_absolute_path_public": False,
+            "frame_pixels_public": False,
+            "raw_json_links_visible_only_on": "/developer",
+        },
+        "privacy": {
+            "metadata_only": True,
+            "contains_model_absolute_path": False,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_stream_urls": False,
+            "contains_auth_hashes": False,
+        },
+    }
+
+
 def privacy_self_check(db_path: Path) -> dict[str, Any]:
     """Verify public dashboard/API bundles do not contain private data categories."""
     checked_payloads = {
@@ -6118,6 +6182,7 @@ def public_status(db_path: Path) -> dict[str, Any]:
         "model_fallback_ingestion_checklist": public_model_fallback_ingestion_checklist(db_path),
         "model_event_candidate_preview": public_model_event_candidate_preview(db_path),
         "model_fallback_decision_matrix": public_model_fallback_decision_matrix(db_path),
+        "model_privacy_self_check": public_model_privacy_self_check(db_path),
         "privacy": {
             "metadata_only": True,
             "contains_real_camera_pixels": False,
@@ -7183,6 +7248,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "model_fallback_operator_packet": public_model_fallback_operator_packet(db_path),
         "model_event_candidate_preview": public_model_event_candidate_preview(db_path),
         "model_fallback_decision_matrix": public_model_fallback_decision_matrix(db_path),
+        "model_privacy_self_check": public_model_privacy_self_check(db_path, capture_dir),
         "model_event_action_queue": public_model_event_action_queue(db_path),
         "captures": list_local_capture_records(capture_dir, limit=5),
         "camera_heartbeats": public_camera_heartbeat_history(db_path, limit=5),
@@ -12870,6 +12936,7 @@ refreshCurrentSession();
         fallback_operator_packet = public_model_fallback_operator_packet(db_path)
         event_candidate_preview = public_model_event_candidate_preview(db_path)
         fallback_decision_matrix = public_model_fallback_decision_matrix(db_path)
+        model_privacy_self_check = public_model_privacy_self_check(db_path, capture_dir)
         operator_status_card = public_model_operator_status_card(db_path, capture_dir)
         claim_guard = public_model_claim_guard(capture_dir)
         event_action_queue = public_model_event_action_queue(db_path)
@@ -13187,6 +13254,15 @@ refreshCurrentSession();
             for item in fallback_decision_matrix.get("rows", [])
             if isinstance(item, dict)
         ) or '<tr><td colspan="6">fallback 판단표 결과 없음</td></tr>'
+        model_privacy_check_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('name') or ''))}</td>"
+            f"<td>{'통과' if item.get('ok') else '점검 필요'}</td>"
+            f"<td>{html.escape(', '.join(str(category) for category in item.get('failed_categories', []) if str(category).strip()) or '없음')}</td>"
+            "</tr>"
+            for item in model_privacy_self_check.get("checks", [])
+            if isinstance(item, dict)
+        ) or '<tr><td colspan="3">모델 공개 payload 점검 결과 없음</td></tr>'
         camera_gate_requirement_rows = "".join(
             "<tr>"
             f"<td><code>{html.escape(str(item.get('key') or ''))}</code></td>"
@@ -13383,6 +13459,7 @@ refreshCurrentSession();
 </tbody></table></section>
 <section class="card ok"><h2>metadata dry-run 판정 예시</h2><p class="small">{html.escape(str(metadata_input_examples.get('operator_status_ko') or 'metadata 예시를 점검합니다.'))} · {html.escape(str(metadata_input_examples.get('next_step_ko') or '실제 이벤트 생성은 sender 입력 때 수행합니다.'))}</p><table><thead><tr><th>예시</th><th>판정</th><th>결과</th><th>탐지 라벨</th><th>정책</th><th>운영 의미</th></tr></thead><tbody>{metadata_example_rows}</tbody></table></section>
 <section class="card ok"><h2>fallback 판단표</h2><p class="small">{html.escape(str(fallback_decision_matrix.get('operator_status_ko') or 'fallback 판단 기준을 점검합니다.'))} · DB에 쓰지 않고 고점수, 낮은 점수, 카메라 불가, ROI 차단 조건을 같은 표에서 비교합니다. raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>입력 사례</th><th>기대 결과</th><th>실제 판정</th><th>이벤트</th><th>정책</th><th>탐지 라벨</th></tr></thead><tbody>{fallback_decision_rows}</tbody></table><p class="small">후보 {html.escape(str(fallback_decision_matrix.get('event_candidate_count')))}건 · 무시/차단 {html.escape(str(fallback_decision_matrix.get('ignored_or_blocked_count')))}건 · 다음 조치: {html.escape(str(fallback_decision_matrix.get('next_step_ko')))}</p></section>
+<section class="card ok"><h2>모델 공개 payload 안전 점검</h2><p class="small">{html.escape(str(model_privacy_self_check.get('operator_status_ko') or '모델 공개 payload를 점검합니다.'))} · 실패 시에도 값 원문은 표시하지 않고 category만 고급/API에서 확인합니다. raw JSON 링크는 이 화면에 두지 않습니다.</p><table><thead><tr><th>payload</th><th>상태</th><th>실패 category</th></tr></thead><tbody>{model_privacy_check_rows}</tbody></table><p class="small">점검 {html.escape(str(model_privacy_self_check.get('checked_count')))}개 · 다음 조치: {html.escape(str(model_privacy_self_check.get('next_step_ko') or '상태 확인'))}</p></section>
 <section class="card ok"><h2>fallback 이벤트 후보 미리보기</h2><p class="small">{html.escape(str(event_candidate_preview.get('operator_status_ko') or 'fallback 후보를 점검합니다.'))} · 이 표는 DB에 쓰지 않고 ROI/중복 정책 결과만 보여줍니다. raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>후보</th><th>판정</th><th>결과</th><th>정책</th><th>ROI</th><th>운영 의미</th></tr></thead><tbody>{event_candidate_preview_rows}</tbody></table><p class="small">후보 {html.escape(str(event_candidate_preview.get('candidate_count')))}건 · 차단/없음 {html.escape(str(event_candidate_preview.get('blocked_count')))}건 · 다음 조치: {html.escape(str(event_candidate_preview.get('next_step_ko')))}</p></section>
 <section class="card ok"><h2>카메라별 fallback 준비 상태</h2><p class="small">{html.escape(str(camera_fallback_readiness.get('operator_status_ko') or '카메라별 fallback 준비 상태를 점검합니다.'))} · {html.escape(str(camera_fallback_readiness.get('next_step_ko') or '등록 카메라별 metadata 입력 가능 여부를 확인하세요.'))} 이 표는 dry-run만 수행하며 이벤트 DB 행을 만들지 않습니다.</p><table><thead><tr><th>카메라</th><th>상태</th><th>fallback</th><th>정책</th><th>ROI</th><th>차단 사유</th><th>다음 조치</th></tr></thead><tbody>{camera_fallback_readiness_rows}</tbody></table><p class="small">준비 카메라 {html.escape(str(camera_fallback_readiness.get('ready_camera_count')))}대 / 전체 {html.escape(str(camera_fallback_readiness.get('camera_count')))}대</p></section>
 <section class="card ok"><h2>fallback 운영 패킷</h2><p class="small">metadata fallback 경로를 입력 준비, dry-run, 최근 생성, 미해결 처리 큐로 묶어 운영자가 한 화면에서 판단합니다. raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>판정</th><th>화면</th></tr></thead><tbody>{fallback_packet_rows}</tbody></table><p class="small">{html.escape(str(fallback_operator_packet['operator_status_ko']))} · 다음 조치: {html.escape(str(fallback_operator_packet['next_step_ko']))}</p></section>
@@ -13626,7 +13703,7 @@ refreshCurrentSession();
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
 <section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-visible-route-matrix">admin-visible-route-matrix</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cctv/header-sample">cctv-header-sample</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/safe-config-template">model-safe-config-template</a> <a class="button" href="/api/model/local-preflight">model-local-preflight</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/model/frame-processing-policy">model-frame-processing-policy</a> <a class="button" href="/api/model/overlay-contract">model-overlay-contract</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/background-monitor">model-background-monitor</a> <a class="button" href="/api/model/operator-status-card">model-operator-status-card</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/metadata-input-examples">model-metadata-input-examples</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/fallback-operator-packet">model-fallback-operator-packet</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/verification-evidence">model-verification-evidence</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
-<section class="card ok"><h2>YOLO/카메라 게이트 raw 확인</h2><p class="small">운영 화면에는 판단표만 표시하고 원문 JSON은 고급/API 화면에서만 확인합니다.</p><p><a class="button" href="/api/model/operator-brief">model-operator-brief</a> <a class="button" href="/api/model/safe-start-checklist">model-safe-start-checklist</a> <a class="button" href="/api/model/next-safe-work">model-next-safe-work</a> <a class="button" href="/api/model/operator-next-queue">model-operator-next-queue</a> <a class="button" href="/api/model/claim-guard">model-claim-guard</a> <a class="button" href="/api/model/event-candidate-preview">model-event-candidate-preview</a> <a class="button" href="/api/model/fallback-decision-matrix">model-fallback-decision-matrix</a> <a class="button" href="/api/model/camera-fallback-readiness">model-camera-fallback-readiness</a> <a class="button" href="/api/model/fallback-ingestion-checklist">model-fallback-ingestion-checklist</a></p></section>
+<section class="card ok"><h2>YOLO/카메라 게이트 raw 확인</h2><p class="small">운영 화면에는 판단표만 표시하고 원문 JSON은 고급/API 화면에서만 확인합니다.</p><p><a class="button" href="/api/model/operator-brief">model-operator-brief</a> <a class="button" href="/api/model/safe-start-checklist">model-safe-start-checklist</a> <a class="button" href="/api/model/next-safe-work">model-next-safe-work</a> <a class="button" href="/api/model/operator-next-queue">model-operator-next-queue</a> <a class="button" href="/api/model/claim-guard">model-claim-guard</a> <a class="button" href="/api/model/event-candidate-preview">model-event-candidate-preview</a> <a class="button" href="/api/model/fallback-decision-matrix">model-fallback-decision-matrix</a> <a class="button" href="/api/model/camera-fallback-readiness">model-camera-fallback-readiness</a> <a class="button" href="/api/model/fallback-ingestion-checklist">model-fallback-ingestion-checklist</a> <a class="button" href="/api/model/privacy-self-check">model-privacy-self-check</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
 <section class="card"><h2>인증 curl 예시</h2><pre>curl -s http://127.0.0.1:9620/api/auth/signup -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password","display_name":"관리자"}}'
 curl -s http://127.0.0.1:9620/api/auth/login -H 'Content-Type: application/json' -d '{{"email":"admin@example.local","password":"local-test-password"}}'
@@ -14133,6 +14210,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json({"preview": public_model_event_candidate_preview(self.db_path)})
         elif path == "/api/model/fallback-decision-matrix":
             self.send_json({"matrix": public_model_fallback_decision_matrix(self.db_path)})
+        elif path == "/api/model/privacy-self-check":
+            self.send_json({"self_check": public_model_privacy_self_check(self.db_path, capture_dir_for_db(self.db_path))})
         elif path == "/api/model/event-action-queue":
             limit = _bounded_int(params.get("limit", ["10"])[0], minimum=1, maximum=50)
             if limit is None:

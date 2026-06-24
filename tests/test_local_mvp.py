@@ -1249,6 +1249,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         ingestion_checklist = self.get_json("/api/model/fallback-ingestion-checklist")["checklist"]
         matrix = self.get_json("/api/model/fallback-decision-matrix")["matrix"]
+        privacy_check = self.get_json("/api/model/privacy-self-check")["self_check"]
         dashboard_state = self.get_json("/api/dashboard-state")
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
@@ -1274,8 +1275,21 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("도로 위 장애물 후보", model_html)
         self.assertIn("낮은 점수 움직임", model_html)
         self.assertIn("카메라 연결 불가", model_html)
+        self.assertIn("모델 공개 payload 안전 점검", model_html)
         self.assertNotIn('href="/api/model/fallback-decision-matrix"', model_html)
         self.assertIn('href="/api/model/fallback-decision-matrix"', developer_html)
+        self.assertEqual(privacy_check["scope"], "model_privacy_self_check")
+        self.assertTrue(privacy_check["ok"])
+        self.assertEqual(privacy_check["normal_operator_page"], "/model")
+        self.assertEqual(privacy_check["raw_json_link_visible_only_on"], "/developer")
+        self.assertGreaterEqual(privacy_check["checked_count"], 8)
+        self.assertFalse(privacy_check["failed_categories"])
+        self.assertIn("model_privacy_self_check", dashboard_state)
+        self.assertIn("model_privacy_self_check", public_status)
+        self.assertEqual(dashboard_state["model_privacy_self_check"]["ok"], privacy_check["ok"])
+        self.assertEqual(public_status["model_privacy_self_check"]["scope"], "model_privacy_self_check")
+        self.assertNotIn('href="/api/model/privacy-self-check"', model_html)
+        self.assertIn('href="/api/model/privacy-self-check"', developer_html)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)
