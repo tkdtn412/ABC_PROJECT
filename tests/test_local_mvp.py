@@ -5753,6 +5753,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(actions["keep_camera_gate_honest"]["done"])
         self.assertTrue(actions["keep_fallback_pipeline"]["done"])
         self.assertTrue(actions["avoid_completion_claim"]["done"])
+        background_checks = {item["key"]: item for item in status["background_processor_next_checks"]}
+        self.assertEqual(
+            set(background_checks),
+            {"model_path_state", "model_file_state", "fallback_event_path", "camera_quality_gate"},
+        )
+        self.assertEqual(background_checks["fallback_event_path"]["state_ko"], "활성")
+        self.assertEqual(background_checks["camera_quality_gate"]["state_ko"], "미통과")
         self.assertIn("유료 GPU/대형 다운로드 없이 fallback 이벤트 경로를 유지", status["operator_summary_ko"])
         self.assertIn('href="/api/model/yolo-assignment"', developer_html)
         self.assertNotIn('href="/api/model/yolo-assignment"', model_html)
@@ -5773,9 +5780,17 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("fallback 이벤트 경로를 유지", status["background_processor_status_ko"])
         self.assertEqual(state["yolo_assignment_status"]["current_blocker_ko"], status["current_blocker_ko"])
         self.assertEqual(state["yolo_assignment_status"]["next_operator_step_ko"], status["next_operator_step_ko"])
+        self.assertEqual(
+            state["yolo_assignment_status"]["background_processor_next_checks"],
+            status["background_processor_next_checks"],
+        )
         self.assertIn("<td>현재 차단 사유</td><td>로컬 모델 경로 설정</td>", model_html)
         self.assertIn("<td>바로 다음 조치</td><td>필요 시 ABC_DETECTOR_MODEL_PATH", model_html)
         self.assertIn("배경 프로세서 역할", model_html)
+        self.assertIn("배경 프로세서 다음 확인", model_html)
+        self.assertIn("<td>모델 경로 상태</td><td>미설정</td>", model_html)
+        self.assertIn("<td>fallback 이벤트 경로</td><td>활성</td>", model_html)
+        self.assertIn("<td>카메라 품질 게이트</td><td>미통과</td>", model_html)
         self.assertNotIn('href="/api/model/yolo-assignment"', model_html)
         self.assertNotIn("/home/jjy_laptop", raw)
         self.assertNotIn("/home/ubuntu", raw)

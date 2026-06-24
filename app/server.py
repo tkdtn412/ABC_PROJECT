@@ -1341,6 +1341,40 @@ def public_yolo_assignment_status() -> dict[str, Any]:
             "route": "/cctv-live",
         },
     ]
+    background_processor_next_checks = [
+        {
+            "key": "model_path_state",
+            "label_ko": "모델 경로 상태",
+            "state_ko": "설정됨" if detector.get("model_path_configured") else "미설정",
+            "operator_action_ko": (
+                "설정된 env 키만 표시하고 절대경로 값은 공개하지 않습니다."
+                if detector.get("model_path_configured")
+                else "ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL 설정 여부를 계속 감시합니다."
+            ),
+            "route": "/model",
+        },
+        {
+            "key": "model_file_state",
+            "label_ko": "모델 파일 존재",
+            "state_ko": "있음" if detector.get("model_file_present") else "없음",
+            "operator_action_ko": "대형 자동 다운로드 없이 로컬 파일 존재 여부만 확인합니다.",
+            "route": "/model",
+        },
+        {
+            "key": "fallback_event_path",
+            "label_ko": "fallback 이벤트 경로",
+            "state_ko": "활성" if detector.get("fallback_event_generation_active") else "점검 필요",
+            "operator_action_ko": "모델 파일이 없어도 metadata 기반 이벤트 생성 경로를 유지합니다.",
+            "route": "/model",
+        },
+        {
+            "key": "camera_quality_gate",
+            "label_ko": "카메라 품질 게이트",
+            "state_ko": "통과" if detector.get("camera_gate_passed") else "미통과",
+            "operator_action_ko": "실제 /cctv-live display FPS, frame_id, duplicate, latency 실측 전까지 미통과로 둡니다.",
+            "route": "/cctv-live",
+        },
+    ]
     return {
         "scope": "yolo_assignment_status",
         "assignment": assignment,
@@ -1355,6 +1389,7 @@ def public_yolo_assignment_status() -> dict[str, Any]:
         "completion_claim_allowed": bool(detector.get("real_model_inference_active")) and bool(detector.get("camera_gate_passed")),
         "action_items": action_items,
         "operator_step_groups": operator_step_groups,
+        "background_processor_next_checks": background_processor_next_checks,
         "pending_action_count": len(pending_items),
         "next_operator_action": next_item,
         "current_blocker_ko": (
@@ -10425,6 +10460,16 @@ refreshCurrentSession();
             for group in assignment_status.get("operator_step_groups", [])
             if isinstance(group, dict)
         )
+        background_processor_check_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
+            f"<td>{html.escape(str(item.get('state_ko') or '확인 필요'))}</td>"
+            f"<td>{html.escape(str(item.get('operator_action_ko') or '상태 확인'))}</td>"
+            f"<td><a class=\"button\" href=\"{html.escape(str(item.get('route') or '/model'))}\">확인</a></td>"
+            "</tr>"
+            for item in assignment_status.get("background_processor_next_checks", [])
+            if isinstance(item, dict)
+        )
         gate_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
@@ -10518,7 +10563,7 @@ refreshCurrentSession();
 <tr><td>현재 차단 사유</td><td>{html.escape(str(assignment_status.get('current_blocker_ko') or '확인 필요'))}</td></tr>
 <tr><td>바로 다음 조치</td><td>{html.escape(str(assignment_status.get('next_operator_step_ko') or '상태 확인'))}</td></tr>
 <tr><td>배경 프로세서 역할</td><td>{html.escape(str(assignment_status.get('background_processor_status_ko') or 'fallback 경로 유지'))}</td></tr>
-</tbody></table><h3>YOLO 단계 그룹</h3><table><thead><tr><th>단계</th><th>상태</th><th>포함 항목</th><th>운영자 조치</th><th>화면</th></tr></thead><tbody>{assignment_step_group_rows}</tbody></table><h3>다음 작업</h3><ul>{assignment_steps}</ul></section>
+</tbody></table><h3>배경 프로세서 다음 확인</h3><table><thead><tr><th>확인 항목</th><th>현재 상태</th><th>조치</th><th>화면</th></tr></thead><tbody>{background_processor_check_rows}</tbody></table><h3>YOLO 단계 그룹</h3><table><thead><tr><th>단계</th><th>상태</th><th>포함 항목</th><th>운영자 조치</th><th>화면</th></tr></thead><tbody>{assignment_step_group_rows}</tbody></table><h3>다음 작업</h3><ul>{assignment_steps}</ul></section>
 <section class="card ok"><h2>YOLO 운영 게이트 체크리스트</h2><p class="small">실제 추론 완료와 카메라 게이트 통과를 분리해서 표시합니다. 하나라도 대기 상태이면 완료로 주장하지 않습니다.</p><table><thead><tr><th>게이트</th><th>현재 상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{gate_rows}</tbody></table></section>
 <section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
