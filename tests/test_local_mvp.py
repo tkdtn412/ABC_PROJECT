@@ -2201,6 +2201,43 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("session_token", raw)
 
+    def test_admin_rendered_completion_evidence_is_developer_only_and_manager_safe(self):
+        evidence = self.get_json("/api/admin-rendered-completion-evidence")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        db_guide = self.html("/db-guide")
+        raw = json.dumps(evidence, ensure_ascii=False)
+        checks = {check["key"]: check for check in evidence["checks"]}
+
+        self.assertTrue(evidence["ok"])
+        self.assertEqual(evidence["scope"], "admin_rendered_completion_evidence")
+        self.assertEqual(evidence["policy"]["source"], "actual_rendered_html_checks")
+        self.assertFalse(evidence["policy"]["contains_rendered_html"])
+        self.assertEqual(evidence["visible_surfaces"]["first_screen"], "/")
+        self.assertEqual(evidence["visible_surfaces"]["overview"], "/dashboard")
+        self.assertEqual(evidence["visible_surfaces"]["raw_json"], "/developer")
+        self.assertEqual(evidence["visible_surfaces"]["db_guide"], "/db-guide")
+        self.assertEqual(evidence["operator_failure_routes"], [])
+        self.assertGreaterEqual(evidence["route_counts"]["render_checked"], 20)
+        self.assertEqual(evidence["route_counts"]["render_failed"], 0)
+        self.assertTrue(checks["login_signup_first_screen"]["ok"])
+        self.assertTrue(checks["separate_operator_routes"]["ok"])
+        self.assertTrue(checks["raw_api_developer_only"]["ok"])
+        self.assertTrue(checks["db_commands_db_guide_only"]["ok"])
+        self.assertTrue(checks["work_status_integrated_worker_wording"]["ok"])
+        self.assertIn("9620 첫 화면은 로그인/회원가입", evidence["definition_of_done_ko"])
+
+        self.assertIn('href="/api/admin-rendered-completion-evidence"', developer)
+        self.assertNotIn('href="/api/admin-rendered-completion-evidence"', dashboard)
+        self.assertNotIn('href="/api/admin-rendered-completion-evidence"', cameras)
+        self.assertNotIn('href="/api/admin-rendered-completion-evidence"', db_guide)
+        self.assertNotIn("<html", raw.lower())
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("stream_url", raw)
+
     def test_operator_pages_do_not_render_clickable_raw_api_links(self):
         operator_routes = (
             "/dashboard",
