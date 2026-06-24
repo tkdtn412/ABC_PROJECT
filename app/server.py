@@ -10561,6 +10561,15 @@ refreshCurrentSession();
         missing_dependencies = dependency_status.get("missing") if isinstance(dependency_status.get("missing"), list) else []
         dependency_label = dependency_status.get("operator_state_ko") or ("의존성 준비됨" if not missing_dependencies else "의존성 누락")
         dependency_next_step = dependency_status.get("next_step_ko") or "유료 GPU/자동 다운로드 없이 CPU 의존성을 확인하세요."
+        dependency_packages = dependency_status.get("packages") if isinstance(dependency_status.get("packages"), dict) else {}
+        dependency_package_rows = "".join(
+            "<tr>"
+            f"<td><code>{html.escape(str(package_name))}</code></td>"
+            f"<td>{'설치됨' if package_present else '누락'}</td>"
+            f"<td>{html.escape(str(dependency_status.get('backend') or 'python_optional_cpu'))}</td>"
+            "</tr>"
+            for package_name, package_present in sorted(dependency_packages.items())
+        ) or '<tr><td colspan="3">의존성 패키지 상태 없음</td></tr>'
         model_env_keys = model_configuration.get("model_path_env_keys") if isinstance(model_configuration.get("model_path_env_keys"), list) else ["ABC_DETECTOR_MODEL_PATH", "ABC_YOLO11_MODEL"]
         assignment_steps = "".join(
             f"<li>{html.escape(str(step))}</li>"
@@ -10711,6 +10720,7 @@ refreshCurrentSession();
 <tr><td>카메라 게이트</td><td>{'통과' if detector.get('camera_gate_passed') else '미통과/별도 확인'}</td><td>{html.escape(str(detector.get('camera_gate_note_ko') or '실제 화면 품질 지표를 별도로 확인'))}</td></tr>
 <tr><td>완료 주장 기준</td><td>{'허용' if detector.get('real_inference_claim_allowed') and detector.get('camera_gate_passed') else '아직 불가'}</td><td>실제 YOLO 추론 활성과 카메라 display FPS/frame_id/duplicate/latency 실측을 모두 확인해야 합니다.</td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>YOLO CPU 의존성 상세</h2><p class="small">실제 추론 의존성을 패키지 단위로 보여줍니다. 누락되어도 fallback detector는 계속 유지하며, 유료 GPU 생성이나 대형 모델 자동 다운로드는 하지 않습니다.</p><table><thead><tr><th>패키지</th><th>상태</th><th>backend</th></tr></thead><tbody>{dependency_package_rows}</tbody></table><p class="small">다음 조치: {html.escape(str(dependency_next_step))}</p></section>
 <section class="card ok"><h2>모델 설정 원천</h2><p class="small">모델 절대경로 값은 공개 UI/API에 표시하지 않고, 어떤 설정 키를 써야 하는지만 보여줍니다.</p><table><thead><tr><th>항목</th><th>현재 상태</th><th>운영자 안내</th></tr></thead><tbody>
 <tr><td>허용 env 키</td><td><code>{html.escape(', '.join(str(key) for key in model_env_keys))}</code></td><td>둘 중 하나에 로컬 YOLO11 모델 파일 경로를 설정</td></tr>
 <tr><td>선택된 env 키</td><td>{html.escape(str(model_configuration.get('selected_model_path_env_key') or '없음'))}</td><td>{html.escape(str(model_configuration.get('operator_config_status_ko') or '모델 경로 env 미설정'))}</td></tr>
