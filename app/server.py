@@ -2789,9 +2789,11 @@ def public_model_event_action_queue(db_path: Path, *, limit: int = 10) -> dict[s
             status_counts[status] += 1
         next_action = "acknowledge" if status == "new" else "resolve" if status == "acknowledged" else "review"
         next_action_ko = "현장 확인 후 접수" if next_action == "acknowledge" else "조치 완료 후 해결" if next_action == "resolve" else "상태 확인"
+        priority = detector_event_priority(event)
         queue.append(
             {
                 "event": public_event(event),
+                "priority": priority,
                 "next_action": next_action,
                 "next_action_ko": next_action_ko,
                 "action_endpoint": "/api/events/status",
@@ -2825,6 +2827,35 @@ def public_model_event_action_queue(db_path: Path, *, limit: int = 10) -> dict[s
             "contains_model_absolute_path": False,
             "contains_auth_hashes": False,
         },
+    }
+
+
+def detector_event_priority(event: dict[str, Any]) -> dict[str, Any]:
+    """Return an operator-safe triage label for detector-created events."""
+    risk = str(event.get("risk") or "unknown").lower()
+    status = str(event.get("status") or "unknown").lower()
+    risk_score = {"high": 90, "medium": 60, "low": 30}.get(risk, 10)
+    status_boost = {"new": 10, "acknowledged": 0}.get(status, 0)
+    score = min(100, risk_score + status_boost)
+    if score >= 90:
+        level = "urgent"
+        label_ko = "즉시 확인"
+        next_step_ko = "운영자가 먼저 열어 현장 확인 후 접수하세요."
+    elif score >= 60:
+        level = "normal"
+        label_ko = "일반 확인"
+        next_step_ko = "이벤트/처리 화면에서 순서대로 접수하세요."
+    else:
+        level = "low"
+        label_ko = "낮은 우선순위"
+        next_step_ko = "미해결 큐를 비운 뒤 확인하세요."
+    return {
+        "level": level,
+        "score": score,
+        "label_ko": label_ko,
+        "risk": risk,
+        "status": status,
+        "next_step_ko": next_step_ko,
     }
 
 
@@ -11662,12 +11693,13 @@ refreshCurrentSession();
             "<tr>"
             f"<td>{html.escape(str((item.get('event') or {}).get('id') or ''))}</td>"
             f"<td>{html.escape(str((item.get('event') or {}).get('status') or ''))}</td>"
+            f"<td>{html.escape(str((item.get('priority') or {}).get('label_ko') or '확인'))}</td>"
             f"<td>{html.escape(str(item.get('next_action_ko') or '상태 확인'))}</td>"
             f"<td><a class=\"button\" href=\"{html.escape(str(item.get('events_page') or '/events?unresolved_only=1'))}\">이벤트 처리</a></td>"
             "</tr>"
             for item in event_action_queue.get("items", [])
             if isinstance(item, dict)
-        ) or '<tr><td colspan="4">처리 대기 detector 이벤트 없음</td></tr>'
+        ) or '<tr><td colspan="5">처리 대기 detector 이벤트 없음</td></tr>'
         fallback_packet_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
@@ -11839,7 +11871,7 @@ refreshCurrentSession();
 <tr><td>확인 경로</td><td><code>{html.escape(str(event_generation['event_generation_endpoint']))}</code></td><td>고급/API 원문 링크 없이 운영 상태만 확인</td></tr>
 <tr><td>다음 조치</td><td colspan="2">{html.escape(str(event_generation['next_step_ko']))}</td></tr>
 </tbody></table></section>
-<section class="card ok"><h2>detector 이벤트 처리 큐</h2><p class="small">fallback 또는 실제 detector가 만든 미해결 이벤트를 운영자가 바로 처리 화면으로 넘겨볼 수 있게 요약합니다. 원문 JSON과 내부 details는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>이벤트</th><th>상태</th><th>다음 조치</th><th>화면</th></tr></thead><tbody>{event_action_rows}</tbody></table><p class="small">{html.escape(str(event_action_queue['next_step_ko']))}</p></section>
+<section class="card ok"><h2>detector 이벤트 처리 큐</h2><p class="small">fallback 또는 실제 detector가 만든 미해결 이벤트를 운영자가 바로 처리 화면으로 넘겨볼 수 있게 요약합니다. 원문 JSON과 내부 details는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>이벤트</th><th>상태</th><th>우선순위</th><th>다음 조치</th><th>화면</th></tr></thead><tbody>{event_action_rows}</tbody></table><p class="small">{html.escape(str(event_action_queue['next_step_ko']))}</p></section>
 <section class="card"><h2>계약</h2><p class="small">입력: {html.escape(str(detector.get('contract', {}).get('accepted_input')))} / 버전: {html.escape(str(detector.get('contract', {}).get('version')))}</p></section>"""
         return _admin_layout("모델/YOLO 상태", "/model", content)
 
