@@ -5319,6 +5319,7 @@ def admin_overview_at_a_glance(db_path: Path) -> dict[str, Any]:
     workflow = event_workflow_summary(db_path)
     auth_summary = get_auth_summary(db_path)
     detector = public_detector_summary()
+    model_gate_summary = public_model_operator_brief()
     generated_at = utc_now()
     cards = [
         {
@@ -5364,6 +5365,16 @@ def admin_overview_at_a_glance(db_path: Path) -> dict[str, Any]:
         "scope": "admin_overview_at_a_glance",
         "generated_at": generated_at,
         "cards": cards,
+        "model_gate_summary": {
+            "model_public_state": model_gate_summary.get("model_public_state"),
+            "fallback_detector_active": bool(model_gate_summary.get("fallback_detector_active")),
+            "real_inference_active": bool(model_gate_summary.get("real_inference_active")),
+            "camera_gate_passed": bool(model_gate_summary.get("camera_gate_passed")),
+            "completion_claim_allowed": bool(model_gate_summary.get("completion_claim_allowed")),
+            "blocked_completion_reason_ko": model_gate_summary.get("blocked_completion_reason_ko"),
+            "operator_next_step_ko": model_gate_summary.get("operator_next_step_ko"),
+            "route": "/model",
+        },
         "operator_routes": [card["route"] for card in cards],
         "raw_json_link_visible_only_on": "/developer",
         "policy": {
