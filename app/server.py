@@ -13678,11 +13678,13 @@ def _page_operator_handoff_html(active_path: str) -> str:
     next_path = str(handoff["next_route"])
     next_label = str(handoff["next_label_ko"])
     phase = str(handoff.get("phase_ko") or "운영 흐름")
+    primary_next_action = str(handoff.get("primary_next_action_ko") or f"{next_label} 화면을 엽니다.")
     return (
         '<section class="page-guide operator-handoff" aria-label="운영자 handoff">'
         '<div><span>운영자 handoff</span>'
         f"<strong>{html.escape(action)}</strong>"
         f"<p class=\"small\">현재 단계: {html.escape(phase)}</p>"
+        f"<p class=\"small\">즉시 다음 조치: {html.escape(primary_next_action)}</p>"
         f"<p class=\"small\">이 route에서 끝내지 말고 다음 업무 화면으로 이어갑니다: "
         f"<code>{html.escape(next_path)}</code></p></div>"
         f"<a href=\"{html.escape(next_path)}\">다음 업무: {html.escape(next_label)}</a>"
@@ -13692,22 +13694,22 @@ def _page_operator_handoff_html(active_path: str) -> str:
 
 def admin_operator_handoff_map() -> dict[str, Any]:
     rows = [
-        (1, "/login", "로그인 또는 회원가입", "/dashboard", "관리자 개요에서 전체 상태 확인", "auth_start", "인증 시작"),
-        (2, "/signup", "로컬 mock 계정 생성", "/dashboard", "관리자 개요에서 전체 상태 확인", "auth_start", "인증 시작"),
-        (10, "/dashboard", "상태 요약 확인", "/cameras", "카메라 online/stale/offline 확인", "operator", "운영 개요"),
-        (20, "/cameras", "카메라 연결 상태 확인", "/events?unresolved_only=1", "미해결 이벤트 처리", "operator", "카메라 점검"),
-        (25, "/cctv-register", "CCTV DB 등록과 지도/검색 선택", "/cctv-live", "선택 CCTV 실시간 영상 확인", "operator", "카메라 등록"),
-        (30, "/cctv-live", "실시간 영상 품질 확인", "/events?unresolved_only=1", "미처리 이벤트 처리", "operator", "실시간 관제"),
-        (40, "/events", "new/acknowledged/resolved 처리", "/session", "현재 브라우저 세션 확인", "operator", "이벤트 처리"),
-        (45, "/operator-checklist", "운영 체크리스트 확인", "/events?unresolved_only=1", "미해결 이벤트 처리", "operator", "운영 점검"),
-        (50, "/auth", "로그인/회원가입 상태 확인", "/session", "현재 세션 확인", "operator", "인증 관리"),
-        (60, "/session", "현재 세션 확인 또는 폐기", "/model", "모델/YOLO 상태 확인", "operator", "세션 관리"),
-        (70, "/model", "모델 준비 상태 확인", "/settings", "운영 설정 확인", "operator", "모델 점검"),
-        (80, "/settings", "운영 설정 기준 확인", "/dashboard", "관리자 개요로 복귀", "operator", "운영 설정"),
-        (90, "/developer", "고급/API smoke 확인", "/dashboard", "운영 화면으로 복귀", "developer_advanced", "고급 진단"),
-        (100, "/db-guide", "SQLite 읽기 전용 절차 확인", "/dashboard", "운영 화면으로 복귀", "manager", "DB 확인"),
-        (110, "/work-status", "9520 작업 현황 확인", "/dashboard", "제품 관리자 화면으로 복귀", "manager", "작업 현황"),
-        (120, "/logout", "브라우저/서버 세션 폐기", "/login", "로그인 화면으로 복귀", "auth_start", "인증 종료"),
+        (1, "/login", "로그인 또는 회원가입", "/dashboard", "관리자 개요에서 전체 상태 확인", "auth_start", "인증 시작", "로그인 또는 회원가입을 완료한 뒤 관리자 개요로 이동합니다."),
+        (2, "/signup", "로컬 mock 계정 생성", "/dashboard", "관리자 개요에서 전체 상태 확인", "auth_start", "인증 시작", "계정을 만든 뒤 관리자 개요에서 카메라와 이벤트 상태를 확인합니다."),
+        (10, "/dashboard", "상태 요약 확인", "/cameras", "카메라 online/stale/offline 확인", "operator", "운영 개요", "카메라 관리에서 online, stale, offline 상태를 먼저 확인합니다."),
+        (20, "/cameras", "카메라 연결 상태 확인", "/events?unresolved_only=1", "미해결 이벤트 처리", "operator", "카메라 점검", "미해결 이벤트 처리 화면에서 신규 위험 알림을 확인합니다."),
+        (25, "/cctv-register", "CCTV DB 등록과 지도/검색 선택", "/cctv-live", "선택 CCTV 실시간 영상 확인", "operator", "카메라 등록", "선택한 CCTV의 실시간 영상 품질을 확인합니다."),
+        (30, "/cctv-live", "실시간 영상 품질 확인", "/events?unresolved_only=1", "미처리 이벤트 처리", "operator", "실시간 관제", "FPS, 지연, 중복 프레임을 본 뒤 미처리 이벤트로 이동합니다."),
+        (40, "/events", "new/acknowledged/resolved 처리", "/session", "현재 브라우저 세션 확인", "operator", "이벤트 처리", "이벤트 처리를 마친 뒤 현재 브라우저 세션 유효성을 확인합니다."),
+        (45, "/operator-checklist", "운영 체크리스트 확인", "/events?unresolved_only=1", "미해결 이벤트 처리", "operator", "운영 점검", "체크리스트 확인 후 미해결 이벤트 처리 화면으로 이동합니다."),
+        (50, "/auth", "로그인/회원가입 상태 확인", "/session", "현재 세션 확인", "operator", "인증 관리", "현재 세션 화면에서 활성 세션과 폐기 동작을 확인합니다."),
+        (60, "/session", "현재 세션 확인 또는 폐기", "/model", "모델/YOLO 상태 확인", "operator", "세션 관리", "세션 확인 후 모델/YOLO 상태에서 fallback과 실제 추론 상태를 봅니다."),
+        (70, "/model", "모델 준비 상태 확인", "/settings", "운영 설정 확인", "operator", "모델 점검", "모델 경로와 fallback 상태를 본 뒤 운영 설정 기준을 확인합니다."),
+        (80, "/settings", "운영 설정 기준 확인", "/dashboard", "관리자 개요로 복귀", "operator", "운영 설정", "설정 기준 확인 후 관리자 개요로 돌아가 전체 상태를 다시 봅니다."),
+        (90, "/developer", "고급/API smoke 확인", "/dashboard", "운영 화면으로 복귀", "developer_advanced", "고급 진단", "raw API 점검을 마친 뒤 일반 운영 화면으로 복귀합니다."),
+        (100, "/db-guide", "SQLite 읽기 전용 절차 확인", "/dashboard", "운영 화면으로 복귀", "manager", "DB 확인", "읽기 전용 DB 확인을 마친 뒤 관리자 개요로 돌아갑니다."),
+        (110, "/work-status", "9520 작업 현황 확인", "/dashboard", "제품 관리자 화면으로 복귀", "manager", "작업 현황", "작업 현황을 확인한 뒤 9620 제품 관리자 개요로 복귀합니다."),
+        (120, "/logout", "브라우저/서버 세션 폐기", "/login", "로그인 화면으로 복귀", "auth_start", "인증 종료", "세션 폐기 후 로그인/회원가입 첫 화면으로 돌아갑니다."),
     ]
     records = [
         {
@@ -13718,10 +13720,11 @@ def admin_operator_handoff_map() -> dict[str, Any]:
             "next_label_ko": next_label,
             "group": group,
             "phase_ko": phase,
+            "primary_next_action_ko": primary_next_action,
             "raw_json_link_visible": False,
             "db_command_visible": False,
         }
-        for order, route, action, next_route, next_label, group, phase in rows
+        for order, route, action, next_route, next_label, group, phase, primary_next_action in rows
     ]
     return {
         "scope": "admin_operator_handoff_map",

@@ -8303,18 +8303,33 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(by_route["/dashboard"]["order"], 10)
         self.assertEqual(by_route["/dashboard"]["phase_ko"], "운영 개요")
         self.assertEqual(by_route["/dashboard"]["next_route"], "/cameras")
+        self.assertEqual(
+            by_route["/dashboard"]["primary_next_action_ko"],
+            "카메라 관리에서 online, stale, offline 상태를 먼저 확인합니다.",
+        )
         self.assertEqual(by_route["/cameras"]["next_route"], "/events?unresolved_only=1")
+        self.assertEqual(
+            by_route["/cameras"]["primary_next_action_ko"],
+            "미해결 이벤트 처리 화면에서 신규 위험 알림을 확인합니다.",
+        )
         self.assertEqual(by_route["/model"]["phase_ko"], "모델 점검")
+        self.assertEqual(
+            by_route["/model"]["primary_next_action_ko"],
+            "모델 경로와 fallback 상태를 본 뒤 운영 설정 기준을 확인합니다.",
+        )
         self.assertEqual(by_route["/settings"]["next_route"], "/dashboard")
         self.assertEqual(by_route["/developer"]["next_route"], "/dashboard")
 
         for body in (dashboard, cameras):
             self.assertIn("운영자 handoff", body)
             self.assertIn("현재 단계:", body)
+            self.assertIn("즉시 다음 조치:", body)
             self.assertIn("다음 업무:", body)
             self.assertNotIn('href="/api/admin-operator-handoff"', body)
             self.assertNotIn('href="/api/dashboard-state"', body)
             self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+        self.assertIn("카메라 관리에서 online, stale, offline 상태를 먼저 확인합니다.", dashboard)
+        self.assertIn("미해결 이벤트 처리 화면에서 신규 위험 알림을 확인합니다.", cameras)
 
         self.assertIn('href="/api/admin-operator-handoff"', developer)
         self.assertNotIn("session_token", raw)
