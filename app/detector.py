@@ -326,6 +326,13 @@ class MetadataFallbackDetector:
             return {
                 "state": "ready",
                 "model_family": "YOLO11",
+                "model_status": "present",
+                "model_name": Path(self.config.model_path).name if self.config.model_path else None,
+                "backend_type": "yolo11_cpu_optional",
+                "real_model_inference_active": True,
+                "real_model_ready": True,
+                "real_inference_active": True,
+                "fallback_detector_active": False,
                 "detections": detections[: self.config.max_detections],
                 "detection_count": min(len(detections), self.config.max_detections),
                 "frame": {"width": width, "height": height},

@@ -5243,6 +5243,7 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
                 }
             )
             LIVE_FRAME_CONDITION.notify_all()
+        queue_yolo11_live_detection(camera_id, frame_bytes, live_status, safe_dir)
     if should_persist:
         manifest_path = safe_dir / "capture_manifest.jsonl"
         with manifest_path.open("a", encoding="utf-8") as f:
