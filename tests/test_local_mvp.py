@@ -832,6 +832,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/login": "로그인 / 회원가입",
             "/signup": "로그인 / 회원가입",
             "/dashboard": "관리자 개요",
+            "/overview": "관리자 개요",
             "/cameras": "카메라 관리",
             "/events": "이벤트/처리 workflow",
             "/auth": "인증/세션 관리",
@@ -842,7 +843,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             "/developer": "고급/API/테스트",
             "/api-tools": "고급/API/테스트",
         }
-        normal_operator_paths = {"/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"}
+        normal_operator_paths = {"/dashboard", "/overview", "/cameras", "/events", "/auth", "/model", "/settings"}
 
         for path, expected_title in required_pages.items():
             with request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as resp:
@@ -853,6 +854,9 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertIn("ABC_ROAD_CCTV_PROJECT", body)
             self.assertIn("data-page-route=", body)
             self.assertIn('href="/dashboard"', body)
+            if path == "/overview":
+                self.assertIn('data-page-route="/dashboard"', body)
+                self.assertIn("관리자 개요", body)
             if path in normal_operator_paths:
                 self.assertNotIn('href="/api/dashboard-state"', body)
                 self.assertNotIn('sqlite3 -readonly', body)
