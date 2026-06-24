@@ -2213,6 +2213,51 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("AWS fallback stream", cctv_html)
         self.assertNotIn("loadLatestCctvStill", cctv_html)
 
+    def test_cctv_frame_upload_metadata_can_create_fallback_detector_event(self):
+        jpeg_bytes = (
+            b"\xff\xd8"
+            b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            b"\xff\xc0\x00\x11\x08\x04\x38\x07\x80\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+            b"\xff\xd9"
+        )
+        uploaded = self.post_json(
+            "/api/cctv/frame-upload",
+            {
+                "camera_id": "c920-laptop-usb",
+                "file_name": "c920-metadata-event.jpg",
+                "image_base64": base64.b64encode(jpeg_bytes).decode("ascii"),
+                "captured_at": "2026-06-24T01:10:00+00:00",
+                "metadata": {
+                    "motion_score": 0.92,
+                    "obstruction_score": 0.9,
+                    "camera_available": True,
+                    "bbox": {"x": 0.42, "y": 0.66, "w": 0.12, "h": 0.10},
+                    "private_path": "/home/jjy_laptop/private/ignored.jpg",
+                    "image_base64": "must-not-leak",
+                },
+            },
+        )
+        summary = self.get_json("/api/summary")
+        generation = self.get_json("/api/model/event-generation")["generation"]
+        events = self.get_json("/api/events")
+        raw = json.dumps({"uploaded": uploaded, "events": events, "generation": generation}, ensure_ascii=False)
+
+        self.assertTrue(uploaded["uploaded"])
+        self.assertTrue(uploaded["policy"]["metadata_detector_connected"])
+        self.assertTrue(uploaded["metadata_detector"]["event_created"])
+        self.assertEqual(uploaded["metadata_detector"]["event"]["camera_id"], "c920-laptop-usb")
+        self.assertEqual(uploaded["metadata_detector"]["event"]["label"], "road_obstacle")
+        self.assertEqual(uploaded["metadata_detector"]["detector_pipeline"]["backend_type"], "metadata_fallback")
+        self.assertFalse(uploaded["metadata_detector"]["detector_pipeline"]["real_model_inference_active"])
+        self.assertEqual(uploaded["metadata_detector"]["policy"]["status"], "emit")
+        self.assertEqual(summary["event_count"], 1)
+        self.assertEqual(generation["fallback_detector_event_count"], 1)
+        self.assertEqual(events["events"][0]["label"], "road_obstacle")
+        self.assertNotIn("must-not-leak", raw)
+        self.assertNotIn('"private_path"', raw)
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"image_base64"', raw)
+
     def test_cctv_binary_frame_upload_updates_live_state_without_json_pixels(self):
         jpeg_bytes = (
             b"\xff\xd8"

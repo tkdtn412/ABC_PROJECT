@@ -382,6 +382,27 @@ def json_bytes(data: Any) -> bytes:
     return json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+def frame_upload_detector_metadata(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract only detector-safe metadata from a frame upload payload."""
+    raw_metadata = payload.get("metadata")
+    if not isinstance(raw_metadata, dict):
+        return None
+    allowed_keys = {
+        "motion_score",
+        "obstruction_score",
+        "camera_available",
+        "bbox",
+        "bbox_normalized",
+        "sender_settings",
+        "event_cooldown_seconds",
+    }
+    metadata = {key: raw_metadata[key] for key in allowed_keys if key in raw_metadata}
+    if not metadata:
+        return None
+    metadata["source"] = "cctv_frame_upload_metadata"
+    return metadata
+
+
 def synthetic_event(db_path: Path, camera_id: str) -> dict[str, Any]:
     cameras = {camera["camera_id"] for camera in list_cameras(db_path)}
     if camera_id not in cameras:
@@ -15974,16 +15995,49 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 source="cctv_frame_upload",
                 metadata=sanitize_heartbeat_metadata({"source": "cctv_frame_upload", "probe": report.get("probe"), "capture": report.get("capture")}),
             )
+            detector_metadata = frame_upload_detector_metadata(payload)
+            metadata_detector = (
+                evaluate_metadata_detector_event(
+                    self.db_path,
+                    camera_id=str(camera_id),
+                    metadata=detector_metadata,
+                    status=str(payload.get("event_status") or "new"),
+                    write_event=True,
+                )
+                if detector_metadata is not None
+                else {
+                    "event": None,
+                    "event_created": False,
+                    "write_event_requested": False,
+                    "policy": {"status": "metadata_not_provided"},
+                    "operator_status_ko": "프레임 metadata 없음: fallback 이벤트 평가 생략",
+                    "privacy": {
+                        "metadata_only": True,
+                        "contains_frame_pixels": False,
+                        "contains_private_paths": False,
+                        "contains_model_absolute_path": False,
+                        "contains_auth_hashes": False,
+                    },
+                }
+            )
+            if metadata_detector.get("error") == "invalid_event_status":
+                self.send_json(
+                    {"error": "invalid_event_status", "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES)},
+                    status=400,
+                )
+                return
             self.send_json(
                 {
                     "uploaded": True,
                     "frame": frame,
                     "camera": public_camera(updated or camera),
                     "heartbeat": public_heartbeat_record(heartbeat_record),
+                    "metadata_detector": metadata_detector,
                     "policy": {
                         "actual_frame_pixels_stored_on_server": True,
                         "api_response_contains_pixels": False,
                         "contains_private_paths": False,
+                        "metadata_detector_connected": detector_metadata is not None,
                     },
                 }
             )
