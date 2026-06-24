@@ -5842,6 +5842,68 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_event_action_queue_tracks_unresolved_detector_events(self):
+        detected = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "model-action-cam",
+                "metadata": {
+                    "motion_score": 0.93,
+                    "obstruction_score": 0.91,
+                    "bbox": {"x": 0.42, "y": 0.61, "w": 0.10, "h": 0.09},
+                },
+            },
+        )
+        queue = self.get_json("/api/model/event-action-queue")["queue"]
+        state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps(queue, ensure_ascii=False)
+
+        self.assertEqual(queue["scope"], "model_event_action_queue")
+        self.assertEqual(queue["queue_count"], 1)
+        self.assertEqual(queue["status_counts"]["new"], 1)
+        self.assertEqual(queue["items"][0]["event"]["id"], detected["event"]["id"])
+        self.assertEqual(queue["items"][0]["next_action"], "acknowledge")
+        self.assertEqual(queue["items"][0]["next_action_ko"], "현장 확인 후 접수")
+        self.assertEqual(queue["items"][0]["action_endpoint"], "/api/events/status")
+        self.assertEqual(queue["items"][0]["events_page"], "/events?status=new")
+        self.assertTrue(queue["items"][0]["fallback_detector_active"])
+        self.assertFalse(queue["items"][0]["real_model_inference_active"])
+        self.assertEqual(queue["normal_operator_page"], "/events")
+        self.assertEqual(queue["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(state["model_event_action_queue"]["queue_count"], 1)
+
+        self.assertIn("detector 이벤트 처리 큐", model_html)
+        self.assertIn("<td>new</td>", model_html)
+        self.assertIn("현장 확인 후 접수", model_html)
+        self.assertIn('href="/events?status=new"', model_html)
+        self.assertNotIn('href="/api/model/event-action-queue"', model_html)
+        self.assertIn('href="/api/model/event-action-queue"', developer_html)
+
+        acknowledged = self.post_json(
+            "/api/events/status",
+            {"event_id": detected["event"]["id"], "status": "acknowledged"},
+        )
+        self.assertEqual(acknowledged["event"]["status"], "acknowledged")
+        queue_after_ack = self.get_json("/api/model/event-action-queue")["queue"]
+        self.assertEqual(queue_after_ack["items"][0]["next_action"], "resolve")
+        self.assertEqual(queue_after_ack["items"][0]["events_page"], "/events?status=acknowledged")
+
+        resolved = self.post_json(
+            "/api/events/status",
+            {"event_id": detected["event"]["id"], "status": "resolved"},
+        )
+        self.assertEqual(resolved["event"]["status"], "resolved")
+        queue_after_resolve = self.get_json("/api/model/event-action-queue")["queue"]
+        self.assertEqual(queue_after_resolve["queue_count"], 0)
+        invalid_limit = self.get_json_error("/api/model/event-action-queue?limit=bad", expected_status=400)
+        self.assertEqual(invalid_limit["error"], "invalid_limit")
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_dashboard_state_is_privacy_safe_for_polling(self):
         self.post_json(
             "/api/cameras",
