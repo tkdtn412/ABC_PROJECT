@@ -3624,9 +3624,17 @@ def evaluate_metadata_detector_event(
         },
     }
     if not detection.should_emit:
+        audit = metadata_fallback_event_audit(
+            detection=detection.__dict__,
+            detector_pipeline=detector_pipeline,
+            policy={"status": "detector_no_hazard"},
+            write_event_requested=write_event,
+            event_created=False,
+        )
         return {
             **base,
             "policy": {"status": "detector_no_hazard"},
+            "fallback_event_audit": audit,
             "operator_status_ko": "metadata fallback 판정: 이벤트 없음",
         }
 
@@ -3640,25 +3648,50 @@ def evaluate_metadata_detector_event(
     )
     policy_response = {"status": policy.status, **policy.details}
     if not policy.should_emit:
+        audit = metadata_fallback_event_audit(
+            detection=detection.__dict__,
+            detector_pipeline=detector_pipeline,
+            policy=policy_response,
+            write_event_requested=write_event,
+            event_created=False,
+        )
         return {
             **base,
             "policy": policy_response,
+            "fallback_event_audit": audit,
             "operator_status_ko": "metadata fallback 판정: 정책 차단",
         }
 
     event_status = normalize_event_status(status)
     if event_status is None:
+        audit = metadata_fallback_event_audit(
+            detection=detection.__dict__,
+            detector_pipeline=detector_pipeline,
+            policy=policy_response,
+            write_event_requested=write_event,
+            event_created=False,
+            error="invalid_event_status",
+        )
         return {
             **base,
             "error": "invalid_event_status",
             "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES),
             "policy": policy_response,
+            "fallback_event_audit": audit,
             "operator_status_ko": "metadata fallback 판정: 상태값 오류",
         }
 
+    audit = metadata_fallback_event_audit(
+        detection=detection.__dict__,
+        detector_pipeline=detector_pipeline,
+        policy=policy_response,
+        write_event_requested=write_event,
+        event_created=write_event,
+    )
     details = dict(detection.details)
     details["event_policy"] = policy.details
     details["detector_pipeline"] = detector_pipeline
+    details["fallback_event_audit"] = audit
     event = (
         create_event(
             db_path,
@@ -3678,7 +3711,69 @@ def evaluate_metadata_detector_event(
         "event_created": event is not None,
         "would_create_event": True,
         "policy": policy_response,
+        "fallback_event_audit": {**audit, "event_created": event is not None},
         "operator_status_ko": "metadata fallback 이벤트 생성됨" if event is not None else "metadata fallback 이벤트 생성 가능",
+    }
+
+
+def metadata_fallback_event_audit(
+    *,
+    detection: dict[str, Any],
+    detector_pipeline: dict[str, Any],
+    policy: dict[str, Any],
+    write_event_requested: bool,
+    event_created: bool,
+    error: str | None = None,
+) -> dict[str, Any]:
+    """Build a public, metadata-only audit record for one fallback decision."""
+    detector_passed = bool(detection.get("should_emit"))
+    policy_status = str(policy.get("status") or "unknown")
+    policy_passed = policy_status == "emit"
+    db_write_allowed = detector_passed and policy_passed and error is None
+    if error:
+        verdict = "error"
+        operator_verdict_ko = "상태값 오류로 이벤트 생성 차단"
+    elif not detector_passed:
+        verdict = "ignored_no_hazard"
+        operator_verdict_ko = "detector가 위험 후보가 아니라고 판단"
+    elif not policy_passed:
+        verdict = "blocked_by_policy"
+        operator_verdict_ko = "ROI 또는 중복 정책으로 이벤트 생성 전 차단"
+    elif write_event_requested and event_created:
+        verdict = "event_created"
+        operator_verdict_ko = "metadata fallback 이벤트가 DB에 생성됨"
+    elif write_event_requested:
+        verdict = "write_requested_pending"
+        operator_verdict_ko = "쓰기 요청은 있었지만 이벤트 생성 결과 확인 필요"
+    else:
+        verdict = "dry_run_would_create"
+        operator_verdict_ko = "dry-run 기준 이벤트 생성 가능"
+    return {
+        "scope": "metadata_fallback_event_audit",
+        "contract_version": "metadata-fallback-audit-v1",
+        "detector_passed": detector_passed,
+        "policy_passed": policy_passed,
+        "policy_status": policy_status,
+        "db_write_allowed": db_write_allowed,
+        "write_event_requested": bool(write_event_requested),
+        "event_created": bool(event_created),
+        "verdict": verdict,
+        "operator_verdict_ko": operator_verdict_ko,
+        "detection_label": str(detection.get("label") or "unknown"),
+        "detection_risk": str(detection.get("risk") or "unknown"),
+        "detector_backend_type": str(detector_pipeline.get("backend_type") or "unknown"),
+        "fallback_detector_active": bool(detector_pipeline.get("fallback_detector_active")),
+        "real_model_inference_active": bool(detector_pipeline.get("real_model_inference_active")),
+        "model_file_present": bool(detector_pipeline.get("model_file_present")),
+        "normal_operator_pages": ["/model", "/events"],
+        "raw_json_link_visible_only_on": "/developer",
+        "privacy": {
+            "metadata_only": True,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_model_absolute_path": False,
+            "contains_auth_hashes": False,
+        },
     }
 
 
@@ -3957,6 +4052,17 @@ def public_model_event_generation_summary(db_path: Path, *, limit: int = 5) -> d
                 "model_status": str(pipeline.get("model_status") or "unknown"),
                 "model_path_configured": bool(pipeline.get("model_path_configured")),
                 "model_file_present": bool(pipeline.get("model_file_present")),
+                "fallback_event_audit": {
+                    "verdict": str((details.get("fallback_event_audit") or {}).get("verdict") or "not_recorded")
+                    if isinstance(details.get("fallback_event_audit"), dict)
+                    else "not_recorded",
+                    "policy_status": str((details.get("fallback_event_audit") or {}).get("policy_status") or "unknown")
+                    if isinstance(details.get("fallback_event_audit"), dict)
+                    else "unknown",
+                    "operator_verdict_ko": str((details.get("fallback_event_audit") or {}).get("operator_verdict_ko") or "감사 기록 없음")
+                    if isinstance(details.get("fallback_event_audit"), dict)
+                    else "감사 기록 없음",
+                },
             }
         )
         if len(detector_events) >= bounded_limit:
@@ -15676,6 +15782,7 @@ refreshCurrentSession();
 <section class="card ok"><h2>최근 fallback 이벤트 생성</h2><p class="small">metadata detector가 실제 이벤트 DB 행으로 이어졌는지 운영자가 확인하는 요약입니다. 이벤트 원문/모델 경로/프레임 경로는 표시하지 않고, raw JSON은 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>최근 detector 이벤트</td><td>{html.escape(str(event_generation['recent_detector_event_count']))}건</td><td>{html.escape(str(event_generation['operator_status_ko']))}</td></tr>
 <tr><td>최근 검증 이벤트</td><td>{html.escape(str(event_generation.get('latest_verified_event_ko') or '최근 detector 이벤트 없음'))}</td><td>생성된 DB 이벤트 ID, 카메라, 처리 상태를 한 줄로 확인</td></tr>
+<tr><td>최근 이벤트 감사 판정</td><td>{html.escape(str(((event_generation.get('latest_detector_event') or {}).get('fallback_event_audit') or {}).get('operator_verdict_ko') or '감사 기록 없음'))}</td><td>detector, ROI/중복 정책, DB 쓰기 경계를 metadata-only로 기록</td></tr>
 <tr><td>최근 detector 카메라</td><td>{html.escape(str(event_generation.get('latest_detector_camera_id') or '기록 없음'))}</td><td>{html.escape(', '.join(f"{row['camera_id']} {row['count']}건" for row in event_generation.get('per_camera_detector_event_counts', [])) or '카메라별 기록 없음')}</td></tr>
 <tr><td>fallback 생성 이벤트</td><td>{html.escape(str(event_generation['fallback_detector_event_count']))}건</td><td>모델 파일 없이 metadata fallback 경로가 이벤트 DB까지 연결됨</td></tr>
 <tr><td>실제 추론 이벤트</td><td>{html.escape(str(event_generation['real_inference_event_count']))}건</td><td>0건이면 실제 YOLO 완료로 주장하지 않음</td></tr>
@@ -17274,6 +17381,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "event": evaluation["event"],
                     "detection": evaluation["detection"],
                     "policy": evaluation["policy"],
+                    "fallback_event_audit": evaluation["fallback_event_audit"],
                     "detector_pipeline": evaluation["detector_pipeline"],
                     "event_created": evaluation["event_created"],
                     "would_create_event": bool(evaluation.get("would_create_event")),
