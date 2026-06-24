@@ -6772,6 +6772,43 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_camera_fallback_readiness_is_per_camera_dry_run_and_visible(self):
+        before = self.get_json("/api/summary")
+        readiness = self.get_json("/api/model/camera-fallback-readiness")["readiness"]
+        after = self.get_json("/api/summary")
+        state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps(readiness, ensure_ascii=False)
+        rows_by_camera = {row["camera_id"]: row for row in readiness["rows"]}
+
+        self.assertEqual(readiness["scope"], "model_camera_fallback_readiness")
+        self.assertEqual(readiness["mode"], "dry_run_no_db_write")
+        self.assertEqual(readiness["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertEqual(readiness["normal_operator_page"], "/model")
+        self.assertEqual(readiness["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(readiness["privacy"]["db_write_performed"])
+        self.assertTrue(readiness["privacy"]["metadata_only"])
+        self.assertEqual(before["event_count"], after["event_count"])
+        self.assertGreaterEqual(readiness["camera_count"], 1)
+        self.assertIn("laptop-cam-1", rows_by_camera)
+        self.assertIn(rows_by_camera["laptop-cam-1"]["policy_status"], {"emit", "deduped_cooldown", "filtered_outside_roi"})
+        self.assertIn("blocking_reasons", rows_by_camera["laptop-cam-1"])
+        self.assertEqual(state["model_camera_fallback_readiness"]["scope"], readiness["scope"])
+        self.assertEqual(public_status["model_camera_fallback_readiness"]["ready_camera_count"], readiness["ready_camera_count"])
+
+        self.assertIn("카메라별 fallback 준비 상태", model_html)
+        self.assertIn("<th>카메라</th><th>상태</th><th>fallback</th><th>정책</th><th>ROI</th><th>차단 사유</th><th>다음 조치</th>", model_html)
+        self.assertIn("laptop-cam-1", model_html)
+        self.assertNotIn('href="/api/model/camera-fallback-readiness"', model_html)
+        self.assertIn('href="/api/model/camera-fallback-readiness"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_event_action_queue_tracks_unresolved_detector_events(self):
         detected = self.post_json(
             "/api/detect-metadata",
