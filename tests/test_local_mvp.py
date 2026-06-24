@@ -1033,6 +1033,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         next_safe_work = self.get_json("/api/model/next-safe-work")["next_safe_work"]
         operator_next_step = self.get_json("/api/model/operator-next-step")["next_step"]
         operator_next_queue = self.get_json("/api/model/operator-next-queue")["queue"]
+        dependency_runbook = self.get_json("/api/model/dependency-runbook")["runbook"]
         claim_guard = self.get_json("/api/model/claim-guard")["guard"]
         field_acceptance = self.get_json("/api/model/field-acceptance-checklist")["checklist"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
@@ -1049,6 +1050,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "safe_start_checklist": safe_start_checklist,
                 "next_safe_work": next_safe_work,
                 "operator_next_queue": operator_next_queue,
+                "dependency_runbook": dependency_runbook,
                 "field_acceptance": field_acceptance,
                 "local_preflight": local_preflight,
                 "state_guide": state_guide,
@@ -1278,6 +1280,28 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>3</td><td>카메라 게이트 실측</td><td>미통과</td>", model_html)
         self.assertIn('href="/api/model/operator-next-queue"', developer_html)
         self.assertNotIn('href="/api/model/operator-next-queue"', model_html)
+        self.assertEqual(dependency_runbook["scope"], "model_dependency_runbook")
+        self.assertEqual(dependency_runbook["normal_operator_page"], "/model")
+        self.assertEqual(dependency_runbook["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(dependency_runbook["completion_claim_allowed"])
+        self.assertEqual(
+            [row["key"] for row in dependency_runbook["rows"]],
+            ["ultralytics", "torch", "opencv_cv2", "numpy", "PIL"],
+        )
+        self.assertIn("copy_safe_check_command", dependency_runbook)
+        self.assertFalse(dependency_runbook["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(dependency_runbook["privacy"]["contains_frame_pixels"])
+        self.assertIn("YOLO CPU 의존성 runbook", model_html)
+        self.assertIn("<th>키</th><th>역할</th><th>import</th><th>상태</th><th>실제 YOLO</th><th>운영자 조치</th>", model_html)
+        self.assertIn("의존성만 준비되어도 실제 YOLO 추론 완료로 주장하지 않습니다.", model_html)
+        self.assertIn("model_dependency_runbook", dashboard_state)
+        self.assertIn("model_dependency_runbook", public_status)
+        self.assertEqual(
+            dashboard_state["model_dependency_runbook"]["missing_count"],
+            dependency_runbook["missing_count"],
+        )
+        self.assertIn('href="/api/model/dependency-runbook"', developer_html)
+        self.assertNotIn('href="/api/model/dependency-runbook"', model_html)
         self.assertEqual(claim_guard["scope"], "model_claim_guard")
         self.assertEqual(claim_guard["normal_operator_page"], "/model")
         self.assertEqual(claim_guard["raw_json_link_visible_only_on"], "/developer")
