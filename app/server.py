@@ -2859,6 +2859,39 @@ def public_model_operator_brief(capture_dir: str | Path | None = None) -> dict[s
     real_active = bool(detector.get("real_inference_active"))
     camera_gate_passed = bool(gate.get("gate_passed"))
     completion_claim_allowed = real_active and camera_gate_passed
+    gate_rows = [
+        {
+            "key": "model_path",
+            "label_ko": "모델 경로 설정",
+            "passed": bool(detector.get("model_path_configured")),
+            "next_step_ko": "ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL을 로컬 모델 파일로 설정하세요.",
+        },
+        {
+            "key": "model_file",
+            "label_ko": "모델 파일 존재",
+            "passed": bool(detector.get("model_file_present")),
+            "next_step_ko": "대형 자동 다운로드 없이 승인된 로컬 모델 파일만 배치하세요.",
+        },
+        {
+            "key": "cpu_dependencies",
+            "label_ko": "CPU 의존성",
+            "passed": bool((detector.get("dependency_status") or {}).get("all_present")),
+            "next_step_ko": "유료 GPU 생성 없이 CPU 의존성 상태를 확인하세요.",
+        },
+        {
+            "key": "real_yolo_inference",
+            "label_ko": "실제 YOLO 추론",
+            "passed": real_active,
+            "next_step_ko": "실제 추론이 비활성이면 완료로 주장하지 말고 fallback 이벤트 경로를 유지하세요.",
+        },
+        {
+            "key": "camera_quality_gate",
+            "label_ko": "카메라 품질 게이트",
+            "passed": camera_gate_passed,
+            "next_step_ko": str(gate.get("next_step_ko") or "렌더링된 /cctv-live에서 display FPS, frame_id, duplicate, latency를 실측하세요."),
+        },
+    ]
+    blocking_gate = next((row for row in gate_rows if not row["passed"]), None)
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
@@ -2875,6 +2908,13 @@ def public_model_operator_brief(capture_dir: str | Path | None = None) -> dict[s
         "real_inference_active": real_active,
         "camera_gate_passed": camera_gate_passed,
         "completion_claim_allowed": completion_claim_allowed,
+        "blocking_gate": blocking_gate,
+        "gate_rows": gate_rows,
+        "blocked_completion_reason_ko": (
+            str(blocking_gate["label_ko"]) + " 미통과"
+            if blocking_gate
+            else "완료 주장 차단 없음"
+        ),
         "completion_claim_ko": (
             "실제 YOLO 추론과 카메라 게이트를 모두 통과해 완료 주장 가능"
             if completion_claim_allowed
@@ -2913,6 +2953,7 @@ def _model_operator_brief_table(brief: dict[str, Any]) -> str:
         ("실제 YOLO 추론", "활성" if brief.get("real_inference_active") else "비활성", "비활성이면 완료 주장 금지"),
         ("카메라 게이트", "통과" if brief.get("camera_gate_passed") else "미통과", str(brief.get("camera_gate_state_ko") or "실측 필요")),
         ("완료 주장", "허용" if brief.get("completion_claim_allowed") else "아직 불가", str(brief.get("completion_claim_ko") or "")),
+        ("완료 차단 사유", str(brief.get("blocked_completion_reason_ko") or "확인 필요"), str((brief.get("blocking_gate") or {}).get("next_step_ko") or "상태 확인")),
         ("다음 조치", str(brief.get("operator_next_step_ko") or "상태 확인"), "/model 또는 /cctv-live에서 확인"),
     ]
     rendered = "".join(
