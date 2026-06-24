@@ -84,8 +84,8 @@ class StatusDashboardErdTests(unittest.TestCase):
     def test_integrated_worker_roles_are_interpreted_without_offline_failure(self):
         workers = {
             "dashboardworker": {"state": "offline", "task": "별도 장기 프로세스 없음"},
-            "qaworker": {"state": "idle", "task": "idle"},
-            "visionworker": {"state": "standby", "task": "standby"},
+            "qaworker": {"state": "idle", "task": "별도 장기 프로세스 없음"},
+            "visionworker": {"state": "standby", "task": "별도 장기 프로세스 없음"},
         }
         cards = status_dashboard.worker_cards(workers, include_low_signal=True)
         summary = status_dashboard.integrated_role_interpretation(workers, cards)
@@ -99,6 +99,38 @@ class StatusDashboardErdTests(unittest.TestCase):
         self.assertIn("별도 장기 프로세스가 없어도 오프라인 실패로 표시하지 않습니다.", rendered)
         self.assertIn("<td>dashboardworker</td><td>별도 프로세스 없음</td><td>통합 작업에 포함</td>", rendered)
         self.assertIn("<td>qaworker</td><td>대기</td><td>자동 검증에 포함</td>", rendered)
+
+    def test_integrated_worker_roles_remain_visible_when_low_signal_cards_are_hidden(self):
+        workers = {
+            "dashboardworker": {"state": "offline", "task": "별도 장기 프로세스 없음"},
+            "qaworker": {"state": "idle", "task": "별도 장기 프로세스 없음"},
+            "visionworker": {"state": "standby", "task": "별도 장기 프로세스 없음"},
+        }
+        visible_cards = status_dashboard.worker_cards(workers, include_low_signal=False)
+        summary = status_dashboard.integrated_role_interpretation(workers, visible_cards)
+        body = status_dashboard.render_html(
+            {
+                "generated_at_display": "2026/06/24 00:00:00",
+                "project": {},
+                "feature_worker": {},
+                "workers": workers,
+                "worker_cards": visible_cards,
+                "integrated_role_interpretation": summary,
+                "process_details": [],
+                "camera_gate": {},
+                "model": status_dashboard.model_work_status(),
+                "db_erd": {"state": "missing", "tables": [], "relationships": []},
+                "ports": {},
+                "cost": {},
+                "codex": {},
+                "timeline": [],
+            }
+        ).decode("utf-8")
+
+        self.assertEqual(visible_cards, [])
+        self.assertIn("dashboardworker와 qaworker는 별도 장기 프로세스가 없더라도 오프라인 실패가 아닙니다.", body)
+        self.assertIn("<td>dashboardworker</td><td>별도 프로세스 없음</td><td>통합 작업에 포함</td>", body)
+        self.assertIn("<td>qaworker</td><td>대기</td><td>자동 검증에 포함</td>", body)
 
 
 if __name__ == "__main__":
