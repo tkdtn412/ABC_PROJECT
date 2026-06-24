@@ -680,6 +680,7 @@ def model_work_status() -> dict[str, Any]:
     """Return a public YOLO/model work summary for the 9520 operations dashboard."""
     detector_status = build_detector_from_env().status()
     dependency = detector_status.get("dependency_status") if isinstance(detector_status.get("dependency_status"), dict) else {}
+    gate_checklist = detector_status.get("operator_gate_checklist") if isinstance(detector_status.get("operator_gate_checklist"), list) else []
     assignment = read_json(RUNTIME / "yolo_assignment.json", {})
     assignment_status = None
     if isinstance(assignment, dict):
@@ -719,6 +720,17 @@ def model_work_status() -> dict[str, Any]:
         "camera_gate_note_ko": detector_status.get("camera_gate_note_ko"),
         "operator_status_ko": detector_status.get("operator_status_ko"),
         "operator_next_step_ko": detector_status.get("operator_next_step_ko"),
+        "operator_gate_checklist": [
+            {
+                "key": str(item.get("key") or ""),
+                "label_ko": str(item.get("label_ko") or ""),
+                "ok": bool(item.get("ok")),
+                "state_ko": str(item.get("state_ko") or ""),
+                "next_step_ko": str(item.get("next_step_ko") or ""),
+            }
+            for item in gate_checklist
+            if isinstance(item, dict)
+        ],
         "quality_loop": manager_quality_loop_summary(),
         "privacy": "no_model_absolute_path_no_pixels_no_tokens",
     }
@@ -975,6 +987,17 @@ def model_card_html(model: dict[str, Any]) -> str:
     assignment_scope = model.get("assignment_scope_ko") or "YOLO CPU/fallback 검출 파이프라인 배정 상태를 확인합니다."
     constraints = model.get("safe_assignment_constraints") if isinstance(model.get("safe_assignment_constraints"), list) else []
     constraint_text = " · ".join(str(item) for item in constraints[:3]) or "유료 GPU/대형 모델 자동 다운로드 없이 안전한 CPU/fallback 경로만 진행"
+    checklist = model.get("operator_gate_checklist") if isinstance(model.get("operator_gate_checklist"), list) else []
+    checklist_rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or '확인'))}</td>"
+        f"<td>{html.escape(str(item.get('state_ko') or ('통과' if item.get('ok') else '대기')))}</td>"
+        f"<td>{html.escape('통과' if item.get('ok') else '대기')}</td>"
+        f"<td>{html.escape(str(item.get('next_step_ko') or '다음 조치 확인'))}</td>"
+        "</tr>"
+        for item in checklist
+        if isinstance(item, dict)
+    ) or "<tr><td>YOLO 상태</td><td>확인 중</td><td>대기</td><td>모델/카메라 상태를 확인합니다.</td></tr>"
     return f"""<article class="card kpi model-card"><h2>YOLO/모델 사전작업</h2>
   <div>{badge(state)}</div>
   <p class="work-title">{html.escape(str(model.get('operator_status_ko') or '모델 상태 확인 중'))}</p>
@@ -983,6 +1006,7 @@ def model_card_html(model: dict[str, Any]) -> str:
   <p class="small">제약: {html.escape(constraint_text)}</p>
   <p class="small">완료 주장: {html.escape(str(model.get('completion_claim_ko') or '실제 YOLO/카메라 게이트 완료로 주장하지 않음'))}</p>
   <p class="small">다음 조치: {html.escape(str(model.get('operator_next_step_ko') or '모델 경로와 카메라 게이트를 확인합니다.'))} · 카메라 게이트: {html.escape('통과' if model.get('camera_gate_passed') else '미통과')}</p>
+  <table class="compact-table"><thead><tr><th>YOLO 게이트</th><th>상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{checklist_rows}</tbody></table>
 </article>"""
 
 
