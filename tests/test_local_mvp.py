@@ -919,6 +919,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         preflight_runbook = self.get_json("/api/model/preflight-runbook")["runbook"]
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
+        safe_start_checklist = self.get_json("/api/model/safe-start-checklist")["checklist"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
@@ -930,6 +931,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "operator_gate": operator_gate,
                 "action_plan": action_plan,
                 "step_groups": step_groups,
+                "safe_start_checklist": safe_start_checklist,
                 "state_guide": state_guide,
                 "public_status": public_status,
             },
@@ -968,6 +970,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지", model_html)
         self.assertIn("YOLO 운영 게이트 체크리스트", model_html)
         self.assertIn("YOLO 운영자 다음 조치 계획", model_html)
+        self.assertIn("YOLO 안전 시작 체크리스트", model_html)
+        self.assertIn("지금 가능한 작업", model_html)
+        self.assertIn("준비 전 차단", model_html)
         self.assertIn("모델 준비 runbook", model_html)
         self.assertIn("모델 공개 상태 해석표", model_html)
         self.assertIn("운영자용 YOLO 공개 상태 요약", model_html)
@@ -1059,8 +1064,24 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(step_groups["next_group"]["key"], "local_model_preparation")
         self.assertIn("model_operator_action_plan", dashboard_state)
         self.assertIn("model_operator_step_groups", dashboard_state)
+        self.assertIn("model_safe_start_checklist", dashboard_state)
         self.assertEqual(dashboard_state["model_operator_action_plan"]["blocking_count"], action_plan["blocking_count"])
         self.assertEqual(dashboard_state["model_operator_step_groups"]["pending_count"], step_groups["pending_count"])
+        self.assertEqual(safe_start_checklist["scope"], "model_safe_start_checklist")
+        self.assertEqual(safe_start_checklist["normal_operator_page"], "/model")
+        self.assertEqual(safe_start_checklist["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(safe_start_checklist["completion_claim_allowed"])
+        self.assertEqual([item["key"] for item in safe_start_checklist["allowed_now"]], ["metadata_fallback_events", "cpu_dependency_check", "camera_gate_monitoring"])
+        self.assertEqual([item["key"] for item in safe_start_checklist["blocked_until_ready"]], ["real_yolo_inference_claim", "camera_gate_claim"])
+        self.assertIn("대형 YOLO 모델 자동 다운로드", safe_start_checklist["forbidden_actions"])
+        self.assertEqual(
+            dashboard_state["model_safe_start_checklist"]["next_operator_step_ko"],
+            safe_start_checklist["next_operator_step_ko"],
+        )
+        self.assertEqual(
+            public_status["model_safe_start_checklist"]["completion_claim_allowed"],
+            safe_start_checklist["completion_claim_allowed"],
+        )
         yolo_step_groups = dashboard_state["yolo_assignment_status"]["operator_step_groups"]
         groups_by_key = {group["key"]: group for group in yolo_step_groups}
         self.assertEqual([group["key"] for group in yolo_step_groups], ["safety_baseline", "local_model_preparation", "activation_proof"])
@@ -1071,9 +1092,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn('href="/api/model/operator-action-plan"', developer_html)
         self.assertIn('href="/api/model/preflight-runbook"', developer_html)
         self.assertIn('href="/api/model/operator-step-groups"', developer_html)
+        self.assertIn('href="/api/model/safe-start-checklist"', developer_html)
         self.assertNotIn('href="/api/model/operator-action-plan"', model_html)
         self.assertNotIn('href="/api/model/preflight-runbook"', model_html)
         self.assertNotIn('href="/api/model/operator-step-groups"', model_html)
+        self.assertNotIn('href="/api/model/safe-start-checklist"', model_html)
         self.assertIn("yolo_assignment", model_status)
         self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
         self.assertFalse(model_status["yolo_assignment"]["real_inference_claim_allowed"])
