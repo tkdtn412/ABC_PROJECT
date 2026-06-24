@@ -1162,6 +1162,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         dashboard_state = self.get_json("/api/dashboard-state")
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
         operator_status_card = self.get_json("/api/model/operator-status-card")["status_card"]
+        operator_decision_summary = self.get_json("/api/model/operator-decision-summary")["summary"]
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         preflight_runbook = self.get_json("/api/model/preflight-runbook")["runbook"]
@@ -1188,6 +1189,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "safe_start_checklist": safe_start_checklist,
                 "next_safe_work": next_safe_work,
                 "operator_next_queue": operator_next_queue,
+                "operator_decision_summary": operator_decision_summary,
                 "dependency_runbook": dependency_runbook,
                 "field_acceptance": field_acceptance,
                 "local_preflight": local_preflight,
@@ -1255,6 +1257,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("모델 공개 상태 해석표", model_html)
         self.assertIn("운영자용 YOLO 공개 상태 요약", model_html)
         self.assertIn("모델 운영 상태 카드", model_html)
+        self.assertIn("모델 운영 판정 요약", model_html)
         self.assertIn("YOLO 진행 판정 요약", model_html)
         self.assertIn("<td>지금 가능한 작업</td><td>metadata fallback 이벤트 생성</td>", model_html)
         self.assertIn("<td>완료 주장</td><td>아직 불가</td>", model_html)
@@ -1315,8 +1318,28 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(operator_status_card["camera_quality_gate_passed"])
         self.assertFalse(operator_status_card["completion_claim_allowed"])
         self.assertIn("완료로 주장하지 않습니다", operator_status_card["claim_policy_ko"])
+        self.assertEqual(operator_decision_summary["scope"], "model_operator_decision_summary")
+        self.assertEqual(operator_decision_summary["normal_operator_page"], "/model")
+        self.assertEqual(operator_decision_summary["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(operator_decision_summary["completion_claim_allowed"])
+        self.assertIn("완료로 주장하지 않습니다", operator_decision_summary["completion_claim_ko"])
+        self.assertIn("실제 YOLO 추론", operator_decision_summary["blocking_labels_ko"])
+        self.assertIn("카메라 품질 게이트", operator_decision_summary["blocking_labels_ko"])
+        decision_by_key = {row["key"]: row for row in operator_decision_summary["decision_rows"]}
+        self.assertEqual(
+            set(decision_by_key),
+            {"fallback_event_generation", "model_configuration", "real_yolo_inference", "camera_quality_gate", "event_queue"},
+        )
+        self.assertTrue(decision_by_key["fallback_event_generation"]["ok"])
+        self.assertFalse(decision_by_key["real_yolo_inference"]["ok"])
+        self.assertFalse(decision_by_key["camera_quality_gate"]["ok"])
+        self.assertFalse(operator_decision_summary["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(operator_decision_summary["privacy"]["contains_frame_pixels"])
         self.assertIn("model_operator_status_card", dashboard_state)
         self.assertEqual(dashboard_state["model_operator_status_card"]["public_state"], operator_status_card["public_state"])
+        self.assertIn("model_operator_decision_summary", dashboard_state)
+        self.assertEqual(dashboard_state["model_operator_decision_summary"]["scope"], "model_operator_decision_summary")
+        self.assertEqual(public_status["model_operator_decision_summary"]["completion_claim_allowed"], operator_decision_summary["completion_claim_allowed"])
         self.assertEqual(
             dashboard_state["model_operator_progress_summary"]["scope"],
             "model_operator_progress_summary",
@@ -1324,7 +1347,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(dashboard_state["model_operator_progress_summary"]["completion_claim_allowed"])
         self.assertEqual(public_status["model_operator_status_card"]["completion_claim_allowed"], operator_status_card["completion_claim_allowed"])
         self.assertIn('href="/api/model/operator-status-card"', developer_html)
+        self.assertIn('href="/api/model/operator-decision-summary"', developer_html)
         self.assertNotIn('href="/api/model/operator-status-card"', model_html)
+        self.assertNotIn('href="/api/model/operator-decision-summary"', model_html)
         self.assertEqual(state_guide["scope"], "model_public_state_guide")
         self.assertEqual(state_guide["normal_operator_page"], "/model")
         self.assertEqual(state_guide["raw_json_link_visible_only_on"], "/developer")
