@@ -1192,6 +1192,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         preflight_runbook = self.get_json("/api/model/preflight-runbook")["runbook"]
         local_preflight = self.get_json("/api/model/local-preflight")["preflight"]
+        environment_safety = self.get_json("/api/model/environment-safety-check")["environment_safety"]
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         safe_start_checklist = self.get_json("/api/model/safe-start-checklist")["checklist"]
         next_safe_work = self.get_json("/api/model/next-safe-work")["next_safe_work"]
@@ -1219,6 +1220,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "dependency_runbook": dependency_runbook,
                 "field_acceptance": field_acceptance,
                 "local_preflight": local_preflight,
+                "environment_safety": environment_safety,
                 "state_guide": state_guide,
                 "fallback_audit": fallback_audit,
                 "public_status": public_status,
@@ -1598,6 +1600,47 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(local_preflight["privacy"]["contains_model_absolute_path"])
         self.assertFalse(local_preflight["privacy"]["contains_secret_values"])
         self.assertEqual([row["key"] for row in local_preflight["rows"]], ["env_key", "model_file", "cpu_dependencies", "fallback_pipeline", "real_inference", "camera_quality_gate"])
+        self.assertEqual(environment_safety["scope"], "model_environment_safety_check")
+        self.assertEqual(environment_safety["normal_operator_page"], "/model")
+        self.assertEqual(environment_safety["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(environment_safety["model_path_value_exposed"])
+        self.assertFalse(environment_safety["env_value_exposed"])
+        self.assertTrue(environment_safety["fallback_event_generation_active"])
+        self.assertFalse(environment_safety["real_model_inference_active"])
+        self.assertFalse(environment_safety["camera_gate_passed"])
+        self.assertFalse(environment_safety["completion_claim_allowed"])
+        self.assertIn("유료 GPU", environment_safety["policy_ko"])
+        self.assertEqual(
+            [item["key"] for item in environment_safety["env_keys"]],
+            [
+                "ABC_DETECTOR_MODEL_PATH",
+                "ABC_YOLO11_MODEL",
+                "ABC_DETECTOR_DEVICE",
+                "ABC_DETECTOR_FPS",
+                "ABC_DETECTOR_CONFIDENCE_THRESHOLD",
+            ],
+        )
+        self.assertTrue(all(item["value_exposed"] is False for item in environment_safety["env_keys"]))
+        blocked_by_key = {item["key"]: item for item in environment_safety["blocked_actions"]}
+        self.assertTrue(blocked_by_key["auto_download_large_weights"]["blocked"])
+        self.assertTrue(blocked_by_key["paid_gpu_or_cloud_creation"]["blocked"])
+        self.assertTrue(blocked_by_key["secret_or_path_value_printing"]["blocked"])
+        self.assertTrue(blocked_by_key["real_inference_completion_claim"]["blocked"])
+        self.assertFalse(environment_safety["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(environment_safety["privacy"]["contains_env_values"])
+        self.assertIn("model_environment_safety_check", dashboard_state)
+        self.assertIn("model_environment_safety_check", public_status)
+        self.assertEqual(
+            dashboard_state["model_environment_safety_check"]["blocked_action_count"],
+            environment_safety["blocked_action_count"],
+        )
+        self.assertIn("모델 환경 안전 점검", model_html)
+        self.assertIn("<th>env 키</th><th>상태</th><th>용도</th><th>값 노출</th>", model_html)
+        self.assertIn("<td><code>ABC_DETECTOR_MODEL_PATH</code></td>", model_html)
+        self.assertIn("대형 모델 자동 다운로드", model_html)
+        self.assertIn("비밀값/절대경로 출력", model_html)
+        self.assertIn('href="/api/model/environment-safety-check"', developer_html)
+        self.assertNotIn('href="/api/model/environment-safety-check"', model_html)
         self.assertIn("yolo_assignment", model_status)
         self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
         self.assertFalse(model_status["yolo_assignment"]["real_inference_claim_allowed"])
