@@ -1019,6 +1019,37 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_admin_live_reflection_report_combines_smoke_ui_and_model_gate(self):
+        report = self.get_json("/api/admin-live-reflection-report")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        work_status = self.html("/work-status")
+        raw = json.dumps(report, ensure_ascii=False)
+
+        self.assertEqual(report["scope"], "admin_live_reflection_report")
+        self.assertTrue(report["post_restart_smoke"]["required_api_smoke_ok"])
+        self.assertTrue(report["post_restart_smoke"]["required_html_smoke_ok"])
+        self.assertEqual(report["priority_zero"]["raw_json_links_visible_only_on"], "/developer")
+        self.assertEqual(report["priority_zero"]["db_commands_visible_only_on"], "/db-guide")
+        self.assertTrue(report["priority_zero"]["login_signup_first"])
+        self.assertTrue(report["priority_zero"]["separate_page_routes"])
+        self.assertEqual(report["ui_release"]["operator_start_route"], "/")
+        self.assertEqual(report["ui_release"]["developer_route"], "/developer")
+        self.assertFalse(report["ui_release"]["normal_operator_pages_show_raw_json_links"])
+        self.assertEqual(report["model_gate"]["normal_operator_page"], "/model")
+        self.assertFalse(report["model_gate"]["camera_gate_passed"])
+        self.assertIn("display_fps", report["camera_gate"]["required_metrics"])
+        self.assertEqual(report["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(report["normal_operator_pages_show_raw_json_links"])
+        self.assertFalse(report["policy"]["response_bodies_returned"])
+        self.assertIn('href="/api/admin-live-reflection-report"', developer)
+        self.assertNotIn('href="/api/admin-live-reflection-report"', dashboard)
+        self.assertNotIn('href="/api/admin-live-reflection-report"', work_status)
+        self.assertIn("/api/admin-live-reflection-report", work_status)
+        self.assertNotIn("<!doctype html", raw.lower())
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_status_operator_contract_is_visible_without_real_inference_claim(self):
         model_status = self.get_json("/api/model/status")["detector"]
         dashboard_state = self.get_json("/api/dashboard-state")
