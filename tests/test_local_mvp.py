@@ -207,6 +207,8 @@ class LocalMvpDbTests(unittest.TestCase):
             indexes = {row[1] for row in conn.execute("pragma index_list(events)").fetchall()}
             session_indexes = {row[1] for row in conn.execute("pragma index_list(sessions)").fetchall()}
             heartbeat_indexes = {row[1] for row in conn.execute("pragma index_list(camera_heartbeats)").fetchall()}
+            event_foreign_keys = conn.execute("pragma foreign_key_list(events)").fetchall()
+            history_foreign_keys = conn.execute("pragma foreign_key_list(event_status_history)").fetchall()
 
         self.assertIn("idx_events_camera_created_at", indexes)
         self.assertIn("idx_events_status_created_at", indexes)
@@ -214,6 +216,8 @@ class LocalMvpDbTests(unittest.TestCase):
         self.assertIn("idx_sessions_user_active", session_indexes)
         self.assertIn("idx_camera_heartbeats_camera_created_at", heartbeat_indexes)
         self.assertIn("idx_camera_heartbeats_available", heartbeat_indexes)
+        self.assertNotIn(("status_updated_by_user_id", "users"), {(row[3], row[2]) for row in event_foreign_keys})
+        self.assertNotIn(("actor_user_id", "users"), {(row[3], row[2]) for row in history_foreign_keys})
 
     def test_camera_heartbeat_history_records_metadata_without_private_fields(self):
         upsert_camera(self.db_path, camera_id="history-cam", name="이력 카메라", location="local")

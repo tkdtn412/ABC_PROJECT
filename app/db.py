@@ -35,8 +35,7 @@ create table if not exists events (
     status_updated_by_user_id integer,
     details_json text not null default '{}',
     created_at text not null,
-    foreign key(camera_id) references cameras(camera_id),
-    foreign key(status_updated_by_user_id) references users(id)
+    foreign key(camera_id) references cameras(camera_id)
 );
 
 create table if not exists users (
@@ -78,8 +77,7 @@ create table if not exists event_status_history (
     actor_user_id integer,
     note text not null default '',
     created_at text not null,
-    foreign key(event_id) references events(id),
-    foreign key(actor_user_id) references users(id)
+    foreign key(event_id) references events(id)
 );
 """
 
@@ -196,6 +194,104 @@ def _add_missing_columns(conn: sqlite3.Connection, table: str, migrations: dict[
             conn.execute(statement)
 
 
+def _foreign_key_rows(conn: sqlite3.Connection, table: str) -> list[sqlite3.Row]:
+    return conn.execute(f"pragma foreign_key_list({table})").fetchall()
+
+
+def _has_foreign_key(conn: sqlite3.Connection, table: str, *, source_column: str, target_table: str) -> bool:
+    return any(row["from"] == source_column and row["table"] == target_table for row in _foreign_key_rows(conn, table))
+
+
+def _rebuild_events_without_user_actor_fk(conn: sqlite3.Connection) -> None:
+    conn.execute("alter table events rename to events_old_actor_fk")
+    conn.execute(
+        """
+        create table events (
+            id integer primary key autoincrement,
+            camera_id text not null,
+            label text not null,
+            confidence real not null,
+            risk text not null,
+            status text not null default 'new',
+            status_updated_at text,
+            status_updated_by_user_id integer,
+            details_json text not null default '{}',
+            created_at text not null,
+            foreign key(camera_id) references cameras(camera_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        insert into events(id, camera_id, label, confidence, risk, status, status_updated_at, status_updated_by_user_id, details_json, created_at)
+        select id, camera_id, label, confidence, risk, status, status_updated_at, status_updated_by_user_id, details_json, created_at
+        from events_old_actor_fk
+        """
+    )
+    conn.execute("drop table events_old_actor_fk")
+
+
+def _rebuild_event_status_history_without_user_actor_fk(conn: sqlite3.Connection) -> None:
+    conn.execute("alter table event_status_history rename to event_status_history_old_actor_fk")
+    conn.execute(
+        """
+        create table event_status_history (
+            id integer primary key autoincrement,
+            event_id integer not null,
+            from_status text not null,
+            to_status text not null,
+            actor_user_id integer,
+            note text not null default '',
+            created_at text not null,
+            foreign key(event_id) references events(id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        insert into event_status_history(id, event_id, from_status, to_status, actor_user_id, note, created_at)
+        select id, event_id, from_status, to_status, actor_user_id, note, created_at
+        from event_status_history_old_actor_fk
+        """
+    )
+    conn.execute("drop table event_status_history_old_actor_fk")
+
+
+def _migrate_actor_audit_foreign_keys(conn: sqlite3.Connection) -> None:
+    """Allow safe external/integrated actor ids without requiring a users row."""
+    needs_events_rebuild = _has_foreign_key(
+        conn,
+        "events",
+        source_column="status_updated_by_user_id",
+        target_table="users",
+    )
+    needs_history_rebuild = _has_foreign_key(
+        conn,
+        "event_status_history",
+        source_column="actor_user_id",
+        target_table="users",
+    )
+    if not needs_events_rebuild and not needs_history_rebuild:
+        return
+
+    conn.commit()
+    conn.execute("pragma foreign_keys=OFF")
+    try:
+        if needs_events_rebuild:
+            _rebuild_events_without_user_actor_fk(conn)
+        if needs_history_rebuild:
+            _rebuild_event_status_history_without_user_actor_fk(conn)
+        violations = conn.execute("pragma foreign_key_check").fetchall()
+        if violations:
+            raise sqlite3.IntegrityError(f"foreign_key_check_failed: {violations[:5]}")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("pragma foreign_keys=ON")
+
+
 def _migrate_schema(conn: sqlite3.Connection) -> None:
     """Add columns to existing local SQLite DBs before indexes are created."""
     _add_missing_columns(conn, "cameras", {
@@ -226,11 +322,11 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             actor_user_id integer,
             note text not null default '',
             created_at text not null,
-            foreign key(event_id) references events(id),
-            foreign key(actor_user_id) references users(id)
+            foreign key(event_id) references events(id)
         )
         """
     )
+    _migrate_actor_audit_foreign_keys(conn)
 
 
 def _camera_from_row(row: sqlite3.Row | None) -> dict[str, Any] | None:
