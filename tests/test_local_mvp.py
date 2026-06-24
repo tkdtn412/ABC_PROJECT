@@ -1158,6 +1158,42 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(model_status["model_operator_gate"]["real_inference_claim_allowed"])
         self.assertFalse(model_status["model_operator_gate"]["camera_quality_gate_passed"])
         self.assertIn("display_fps", model_status["model_operator_gate"]["camera_quality_required_metrics"])
+
+    def test_model_fallback_decision_matrix_is_visible_without_raw_link_on_operator_page(self):
+        model_status = self.get_json("/api/model/status")["detector"]
+        operator_gate = self.get_json("/api/model/operator-gate")["gate"]
+        fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
+        matrix = self.get_json("/api/model/fallback-decision-matrix")["matrix"]
+        dashboard_state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        rows_by_key = {row["key"]: row for row in matrix["rows"]}
+        raw = json.dumps(matrix, ensure_ascii=False)
+
+        self.assertEqual(matrix["scope"], "model_fallback_decision_matrix")
+        self.assertEqual(matrix["mode"], "dry_run_no_db_write")
+        self.assertEqual(matrix["normal_operator_page"], "/model")
+        self.assertEqual(matrix["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(matrix["privacy"]["db_write_performed"])
+        self.assertIn("high_obstruction_on_road", rows_by_key)
+        self.assertIn("low_score_normal_motion", rows_by_key)
+        self.assertIn("camera_unavailable_signal", rows_by_key)
+        self.assertTrue(rows_by_key["high_obstruction_on_road"]["detector_should_emit"])
+        self.assertFalse(rows_by_key["low_score_normal_motion"]["detector_should_emit"])
+        self.assertEqual(rows_by_key["camera_unavailable_signal"]["detected_label"], "camera_unavailable")
+        self.assertIn("model_fallback_decision_matrix", dashboard_state)
+        self.assertIn("model_fallback_decision_matrix", public_status)
+        self.assertEqual(dashboard_state["model_fallback_decision_matrix"]["case_count"], matrix["case_count"])
+        self.assertIn("fallback 판단표", model_html)
+        self.assertIn("도로 위 장애물 후보", model_html)
+        self.assertIn("낮은 점수 움직임", model_html)
+        self.assertIn("카메라 연결 불가", model_html)
+        self.assertNotIn('href="/api/model/fallback-decision-matrix"', model_html)
+        self.assertIn('href="/api/model/fallback-decision-matrix"', developer_html)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("stream_url", raw)
         self.assertIn("camera_quality_gate", dashboard_state)
         self.assertEqual(dashboard_state["camera_quality_gate"]["scope"], "camera_quality_gate_evidence")
         self.assertFalse(dashboard_state["camera_quality_gate"]["gate_passed"])
