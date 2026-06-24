@@ -4092,6 +4092,45 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/jjy_laptop", raw)
         self.assertNotIn("ABC_PROJECT/project_file", raw)
 
+    def test_db_table_previews_are_read_only_allowlisted_and_developer_link_only(self):
+        previews = self.get_json("/api/db/table-previews?limit=3")
+        raw = json.dumps(previews, ensure_ascii=False)
+        developer = self.html("/developer")
+        db_guide = self.html("/db-guide")
+        normal_operator_routes = ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings")
+        by_table = {preview["table"]: preview for preview in previews["previews"]}
+
+        self.assertEqual(previews["scope"], "manager_db_table_previews")
+        self.assertTrue(previews["db_exists"])
+        self.assertEqual(previews["db_path"], "local_storage/abc_road_cctv.db")
+        self.assertEqual(previews["limit"], 3)
+        self.assertEqual(previews["visible_page"], "/db-guide")
+        self.assertEqual(previews["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(previews["policy"]["read_only"])
+        self.assertTrue(previews["policy"]["query_only_pragma"])
+        self.assertTrue(previews["policy"]["uses_explicit_column_allowlist"])
+        self.assertFalse(previews["policy"]["secret_columns_returned"])
+        self.assertFalse(previews["policy"]["normal_operator_pages_show_link"])
+        self.assertFalse(previews["policy"]["normal_operator_pages_show_row_previews"])
+        self.assertEqual(by_table["events"]["columns"], ["id", "camera_id", "label", "risk", "status", "created_at"])
+        self.assertEqual(by_table["sessions"]["columns"], ["id", "user_id", "created_at", "expires_at", "revoked_at"])
+        for preview in previews["previews"]:
+            self.assertLessEqual(preview["preview_count"], 3)
+            for row in preview["rows"]:
+                self.assertEqual(set(row), set(preview["columns"]))
+
+        self.assertIn('href="/api/db/table-previews"', developer)
+        self.assertIn("curl -fsS http://127.0.0.1:9620/api/db/table-previews?limit=5", db_guide)
+        self.assertNotIn('href="/api/db/table-previews"', db_guide)
+        for route in normal_operator_routes:
+            self.assertNotIn('href="/api/db/table-previews"', self.html(route))
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("password_salt", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("ABC_PROJECT/project_file", raw)
+
     def test_admin_page_policy_api_documents_operator_and_advanced_boundary(self):
         policy = self.get_json("/api/admin-page-policy")
         completion = self.get_json("/api/admin-completion-status")
