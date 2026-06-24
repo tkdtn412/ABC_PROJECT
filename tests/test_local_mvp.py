@@ -910,13 +910,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         model_status = self.get_json("/api/model/status")["detector"]
         dashboard_state = self.get_json("/api/dashboard-state")
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
+        action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
+        developer_html = self.html("/developer")
         raw = json.dumps(
             {
                 "model_status": model_status,
                 "dashboard_state": dashboard_state,
                 "operator_gate": operator_gate,
+                "action_plan": action_plan,
                 "public_status": public_status,
             },
             ensure_ascii=False,
@@ -941,9 +944,22 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("CPU 의존성", model_html)
         self.assertIn("유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지", model_html)
         self.assertIn("YOLO 운영 게이트 체크리스트", model_html)
+        self.assertIn("YOLO 운영자 다음 조치 계획", model_html)
+        self.assertIn("fallback 이벤트 경로 유지", model_html)
         self.assertIn("카메라 품질 게이트 실측 근거", model_html)
         self.assertIn("브라우저 표시 실측 대기", model_html)
         self.assertIn("fallback metadata 이벤트 생성은 사용 가능하지만", model_html)
+        self.assertEqual(action_plan["scope"], "model_operator_action_plan")
+        self.assertEqual(action_plan["normal_operator_page"], "/model")
+        self.assertEqual(action_plan["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(action_plan["completion_claim_allowed"])
+        self.assertGreaterEqual(action_plan["blocking_count"], 1)
+        self.assertEqual(action_plan["actions"][0]["key"], "keep_fallback_pipeline")
+        self.assertEqual(action_plan["actions"][-1]["key"], "verify_camera_quality_gate")
+        self.assertIn("model_operator_action_plan", dashboard_state)
+        self.assertEqual(dashboard_state["model_operator_action_plan"]["blocking_count"], action_plan["blocking_count"])
+        self.assertIn('href="/api/model/operator-action-plan"', developer_html)
+        self.assertNotIn('href="/api/model/operator-action-plan"', model_html)
         self.assertIn("yolo_assignment", model_status)
         self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
         self.assertFalse(model_status["yolo_assignment"]["real_inference_claim_allowed"])
