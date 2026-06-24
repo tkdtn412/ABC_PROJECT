@@ -4132,6 +4132,18 @@ def network_health_summary() -> dict[str, Any]:
             "note": links["wifi"]["note"],
         },
     ]
+    html_route_smoke = [
+        {"label": "로그인/회원가입", "path": "/", "command": f"curl -fsS {LOCAL_ADMIN_URL}", "expected": "로그인 / 회원가입 first screen"},
+        {"label": "관리자 개요", "path": "/dashboard", "command": f"curl -fsS {LOCAL_ADMIN_URL}dashboard", "expected": "관리자 개요 page"},
+        {"label": "카메라 관리", "path": "/cameras", "command": f"curl -fsS {LOCAL_ADMIN_URL}cameras", "expected": "카메라 관리 page"},
+        {"label": "이벤트/처리", "path": "/events", "command": f"curl -fsS {LOCAL_ADMIN_URL}events", "expected": "이벤트/처리 workflow page"},
+        {"label": "인증/세션", "path": "/auth", "command": f"curl -fsS {LOCAL_ADMIN_URL}auth", "expected": "인증/세션 관리 page"},
+        {"label": "모델/YOLO", "path": "/model", "command": f"curl -fsS {LOCAL_ADMIN_URL}model", "expected": "모델/YOLO 상태 page"},
+        {"label": "고급/API", "path": "/developer", "command": f"curl -fsS {LOCAL_ADMIN_URL}developer", "expected": "고급/API/테스트 page"},
+        {"label": "DB 확인 안내", "path": "/db-guide", "command": f"curl -fsS {LOCAL_ADMIN_URL}db-guide", "expected": "SQLite 읽기 전용 DB 확인 안내 page"},
+        {"label": "작업 현황", "path": "/work-status", "command": f"curl -fsS {LOCAL_ADMIN_URL}work-status", "expected": "작업 현황 page"},
+        {"label": "CCTV 관제", "path": "/cctv-live", "command": f"curl -fsS {LOCAL_ADMIN_URL}cctv-live", "expected": "CCTV 실시간 관제 page"},
+    ]
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
@@ -4171,6 +4183,12 @@ def network_health_summary() -> dict[str, Any]:
             "local_authoritative": True,
             "commands": post_restart_smoke,
             "success_criteria": "local health/summary/dashboard-state/status return HTTP 200; Wi-Fi health is informational when host routing blocks it",
+        },
+        "html_route_smoke": {
+            "required": True,
+            "local_authoritative": True,
+            "routes": html_route_smoke,
+            "success_criteria": "required HTML pages return HTTP 200 and render their Korean page titles; raw JSON links remain on /developer only",
         },
         "visible_pages": {
             "operator_start": "/",

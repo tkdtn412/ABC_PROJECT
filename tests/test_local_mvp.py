@@ -4024,6 +4024,15 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(smoke_by_label["dashboard-state"]["command"], "curl -fsS http://127.0.0.1:9620/api/dashboard-state")
         self.assertEqual(smoke_by_label["status"]["command"], "curl -fsS http://127.0.0.1:9620/api/status")
         self.assertTrue(summary["post_restart_smoke"]["local_authoritative"])
+        self.assertTrue(summary["html_route_smoke"]["required"])
+        self.assertTrue(summary["html_route_smoke"]["local_authoritative"])
+        html_smoke_by_path = {route["path"]: route for route in summary["html_route_smoke"]["routes"]}
+        for path in ("/", "/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/db-guide", "/work-status", "/cctv-live"):
+            self.assertIn(path, html_smoke_by_path)
+            self.assertTrue(html_smoke_by_path[path]["command"].startswith("curl -fsS http://127.0.0.1:9620"))
+        self.assertEqual(html_smoke_by_path["/"]["expected"], "로그인 / 회원가입 first screen")
+        self.assertEqual(html_smoke_by_path["/cctv-live"]["expected"], "CCTV 실시간 관제 page")
+        self.assertIn("raw JSON links remain on /developer only", summary["html_route_smoke"]["success_criteria"])
         self.assertEqual(summary["visible_pages"]["work_status"], "/work-status")
         self.assertTrue(summary["policy"]["safe_for_work_status_page"])
         self.assertEqual(summary["policy"]["raw_json_link_visible_only_on"], "/developer")
