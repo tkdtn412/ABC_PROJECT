@@ -1491,6 +1491,46 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(model_status["model_operator_gate"]["camera_quality_gate_passed"])
         self.assertIn("display_fps", model_status["model_operator_gate"]["camera_quality_required_metrics"])
 
+    def test_detect_metadata_contract_is_developer_only_and_privacy_safe(self):
+        contract = self.get_json("/api/detect-metadata/contract")["contract"]
+        developer_html = self.html("/developer")
+        model_html = self.html("/model")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps(contract, ensure_ascii=False)
+
+        self.assertEqual(contract["scope"], "detect_metadata_contract")
+        self.assertEqual(contract["endpoint"], "/api/detect-metadata")
+        self.assertEqual(contract["method"], "POST")
+        self.assertEqual(contract["normal_operator_page"], "/model")
+        self.assertEqual(contract["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(contract["ready_for_metadata_event"])
+        self.assertTrue(contract["fallback_detector_active"])
+        self.assertFalse(contract["real_model_inference_active"])
+        self.assertFalse(contract["camera_gate_passed"])
+        self.assertEqual(contract["required_top_level_fields"], ["camera_id", "metadata"])
+        self.assertEqual(
+            contract["required_metadata_fields"],
+            ["camera_available", "motion_score", "obstruction_score"],
+        )
+        self.assertIn("bbox_normalized", contract["optional_metadata_fields"])
+        self.assertEqual(contract["accepted_bbox_formats"]["bbox"], "normalized_xywh")
+        self.assertTrue(contract["dry_run_supported"])
+        self.assertEqual(contract["dry_run_query"], "/api/detect-metadata?dry_run=1")
+        self.assertEqual(contract["example_payload"]["status"], "new")
+        self.assertIn("roi_filter_enabled_when_camera_settings_roi_exists", contract["event_policy"])
+        self.assertFalse(contract["privacy"]["contains_frame_pixels"])
+        self.assertFalse(contract["privacy"]["contains_private_paths"])
+        self.assertFalse(contract["privacy"]["contains_stream_urls"])
+        self.assertFalse(contract["privacy"]["contains_auth_hashes"])
+        self.assertIn('href="/api/detect-metadata/contract"', developer_html)
+        self.assertNotIn('href="/api/detect-metadata/contract"', model_html)
+        self.assertNotIn('href="/api/detect-metadata/contract"', dashboard_html)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("http://", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_model_fallback_decision_matrix_is_visible_without_raw_link_on_operator_page(self):
         model_status = self.get_json("/api/model/status")["detector"]
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
