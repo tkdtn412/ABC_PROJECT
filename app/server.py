@@ -8155,6 +8155,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "admin_priority_zero": admin_priority_zero_acceptance(db_path),
         "admin_live_links": admin_live_links(),
         "admin_route_health": admin_route_health_summary(),
+        "admin_live_reflection_checklist": admin_live_reflection_checklist(),
         "risk_counts": risk_counts,
         "status_counts": status_counts,
         "cameras": [public_camera(camera) for camera in cameras],
@@ -8244,6 +8245,52 @@ def admin_route_health_summary() -> dict[str, Any]:
             "contains_private_paths": False,
             "contains_stream_references": False,
             "metadata_only": True,
+        },
+    }
+
+
+def admin_live_reflection_checklist() -> dict[str, Any]:
+    """Return the operator-safe post-restart checks required for live reflection."""
+    html_routes = [
+        ("/", "로그인/회원가입 첫 화면", "로그인/회원가입 선택이 먼저 보여야 함"),
+        ("/dashboard", "관리자 개요", "카메라/이벤트/인증/모델 한눈에 보기"),
+        ("/cameras", "카메라 관리", "카메라 상태와 연결 점검"),
+        ("/events", "이벤트/처리 workflow", "미해결 이벤트 처리"),
+        ("/auth", "인증/세션 관리", "로컬 mock 인증/세션 집계"),
+        ("/model", "모델/YOLO 상태", "모델 경로, 파일, fallback, 게이트 상태"),
+        ("/developer", "고급/API/테스트", "raw JSON/curl smoke 전용"),
+        ("/db-guide", "DB 확인 안내", "SQLite 읽기 전용 확인 안내"),
+        ("/work-status", "작업 현황", "9520 링크와 통합 검증 상태"),
+    ]
+    api_routes = ["/api/health", "/api/summary", "/api/dashboard-state", "/api/status"]
+    return {
+        "scope": "admin_live_reflection_checklist",
+        "operator_status_ko": "9620 라이브 반영 후 로컬 API 4개와 필수 HTML route를 확인하세요.",
+        "local_base_url": LOCAL_ADMIN_URL,
+        "wifi_base_url": WIFI_ADMIN_URL,
+        "wifi_health_url": f"{WIFI_ADMIN_URL.rstrip('/')}/api/health",
+        "local_api_routes": api_routes,
+        "html_routes": [
+            {"path": path, "title_ko": title, "expected_ko": expected}
+            for path, title, expected in html_routes
+        ],
+        "manual_commands": [
+            f"curl -fsS {LOCAL_ADMIN_URL.rstrip('/')}{path}" for path in api_routes
+        ],
+        "wifi_interpretation_ko": "로컬 health가 정상이고 Wi-Fi health만 실패하면 앱 장애보다 방화벽/라우팅 문제로 분리합니다.",
+        "route_boundaries": {
+            "first_screen": "/",
+            "post_login_home": "/dashboard",
+            "raw_json_links_visible_only_on": "/developer",
+            "db_read_only_commands_visible_only_on": "/db-guide",
+            "work_status_page": "/work-status",
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_urls": False,
+            "contains_frame_pixels": False,
         },
     }
 
@@ -14787,6 +14834,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
     if page == "/work-status":
         work_summary = _runtime_work_status_summary()
         network_summary = network_health_summary()
+        live_reflection_checklist = admin_live_reflection_checklist()
         server_cost = work_summary["server_cost"]
         gpu_cost = work_summary["gpu_cost"]
         codex = work_summary["codex"]
@@ -14821,6 +14869,21 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
             "</tr>"
             for path, label, expected in html_smoke_targets
         )
+        live_reflection_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(route['title_ko']))}</td>"
+            f"<td><code>{html.escape(str(route['path']))}</code></td>"
+            f"<td>{html.escape(str(route['expected_ko']))}</td>"
+            "</tr>"
+            for route in live_reflection_checklist["html_routes"]
+        )
+        live_reflection_api_rows = "".join(
+            "<tr>"
+            f"<td><code>{html.escape(str(path))}</code></td>"
+            f"<td><code>curl -fsS {html.escape(LOCAL_ADMIN_URL.rstrip('/') + str(path))}</code></td>"
+            "</tr>"
+            for path in live_reflection_checklist["local_api_routes"]
+        )
         content = f"""<section class="hero"><h1>작업 현황</h1><p class="lead">9520은 매니저/프로세스/비용/Codex 사용량 전용 작업 현황 화면입니다. 9620 관리자 앱과 역할을 분리합니다.</p></section>
 <div class="grid">
  <section class="card"><div class="label">프로젝트 진행률</div><div class="metric">{html.escape(str(work_summary['progress_percent']))}%</div><p class="small">{html.escape(str(work_summary['phase']))} / {html.escape(str(work_summary['overall_status']))}</p></section>
@@ -14847,6 +14910,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <section class="card ok"><h2>재시작 후 필수 smoke</h2><p class="small">9620 반영 직후에는 로컬 health, summary, dashboard-state, status를 먼저 확인하고 Wi-Fi health는 네트워크 경로 이슈와 분리합니다. 이 표는 명령만 제공하며 raw JSON 본문 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>확인</th><th>명령</th><th>판정</th></tr></thead><tbody>{post_restart_rows}</tbody></table></section>
 <section class="card ok"><h2>라이브 반영 보고</h2><p class="small">재시작 후 로컬 smoke, Priority 0 UI 수용 조건, YOLO/카메라 게이트 상태를 묶은 보고는 고급/API 화면의 <code>/api/admin-live-reflection-report</code>에서 확인합니다. 이 작업 현황 화면에는 raw JSON 버튼을 두지 않습니다.</p></section>
 <section class="card ok"><h2>필수 HTML route smoke</h2><p class="small">다중 페이지 관리자 UI가 실제 별도 HTML route로 살아 있는지 재시작 직후 확인합니다. 이 표는 페이지 렌더링 확인용이며 raw API 원문은 <code>/developer</code>에서만 확인합니다.</p><table><thead><tr><th>화면</th><th>명령</th><th>기대 결과</th></tr></thead><tbody>{html_smoke_rows}</tbody></table></section>
+<section class="card ok"><h2>라이브 반영 체크리스트</h2><p class="small">{html.escape(str(live_reflection_checklist['operator_status_ko']))} Wi-Fi health는 네트워크 경로와 앱 생존을 분리해서 판정합니다.</p><table><thead><tr><th>화면</th><th>route</th><th>기대 상태</th></tr></thead><tbody>{live_reflection_rows}</tbody></table><table><thead><tr><th>로컬 API</th><th>명령</th></tr></thead><tbody>{live_reflection_api_rows}</tbody></table><p class="small">{html.escape(str(live_reflection_checklist['wifi_interpretation_ko']))}</p></section>
 <div class="grid"><section class="card"><h2>로컬 작업 현황</h2><p><a class="button" href="http://127.0.0.1:9520/">http://127.0.0.1:9520/</a></p></section><section class="card"><h2>Wi-Fi 작업 현황</h2><p><a class="button" href="http://32.192.196.129:9520/">http://32.192.196.129:9520/</a></p></section></div>
 <section class="card ok"><h2>9620/9520 역할 분리 확인</h2><p class="small">운영자는 제품 기능을 9620에서 사용하고, 매니저는 장기 작업/비용/검증 상태를 9520 또는 이 요약 화면에서 확인합니다. worker 이름만 보고 미작업으로 판단하지 않습니다.</p><table><thead><tr><th>대상</th><th>역할</th><th>확인 화면</th></tr></thead><tbody>
 <tr><td>9620 관리자 UI</td><td>로그인/회원가입, 카메라, 이벤트, 인증, 모델, DB 안내의 제품 화면</td><td><a href="http://127.0.0.1:9620/">로컬 9620</a> / <a href="http://32.192.196.129:9620/">Wi-Fi 9620</a></td></tr>
