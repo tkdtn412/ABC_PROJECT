@@ -7555,6 +7555,46 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(inside["event"]["details"]["event_policy"]["roi"]["matched"])
         self.assertEqual(summary["event_count"], 1)
 
+    def test_detect_metadata_accepts_yolo_normalized_xyxy_for_roi_policy(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "yolo-roi-cam",
+                "name": "YOLO ROI 테스트",
+                "location": "local",
+                "settings": {"roi": {"x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 1.0}},
+            },
+        )
+        outside = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "yolo-roi-cam",
+                "metadata": {
+                    "motion_score": 0.9,
+                    "obstruction_score": 0.9,
+                    "bbox_normalized": [0.30, 0.10, 0.50, 0.30],
+                },
+            },
+        )
+        inside = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "yolo-roi-cam",
+                "metadata": {
+                    "motion_score": 0.9,
+                    "obstruction_score": 0.9,
+                    "bbox_normalized": {"x1": 0.30, "y1": 0.70, "x2": 0.50, "y2": 0.90},
+                },
+            },
+        )
+
+        self.assertIsNone(outside["event"])
+        self.assertEqual(outside["policy"]["status"], "filtered_outside_roi")
+        self.assertEqual(outside["policy"]["roi"]["center"], {"x": 0.4, "y": 0.2})
+        self.assertEqual(inside["policy"]["status"], "emit")
+        self.assertEqual(inside["event"]["label"], "road_obstacle")
+        self.assertEqual(inside["event"]["details"]["event_policy"]["roi"]["center"], {"x": 0.4, "y": 0.8})
+
     def test_signup_login_and_session_me_are_local_mock_only(self):
         signup = self.post_json(
             "/api/auth/signup",

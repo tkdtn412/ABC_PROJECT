@@ -39,14 +39,33 @@ def _parse_time(value: Any) -> datetime | None:
 
 def _bbox_center(metadata: dict[str, Any]) -> tuple[float, float] | None:
     bbox = metadata.get("bbox")
-    if not isinstance(bbox, dict):
-        return None
-    x = _number(bbox.get("x"), -1.0)
-    y = _number(bbox.get("y"), -1.0)
-    w = _number(bbox.get("w"), 0.0)
-    h = _number(bbox.get("h"), 0.0)
-    cx = x + (w / 2.0)
-    cy = y + (h / 2.0)
+    if isinstance(bbox, dict):
+        x = _number(bbox.get("x"), -1.0)
+        y = _number(bbox.get("y"), -1.0)
+        w = _number(bbox.get("w"), 0.0)
+        h = _number(bbox.get("h"), 0.0)
+        cx = x + (w / 2.0)
+        cy = y + (h / 2.0)
+    else:
+        xyxy = metadata.get("bbox_normalized")
+        if isinstance(xyxy, dict):
+            x1 = _number(xyxy.get("x1"), -1.0)
+            y1 = _number(xyxy.get("y1"), -1.0)
+            x2 = _number(xyxy.get("x2"), -1.0)
+            y2 = _number(xyxy.get("y2"), -1.0)
+        elif isinstance(xyxy, (list, tuple)) and len(xyxy) >= 4:
+            x1 = _number(xyxy[0], -1.0)
+            y1 = _number(xyxy[1], -1.0)
+            x2 = _number(xyxy[2], -1.0)
+            y2 = _number(xyxy[3], -1.0)
+        else:
+            return None
+        if x2 < x1:
+            x1, x2 = x2, x1
+        if y2 < y1:
+            y1, y2 = y2, y1
+        cx = x1 + ((x2 - x1) / 2.0)
+        cy = y1 + ((y2 - y1) / 2.0)
     if not (0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0):
         return None
     return (round(cx, 4), round(cy, 4))
