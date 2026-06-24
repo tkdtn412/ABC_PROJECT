@@ -1228,6 +1228,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         model_status = self.get_json("/api/model/status")["detector"]
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
+        ingestion_checklist = self.get_json("/api/model/fallback-ingestion-checklist")["checklist"]
         matrix = self.get_json("/api/model/fallback-decision-matrix")["matrix"]
         dashboard_state = self.get_json("/api/dashboard-state")
         public_status = self.get_json("/api/status")
@@ -1292,6 +1293,36 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("metadata-fallback-event-v1", model_html)
         self.assertNotIn('href="/api/model/fallback-contract"', model_html)
         self.assertIn('href="/api/model/fallback-contract"', developer_html)
+        self.assertEqual(ingestion_checklist["scope"], "model_fallback_ingestion_checklist")
+        self.assertEqual(ingestion_checklist["normal_operator_page"], "/model")
+        self.assertEqual(ingestion_checklist["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(ingestion_checklist["endpoint"], "/api/detect-metadata")
+        self.assertEqual(ingestion_checklist["required_fields"], ["camera_id", "metadata"])
+        self.assertEqual(
+            ingestion_checklist["required_metadata_fields"],
+            ["camera_available", "motion_score", "obstruction_score"],
+        )
+        self.assertIn("bbox", ingestion_checklist["recommended_metadata_fields"])
+        self.assertFalse(ingestion_checklist["completion_claim_allowed"])
+        self.assertTrue(ingestion_checklist["privacy"]["metadata_only"])
+        self.assertFalse(ingestion_checklist["privacy"]["contains_frame_pixels"])
+        self.assertFalse(ingestion_checklist["privacy"]["contains_model_absolute_path"])
+        checklist_by_key = {item["key"]: item for item in ingestion_checklist["checks"]}
+        self.assertIn("camera_id_present", checklist_by_key)
+        self.assertIn("metadata_object_present", checklist_by_key)
+        self.assertIn("privacy_blocklist", checklist_by_key)
+        self.assertIn("비공개 필드 제외", model_html)
+        self.assertIn("fallback metadata 수신 체크리스트", model_html)
+        self.assertIn("필수 metadata", model_html)
+        self.assertIn("camera_available, motion_score, obstruction_score", model_html)
+        self.assertIn("model_fallback_ingestion_checklist", dashboard_state)
+        self.assertIn("model_fallback_ingestion_checklist", public_status)
+        self.assertEqual(
+            dashboard_state["model_fallback_ingestion_checklist"]["required_fields"],
+            ingestion_checklist["required_fields"],
+        )
+        self.assertIn('href="/api/model/fallback-ingestion-checklist"', developer_html)
+        self.assertNotIn('href="/api/model/fallback-ingestion-checklist"', model_html)
         self.assertIn('href="/api/model/public-state-guide"', developer_html)
         self.assertNotIn('href="/api/model/public-state-guide"', model_html)
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
