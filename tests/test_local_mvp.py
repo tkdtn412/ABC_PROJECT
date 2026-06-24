@@ -13,6 +13,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 from urllib import request
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 
 from app.db import (
     create_event,
@@ -773,6 +774,23 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             return resp.read().decode("utf-8")
 
+    def post_form_no_redirect(self, path, payload):
+        class NoRedirect(request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        body = urlencode(payload).encode("utf-8")
+        opener = request.build_opener(NoRedirect)
+        req = request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        with self.assertRaises(HTTPError) as raised:
+            opener.open(req, timeout=5)
+        return raised.exception
+
     def response_headers(self, path, method="GET", headers=None):
         req = request.Request(
             f"http://127.0.0.1:{self.port}{path}",
@@ -912,6 +930,59 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("페이지 구분: 작업 현황", work_status)
         self.assertNotIn("현재 페이지: <code>/work-status</code> / 페이지 구분: 일반 운영 화면", work_status)
         self.assertNotIn("테이블별 건수 점검", work_status)
+
+    def test_landing_forms_have_no_js_post_flow_and_safe_redirect(self):
+        landing = self.html("/login?return_to=/cameras")
+
+        self.assertIn('action="/auth/form-login" method="post"', landing)
+        self.assertIn('action="/auth/form-signup" method="post"', landing)
+        self.assertIn('name="return_to" value="/dashboard"', landing)
+        self.assertIn("자바스크립트가 꺼져 있어도 성공 시 관리자 개요로 이동합니다.", landing)
+        self.assertNotIn("session_token", landing)
+        self.assertNotIn("token_hash", landing)
+
+        signup_redirect = self.post_form_no_redirect(
+            "/auth/form-signup",
+            {
+                "email": "form-admin@example.local",
+                "password": "local-test-password",
+                "display_name": "폼 관리자",
+                "return_to": "/cameras",
+            },
+        )
+        signup_redirect.read()
+        self.assertEqual(signup_redirect.code, 303)
+        self.assertEqual(signup_redirect.headers.get("Location"), "/cameras")
+        self.assertIn("abcRoadCctvSessionToken=", signup_redirect.headers.get("Set-Cookie", ""))
+        self.assertNotIn("token_hash", signup_redirect.headers.get("Set-Cookie", ""))
+
+        login_redirect = self.post_form_no_redirect(
+            "/auth/form-login",
+            {
+                "email": "form-admin@example.local",
+                "password": "local-test-password",
+                "return_to": "/api/dashboard-state",
+            },
+        )
+        login_redirect.read()
+        self.assertEqual(login_redirect.code, 303)
+        self.assertEqual(login_redirect.headers.get("Location"), "/dashboard")
+        self.assertIn("abcRoadCctvSessionToken=", login_redirect.headers.get("Set-Cookie", ""))
+
+        bad_login = self.post_form_no_redirect(
+            "/auth/form-login",
+            {
+                "email": "form-admin@example.local",
+                "password": "wrong-password",
+                "return_to": "/events?unresolved_only=1",
+            },
+        )
+        body = bad_login.read().decode("utf-8")
+        self.assertEqual(bad_login.code, 400)
+        self.assertIn("로그인 정보가 맞지 않습니다.", body)
+        self.assertIn("/login?return_to=%2Fevents%3Funresolved_only%3D1", body)
+        self.assertNotIn("wrong-password", body)
+        self.assertNotIn("session_token", body)
 
     def test_admin_visible_route_matrix_proves_page_boundaries_without_html_bodies(self):
         matrix = self.get_json("/api/admin-visible-route-matrix")

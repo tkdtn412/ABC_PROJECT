@@ -11358,7 +11358,10 @@ def _admin_auth_gate_script(active_path: str) -> str:
     return """
 <script>
 (function () {
-  const authValue = localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || '';
+  function cookieValue(name) {
+    return document.cookie.split(';').map((item) => item.trim()).find((item) => item.startsWith(name + '='))?.split('=').slice(1).join('=') || '';
+  }
+  const authValue = localStorage.getItem('abcRoadCctvSessionToken') || localStorage.getItem('abcRoadSessionToken') || decodeURIComponent(cookieValue('abcRoadCctvSessionToken'));
   if (authValue) return;
   const gate = document.createElement('section');
   gate.className = 'auth-gate';
@@ -11873,8 +11876,8 @@ def render_login_page(active_path: str = "/login") -> bytes:
 <section class="card warning"><h2>인증 모드 안내</h2><p class="small">현재 9620 첫 화면은 외부 로그인 연동 전 단계의 <strong>로컬 mock 인증 모드</strong>입니다. 계정과 세션은 로컬 SQLite DB에 저장하고, 세션 원문과 인증 검증값은 화면에 표시하지 않습니다.</p></section>
 <section class="card ok"><h2>비기술 사용자 3단계 안내</h2><p class="small">처음 9620을 연 사용자는 아래 순서만 따라가면 됩니다. 이 안내는 로그인 첫 화면에 고정하고, raw API나 DB 명령은 표시하지 않습니다.</p><table><thead><tr><th>단계</th><th>해야 할 일</th><th>다음 화면</th></tr></thead><tbody><tr><td>1</td><td>로그인 또는 회원가입 선택</td><td><code>/login</code> 또는 <code>/signup</code></td></tr><tr><td>2</td><td>관리자 개요에서 전체 상태 확인</td><td><code>/dashboard</code></td></tr><tr><td>3</td><td>업무별 별도 페이지로 이동</td><td><code>/cameras</code>, <code>/cctv-live</code>, <code>/events</code>, <code>/session</code>, <code>/model</code></td></tr></tbody></table></section>
 <div class="grid">
- <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form id="landing-login-form"><p><input id="landing-login-email" type="email" name="email" placeholder="admin@example.local" aria-label="이메일" required{login_autofocus}></p><p><input id="landing-login-password" type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로컬 mock 로그인</button></form></section>
- <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required{signup_autofocus}></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form></section>
+ <section class="card"><h2>로그인</h2><p class="small">기존 로컬 관리자 계정으로 접속합니다.</p><form id="landing-login-form" action="/auth/form-login" method="post"><input type="hidden" name="return_to" value="/dashboard"><p><input id="landing-login-email" type="email" name="email" placeholder="admin@example.local" aria-label="이메일" required{login_autofocus}></p><p><input id="landing-login-password" type="password" name="password" placeholder="비밀번호" aria-label="비밀번호" required></p><button type="submit">로컬 mock 로그인</button></form><p class="small">자바스크립트가 꺼져 있어도 성공 시 관리자 개요로 이동합니다.</p></section>
+ <section class="card"><h2>회원가입</h2><p class="small">개발용 로컬 계정을 만든 뒤 관리자 개요로 이동합니다.</p><form id="landing-signup-form" action="/auth/form-signup" method="post"><input type="hidden" name="return_to" value="/dashboard"><p><input id="landing-signup-email" type="email" name="email" placeholder="admin@example.local" aria-label="가입 이메일" required{signup_autofocus}></p><p><input id="landing-signup-password" type="password" name="password" placeholder="8자 이상 비밀번호" aria-label="가입 비밀번호" required></p><p><input id="landing-signup-display-name" name="display_name" placeholder="표시명" aria-label="표시명" value="관리자"></p><button type="submit">로컬 mock 회원가입</button></form><p class="small">성공하면 서버가 로컬 mock 세션 쿠키를 설정하고 안전한 관리자 route로 이동합니다.</p></section>
 </div>
 <section class="card ok"><h2>현재 인증 범위</h2><p class="small">외부 인증 연동 없이 SQLite users/sessions 테이블과 Bearer 세션 API로 검증합니다. 인증 검증값과 실제 세션 값은 일반 UI에 표시하지 않습니다.</p><p class="small">로그인/회원가입 성공 후 관리자 개요로 이동합니다. 세션 없이 직접 관리자 페이지를 열면 로그인 화면으로 돌아오도록 안내합니다.</p><p class="small">결과: <span id="landing-auth-result">대기</span></p><p><a class="button" href="/login?return_to=/dashboard">로그인/회원가입 성공 후 관리자 개요 열기</a></p></section>
 <section class="card"><h2>접속 주소</h2><p class="small">9620은 제품 관리자 화면이고 9520은 작업 현황 화면입니다. 일반 로그인 화면에는 raw JSON API 링크를 두지 않습니다.</p><table><thead><tr><th>화면</th><th>로컬</th><th>Wi-Fi</th></tr></thead><tbody>
@@ -11959,6 +11962,7 @@ function refreshLandingReturnToPreview() {
   document.getElementById('landing-requested-return-to').textContent = requested;
   document.getElementById('landing-safe-return-to').textContent = safeReturnTo;
   document.getElementById('landing-safe-return-label').textContent = labels[safeRoute] || '관리자 개요';
+  document.querySelectorAll('input[name="return_to"]').forEach((input) => { input.value = safeReturnTo; });
 }
 async function runLandingAuth(path, payload) {
   landingAuthResult.textContent = '처리 중';
@@ -14232,6 +14236,16 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_redirect(self, location: str, *, cookie_session_token: str | None = None, clear_session_cookie: bool = False) -> None:
+        self.send_response(303)
+        self.send_header("Location", location)
+        if cookie_session_token:
+            self.send_header("Set-Cookie", f"abcRoadCctvSessionToken={quote(cookie_session_token, safe='')}; Path=/; SameSite=Lax")
+        if clear_session_cookie:
+            self.send_header("Set-Cookie", "abcRoadCctvSessionToken=; Path=/; Max-Age=0; SameSite=Lax")
+        self.send_common_security_headers()
+        self.end_headers()
+
     def read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0") or "0")
         if length <= 0:
@@ -14244,6 +14258,30 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise ValueError("json_body_must_be_object")
         return data
+
+    def read_form_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8")
+        parsed = parse_qs(raw, keep_blank_values=True)
+        return {key: values[-1] if values else "" for key, values in parsed.items()}
+
+    def send_auth_form_error(self, message: str, *, return_to: str = "/dashboard") -> None:
+        safe = normalize_admin_return_to(return_to)
+        content = (
+            '<section class="hero"><h1>로그인 / 회원가입</h1>'
+            '<p class="lead">요청을 완료하지 못했습니다. 비밀번호나 세션 값은 화면에 표시하지 않습니다.</p></section>'
+            f'<section class="card warning"><h2>처리 실패</h2><p>{html.escape(message)}</p>'
+            f'<p><a class="button" href="/login?return_to={html.escape(quote(safe["safe_return_to"], safe=""))}">로그인 화면으로 돌아가기</a></p></section>'
+        )
+        body = _admin_layout("로그인 / 회원가입", "/login", content)
+        self.send_response(400)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_common_security_headers()
+        self.end_headers()
+        self.wfile.write(body)
 
     def bearer_token(self) -> str:
         header = self.headers.get("Authorization", "")
@@ -14795,7 +14833,12 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         params = parse_qs(parsed.query)
-        if path in {"/api/cctv/mjpeg-upload", "/api/cctv/frame-binary"}:
+        if path in {"/auth/form-login", "/auth/form-signup", "/auth/form-logout"}:
+            try:
+                payload = self.read_form_body()
+            except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
+                return
+        elif path in {"/api/cctv/mjpeg-upload", "/api/cctv/frame-binary"}:
             payload = {}
         else:
             try:
@@ -14806,7 +14849,39 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             except (ConnectionResetError, BrokenPipeError, TimeoutError, OSError):
                 return
 
-        if path == "/api/cameras":
+        if path == "/auth/form-login":
+            email = str(payload.get("email") or "")
+            password = str(payload.get("password") or "")
+            safe_return = normalize_admin_return_to(payload.get("return_to"))["safe_return_to"]
+            if not verify_user_password(self.db_path, email=email, password=password):
+                self.send_auth_form_error("로그인 정보가 맞지 않습니다.", return_to=safe_return)
+                return
+            user = get_user_by_email(self.db_path, email)
+            if user is None:
+                self.send_auth_form_error("로그인 정보가 맞지 않습니다.", return_to=safe_return)
+                return
+            session = create_session(self.db_path, user_id=int(user["id"]))
+            self.send_redirect(safe_return, cookie_session_token=str(session["session_token"]))
+        elif path == "/auth/form-signup":
+            safe_return = normalize_admin_return_to(payload.get("return_to"))["safe_return_to"]
+            try:
+                user = create_user(
+                    self.db_path,
+                    email=str(payload.get("email") or ""),
+                    password=str(payload.get("password") or ""),
+                    display_name=str(payload.get("display_name") or ""),
+                )
+            except ValueError as exc:
+                self.send_auth_form_error(str(exc), return_to=safe_return)
+                return
+            session = create_session(self.db_path, user_id=int(user["id"]))
+            self.send_redirect(safe_return, cookie_session_token=str(session["session_token"]))
+        elif path == "/auth/form-logout":
+            session_token = self.bearer_token()
+            if session_token:
+                revoke_session(self.db_path, session_token)
+            self.send_redirect("/login", clear_session_cookie=True)
+        elif path == "/api/cameras":
             camera_id = str(payload.get("camera_id") or "").strip()
             if not camera_id:
                 self.send_json({"error": "camera_id_required"}, status=400)
