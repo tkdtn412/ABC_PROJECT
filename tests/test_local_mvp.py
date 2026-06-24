@@ -1314,6 +1314,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         operator_next_queue = self.get_json("/api/model/operator-next-queue")["queue"]
         dependency_runbook = self.get_json("/api/model/dependency-runbook")["runbook"]
         claim_guard = self.get_json("/api/model/claim-guard")["guard"]
+        claim_audit = self.get_json("/api/model/claim-audit")["audit"]
         field_acceptance = self.get_json("/api/model/field-acceptance-checklist")["checklist"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         fallback_audit = self.get_json("/api/model/fallback-audit")["audit"]
@@ -1657,6 +1658,20 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("완료 주장 전 필요 증거", model_html)
         self.assertNotIn('href="/api/model/claim-guard"', model_html)
         self.assertIn('href="/api/model/claim-guard"', developer_html)
+        self.assertEqual(claim_audit["scope"], "model_claim_audit")
+        self.assertEqual(claim_audit["normal_operator_page"], "/model")
+        self.assertEqual(claim_audit["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(claim_audit["claim_allowed"])
+        self.assertEqual(claim_audit["claim_state_ko"], "완료 주장 차단 유지")
+        self.assertIn("fallback 이벤트는 사용할 수 있지만", claim_audit["operator_audit_line_ko"])
+        self.assertIn("real_model_inference_active", claim_audit["blocking_keys"])
+        self.assertIn("camera_quality_gate_passed", claim_audit["blocking_keys"])
+        self.assertEqual(claim_audit["required_pages"], ["/model", "/cctv-live", "/developer"])
+        self.assertFalse(claim_audit["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(claim_audit["privacy"]["contains_frame_pixels"])
+        self.assertFalse(claim_audit["privacy"]["contains_auth_hashes"])
+        self.assertNotIn('href="/api/model/claim-audit"', model_html)
+        self.assertIn('href="/api/model/claim-audit"', developer_html)
         self.assertEqual(field_acceptance["scope"], "model_field_acceptance_checklist")
         self.assertEqual(field_acceptance["normal_operator_page"], "/model")
         self.assertEqual(field_acceptance["raw_json_link_visible_only_on"], "/developer")
