@@ -939,6 +939,31 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("현재 페이지: <code>/work-status</code> / 페이지 구분: 일반 운영 화면", work_status)
         self.assertNotIn("테이블별 건수 점검", work_status)
 
+    def test_overview_exposes_compact_yolo_badge_without_raw_api_or_paths(self):
+        dashboard = self.html("/dashboard")
+        state = self.get_json("/api/dashboard-state")
+        model_status = self.get_json("/api/model/status")
+        badge = state["model_overview_badge"]
+        badge_raw = json.dumps({"state_badge": badge, "model_status_badge": model_status["overview_badge"]}, ensure_ascii=False)
+
+        self.assertEqual(badge["scope"], "model_overview_badge")
+        self.assertIn(badge["public_state"], {"not_configured", "model_missing", "dependency_missing", "real_inference_disabled", "real_inference_active"})
+        self.assertEqual(badge["operator_next_route"], "/model")
+        self.assertTrue(badge["fallback_event_generation_active"])
+        self.assertFalse(badge["completion_claim_allowed"])
+        self.assertEqual(model_status["overview_badge"]["scope"], "model_overview_badge")
+        self.assertEqual(model_status["overview_badge"]["public_state"], badge["public_state"])
+        self.assertIn("YOLO 운영 배지", dashboard)
+        self.assertIn("모델 경로, 모델 파일, CPU 의존성, fallback, 실제 추론, 카메라 게이트", dashboard)
+        self.assertIn("<th>YOLO 배지</th><th>상태</th><th>판정</th>", dashboard)
+        self.assertIn("모델/YOLO 상태 열기", dashboard)
+        self.assertNotIn('href="/api/model/status"', dashboard)
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH", badge_raw)
+        self.assertNotIn("ABC_YOLO11_MODEL", badge_raw)
+        self.assertNotIn("token_hash", badge_raw)
+        self.assertNotIn("password_hash", badge_raw)
+        self.assertNotIn("session_token", badge_raw)
+
     def test_landing_forms_have_no_js_post_flow_and_safe_redirect(self):
         landing = self.html("/login?return_to=/cameras")
 

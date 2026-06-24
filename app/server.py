@@ -1563,6 +1563,7 @@ def public_detector_summary() -> dict[str, Any]:
 def public_model_status_response() -> dict[str, Any]:
     """Return a client-friendly model status payload while preserving detector compatibility."""
     detector = public_detector_summary()
+    overview_badge = public_model_overview_badge()
     model_status = {
         "public_state": detector.get("public_state"),
         "model_status": detector.get("model_status"),
@@ -1591,6 +1592,7 @@ def public_model_status_response() -> dict[str, Any]:
     return {
         "detector": detector,
         "model_status": model_status,
+        "overview_badge": overview_badge,
         "operator_summary": {
             "one_line_ko": detector.get("operator_one_line_ko"),
             "next_step_ko": detector.get("operator_next_step_ko"),
@@ -1603,6 +1605,87 @@ def public_model_status_response() -> dict[str, Any]:
             "do_not_create_paid_gpu_or_cloud": True,
             "real_inference_claim_requires_camera_gate": True,
             "raw_json_link_visible_only_on": "/developer",
+        },
+    }
+
+
+def public_model_overview_badge() -> dict[str, Any]:
+    """Compact YOLO state for overview/dashboard polling without exposing paths."""
+    detector = public_detector_summary()
+    dependency = detector.get("dependency_status") if isinstance(detector.get("dependency_status"), dict) else {}
+    if not detector.get("model_path_configured"):
+        next_step_ko = "로컬 모델 파일 경로를 설정하세요."
+    elif not detector.get("model_file_present"):
+        next_step_ko = "설정된 위치에 로컬 모델 파일이 있는지 확인하세요."
+    elif not dependency.get("all_present"):
+        next_step_ko = "CPU 추론 의존성을 확인하세요."
+    elif detector.get("real_model_inference_active"):
+        next_step_ko = "카메라 품질 게이트 실측을 확인하세요."
+    else:
+        next_step_ko = "fallback 이벤트 경로를 유지하며 CPU 안전 추론 준비를 확인하세요."
+    checks = [
+        {
+            "key": "model_path_configured",
+            "label_ko": "모델 경로",
+            "ok": bool(detector.get("model_path_configured")),
+            "state_ko": "설정됨" if detector.get("model_path_configured") else "미설정",
+        },
+        {
+            "key": "model_file_present",
+            "label_ko": "모델 파일",
+            "ok": bool(detector.get("model_file_present")),
+            "state_ko": "있음" if detector.get("model_file_present") else "없음",
+        },
+        {
+            "key": "dependency_ready",
+            "label_ko": "CPU 의존성",
+            "ok": bool(dependency.get("all_present")),
+            "state_ko": str(dependency.get("operator_state_ko") or ("준비됨" if dependency.get("all_present") else "점검 필요")),
+        },
+        {
+            "key": "fallback_active",
+            "label_ko": "fallback 이벤트",
+            "ok": bool(detector.get("fallback_event_generation_active")),
+            "state_ko": "활성" if detector.get("fallback_event_generation_active") else "비활성",
+        },
+        {
+            "key": "real_inference_active",
+            "label_ko": "실제 YOLO 추론",
+            "ok": bool(detector.get("real_model_inference_active")),
+            "state_ko": "활성" if detector.get("real_model_inference_active") else "비활성",
+        },
+        {
+            "key": "camera_gate_passed",
+            "label_ko": "카메라 품질 게이트",
+            "ok": bool(detector.get("camera_gate_passed")),
+            "state_ko": "통과" if detector.get("camera_gate_passed") else "미통과",
+        },
+    ]
+    blocker_count = sum(1 for check in checks if not check["ok"] and check["key"] != "real_inference_active")
+    return {
+        "scope": "model_overview_badge",
+        "public_state": detector.get("public_state"),
+        "model_status": detector.get("model_status"),
+        "backend_type": detector.get("backend_type"),
+        "operator_one_line_ko": detector.get("operator_one_line_ko"),
+        "operator_next_step_ko": next_step_ko,
+        "operator_next_route": detector.get("operator_next_route") or "/model",
+        "model_path_configured": bool(detector.get("model_path_configured")),
+        "model_file_present": bool(detector.get("model_file_present")),
+        "dependency_ready": bool(dependency.get("all_present")),
+        "fallback_event_generation_active": bool(detector.get("fallback_event_generation_active")),
+        "real_model_inference_active": bool(detector.get("real_model_inference_active")),
+        "camera_gate_passed": bool(detector.get("camera_gate_passed")),
+        "completion_claim_allowed": bool(detector.get("real_model_inference_active")) and bool(detector.get("camera_gate_passed")),
+        "blocker_count": blocker_count,
+        "checks": checks,
+        "raw_json_link_visible_only_on": "/developer",
+        "normal_operator_page": "/model",
+        "privacy": {
+            "contains_model_absolute_path": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_frame_pixels": False,
         },
     }
 
@@ -7466,6 +7549,7 @@ def public_status(db_path: Path) -> dict[str, Any]:
         "camera_health_counts": camera_health_counts,
         "cameras": cameras,
         "detector": public_detector_brief(),
+        "model_overview_badge": public_model_overview_badge(),
         "model_overlay_contract": public_model_overlay_contract(),
         "model_frame_processing_policy": public_model_frame_processing_policy(),
         "model_operator_brief": public_model_operator_brief(),
@@ -8711,6 +8795,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "readiness": readiness_status(db_path),
         "auth": get_auth_summary(db_path),
         "detector": public_detector_brief(),
+        "model_overview_badge": public_model_overview_badge(),
         "model_overlay_contract": public_model_overlay_contract(),
         "camera_quality_gate": public_camera_quality_gate_evidence(capture_dir),
         "cctv_stream_header_sample": public_cctv_stream_header_sample(capture_dir),
@@ -13989,6 +14074,16 @@ def render_admin_page(
     if page in {"/dashboard", "/overview"}:
         event_generation = public_model_event_generation_summary(db_path, limit=3)
         event_generation_readiness = public_model_event_generation_readiness(db_path)
+        model_badge = public_model_overview_badge()
+        model_badge_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(check.get('label_ko') or check.get('key') or ''))}</td>"
+            f"<td>{html.escape(str(check.get('state_ko') or '확인 필요'))}</td>"
+            f"<td>{'통과' if check.get('ok') else '대기'}</td>"
+            "</tr>"
+            for check in model_badge.get("checks", [])
+            if isinstance(check, dict)
+        )
         content = f"""<section class="hero"><h1>관리자 개요</h1><p class="lead">카메라, 이벤트, 인증, 모델 상태를 한눈에 보고 필요한 세부 페이지로 이동합니다.</p></section>
 <div class="grid">
  <section class="card"><div class="label">카메라 수/온라인</div><div class="metric" id="overview-camera-count">{summary['online_camera_count']} / {summary['camera_count']}</div><p class="small">세부 관리는 카메라 관리 페이지에서 확인</p></section>
@@ -14008,6 +14103,7 @@ def render_admin_page(
 <tr><td>fallback event ingestion</td><td>최근 {int(event_generation.get('recent_detector_event_count') or 0)}건 / 미해결 {int(event_generation_readiness.get('unresolved_detector_event_count') or 0)}건</td><td><a class="button" href="/model">모델/YOLO</a> <a class="button neutral" href="/events?unresolved_only=1">미해결 이벤트</a></td></tr>
 <tr><td>last refresh</td><td>{html.escape(last_refresh)}</td><td><a class="button" href="/dashboard">개요 새로고침</a></td></tr>
 </tbody></table></section>
+<section class="card warning"><h2>YOLO 운영 배지</h2><p class="small">모델 경로, 모델 파일, CPU 의존성, fallback, 실제 추론, 카메라 게이트를 개요 첫 화면에서 같은 기준으로 표시합니다. raw JSON 링크와 모델 절대경로는 이 화면에 표시하지 않습니다.</p><div class="metric" id="overview-yolo-badge-state">{html.escape(str(model_badge.get('public_state') or 'unknown'))}</div><p class="small" id="overview-yolo-badge-next">{html.escape(str(model_badge.get('operator_next_step_ko') or '모델 상태를 확인하세요.'))}</p><table><thead><tr><th>YOLO 배지</th><th>상태</th><th>판정</th></tr></thead><tbody>{model_badge_rows}</tbody></table><p><a class="button" href="{html.escape(str(model_badge.get('operator_next_route') or '/model'))}">모델/YOLO 상태 열기</a></p></section>
 <section class="card ok"><h2>fallback 이벤트 수집 상태</h2><p class="small">모델 파일이 없어도 카메라 metadata가 들어오면 fallback detector가 이벤트 DB와 처리 workflow로 연결되는지 관리자 개요에서 바로 확인합니다. raw JSON 링크는 이 화면에 표시하지 않고 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>현재 상태</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>metadata 입력 준비</td><td id="overview-fallback-readiness">{html.escape(str(event_generation_readiness.get('operator_status_ko') or '확인 필요'))}</td><td>{html.escape(str(event_generation_readiness.get('next_step_ko') or '카메라 sender metadata 입력을 확인하세요.'))}</td></tr>
 <tr><td>최근 detector 이벤트</td><td id="overview-fallback-recent-count">{int(event_generation.get('recent_detector_event_count') or 0)}건</td><td>{html.escape(str(event_generation.get('operator_status_ko') or '최근 이벤트 없음'))}</td></tr>
