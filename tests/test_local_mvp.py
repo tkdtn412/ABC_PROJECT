@@ -5527,6 +5527,36 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", rendered)
         self.assertNotIn("token_hash", rendered)
 
+    def test_camera_quality_gate_endpoint_is_developer_only_and_never_claims_browser_acceptance(self):
+        quality_gate = self.get_json("/api/cameras/quality-gate")["quality_gate"]
+        model_html = self.html("/model")
+        cameras_html = self.html("/cameras")
+        developer_html = self.html("/developer")
+        raw = json.dumps(quality_gate, ensure_ascii=False)
+
+        self.assertEqual(quality_gate["scope"], "camera_quality_gate_evidence")
+        self.assertFalse(quality_gate["gate_passed"])
+        self.assertFalse(quality_gate["browser_display_verified"])
+        self.assertIn("display_fps", quality_gate["required_metrics"])
+        self.assertIn("frame_id_monotonic", quality_gate["required_metrics"])
+        self.assertIn("duplicate_count", quality_gate["required_metrics"])
+        self.assertIn("max_latency_ms", quality_gate["required_metrics"])
+        self.assertTrue(quality_gate["policy"]["server_metrics_alone_are_not_final_acceptance"])
+        self.assertTrue(quality_gate["policy"]["requires_rendered_cctv_live_screen"])
+        self.assertEqual(quality_gate["policy"]["verification_screen"], "/cctv-live")
+        self.assertTrue(quality_gate["privacy"]["metadata_only"])
+        self.assertFalse(quality_gate["privacy"]["contains_frame_pixels"])
+        self.assertFalse(quality_gate["privacy"]["contains_private_paths"])
+        self.assertFalse(quality_gate["privacy"]["contains_stream_urls"])
+        self.assertIn("카메라 품질 게이트 실측 근거", model_html)
+        self.assertNotIn('href="/api/cameras/quality-gate"', model_html)
+        self.assertNotIn('href="/api/cameras/quality-gate"', cameras_html)
+        self.assertIn('href="/api/cameras/quality-gate"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn('"stream_url":', raw)
+        self.assertNotIn("token_hash", raw)
+
     def test_model_configuration_reports_selected_env_key_without_path_value(self):
         missing_model = str(Path(self.tmp.name) / "private" / "missing-yolo11.pt")
 
