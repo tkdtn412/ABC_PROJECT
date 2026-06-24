@@ -2685,6 +2685,45 @@ def public_model_fallback_smoke(db_path: Path) -> dict[str, Any]:
             "status": evaluation["policy"]["status"],
             "details": {key: value for key, value in evaluation["policy"].items() if key != "status"},
         },
+        "sample_contract": {
+            "endpoint": "/api/detect-metadata",
+            "method": "POST",
+            "purpose_ko": "카메라 sender가 프레임/경로 없이 metadata만 보내도 fallback detector와 ROI/중복 정책을 검증할 수 있게 합니다.",
+            "write_policy_ko": "dry-run smoke는 DB에 쓰지 않고, 실제 sender 입력은 write_event 요청일 때만 이벤트를 생성합니다.",
+            "required_fields": ["camera_id", "metadata"],
+            "optional_fields": ["status", "write_event"],
+            "sample_metadata_fields": [
+                {
+                    "field": "metadata.motion_score",
+                    "example": sample_metadata["motion_score"],
+                    "operator_meaning_ko": "움직임이 커질수록 도로 위험 후보 점수가 올라갑니다.",
+                },
+                {
+                    "field": "metadata.obstruction_score",
+                    "example": sample_metadata["obstruction_score"],
+                    "operator_meaning_ko": "장애물 가능성이 높을수록 fallback 이벤트 후보가 됩니다.",
+                },
+                {
+                    "field": "metadata.camera_available",
+                    "example": sample_metadata["camera_available"],
+                    "operator_meaning_ko": "false이면 카메라 연결 불가 이벤트 후보로 처리됩니다.",
+                },
+                {
+                    "field": "metadata.bbox",
+                    "example": "x/y/w/h normalized 0..1",
+                    "operator_meaning_ko": "ROI 안쪽 도로 영역인지 판단하는 정규화 좌표입니다.",
+                },
+            ],
+            "normal_operator_page": "/model",
+            "raw_json_link_visible_only_on": "/developer",
+            "privacy": {
+                "metadata_only": True,
+                "contains_frame_pixels": False,
+                "contains_private_paths": False,
+                "contains_model_absolute_path": False,
+                "contains_auth_hashes": False,
+            },
+        },
         "detector_pipeline": evaluation["detector_pipeline"],
         "detector": {
             "backend_type": detector_status.get("backend_type"),
@@ -11859,6 +11898,16 @@ refreshCurrentSession();
             for item in fallback_operator_packet.get("dashboard_cards", [])
             if isinstance(item, dict)
         )
+        sample_contract = fallback_smoke.get("sample_contract") if isinstance(fallback_smoke.get("sample_contract"), dict) else {}
+        fallback_sample_rows = "".join(
+            "<tr>"
+            f"<td><code>{html.escape(str(item.get('field') or ''))}</code></td>"
+            f"<td>{html.escape(str(item.get('example') if item.get('example') is not None else ''))}</td>"
+            f"<td>{html.escape(str(item.get('operator_meaning_ko') or ''))}</td>"
+            "</tr>"
+            for item in sample_contract.get("sample_metadata_fields", [])
+            if isinstance(item, dict)
+        ) or '<tr><td colspan="3">표시할 metadata 예시 없음</td></tr>'
         camera_gate_requirement_rows = "".join(
             "<tr>"
             f"<td><code>{html.escape(str(item.get('key') or ''))}</code></td>"
@@ -12011,6 +12060,12 @@ refreshCurrentSession();
 <tr><td>fallback dry-run smoke</td><td>{html.escape(str(fallback_smoke['operator_status_ko']))}</td><td>DB 행을 만들지 않고 metadata→policy→event 후보 경로를 점검</td></tr>
 <tr><td>운영자 dry-run 판정</td><td>{html.escape(str((fallback_smoke.get('operator_verdict') or {}).get('state_ko') or '확인 필요'))}</td><td>{html.escape(str((fallback_smoke.get('operator_verdict') or {}).get('evidence_ko') or 'sample metadata 기준 판정 대기'))}</td></tr>
 <tr><td>다음 조치</td><td colspan="2">{html.escape(str(pipeline['next_step_ko']))}</td></tr>
+</tbody></table></section>
+<section class="card ok"><h2>fallback metadata 입력 예시</h2><p class="small">카메라 sender가 실제 프레임 원본이나 로컬 경로 없이 보낼 수 있는 최소 metadata 형태입니다. 이 표는 운영 화면용 설명이며 raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>필드</th><th>예시</th><th>의미</th></tr></thead><tbody>{fallback_sample_rows}</tbody></table><table><tbody>
+<tr><td>입력 endpoint</td><td><code>{html.escape(str(sample_contract.get('endpoint') or '/api/detect-metadata'))}</code></td></tr>
+<tr><td>전송 방식</td><td>{html.escape(str(sample_contract.get('method') or 'POST'))}</td></tr>
+<tr><td>쓰기 정책</td><td>{html.escape(str(sample_contract.get('write_policy_ko') or 'dry-run은 DB에 쓰지 않고 실제 sender 입력만 이벤트를 생성합니다.'))}</td></tr>
+<tr><td>필수 필드</td><td>{html.escape(', '.join(str(item) for item in sample_contract.get('required_fields', [])))}</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>fallback 운영 패킷</h2><p class="small">metadata fallback 경로를 입력 준비, dry-run, 최근 생성, 미해결 처리 큐로 묶어 운영자가 한 화면에서 판단합니다. raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>판정</th><th>화면</th></tr></thead><tbody>{fallback_packet_rows}</tbody></table><p class="small">{html.escape(str(fallback_operator_packet['operator_status_ko']))} · 다음 조치: {html.escape(str(fallback_operator_packet['next_step_ko']))}</p></section>
 <section class="card ok"><h2>최근 fallback 이벤트 생성</h2><p class="small">metadata detector가 실제 이벤트 DB 행으로 이어졌는지 운영자가 확인하는 요약입니다. 이벤트 원문/모델 경로/프레임 경로는 표시하지 않고, raw JSON은 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>운영자 판단</th></tr></thead><tbody>
