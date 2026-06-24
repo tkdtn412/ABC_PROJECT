@@ -6057,6 +6057,8 @@ def public_db_table_previews(db_path: Path, *, limit: int = 5) -> dict[str, Any]
             "secret_columns_returned": False,
             "normal_operator_pages_show_link": False,
             "normal_operator_pages_show_row_previews": False,
+            "db_guide_renders_preview_rows": False,
+            "preview_rows_raw_json_only": True,
             "share_only_operational_columns": True,
         },
         "privacy": {
@@ -13166,6 +13168,7 @@ command -v sqlite3 || echo "sqlite3 CLI 없음 - 아래 Python fallback 사용"<
 <section class="card"><h2>API 기반 안전 점검</h2><p class="small">고급/API 페이지에는 raw JSON 링크가 있고, 이 매니저 안내 페이지에는 링크 대신 점검용 경로와 curl 예시만 둡니다. 응답은 행 값 대신 테이블명, 행 수, 일반 확인용 컬럼, 읽기 전용 명령만 반환합니다.</p><pre>curl -fsS http://127.0.0.1:9620/api/db/inspection
 curl -fsS http://127.0.0.1:9620/api/db/table-previews?limit=5
 curl -fsS http://127.0.0.1:9620/api/health</pre></section>
+<section class="card warning"><h2>표본 행 확인 경계</h2><p class="small">테이블 표본 행은 <code>/api/db/table-previews</code>의 고급/API 원문 확인으로만 사용합니다. 이 <code>/db-guide</code> 화면에는 실제 row 값 미리보기를 렌더링하지 않고, 테이블별 명령과 공개 컬럼 allowlist만 보여줍니다.</p><table><thead><tr><th>구분</th><th>정책</th></tr></thead><tbody><tr><td>일반 운영 화면</td><td>표본 행, DB 명령, raw API 링크 숨김</td></tr><tr><td>DB 확인 안내</td><td>DB 위치, 읽기 전용 명령, 공개 컬럼 allowlist 표시</td></tr><tr><td>고급/API</td><td>필요 시 <code>/api/db/table-previews?limit=5</code> 원문 확인</td></tr></tbody></table></section>
 <section class="card"><h2>읽기 전용 조회 명령</h2><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from cameras) as cameras, (select count(*) from events) as events, (select count(*) from events where status in ('new','acknowledged')) as unresolved_events, (select count(*) from sessions where revoked_at is null) as non_revoked_sessions;"
 sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in ('table','index') order by type,name;"
