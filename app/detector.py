@@ -65,21 +65,30 @@ class MetadataFallbackDetector:
         self._last_attempt_at = 0.0
 
     def _dependency_error(self) -> str | None:
-        if importlib.util.find_spec("ultralytics") is None:
-            return "ModuleNotFoundError: ultralytics"
-        if importlib.util.find_spec("PIL") is None:
-            return "ModuleNotFoundError: PIL"
+        for import_name in ("ultralytics", "torch", "cv2", "numpy", "PIL"):
+            if importlib.util.find_spec(import_name) is None:
+                return f"ModuleNotFoundError: {import_name}"
         return None
 
     def _dependency_status(self) -> dict[str, Any]:
         packages = {
             "ultralytics": importlib.util.find_spec("ultralytics") is not None,
+            "torch": importlib.util.find_spec("torch") is not None,
+            "opencv_cv2": importlib.util.find_spec("cv2") is not None,
+            "numpy": importlib.util.find_spec("numpy") is not None,
             "PIL": importlib.util.find_spec("PIL") is not None,
         }
         missing = [name for name, present in packages.items() if not present]
         return {
             "backend": "python_optional_cpu",
             "packages": packages,
+            "required_imports": {
+                "ultralytics": "ultralytics",
+                "torch": "torch",
+                "opencv_cv2": "cv2",
+                "numpy": "numpy",
+                "PIL": "PIL",
+            },
             "missing": missing,
             "all_present": not missing,
             "operator_state_ko": "의존성 준비됨" if not missing else "의존성 누락",

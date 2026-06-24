@@ -935,6 +935,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("dependency_status", model_status)
         self.assertIn("operator_state_ko", model_status["dependency_status"])
         self.assertIn("next_step_ko", model_status["dependency_status"])
+        self.assertEqual(
+            set(model_status["dependency_status"]["packages"]),
+            {"PIL", "numpy", "opencv_cv2", "torch", "ultralytics"},
+        )
+        self.assertEqual(model_status["dependency_status"]["required_imports"]["opencv_cv2"], "cv2")
         self.assertEqual(model_status["configuration"]["model_path_env_keys"], ["ABC_DETECTOR_MODEL_PATH", "ABC_YOLO11_MODEL"])
         self.assertIsNone(model_status["configuration"]["selected_model_path_env_key"])
         self.assertFalse(model_status["configuration"]["model_path_value_exposed"])
@@ -9309,7 +9314,11 @@ class PlaceholderDetectorTests(unittest.TestCase):
         self.assertEqual(detector.status()["operator_status_ko"], "설정된 모델 파일 없음")
         self.assertIn("dependency_status", detector.status())
         self.assertIn("ultralytics", detector.status()["dependency_status"]["packages"])
+        self.assertIn("torch", detector.status()["dependency_status"]["packages"])
+        self.assertIn("opencv_cv2", detector.status()["dependency_status"]["packages"])
+        self.assertIn("numpy", detector.status()["dependency_status"]["packages"])
         self.assertIn("PIL", detector.status()["dependency_status"]["packages"])
+        self.assertEqual(detector.status()["dependency_status"]["required_imports"]["opencv_cv2"], "cv2")
         self.assertIn("operator_state_ko", detector.status()["dependency_status"])
         self.assertFalse(detector.status()["camera_gate_passed"])
         self.assertFalse(detector.status()["model_operator_gate"]["all_clear"])
