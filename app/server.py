@@ -1439,6 +1439,37 @@ def public_detector_summary() -> dict[str, Any]:
             "contains_auth_hashes": False,
         },
     }
+    operator_progress_summary = {
+        "scope": "model_operator_progress_summary",
+        "normal_operator_page": "/model",
+        "raw_json_link_visible_only_on": "/developer",
+        "public_state": public_state,
+        "headline_ko": operator_one_line_ko,
+        "fallback_event_generation_active": fallback_event_generation_active,
+        "real_model_inference_active": bool(status.get("real_model_inference_active")),
+        "camera_gate_passed": False,
+        "completion_claim_allowed": bool(status.get("real_model_inference_active")) and bool(status.get("camera_gate_passed")),
+        "ready_now_ko": (
+            "metadata fallback 이벤트 생성"
+            if fallback_event_generation_active
+            else "detector fallback 상태 점검"
+        ),
+        "blocked_until_ko": [
+            item["label_ko"]
+            for item in operator_gate_checklist
+            if not item.get("ok") and item.get("key") in {"model_path_configured", "model_file_present", "dependency_ready", "real_inference_active", "camera_quality_gate"}
+        ],
+        "next_operator_step_ko": operator_next_steps_ko.get(readiness["next_step"], "모델 상태를 확인하고 fallback detector로 MVP 이벤트 생성을 유지하세요."),
+        "next_operator_route": operator_next_route,
+        "next_operator_route_label_ko": operator_next_route_label_by_route.get(operator_next_route, "모델/YOLO 상태"),
+        "claim_guard_ko": "실제 YOLO 추론과 카메라 품질 게이트가 모두 통과하기 전까지 완료로 보고하지 않습니다.",
+        "privacy": {
+            "contains_model_absolute_path": False,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_auth_hashes": False,
+        },
+    }
     return {
         "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
         "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
@@ -1492,6 +1523,7 @@ def public_detector_summary() -> dict[str, Any]:
         "event_generation_endpoint": "/api/detect-metadata",
         "real_inference_claim_allowed": bool(status.get("real_model_inference_active")),
         "model_operator_gate": model_operator_gate,
+        "operator_progress_summary": operator_progress_summary,
         "operator_gate_checklist": operator_gate_checklist,
         "operator_status_badges": operator_status_badges,
         "operator_recheck_points": operator_recheck_points,
@@ -7902,6 +7934,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "model_camera_gate_requirements": public_model_camera_gate_requirements(capture_dir),
         "model_operator_brief": public_model_operator_brief(capture_dir),
         "model_current_operator_step": public_model_current_operator_step(capture_dir),
+        "model_operator_progress_summary": public_detector_summary()["operator_progress_summary"],
         "model_operator_status_card": public_model_operator_status_card(db_path, capture_dir),
         "model_operator_action_plan": public_model_operator_action_plan(),
         "model_preflight_runbook": public_model_preflight_runbook(),
@@ -13742,6 +13775,11 @@ refreshCurrentSession();
         local_preflight_packet = public_model_local_preflight_packet()
         gate_metrics = camera_gate_evidence["current_metrics"]
         model_configuration = detector.get("configuration") if isinstance(detector.get("configuration"), dict) else {}
+        operator_progress = detector.get("operator_progress_summary") if isinstance(detector.get("operator_progress_summary"), dict) else {}
+        operator_progress_blockers = "".join(
+            f"<li>{html.escape(str(item))}</li>"
+            for item in operator_progress.get("blocked_until_ko", [])
+        ) or "<li>차단 항목 없음</li>"
         missing_dependencies = dependency_status.get("missing") if isinstance(dependency_status.get("missing"), list) else []
         dependency_label = dependency_status.get("operator_state_ko") or ("의존성 준비됨" if not missing_dependencies else "의존성 누락")
         dependency_next_step = dependency_status.get("next_step_ko") or "유료 GPU/자동 다운로드 없이 CPU 의존성을 확인하세요."
@@ -14215,6 +14253,13 @@ refreshCurrentSession();
 <tr><td>카메라 게이트</td><td>{'통과' if detector.get('camera_gate_passed') else '미통과/별도 확인'}</td><td>{html.escape(str(detector.get('camera_gate_note_ko') or '실제 화면 품질 지표를 별도로 확인'))}</td></tr>
 <tr><td>완료 주장 기준</td><td>{'허용' if detector.get('real_inference_claim_allowed') and detector.get('camera_gate_passed') else '아직 불가'}</td><td>실제 YOLO 추론 활성과 카메라 display FPS/frame_id/duplicate/latency 실측을 모두 확인해야 합니다.</td></tr>
 </tbody></table></section>
+<section class="card warning"><h2>YOLO 진행 판정 요약</h2><p class="small">{html.escape(str(operator_progress.get('headline_ko') or detector.get('operator_one_line_ko') or '모델 상태 확인'))}</p><table><tbody>
+<tr><td>지금 가능한 작업</td><td>{html.escape(str(operator_progress.get('ready_now_ko') or 'metadata fallback 유지'))}</td></tr>
+<tr><td>실제 YOLO 추론</td><td>{'활성' if operator_progress.get('real_model_inference_active') else '비활성'}</td></tr>
+<tr><td>카메라 게이트</td><td>{'통과' if operator_progress.get('camera_gate_passed') else '미통과'}</td></tr>
+<tr><td>완료 주장</td><td>{'허용' if operator_progress.get('completion_claim_allowed') else '아직 불가'}</td></tr>
+<tr><td>다음 확인 화면</td><td><a class="button" href="{html.escape(str(operator_progress.get('next_operator_route') or '/model'))}">{html.escape(str(operator_progress.get('next_operator_route_label_ko') or '모델/YOLO 상태'))}</a></td></tr>
+</tbody></table><h3>완료 전 남은 조건</h3><ul>{operator_progress_blockers}</ul><p class="small">{html.escape(str(operator_progress.get('claim_guard_ko') or '실제 YOLO와 카메라 게이트를 분리해서 보고합니다.'))}</p></section>
 <section class="card ok"><h2>YOLO CPU 의존성 상세</h2><p class="small">실제 추론 의존성을 패키지 단위로 보여줍니다. 누락되어도 fallback detector는 계속 유지하며, 유료 GPU 생성이나 대형 모델 자동 다운로드는 하지 않습니다.</p><table><thead><tr><th>패키지</th><th>상태</th><th>backend</th></tr></thead><tbody>{dependency_package_rows}</tbody></table><p class="small">다음 조치: {html.escape(str(dependency_next_step))}</p></section>
 <section class="card ok"><h2>YOLO CPU 의존성 runbook</h2><p class="small">{html.escape(str(dependency_runbook.get('operator_status_ko') or 'CPU 의존성을 점검합니다.'))} · {html.escape(str(dependency_runbook.get('operator_next_step_ko') or 'fallback 상태를 유지하며 의존성을 확인하세요.'))} raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>키</th><th>역할</th><th>import</th><th>상태</th><th>실제 YOLO</th><th>운영자 조치</th></tr></thead><tbody>{dependency_runbook_rows}</tbody></table><p class="small">누락 {html.escape(str(dependency_runbook.get('missing_count')))}개 · 완료 주장: {'허용' if dependency_runbook.get('completion_claim_allowed') else '아직 불가'}</p><ul>{dependency_blocked_claims}</ul><pre>{html.escape(str(dependency_runbook.get('copy_safe_check_command') or ''))}</pre></section>
 <section class="card ok"><h2>모델 설정 원천</h2><p class="small">모델 절대경로 값은 공개 UI/API에 표시하지 않고, 어떤 설정 키를 써야 하는지만 보여줍니다.</p><table><thead><tr><th>항목</th><th>현재 상태</th><th>운영자 안내</th></tr></thead><tbody>
