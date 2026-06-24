@@ -39,7 +39,7 @@ from app.db import (
 )
 from app.detector import detect_from_metadata
 from app.event_policy import apply_event_policy
-from app.server import create_server
+from app.server import create_server, evaluate_metadata_detector_event
 
 
 class LocalMvpDbTests(unittest.TestCase):
@@ -7407,7 +7407,45 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(high["event"]["details"]["detector_pipeline"]["real_model_inference_active"])
         self.assertFalse(high["event"]["details"]["detector_pipeline"]["model_file_present"])
         self.assertEqual(high["event"]["details"]["detector_pipeline"]["privacy"], "no_model_absolute_path_no_frame_pixels")
+        self.assertTrue(high["event_created"])
+        self.assertEqual(high["detector_pipeline"]["backend_type"], "metadata_fallback")
+        self.assertEqual(high["operator_status_ko"], "metadata fallback 이벤트 생성됨")
+        self.assertTrue(high["privacy"]["metadata_only"])
         self.assertEqual(summary["event_count"], 1)
+
+    def test_metadata_detector_evaluation_dry_run_matches_api_pipeline_contract(self):
+        metadata = {"motion_score": 0.94, "obstruction_score": 0.91, "camera_available": True}
+        dry_run = evaluate_metadata_detector_event(
+            self.db_path,
+            camera_id="contract-cam",
+            metadata=metadata,
+            write_event=False,
+        )
+        created = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "contract-cam",
+                "metadata": metadata,
+            },
+        )
+        summary = self.get_json("/api/model/event-generation")
+        raw = json.dumps({"dry_run": dry_run, "created": created, "summary": summary}, ensure_ascii=False)
+
+        self.assertTrue(dry_run["would_create_event"])
+        self.assertFalse(dry_run["event_created"])
+        self.assertTrue(created["event_created"])
+        self.assertEqual(dry_run["detector_pipeline"], created["detector_pipeline"])
+        self.assertEqual(created["event"]["details"]["detector_pipeline"], created["detector_pipeline"])
+        self.assertEqual(summary["generation"]["recent_detector_event_count"], 1)
+        self.assertEqual(summary["generation"]["latest_detector_event"]["detector_mode"], created["detector_pipeline"]["mode"])
+        self.assertEqual(summary["generation"]["latest_detector_event"]["backend_type"], "metadata_fallback")
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertFalse(dry_run["privacy"]["contains_frame_pixels"])
+        self.assertFalse(created["privacy"]["contains_frame_pixels"])
+        self.assertNotIn("frame_bytes", raw)
+        self.assertNotIn("base64", raw)
 
     def test_detect_metadata_applies_roi_and_cooldown_policy(self):
         self.post_json(

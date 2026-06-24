@@ -1590,9 +1590,112 @@ def public_model_operator_action_plan() -> dict[str, Any]:
     }
 
 
+def evaluate_metadata_detector_event(
+    db_path: Path,
+    *,
+    camera_id: str,
+    metadata: dict[str, Any],
+    status: str = "new",
+    write_event: bool = False,
+) -> dict[str, Any]:
+    """Evaluate metadata fallback detection and optionally create the event row."""
+    cameras_by_id = {camera["camera_id"]: camera for camera in list_cameras(db_path)}
+    if camera_id not in cameras_by_id:
+        cameras_by_id[camera_id] = upsert_camera(
+            db_path,
+            camera_id=camera_id,
+            name=camera_id,
+            location="registered by metadata detector",
+        )
+
+    detection = build_detector_from_env().detect_metadata(metadata)
+    detector_status = public_detector_summary()
+    detector_pipeline = {
+        "mode": detector_status.get("current_mode"),
+        "backend_type": detector_status.get("backend_type"),
+        "fallback_detector_active": bool(detector_status.get("fallback_detector_active")),
+        "real_model_inference_active": bool(detector_status.get("real_model_inference_active")),
+        "model_status": detector_status.get("model_status"),
+        "model_path_configured": bool(detector_status.get("model_path_configured")),
+        "model_file_present": bool(detector_status.get("model_file_present")),
+        "privacy": "no_model_absolute_path_no_frame_pixels",
+    }
+    base = {
+        "event": None,
+        "detection": detection.__dict__,
+        "detector_pipeline": detector_pipeline,
+        "event_created": False,
+        "write_event_requested": write_event,
+        "event_generation_endpoint": "/api/detect-metadata",
+        "privacy": {
+            "metadata_only": True,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_model_absolute_path": False,
+            "contains_auth_hashes": False,
+        },
+    }
+    if not detection.should_emit:
+        return {
+            **base,
+            "policy": {"status": "detector_no_hazard"},
+            "operator_status_ko": "metadata fallback 판정: 이벤트 없음",
+        }
+
+    policy = apply_event_policy(
+        camera_settings=cameras_by_id.get(camera_id, {}).get("settings", {}),
+        metadata=metadata,
+        label=detection.label,
+        risk=detection.risk,
+        recent_events=list_events(db_path, limit=50),
+        camera_id=camera_id,
+    )
+    policy_response = {"status": policy.status, **policy.details}
+    if not policy.should_emit:
+        return {
+            **base,
+            "policy": policy_response,
+            "operator_status_ko": "metadata fallback 판정: 정책 차단",
+        }
+
+    event_status = normalize_event_status(status)
+    if event_status is None:
+        return {
+            **base,
+            "error": "invalid_event_status",
+            "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES),
+            "policy": policy_response,
+            "operator_status_ko": "metadata fallback 판정: 상태값 오류",
+        }
+
+    details = dict(detection.details)
+    details["event_policy"] = policy.details
+    details["detector_pipeline"] = detector_pipeline
+    event = (
+        create_event(
+            db_path,
+            camera_id=camera_id,
+            label=detection.label,
+            confidence=detection.confidence,
+            risk=detection.risk,
+            status=event_status,
+            details=details,
+        )
+        if write_event
+        else None
+    )
+    return {
+        **base,
+        "event": public_event_with_details(event),
+        "event_created": event is not None,
+        "would_create_event": True,
+        "policy": policy_response,
+        "operator_status_ko": "metadata fallback 이벤트 생성됨" if event is not None else "metadata fallback 이벤트 생성 가능",
+    }
+
+
 def public_model_fallback_smoke(db_path: Path) -> dict[str, Any]:
     """Dry-run the metadata fallback detector and event policy without writing events."""
-    detector = build_detector_from_env()
     detector_status = public_detector_summary()
     sample_metadata = {
         "motion_score": 0.91,
@@ -1602,16 +1705,13 @@ def public_model_fallback_smoke(db_path: Path) -> dict[str, Any]:
     }
     cameras = list_cameras(db_path)
     camera = cameras[0] if cameras else {"camera_id": C920_CAMERA_ID, "settings": {}}
-    detection = detector.detect_metadata(sample_metadata)
-    policy = apply_event_policy(
-        camera_settings=camera.get("settings", {}) if isinstance(camera, dict) else {},
-        metadata=sample_metadata,
-        label=detection.label,
-        risk=detection.risk,
-        recent_events=list_events(db_path, limit=50),
+    evaluation = evaluate_metadata_detector_event(
+        db_path,
         camera_id=str(camera.get("camera_id") or C920_CAMERA_ID),
+        metadata=sample_metadata,
+        write_event=False,
     )
-    would_create_event = bool(detection.should_emit and policy.should_emit)
+    would_create_event = bool(evaluation.get("would_create_event"))
     return {
         "scope": "model_fallback_smoke",
         "mode": "dry_run_no_db_write",
@@ -1620,17 +1720,18 @@ def public_model_fallback_smoke(db_path: Path) -> dict[str, Any]:
         "event_generation_endpoint": "/api/detect-metadata",
         "camera_id": str(camera.get("camera_id") or C920_CAMERA_ID),
         "detection": {
-            "should_emit": detection.should_emit,
-            "label": detection.label,
-            "confidence": detection.confidence,
-            "risk": detection.risk,
-            "source": detection.details.get("source"),
+            "should_emit": evaluation["detection"]["should_emit"],
+            "label": evaluation["detection"]["label"],
+            "confidence": evaluation["detection"]["confidence"],
+            "risk": evaluation["detection"]["risk"],
+            "source": evaluation["detection"]["details"].get("source"),
         },
         "policy": {
-            "should_emit": policy.should_emit,
-            "status": policy.status,
-            "details": policy.details,
+            "should_emit": would_create_event,
+            "status": evaluation["policy"]["status"],
+            "details": {key: value for key, value in evaluation["policy"].items() if key != "status"},
         },
+        "detector_pipeline": evaluation["detector_pipeline"],
         "detector": {
             "backend_type": detector_status.get("backend_type"),
             "fallback_detector_active": bool(detector_status.get("fallback_detector_active")),
@@ -11001,56 +11102,30 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 return
             metadata_payload = payload.get("metadata")
             metadata: dict[str, Any] = metadata_payload if isinstance(metadata_payload, dict) else {}
-            cameras_by_id = {camera["camera_id"]: camera for camera in list_cameras(self.db_path)}
-            if camera_id not in cameras_by_id:
-                cameras_by_id[camera_id] = upsert_camera(
-                    self.db_path,
-                    camera_id=camera_id,
-                    name=camera_id,
-                    location="registered by metadata detector",
-                )
-            detection = build_detector_from_env().detect_metadata(metadata)
-            if not detection.should_emit:
-                self.send_json({"event": None, "detection": detection.__dict__, "policy": {"status": "detector_no_hazard"}})
-                return
-            policy = apply_event_policy(
-                camera_settings=cameras_by_id.get(camera_id, {}).get("settings", {}),
-                metadata=metadata,
-                label=detection.label,
-                risk=detection.risk,
-                recent_events=list_events(self.db_path, limit=50),
-                camera_id=camera_id,
-            )
-            if not policy.should_emit:
-                self.send_json({"event": None, "detection": detection.__dict__, "policy": {"status": policy.status, **policy.details}})
-                return
-            event_status = normalize_event_status(payload.get("status"))
-            if event_status is None:
-                self.send_json({"error": "invalid_event_status", "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES)}, status=400)
-                return
-            details = dict(detection.details)
-            details["event_policy"] = policy.details
-            detector_status = public_detector_summary()
-            details["detector_pipeline"] = {
-                "mode": detector_status.get("current_mode"),
-                "backend_type": detector_status.get("backend_type"),
-                "fallback_detector_active": bool(detector_status.get("fallback_detector_active")),
-                "real_model_inference_active": bool(detector_status.get("real_model_inference_active")),
-                "model_status": detector_status.get("model_status"),
-                "model_path_configured": bool(detector_status.get("model_path_configured")),
-                "model_file_present": bool(detector_status.get("model_file_present")),
-                "privacy": "no_model_absolute_path_no_frame_pixels",
-            }
-            event = create_event(
+            evaluation = evaluate_metadata_detector_event(
                 self.db_path,
                 camera_id=camera_id,
-                label=detection.label,
-                confidence=detection.confidence,
-                risk=detection.risk,
-                status=event_status,
-                details=details,
+                metadata=metadata,
+                status=str(payload.get("status") or "new"),
+                write_event=True,
             )
-            self.send_json({"event": public_event_with_details(event), "detection": detection.__dict__, "policy": {"status": policy.status, **policy.details}})
+            if evaluation.get("error") == "invalid_event_status":
+                self.send_json(
+                    {"error": "invalid_event_status", "allowed_statuses": sorted(ALLOWED_EVENT_STATUSES)},
+                    status=400,
+                )
+                return
+            self.send_json(
+                {
+                    "event": evaluation["event"],
+                    "detection": evaluation["detection"],
+                    "policy": evaluation["policy"],
+                    "detector_pipeline": evaluation["detector_pipeline"],
+                    "event_created": evaluation["event_created"],
+                    "operator_status_ko": evaluation["operator_status_ko"],
+                    "privacy": evaluation["privacy"],
+                }
+            )
         elif path == "/api/auth/signup":
             try:
                 user = create_user(
