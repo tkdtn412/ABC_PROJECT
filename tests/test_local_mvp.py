@@ -7889,6 +7889,44 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(duplicate["policy"]["status"], "deduped_cooldown")
         self.assertEqual(summary["event_count"], 1)
 
+    def test_model_roi_policy_status_is_visible_without_raw_link_on_operator_page(self):
+        self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "model-roi-cam",
+                "name": "모델 ROI 카메라",
+                "location": "local",
+                "settings": {
+                    "roi": {"x1": 0.0, "y1": 0.45, "x2": 1.0, "y2": 1.0},
+                    "event_cooldown_seconds": 45,
+                },
+            },
+        )
+        roi_policy = self.get_json("/api/model/roi-policy")["roi_policy"]
+        dashboard_state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps({"roi_policy": roi_policy, "dashboard_state": dashboard_state["model_roi_policy"]}, ensure_ascii=False)
+
+        self.assertEqual(roi_policy["scope"], "model_roi_policy_status")
+        self.assertEqual(roi_policy["normal_operator_page"], "/model")
+        self.assertEqual(roi_policy["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(roi_policy["configured_camera_count"], 1)
+        self.assertEqual(roi_policy["configured_cameras"][0]["camera_id"], "model-roi-cam")
+        self.assertEqual(roi_policy["configured_cameras"][0]["roi_type"], "rectangle")
+        self.assertEqual(roi_policy["configured_cameras"][0]["cooldown_seconds"], 45)
+        self.assertTrue(roi_policy["supports"]["polygon_roi"])
+        self.assertTrue(roi_policy["supports"]["yolo_normalized_xyxy"])
+        self.assertEqual(dashboard_state["model_roi_policy"]["configured_camera_count"], 1)
+        self.assertIn("도로 ROI 필터 상태", model_html)
+        self.assertIn("<td>model-roi-cam</td><td>rectangle</td><td>45초</td>", model_html)
+        self.assertIn("metadata xywh, YOLO normalized xyxy, rectangle, polygon", model_html)
+        self.assertNotIn('href="/api/model/roi-policy"', model_html)
+        self.assertIn('href="/api/model/roi-policy"', developer_html)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH", raw)
+
     def test_detect_metadata_applies_polygon_roi_policy(self):
         self.post_json(
             "/api/cameras",
