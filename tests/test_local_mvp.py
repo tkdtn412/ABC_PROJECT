@@ -914,6 +914,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         model_status = self.get_json("/api/model/status")["detector"]
         dashboard_state = self.get_json("/api/dashboard-state")
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
+        operator_status_card = self.get_json("/api/model/operator-status-card")["status_card"]
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         preflight_runbook = self.get_json("/api/model/preflight-runbook")["runbook"]
@@ -970,6 +971,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("모델 준비 runbook", model_html)
         self.assertIn("모델 공개 상태 해석표", model_html)
         self.assertIn("운영자용 YOLO 공개 상태 요약", model_html)
+        self.assertIn("모델 운영 상태 카드", model_html)
         self.assertIn("운영자 한 줄 요약", model_html)
         self.assertIn(model_status["operator_one_line_ko"], model_html)
         self.assertIn("<td>공개 상태</td>", model_html)
@@ -987,6 +989,21 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("카메라 품질 게이트 실측 근거", model_html)
         self.assertIn("브라우저 표시 실측 대기", model_html)
         self.assertIn("fallback metadata 이벤트 생성은 사용 가능하지만", model_html)
+        self.assertEqual(operator_status_card["scope"], "model_operator_status_card")
+        self.assertEqual(operator_status_card["normal_operator_page"], "/model")
+        self.assertEqual(operator_status_card["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(operator_status_card["public_state"], model_status["public_state"])
+        self.assertEqual(operator_status_card["model_status"], model_status["model_status"])
+        self.assertTrue(operator_status_card["fallback_event_generation_active"])
+        self.assertFalse(operator_status_card["real_inference_active"])
+        self.assertFalse(operator_status_card["camera_quality_gate_passed"])
+        self.assertFalse(operator_status_card["completion_claim_allowed"])
+        self.assertIn("완료로 주장하지 않습니다", operator_status_card["claim_policy_ko"])
+        self.assertIn("model_operator_status_card", dashboard_state)
+        self.assertEqual(dashboard_state["model_operator_status_card"]["public_state"], operator_status_card["public_state"])
+        self.assertEqual(public_status["model_operator_status_card"]["completion_claim_allowed"], operator_status_card["completion_claim_allowed"])
+        self.assertIn('href="/api/model/operator-status-card"', developer_html)
+        self.assertNotIn('href="/api/model/operator-status-card"', model_html)
         self.assertEqual(state_guide["scope"], "model_public_state_guide")
         self.assertEqual(state_guide["normal_operator_page"], "/model")
         self.assertEqual(state_guide["raw_json_link_visible_only_on"], "/developer")
@@ -1339,6 +1356,46 @@ class LocalMvpHttpTests(unittest.TestCase):
         raw = json.dumps(state, ensure_ascii=False)
         self.assertNotIn('"stream_url"', raw)
         self.assertNotIn('"private_path"', raw)
+
+    def test_cctv_register_dashboard_supports_db_registration_map_search_and_sender_doc(self):
+        created = self.post_json(
+            "/api/cameras",
+            {
+                "camera_id": "cctv-cheongju-osong-001",
+                "name": "청주 오송역 사거리 CCTV",
+                "location": "충청북도 청주시 오송역 앞",
+                "status": "unknown",
+                "heartbeat_interval_seconds": 2,
+                "settings": {
+                    "width": 1920,
+                    "height": 1080,
+                    "fps": 30,
+                    "region": "충청도",
+                    "province": "충청북도",
+                    "city": "청주시",
+                    "latitude": 36.62,
+                    "longitude": 127.327,
+                    "camera_model": "HD Pro Webcam C920",
+                    "connection_mode": "remote_pc_sender_raw_mjpeg",
+                },
+            },
+        )["camera"]
+        html = self.html("/cctv-register?camera_id=cctv-cheongju-osong-001")
+        docs = self.html("/docs/CCTV_SENDER_EASY_START.md")
+
+        self.assertEqual(created["settings"]["province"], "충청북도")
+        self.assertEqual(created["settings"]["latitude"], 36.62)
+        self.assertIn("CCTV 등록·지도 선택", html)
+        self.assertIn("DB에 CCTV 등록", html)
+        self.assertIn("충청도 지도에서 CCTV 선택", html)
+        self.assertIn("CCTV 검색", html)
+        self.assertIn("한 화면에 여러 CCTV를 동시에 띄우지 않고", html)
+        self.assertIn("/cctv-live?camera_id=cctv-cheongju-osong-001", html)
+        self.assertIn("scripts/c920_stream_sender.py", html)
+        self.assertIn("/docs/CCTV_SENDER_EASY_START.md", html)
+        self.assertIn("현장 PC는 영상 송출만 한다", docs)
+        self.assertIn("python scripts/c920_stream_sender.py", docs)
+        self.assertIn("1920×1080", docs)
 
     def test_cctv_live_wireframe_is_operator_first_not_route_documentation(self):
         html = self.html("/cctv-live")
@@ -2743,7 +2800,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(guide["aliases"]["/overview"], "/dashboard")
         self.assertEqual(pages["/dashboard"]["audience"], "일반 운영자")
         self.assertEqual(pages["/dashboard"]["next_path"], "/cameras")
-        self.assertEqual(pages["/cameras"]["next_path"], "/cctv-live")
+        self.assertEqual(pages["/cameras"]["next_path"], "/cctv-register")
+        self.assertEqual(pages["/cctv-register"]["next_path"], "/cctv-live")
         self.assertEqual(pages["/cctv-live"]["next_path"], "/events")
         self.assertEqual(pages["/developer"]["audience"], "개발자/매니저")
         raw = json.dumps(guide, ensure_ascii=False)
@@ -2767,7 +2825,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("connection 상태가 probe_ready 또는 capture_ready로 갱신", cameras)
         self.assertIn("Windows 카메라가 WSL에 직접 보이지 않으면", cameras)
         self.assertIn("<code>--windows-dshow</code>", cameras)
-        self.assertIn('href="/cctv-live">다음 추천: CCTV 실시간 영상</a>', cameras)
+        self.assertIn('href="/cctv-register">다음 추천: CCTV 등록·지도 선택</a>', cameras)
         self.assertIn('href="/api/admin-page-guide"', developer)
         self.assertNotIn('href="/api/admin-page-guide"', dashboard)
         self.assertNotIn('href="/api/admin-page-guide"', cameras)
@@ -2791,7 +2849,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(flow["visible_raw_link_page"], "/developer")
         self.assertEqual(flow["first_route"], "/login")
         self.assertEqual(flow["post_login_route"], "/dashboard")
-        self.assertEqual(flow["route_count"], 13)
+        self.assertEqual(flow["route_count"], 14)
         self.assertTrue(flow["policy"]["login_signup_first"])
         self.assertTrue(flow["policy"]["separate_pages"])
         self.assertEqual(flow["policy"]["raw_json_links_visible_only_on"], "/developer")

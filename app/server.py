@@ -70,7 +70,24 @@ WIFI_WORK_STATUS_URL = "http://32.192.196.129:9520/"
 HAZARD_LABELS = ["pothole", "crack", "road_obstacle", "road_facility_damage", "wildlife"]
 ALLOWED_EVENT_STATUSES = {"new", "acknowledged", "resolved"}
 ALLOWED_CAMERA_STATUSES = {"online", "offline", "unknown", "maintenance"}
-ALLOWED_EXTERNAL_CAMERA_SETTINGS = {"fps", "width", "height", "camera_model", "connection_mode", "target_pipeline", "confidence_threshold", "event_cooldown_seconds", "roi"}
+ALLOWED_EXTERNAL_CAMERA_SETTINGS = {
+    "fps",
+    "width",
+    "height",
+    "camera_model",
+    "connection_mode",
+    "target_pipeline",
+    "confidence_threshold",
+    "event_cooldown_seconds",
+    "roi",
+    "region",
+    "province",
+    "city",
+    "district",
+    "latitude",
+    "longitude",
+    "operator_note",
+}
 C920_CAMERA_ID = os.getenv("ABC_C920_CAMERA_ID", "c920-laptop-usb")
 C920_CAMERA_NAME = os.getenv("ABC_C920_CAMERA_NAME", "Logitech C920 노트북 USB 카메라")
 C920_CAMERA_LOCATION = os.getenv("ABC_C920_CAMERA_LOCATION", "현재 노트북 USB")
@@ -1111,6 +1128,19 @@ def normalize_external_camera_settings(payload: Any, *, reject_unsupported: bool
         if roi is None:
             return None, "invalid_roi"
         settings["roi"] = roi
+    for key, max_len in (("region", 40), ("province", 40), ("city", 60), ("district", 80), ("operator_note", 180)):
+        if key in payload:
+            settings[key] = str(payload.get(key) or "")[:max_len]
+    if "latitude" in payload:
+        latitude = _bounded_float(payload.get("latitude"), minimum=-90.0, maximum=90.0)
+        if latitude is None:
+            return None, "invalid_latitude"
+        settings["latitude"] = round(latitude, 7)
+    if "longitude" in payload:
+        longitude = _bounded_float(payload.get("longitude"), minimum=-180.0, maximum=180.0)
+        if longitude is None:
+            return None, "invalid_longitude"
+        settings["longitude"] = round(longitude, 7)
     return settings, None
 
 
@@ -2504,6 +2534,67 @@ def public_model_event_generation_readiness(db_path: Path) -> dict[str, Any]:
     }
 
 
+def public_model_operator_status_card(db_path: Path, capture_dir: str | Path | None = None) -> dict[str, Any]:
+    """Return one operator-safe card for the current YOLO/fallback product state."""
+    detector = public_detector_summary()
+    generation = public_model_event_generation_summary(db_path, limit=3)
+    readiness = public_model_event_generation_readiness(db_path)
+    queue = public_model_event_action_queue(db_path, limit=3)
+    gate = public_model_operator_gate(capture_dir)
+    real_active = bool(detector.get("real_inference_active"))
+    camera_gate_passed = bool(gate.get("camera_quality_gate_passed"))
+    fallback_ready = bool(readiness.get("ready_for_metadata_event"))
+    completion_allowed = real_active and camera_gate_passed
+    if completion_allowed:
+        severity = "ok"
+        operator_status = "실제 YOLO 추론과 카메라 게이트 통과"
+        next_step = "이벤트 품질과 운영 처리 흐름을 계속 모니터링하세요."
+    elif fallback_ready:
+        severity = "warning"
+        operator_status = "fallback 이벤트 경로 활성 · 실제 YOLO/카메라 게이트 미완료"
+        next_step = readiness.get("next_step_ko") or "metadata fallback 이벤트 경로를 유지하세요."
+    else:
+        severity = "danger"
+        operator_status = "fallback 이벤트 경로 점검 필요"
+        next_step = readiness.get("next_step_ko") or "fallback detector와 이벤트 정책을 먼저 확인하세요."
+    return {
+        "scope": "model_operator_status_card",
+        "normal_operator_page": "/model",
+        "event_operator_page": "/events",
+        "raw_json_link_visible_only_on": "/developer",
+        "generated_at": utc_now(),
+        "severity": severity,
+        "operator_status_ko": operator_status,
+        "operator_next_step_ko": next_step,
+        "public_state": detector.get("public_state"),
+        "model_status": detector.get("model_status"),
+        "backend_type": detector.get("backend_type"),
+        "model_path_configured": bool(detector.get("model_path_configured")),
+        "model_file_present": bool(detector.get("model_file_present")),
+        "fallback_event_generation_active": bool(detector.get("fallback_event_generation_active")),
+        "ready_for_metadata_event": fallback_ready,
+        "recent_detector_event_count": int(generation.get("recent_detector_event_count") or 0),
+        "unresolved_detector_event_count": int(queue.get("queue_count") or 0),
+        "real_inference_active": real_active,
+        "camera_quality_gate_passed": camera_gate_passed,
+        "completion_claim_allowed": completion_allowed,
+        "route_hints": {
+            "model": "/model",
+            "events": "/events?unresolved_only=1",
+            "camera_gate": "/cctv-live",
+            "advanced_api": "/developer",
+        },
+        "claim_policy_ko": "실제 YOLO 추론과 카메라 품질 게이트가 모두 통과하기 전까지 완료로 주장하지 않습니다.",
+        "privacy": {
+            "metadata_only": True,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_model_absolute_path": False,
+            "contains_auth_hashes": False,
+        },
+    }
+
+
 def public_model_event_action_queue(db_path: Path, *, limit: int = 10) -> dict[str, Any]:
     """Return unresolved detector events as an operator action queue."""
     bounded_limit = max(1, min(50, int(limit)))
@@ -2644,11 +2735,11 @@ def public_model_fallback_operator_packet(db_path: Path) -> dict[str, Any]:
     }
 
 
-def public_model_operator_gate() -> dict[str, Any]:
+def public_model_operator_gate(capture_dir: str | Path | None = None) -> dict[str, Any]:
     """Return a one-screen operator gate for YOLO/fallback claims."""
     detector = public_detector_summary()
     pipeline = public_model_event_pipeline()
-    camera_gate_evidence = public_camera_quality_gate_evidence()
+    camera_gate_evidence = public_camera_quality_gate_evidence(capture_dir)
     checks = [
         {
             "key": "model_path_configured",
@@ -4526,6 +4617,7 @@ def public_status(db_path: Path) -> dict[str, Any]:
         "cameras": cameras,
         "detector": public_detector_brief(),
         "model_operator_brief": public_model_operator_brief(),
+        "model_operator_status_card": public_model_operator_status_card(db_path),
         "privacy": {
             "metadata_only": True,
             "contains_real_camera_pixels": False,
@@ -5565,6 +5657,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "camera_quality_gate": public_camera_quality_gate_evidence(capture_dir),
         "model_camera_gate_requirements": public_model_camera_gate_requirements(capture_dir),
         "model_operator_brief": public_model_operator_brief(capture_dir),
+        "model_operator_status_card": public_model_operator_status_card(db_path, capture_dir),
         "model_operator_action_plan": public_model_operator_action_plan(),
         "model_preflight_runbook": public_model_preflight_runbook(),
         "model_operator_step_groups": public_model_operator_step_groups(),
@@ -5809,6 +5902,7 @@ ADMIN_PAGES = [
     ("/signup", "회원가입"),
     ("/dashboard", "관리자 개요"),
     ("/cameras", "카메라 관리"),
+    ("/cctv-register", "CCTV 등록·지도 선택"),
     ("/cctv-live", "CCTV 실시간 영상"),
     ("/events", "이벤트/처리"),
     ("/operator-checklist", "운영 체크리스트"),
@@ -5845,8 +5939,14 @@ ADMIN_PAGE_GUIDES = {
     "/cameras": {
         "audience": "카메라 담당",
         "task": "카메라 online/stale/offline, heartbeat, probe/capture 상태를 확인합니다.",
+        "next_path": "/cctv-register",
+        "next_label": "CCTV 등록·지도 선택",
+    },
+    "/cctv-register": {
+        "audience": "카메라 관리자/관제사",
+        "task": "CCTV 정보를 DB에 등록하고 충청도 지도형 목록 또는 검색으로 단일 실시간 영상을 선택합니다.",
         "next_path": "/cctv-live",
-        "next_label": "CCTV 실시간 영상",
+        "next_label": "선택 CCTV 실시간 영상",
     },
     "/cctv-live": {
         "audience": "카메라 담당",
@@ -6113,6 +6213,7 @@ def _admin_route_flow_rows() -> list[dict[str, Any]]:
         ("/login", "로그인/회원가입", "auth_first"),
         ("/dashboard", "관리자 개요", "operator"),
         ("/cameras", "카메라 관리", "operator"),
+        ("/cctv-register", "CCTV 등록·지도 선택", "operator"),
         ("/cctv-live", "CCTV 실시간 영상", "operator"),
         ("/events", "이벤트/처리", "operator"),
         ("/operator-checklist", "운영 체크리스트", "operator"),
@@ -9194,6 +9295,7 @@ def _admin_nav_html(active_path: str) -> str:
             [
                 ("/dashboard", "관리자 개요"),
                 ("/cameras", "카메라 관리"),
+    ("/cctv-register", "CCTV 등록·지도 선택"),
     ("/cctv-live", "CCTV 실시간 영상"),
                 ("/events", "이벤트/처리"),
                 ("/operator-checklist", "체크리스트"),
@@ -9250,6 +9352,7 @@ def _page_jump_control(control_id: str, *, default_path: str = "/dashboard") -> 
         ("/overview", "관리자 개요 별칭"),
         ("/cameras", "카메라 관리"),
         ("/cctv-live", "CCTV 실시간 영상"),
+        ("/cctv-register", "CCTV 등록·지도 선택"),
         ("/events", "이벤트/처리"),
         ("/operator-checklist", "운영 체크리스트"),
         ("/auth", "인증/세션 관리"),
@@ -9368,6 +9471,7 @@ def _route_flow_controls(active_path: str) -> str:
         ("/login", "로그인/회원가입"),
         ("/dashboard", "관리자 개요"),
         ("/cameras", "카메라 관리"),
+    ("/cctv-register", "CCTV 등록·지도 선택"),
     ("/cctv-live", "CCTV 실시간 영상"),
         ("/events", "이벤트/처리"),
         ("/operator-checklist", "운영 체크리스트"),
@@ -9655,6 +9759,7 @@ def _admin_surface_notice_html(active_path: str) -> str:
 def _cctv_operator_nav_html() -> str:
     links = [
         ("/cctv-live", "실시간 관제", ""),
+        ("/cctv-register", "CCTV 등록", ""),
         ("/events?unresolved_only=1", "미처리 이벤트", ""),
         ("/cameras", "카메라", ""),
         ("/operator-checklist", "처리 체크", ""),
@@ -9864,6 +9969,129 @@ document.getElementById('logout-server-retry').addEventListener('click', revokeL
 revokeLogoutPageServerSession();
 </script>"""
     return _admin_layout("로그아웃", "/logout", content)
+
+
+def _camera_sender_command(camera: dict[str, Any]) -> str:
+    settings = camera.get("settings") if isinstance(camera.get("settings"), dict) else {}
+    server_host = os.getenv("ABC_PUBLIC_SERVER_HOST", "54.87.186.216")
+    width = int(settings.get("width") or C920_TARGET_WIDTH)
+    height = int(settings.get("height") or C920_TARGET_HEIGHT)
+    fps = int(float(settings.get("fps") or C920_TARGET_FPS))
+    camera_id = str(camera.get("camera_id") or C920_CAMERA_ID)
+    name = str(camera.get("name") or camera_id)
+    location = str(camera.get("location") or settings.get("province") or "충청도")
+    device_name = str(settings.get("camera_model") or "HD Pro Webcam C920")
+    return (
+        "python scripts/c920_stream_sender.py "
+        f"--server-host {server_host} --server-port 9620 "
+        f"--camera-id {camera_id} --name \"{name}\" --location \"{location}\" "
+        f"--windows-device-name \"{device_name}\" --width {width} --height {height} --fps {fps} --copy-camera-mjpeg"
+    )
+
+
+def _camera_quality_policy_text(camera: dict[str, Any]) -> str:
+    settings = camera.get("settings") if isinstance(camera.get("settings"), dict) else {}
+    width = int(settings.get("width") or C920_TARGET_WIDTH)
+    height = int(settings.get("height") or C920_TARGET_HEIGHT)
+    fps = int(float(settings.get("fps") or C920_TARGET_FPS))
+    return f"목표 {width}×{height} / {fps}fps / 지연 100ms 이하 / 중복 프레임 0"
+
+
+def _cctv_map_camera_cards(cameras: list[dict[str, Any]]) -> str:
+    cards = []
+    for camera in cameras:
+        settings = camera.get("settings") if isinstance(camera.get("settings"), dict) else {}
+        location = str(camera.get("location") or "")
+        region_text = " ".join(str(settings.get(key) or "") for key in ("region", "province", "city", "district")) + " " + location
+        if cameras and not any(word in region_text for word in ("충청", "충북", "충남", "대전", "세종", "청주", "천안", "충주")):
+            continue
+        camera_id = str(camera.get("camera_id") or "")
+        health = camera_public_health(camera)["health_status"]
+        connection = camera_connection_status(camera)["status"]
+        lat = settings.get("latitude")
+        lon = settings.get("longitude")
+        coord = f"{lat}, {lon}" if lat is not None and lon is not None else "좌표 미입력"
+        cards.append(
+            "<article class=\"card\" data-cctv-map-card=\"1\">"
+            f"<h3>{html.escape(str(camera.get('name') or camera_id))}</h3>"
+            f"<p class=\"small\"><code>{html.escape(camera_id)}</code> · {html.escape(location or '위치 미입력')}</p>"
+            f"<p class=\"small\">지도 좌표: {html.escape(str(coord))}</p>"
+            f"<p class=\"small\">상태: {html.escape(str(health))} / {html.escape(str(connection))}</p>"
+            f"<p><a class=\"button\" href=\"/cctv-live?camera_id={quote(camera_id)}\">이 CCTV 영상 보기</a></p>"
+            "</article>"
+        )
+    if not cards:
+        return '<p class="small">충청도 위치 정보가 있는 CCTV가 아직 없습니다. 위 등록 화면에서 지역/좌표를 먼저 입력하세요.</p>'
+    return '<div class="grid">' + ''.join(cards) + '</div>'
+
+
+def _cctv_register_content(db_path: Path, params: dict[str, list[str]]) -> str:
+    cameras = list_cameras(db_path)
+    selected_id = str(params.get("camera_id", [""])[0] or "").strip()
+    selected = next((camera for camera in cameras if camera.get("camera_id") == selected_id), None) or (cameras[0] if cameras else None)
+    command = _camera_sender_command(selected) if selected else (
+        "python scripts/c920_stream_sender.py --server-host 54.87.186.216 --server-port 9620 "
+        "--camera-id cctv-cheongju-001 --name \"청주 CCTV 1\" --location \"충청북도 청주시\" "
+        "--windows-device-name \"HD Pro Webcam C920\" --width 1920 --height 1080 --fps 30 --copy-camera-mjpeg"
+    )
+    selected_name = str(selected.get("name") if selected else "등록 후 선택")
+    selected_quality = _camera_quality_policy_text(selected) if selected else "목표 1920×1080 / 30fps / 지연 100ms 이하 / 중복 프레임 0"
+    return f"""<section class="hero"><h1>CCTV 등록·지도 선택</h1><p class="lead">관리자가 CCTV 정보를 입력하면 DB에 등록하고, 관제사는 충청도 지도형 목록 또는 검색으로 CCTV를 골라 한 번에 영상 1개만 확인합니다.</p></section>
+<section class="card ok"><h2>운영 원칙</h2><table><tbody><tr><th>등록</th><td>아래 입력값을 <code>cameras</code> DB에 저장합니다.</td></tr><tr><th>조회</th><td>충청도 지도형 카드 또는 CCTV 검색으로 선택합니다.</td></tr><tr><th>영상</th><td>한 화면에 여러 CCTV를 동시에 띄우지 않고, 선택한 CCTV 1개만 <code>/cctv-live?camera_id=...</code>에서 봅니다.</td></tr><tr><th>품질 목표</th><td>{html.escape(selected_quality)}</td></tr></tbody></table></section>
+<div class="grid">
+ <section class="card"><h2>1. CCTV 등록</h2><p class="small">관제사가 알아볼 이름과 충청도 위치/좌표를 넣습니다. 저장하면 DB에 등록됩니다.</p><form id="cctv-register-form">
+  <p><label>CCTV ID<br><input name="camera_id" placeholder="cctv-cheongju-osong-001" required></label></p>
+  <p><label>CCTV 이름<br><input name="name" placeholder="청주 오송역 사거리 CCTV" required></label></p>
+  <p><label>지역<br><select name="province"><option>충청북도</option><option>충청남도</option><option>대전광역시</option><option>세종특별자치시</option></select></label></p>
+  <p><label>시/군/구<br><input name="city" placeholder="청주시"></label></p>
+  <p><label>상세 위치<br><input name="location" placeholder="오송역 앞 사거리 북측"></label></p>
+  <p><label>위도<br><input name="latitude" placeholder="36.6200"></label></p>
+  <p><label>경도<br><input name="longitude" placeholder="127.3270"></label></p>
+  <p><label>카메라 장치 이름<br><input name="camera_model" value="HD Pro Webcam C920"></label></p>
+  <p><button type="submit">DB에 CCTV 등록</button></p>
+ </form><p class="small" id="cctv-register-result">등록 대기</p></section>
+ <section class="card warning"><h2>2. 현장 PC 송출 명령</h2><p class="small">현장 PC는 개발하지 않고 이 명령만 실행합니다. 등록한 CCTV ID/이름으로 바꿔서 실행하면 됩니다.</p><pre id="cctv-sender-command">{html.escape(command)}</pre><p><a class="button" href="/docs/CCTV_SENDER_EASY_START.md">센더 쉬운 사용법 MD</a></p></section>
+</div>
+<section class="card"><h2>3. 충청도 지도에서 CCTV 선택</h2><p class="small">현재는 지도 마커 대신 충청권 카드형 목록으로 제공합니다. 각 카드를 누르면 선택 CCTV 1개만 실시간 관제 화면에서 봅니다.</p>{_cctv_map_camera_cards(cameras)}</section>
+<section class="card"><h2>4. CCTV 검색</h2><p class="small">이름, ID, 위치로 찾은 뒤 직접 영상 화면으로 들어갑니다.</p><input id="cctv-search-input" placeholder="예: 청주, 오송, cctv-cheongju" aria-label="CCTV 검색"><div id="cctv-search-results"></div></section>
+<section class="card ok"><h2>현재 선택 CCTV</h2><p><strong>{html.escape(selected_name)}</strong></p><p class="small">선택한 CCTV의 영상은 한 화면 1개 원칙으로 봅니다.</p><p><a class="button" href="/cctv-live{('?camera_id=' + quote(str(selected.get('camera_id')))) if selected else ''}">선택 CCTV 실시간 영상 보기</a> <a class="button" href="/cameras">카메라 관리 목록</a></p></section>
+<script>
+const knownCameras = {json.dumps([public_camera(c) for c in cameras], ensure_ascii=False)};
+function senderCommandFor(camera) {{
+  const settings = camera.settings || {{}};
+  const id = camera.camera_id || 'cctv-cheongju-001';
+  const name = camera.name || id;
+  const location = camera.location || settings.province || '충청도';
+  const device = settings.camera_model || 'HD Pro Webcam C920';
+  const width = settings.width || 1920;
+  const height = settings.height || 1080;
+  const fps = settings.fps || 30;
+  return `python scripts/c920_stream_sender.py --server-host 54.87.186.216 --server-port 9620 --camera-id ${{id}} --name "${{name}}" --location "${{location}}" --windows-device-name "${{device}}" --width ${{width}} --height ${{height}} --fps ${{fps}} --copy-camera-mjpeg`;
+}}
+function renderSearch() {{
+  const q = (document.getElementById('cctv-search-input').value || '').toLowerCase();
+  const rows = knownCameras.filter(c => JSON.stringify(c).toLowerCase().includes(q)).slice(0, 20);
+  document.getElementById('cctv-search-results').innerHTML = rows.map(c => `<p><strong>${{c.name || c.camera_id}}</strong> <code>${{c.camera_id}}</code> <a class="button" href="/cctv-live?camera_id=${{encodeURIComponent(c.camera_id)}}">영상 보기</a></p>`).join('') || '<p class="small">검색 결과 없음</p>';
+}}
+document.getElementById('cctv-search-input').addEventListener('input', renderSearch); renderSearch();
+document.getElementById('cctv-register-form').addEventListener('submit', async (event) => {{
+  event.preventDefault();
+  const form = event.currentTarget;
+  const payload = {{camera_id: form.camera_id.value.trim(), name: form.name.value.trim(), location: form.location.value.trim(), status: 'unknown', heartbeat_interval_seconds: 2, settings: {{width: 1920, height: 1080, fps: 30, region: '충청도', province: form.province.value, city: form.city.value.trim(), latitude: form.latitude.value ? Number(form.latitude.value) : undefined, longitude: form.longitude.value ? Number(form.longitude.value) : undefined, camera_model: form.camera_model.value.trim() || 'HD Pro Webcam C920', connection_mode: 'remote_pc_sender_raw_mjpeg', target_pipeline: '현장 PC 카메라 → 서버 /api/cctv/mjpeg-upload → 관제 화면 단일 영상'}}}};
+  Object.keys(payload.settings).forEach(k => payload.settings[k] === undefined && delete payload.settings[k]);
+  const result = document.getElementById('cctv-register-result');
+  result.textContent = 'DB 등록 중...';
+  try {{
+    const response = await fetch('/api/cameras', {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: JSON.stringify(payload)}});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${{response.status}}`);
+    result.textContent = `등록 완료: ${{data.camera.camera_id}} / 이제 현장 PC에서 센더를 실행하세요.`;
+    document.getElementById('cctv-sender-command').textContent = senderCommandFor(data.camera);
+  }} catch (err) {{
+    result.textContent = `등록 실패: ${{err.message}}`;
+  }}
+}});
+</script>"""
 
 
 def _camera_table(cameras: list[dict[str, Any]]) -> str:
@@ -10423,7 +10651,8 @@ def render_admin_page(
 <tr><td>last refresh</td><td>{html.escape(last_refresh)}</td><td><a class="button" href="/dashboard">개요 새로고침</a></td></tr>
 </tbody></table></section>
 <section class="card warning"><h2>YOLO/카메라 게이트 브리핑</h2><p class="small">모델 상태, fallback detector, 실제 추론, 카메라 품질 게이트를 한 표로 분리합니다. 둘 다 통과하기 전에는 실제 YOLO/카메라 완료로 주장하지 않습니다.</p>{_model_operator_brief_table(public_model_operator_brief(capture_dir))}<p><a class="button" href="/model">모델/YOLO 상태</a> <a class="button" href="/cctv-live">CCTV 실시간 영상</a></p></section>
-<section class="card ok"><h2>운영 순서</h2><p class="small">카메라 online/stale 확인 → 신규 이벤트 처리 → 세션 상태 확인 → 모델 준비 상태 확인. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
+<section class="card ok"><h2>CCTV 등록/선택 관제</h2><p class="small">새 현장 PC 카메라는 관리자 대시보드에서 먼저 DB 등록 후, 충청도 지도형 목록 또는 검색으로 CCTV 1개를 선택해 실시간 영상으로 확인합니다. 한 화면에 동시에 2개 영상을 띄우지 않습니다.</p><p><a class="button" href="/cctv-register">CCTV 등록·지도 선택</a> <a class="button" href="/cctv-live">선택 CCTV 실시간 관제</a></p></section>
+<section class="card ok"><h2>운영 순서</h2><p class="small">카메라 DB 등록 → 현장 PC 센더 실행 → 충청도 지도/검색에서 CCTV 선택 → 단일 실시간 영상 품질 확인 → 신규 이벤트 처리. 일반 운영 페이지에는 raw JSON API 버튼을 섞지 않고, 고급/API 페이지에만 모았습니다.</p></section>
 {_priority_zero_dashboard_summary_html(db_path)}
 {_priority_zero_visible_evidence_html(db_path)}
 <section class="card ok"><h2>관리자 페이지 분리 증거</h2>
@@ -10561,6 +10790,9 @@ setInterval(refreshOverviewCards, 30000);
 </script>"""
         return _admin_layout("관리자 개요", "/dashboard", content)
 
+    if page == "/cctv-register":
+        return _admin_layout("CCTV 등록·지도 선택", "/cctv-register", _cctv_register_content(db_path, params))
+
     if page == "/cctv-live":
         return _cctv_operator_layout("CCTV 실시간 관제", "/cctv-live", _cctv_live_content(db_path, capture_dir))
 
@@ -10580,6 +10812,7 @@ setInterval(refreshOverviewCards, 30000);
  <section class="card"><div class="label">capture ready</div><div class="metric">{camera_counts['capture_ready']}</div></section>
  <section class="card"><div class="label">heartbeat 기록</div><div class="metric">{heartbeat_retention['stored_record_count']}</div><p class="small">연결 불가 기록 {heartbeat_retention['unavailable_record_count']}건</p></section>
 </div>
+<section class="card ok"><h2>CCTV 신규 등록/지도 선택</h2><p class="small">새 PC 카메라를 붙일 때는 등록 화면에서 CCTV 정보를 DB에 저장한 뒤 센더 명령을 복사해 실행합니다.</p><p><a class="button" href="/cctv-register">CCTV 등록·지도 선택 열기</a></p></section>
 <section class="card"><h2>카메라 필터</h2><p class="small">현재 필터: {html.escape(current_filter)}. 일반 운영 화면에서 상태별 카메라만 빠르게 확인합니다.</p><p><a class="button" href="/cameras">전체</a> <a class="button" href="/cameras?health=online">온라인</a> <a class="button" href="/cameras?health=stale">지연</a> <a class="button" href="/cameras?health=offline">오프라인</a> <a class="button" href="/cameras?connection=capture_ready">캡처 준비</a> <a class="button" href="/cameras?connection=unavailable">연결 불가</a></p></section>
 <section class="card ok"><h2>주 카메라 계약</h2><p class="small">현재 승인된 운영 범위는 연결된 노트북 카메라 1대입니다. 다중 카메라는 나중에 확장하되, 지금 sender와 화면은 아래 카메라를 기준으로 맞춥니다.</p><table><thead><tr><th>항목</th><th>값</th></tr></thead><tbody>
 <tr><td>카메라 ID</td><td><code>{html.escape(str(primary_camera.get('camera_id')))}</code></td></tr>
@@ -10920,6 +11153,7 @@ refreshCurrentSession();
         event_generation = public_model_event_generation_summary(db_path)
         event_generation_readiness = public_model_event_generation_readiness(db_path)
         fallback_operator_packet = public_model_fallback_operator_packet(db_path)
+        operator_status_card = public_model_operator_status_card(db_path, capture_dir)
         event_action_queue = public_model_event_action_queue(db_path)
         fallback_smoke = public_model_fallback_smoke(db_path)
         state_guide = public_model_public_state_guide()
@@ -11085,6 +11319,15 @@ refreshCurrentSession();
         ) or '<tr><td colspan="4">ROI 설정 카메라 없음</td></tr>'
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
 <section class="card warning"><h2>운영자 한 줄 요약</h2><p class="metric">{html.escape(str(detector.get('operator_one_line_ko') or '모델 상태 확인 필요'))}</p><p class="small">실제 YOLO 추론과 카메라 게이트를 분리해서 표시합니다. 둘 다 통과하기 전에는 완료로 주장하지 않습니다.</p></section>
+<section class="card warning"><h2>모델 운영 상태 카드</h2><p class="metric">{html.escape(str(operator_status_card.get('operator_status_ko') or '상태 확인 필요'))}</p><p class="small">{html.escape(str(operator_status_card.get('operator_next_step_ko') or 'fallback 이벤트 경로를 확인하세요.'))}</p><table><thead><tr><th>항목</th><th>현재 상태</th></tr></thead><tbody>
+<tr><td>공개 상태</td><td><code>{html.escape(str(operator_status_card.get('public_state') or 'unknown'))}</code></td></tr>
+<tr><td>모델 경로/파일</td><td>{'설정됨' if operator_status_card.get('model_path_configured') else '미설정'} / {'있음' if operator_status_card.get('model_file_present') else '없음'}</td></tr>
+<tr><td>fallback 이벤트 준비</td><td>{'준비됨' if operator_status_card.get('ready_for_metadata_event') else '점검 필요'}</td></tr>
+<tr><td>최근 detector 이벤트</td><td>{html.escape(str(operator_status_card.get('recent_detector_event_count')))}건 / 미해결 {html.escape(str(operator_status_card.get('unresolved_detector_event_count')))}건</td></tr>
+<tr><td>실제 YOLO 추론</td><td>{'활성' if operator_status_card.get('real_inference_active') else '비활성'}</td></tr>
+<tr><td>카메라 품질 게이트</td><td>{'통과' if operator_status_card.get('camera_quality_gate_passed') else '미통과'}</td></tr>
+<tr><td>완료 주장</td><td>{'허용' if operator_status_card.get('completion_claim_allowed') else '아직 불가'}</td></tr>
+</tbody></table><p class="small">{html.escape(str(operator_status_card.get('claim_policy_ko') or ''))}</p></section>
 <div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('operator_status_ko') or detector.get('model_status')))}</div><p class="small">공개 상태: {html.escape(str(detector.get('public_state') or 'unknown'))}</p></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div><p class="small">fallback 활성: {str(detector.get('fallback_detector_active')).lower()}</p></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('operator_next_step_ko') or detector.get('next_step') or 'monitor'))}</p></section></div>
 <section class="card warning"><h2>운영자용 YOLO 공개 상태 요약</h2><p class="small">이 요약은 원문 JSON을 열지 않아도 모델 경로, 모델 파일, fallback, 실제 추론, 카메라 게이트 상태를 한눈에 확인하도록 둡니다. 모델 절대경로와 토큰/해시는 표시하지 않습니다.</p><table><thead><tr><th>확인 항목</th><th>화면 표시</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>공개 상태</td><td><code>{html.escape(str(detector.get('public_state') or 'unknown'))}</code></td><td>{html.escape(str(detector.get('operator_status_ko') or '상태 확인'))}</td></tr>
@@ -11413,7 +11656,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/safe-config-template">model-safe-config-template</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/fallback-operator-packet">model-fallback-operator-packet</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/safe-config-template">model-safe-config-template</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/operator-status-card">model-operator-status-card</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/fallback-operator-packet">model-fallback-operator-packet</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card ok"><h2>YOLO/카메라 게이트 raw 확인</h2><p class="small">운영 화면에는 판단표만 표시하고 원문 JSON은 고급/API 화면에서만 확인합니다.</p><p><a class="button" href="/api/model/operator-brief">model-operator-brief</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
@@ -11565,7 +11808,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if path in ("/", "/login", "/signup"):
             self.send_html(render_login_page("/signup" if path == "/signup" else "/login"))
-        elif path in {"/dashboard", "/overview", "/cameras", "/cctv-live", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/db", "/database", "/database-guide", "/manager-db", "/work-status", "/logout", "/project"}:
+        elif path in {"/dashboard", "/overview", "/cameras", "/cctv-register", "/cctv-live", "/events", "/operator-checklist", "/auth", "/session", "/model", "/settings", "/developer", "/api-tools", "/db-guide", "/db", "/database", "/database-guide", "/manager-db", "/work-status", "/logout", "/project"}:
             page = (
                 "/developer"
                 if path == "/api-tools"
@@ -11576,6 +11819,18 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 else path
             )
             self.send_html(render_admin_page(self.db_path, page, params, self.capture_dir))
+        elif path == "/docs/CCTV_SENDER_EASY_START.md":
+            doc_path = Path(__file__).resolve().parents[1] / "docs" / "CCTV_SENDER_EASY_START.md"
+            try:
+                body = doc_path.read_bytes()
+            except OSError:
+                self.send_json({"error": "doc_not_found"}, status=404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif path == "/api/admin-first-screen":
             self.send_json(admin_first_screen_contract())
         elif path == "/api/admin-login-flow":
@@ -11860,6 +12115,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json({"packet": public_model_fallback_operator_packet(self.db_path)})
         elif path == "/api/model/operator-brief":
             self.send_json({"brief": public_model_operator_brief(capture_dir_for_db(self.db_path))})
+        elif path == "/api/model/operator-status-card":
+            self.send_json({"status_card": public_model_operator_status_card(self.db_path, capture_dir_for_db(self.db_path))})
         elif path == "/api/model/operator-gate":
             self.send_json({"gate": public_model_operator_gate()})
         elif path == "/api/model/completion-claim-check":
