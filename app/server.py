@@ -1309,6 +1309,8 @@ def public_yolo_assignment_status() -> dict[str, Any]:
             "operator_action_ko": "실제 YOLO 추론과 카메라 게이트가 모두 통과하기 전까지 완료로 표시하지 않습니다.",
         },
     ]
+    pending_items = [item for item in action_items if not item["done"]]
+    next_item = pending_items[0] if pending_items else None
     return {
         "scope": "yolo_assignment_status",
         "assignment": assignment,
@@ -1322,6 +1324,21 @@ def public_yolo_assignment_status() -> dict[str, Any]:
         "real_inference_claim_allowed": bool(detector.get("real_inference_claim_allowed")) and bool(detector.get("camera_gate_passed")),
         "completion_claim_allowed": bool(detector.get("real_model_inference_active")) and bool(detector.get("camera_gate_passed")),
         "action_items": action_items,
+        "pending_action_count": len(pending_items),
+        "next_operator_action": next_item,
+        "current_blocker_ko": (
+            str(next_item.get("label_ko") or "확인 필요")
+            if next_item
+            else "YOLO 배정 항목은 모두 완료됨"
+        ),
+        "next_operator_step_ko": (
+            str(next_item.get("operator_action_ko") or "상태를 확인하세요.")
+            if next_item
+            else "실제 YOLO 추론과 카메라 게이트 최종 증거를 유지하세요."
+        ),
+        "background_processor_status_ko": (
+            "배경 프로세서는 모델 경로/파일/의존성 상태를 안전하게 표시하고 fallback 이벤트 경로를 유지합니다."
+        ),
         "normal_operator_page": "/model",
         "raw_json_link_visible_only_on": "/developer",
         "operator_summary_ko": (
@@ -4685,6 +4702,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "camera_quality_gate": public_camera_quality_gate_evidence(capture_dir),
         "model_operator_brief": public_model_operator_brief(capture_dir),
         "model_operator_action_plan": public_model_operator_action_plan(),
+        "yolo_assignment_status": public_yolo_assignment_status(),
         "model_event_generation": public_model_event_generation_summary(db_path),
         "model_event_action_queue": public_model_event_action_queue(db_path),
         "captures": list_local_capture_records(capture_dir, limit=5),
@@ -10029,6 +10047,7 @@ refreshCurrentSession();
         fallback_smoke = public_model_fallback_smoke(db_path)
         state_guide = public_model_public_state_guide()
         assignment = detector.get("yolo_assignment") if isinstance(detector.get("yolo_assignment"), dict) else yolo_assignment_summary()
+        assignment_status = public_yolo_assignment_status()
         dependency_status = detector.get("dependency_status") if isinstance(detector.get("dependency_status"), dict) else {}
         camera_gate_evidence = public_camera_quality_gate_evidence(capture_dir)
         gate_metrics = camera_gate_evidence["current_metrics"]
@@ -10106,6 +10125,9 @@ refreshCurrentSession();
 <tr><td>발행 시각</td><td>{html.escape(str(assignment.get('issued_at') or '없음'))}</td></tr>
 <tr><td>제약</td><td>{html.escape(str(assignment.get('constraints_summary_ko') or '유료 GPU/대형 다운로드 금지'))}</td></tr>
 <tr><td>카메라 게이트 표시</td><td>{'정직 표시 유지' if assignment.get('camera_gate_honest') else '확인 필요'}</td></tr>
+<tr><td>현재 차단 사유</td><td>{html.escape(str(assignment_status.get('current_blocker_ko') or '확인 필요'))}</td></tr>
+<tr><td>바로 다음 조치</td><td>{html.escape(str(assignment_status.get('next_operator_step_ko') or '상태 확인'))}</td></tr>
+<tr><td>배경 프로세서 역할</td><td>{html.escape(str(assignment_status.get('background_processor_status_ko') or 'fallback 경로 유지'))}</td></tr>
 </tbody></table><h3>다음 작업</h3><ul>{assignment_steps}</ul></section>
 <section class="card ok"><h2>YOLO 운영 게이트 체크리스트</h2><p class="small">실제 추론 완료와 카메라 게이트 통과를 분리해서 표시합니다. 하나라도 대기 상태이면 완료로 주장하지 않습니다.</p><table><thead><tr><th>게이트</th><th>현재 상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{gate_rows}</tbody></table></section>
 <section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>

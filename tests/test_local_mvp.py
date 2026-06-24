@@ -5703,6 +5703,28 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
 
+    def test_yolo_assignment_next_step_is_visible_on_model_and_dashboard_state(self):
+        status = self.get_json("/api/model/yolo-assignment")["yolo_assignment"]
+        state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        raw = json.dumps({"status": status, "state": state["yolo_assignment_status"]}, ensure_ascii=False)
+
+        self.assertIn("pending_action_count", status)
+        self.assertGreaterEqual(status["pending_action_count"], 1)
+        self.assertEqual(status["current_blocker_ko"], "로컬 모델 경로 설정")
+        self.assertIn("ABC_DETECTOR_MODEL_PATH", status["next_operator_step_ko"])
+        self.assertIn("fallback 이벤트 경로를 유지", status["background_processor_status_ko"])
+        self.assertEqual(state["yolo_assignment_status"]["current_blocker_ko"], status["current_blocker_ko"])
+        self.assertEqual(state["yolo_assignment_status"]["next_operator_step_ko"], status["next_operator_step_ko"])
+        self.assertIn("<td>현재 차단 사유</td><td>로컬 모델 경로 설정</td>", model_html)
+        self.assertIn("<td>바로 다음 조치</td><td>필요 시 ABC_DETECTOR_MODEL_PATH", model_html)
+        self.assertIn("배경 프로세서 역할", model_html)
+        self.assertNotIn('href="/api/model/yolo-assignment"', model_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_event_pipeline_endpoint_and_developer_link_are_advanced_only(self):
         pipeline = self.get_json("/api/model/event-pipeline")["pipeline"]
         model_html = self.html("/model")
