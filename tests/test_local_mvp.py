@@ -956,6 +956,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         local_preflight = self.get_json("/api/model/local-preflight")["preflight"]
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         safe_start_checklist = self.get_json("/api/model/safe-start-checklist")["checklist"]
+        next_safe_work = self.get_json("/api/model/next-safe-work")["next_safe_work"]
         claim_guard = self.get_json("/api/model/claim-guard")["guard"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
@@ -969,6 +970,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "action_plan": action_plan,
                 "step_groups": step_groups,
                 "safe_start_checklist": safe_start_checklist,
+                "next_safe_work": next_safe_work,
                 "local_preflight": local_preflight,
                 "state_guide": state_guide,
                 "public_status": public_status,
@@ -1139,6 +1141,34 @@ class LocalMvpHttpTests(unittest.TestCase):
             public_status["model_safe_start_checklist"]["completion_claim_allowed"],
             safe_start_checklist["completion_claim_allowed"],
         )
+        self.assertEqual(next_safe_work["scope"], "model_next_safe_work")
+        self.assertEqual(next_safe_work["normal_operator_page"], "/model")
+        self.assertEqual(next_safe_work["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(next_safe_work["next_step"]["key"], "model_path_config")
+        self.assertEqual(next_safe_work["next_step"]["state_ko"], "미설정")
+        self.assertFalse(next_safe_work["completion_claim_allowed"])
+        self.assertTrue(next_safe_work["fallback_event_generation_active"])
+        self.assertEqual(
+            [item["key"] for item in next_safe_work["steps"]],
+            [
+                "model_path_config",
+                "model_file_present",
+                "cpu_dependency_ready",
+                "fallback_event_path",
+                "real_inference_active",
+                "camera_quality_gate",
+            ],
+        )
+        self.assertIn("model_next_safe_work", dashboard_state)
+        self.assertIn("model_next_safe_work", public_status)
+        self.assertEqual(dashboard_state["model_next_safe_work"]["next_step"], next_safe_work["next_step"])
+        self.assertEqual(public_status["model_next_safe_work"]["completion_claim_allowed"], next_safe_work["completion_claim_allowed"])
+        self.assertIn("다음 안전 작업", model_html)
+        self.assertIn("<td>다음 차단 지점</td><td>모델 경로 설정</td>", model_html)
+        self.assertIn("<td>모델 경로 설정</td><td>미설정</td>", model_html)
+        self.assertIn("<td>fallback 이벤트 경로</td><td>활성</td>", model_html)
+        self.assertIn('href="/api/model/next-safe-work"', developer_html)
+        self.assertNotIn('href="/api/model/next-safe-work"', model_html)
         self.assertEqual(claim_guard["scope"], "model_claim_guard")
         self.assertEqual(claim_guard["normal_operator_page"], "/model")
         self.assertEqual(claim_guard["raw_json_link_visible_only_on"], "/developer")
