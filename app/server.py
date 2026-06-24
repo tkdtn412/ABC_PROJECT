@@ -14726,6 +14726,12 @@ refreshCurrentSession();
 <tr><td>운영자 dry-run 판정</td><td>{html.escape(str((fallback_smoke.get('operator_verdict') or {}).get('state_ko') or '확인 필요'))}</td><td>{html.escape(str((fallback_smoke.get('operator_verdict') or {}).get('evidence_ko') or 'sample metadata 기준 판정 대기'))}</td></tr>
 <tr><td>다음 조치</td><td colspan="2">{html.escape(str(pipeline['next_step_ko']))}</td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>fallback 이벤트 단계 추적</h2><p class="small">카메라 sender metadata가 들어온 뒤 이벤트 DB와 처리 화면까지 이어지는 운영 흐름을 4단계로 고정합니다. 모델 파일이 없으면 실제 YOLO 단계는 대기하지만, metadata fallback 단계는 계속 사용할 수 있습니다.</p><table><thead><tr><th>단계</th><th>현재 판정</th><th>운영자 확인</th></tr></thead><tbody>
+<tr><td>1. metadata 수신</td><td>{html.escape(str(event_generation_readiness['operator_status_ko']))}</td><td>필수 입력은 camera_id와 metadata JSON이며 원본 프레임/경로는 표시하지 않습니다.</td></tr>
+<tr><td>2. fallback detector</td><td>{'활성' if detector.get('fallback_detector_active') else '비활성'}</td><td>{html.escape(str((detector.get('fallback_event_generation_readiness_contract') or {}).get('operator_next_step_ko') or 'metadata fallback 상태 확인'))}</td></tr>
+<tr><td>3. ROI/중복 정책</td><td>{html.escape(str(roi_policy['next_step_ko']))}</td><td>도로 ROI 밖 탐지와 cooldown 중복은 이벤트 생성 전에 차단합니다.</td></tr>
+<tr><td>4. 이벤트 처리 큐</td><td>{html.escape(str(event_generation_readiness['unresolved_detector_event_count']))}건 미해결</td><td><a class="button" href="/events?unresolved_only=1">이벤트/처리 workflow 열기</a></td></tr>
+</tbody></table><p class="small">완료 주장 기준: 실제 YOLO 추론 활성과 /cctv-live 카메라 품질 게이트가 모두 통과하기 전까지는 fallback 연결만 완료로 봅니다.</p></section>
 <section class="card ok"><h2>fallback metadata 입력 예시</h2><p class="small">카메라 sender가 실제 프레임 원본이나 로컬 경로 없이 보낼 수 있는 최소 metadata 형태입니다. 이 표는 운영 화면용 설명이며 raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>필드</th><th>예시</th><th>의미</th></tr></thead><tbody>{fallback_sample_rows}</tbody></table><table><tbody>
 <tr><td>입력 endpoint</td><td><code>{html.escape(str(sample_contract.get('endpoint') or '/api/detect-metadata'))}</code></td></tr>
 <tr><td>전송 방식</td><td>{html.escape(str(sample_contract.get('method') or 'POST'))}</td></tr>
