@@ -5828,6 +5828,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         before = self.get_json("/api/summary")["event_count"]
         smoke = self.get_json("/api/model/fallback-smoke")["smoke"]
         after = self.get_json("/api/summary")["event_count"]
+        state = self.get_json("/api/dashboard-state")
         model_html = self.html("/model")
         developer_html = self.html("/developer")
         dashboard_html = self.html("/dashboard")
@@ -5843,10 +5844,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(smoke["policy"]["status"], "emit")
         self.assertTrue(smoke["detector"]["fallback_detector_active"])
         self.assertFalse(smoke["detector"]["real_model_inference_active"])
+        self.assertEqual(smoke["operator_verdict"]["label_ko"], "fallback 이벤트 경로")
+        self.assertEqual(smoke["operator_verdict"]["state_ko"], "동작 가능")
+        self.assertFalse(smoke["operator_verdict"]["db_write"])
+        self.assertEqual(state["model_fallback_smoke"]["operator_verdict"], smoke["operator_verdict"])
         self.assertEqual(smoke["raw_json_link_visible_only_on"], "/developer")
         self.assertEqual(smoke["normal_operator_page"], "/model")
         self.assertEqual(smoke["operator_status_ko"], "fallback dry-run 통과")
         self.assertIn("fallback dry-run smoke", model_html)
+        self.assertIn("운영자 dry-run 판정", model_html)
+        self.assertIn("sample metadata가 detector와 ROI/중복 정책을 통과했습니다.", model_html)
         self.assertIn("DB 행을 만들지 않고 metadata→policy→event 후보 경로를 점검", model_html)
         self.assertNotIn('href="/api/model/fallback-smoke"', model_html)
         self.assertNotIn('href="/api/model/fallback-smoke"', dashboard_html)

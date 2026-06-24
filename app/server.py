@@ -1830,6 +1830,22 @@ def public_model_fallback_smoke(db_path: Path) -> dict[str, Any]:
         write_event=False,
     )
     would_create_event = bool(evaluation.get("would_create_event"))
+    operator_verdict = {
+        "label_ko": "fallback 이벤트 경로",
+        "state_ko": "동작 가능" if would_create_event else "정책 차단",
+        "ok": would_create_event,
+        "db_write": False,
+        "evidence_ko": (
+            "sample metadata가 detector와 ROI/중복 정책을 통과했습니다."
+            if would_create_event
+            else "sample metadata가 detector 또는 이벤트 정책에서 차단되었습니다."
+        ),
+        "next_step_ko": (
+            "실제 카메라 metadata 입력 시에만 이벤트 DB 행을 생성합니다."
+            if would_create_event
+            else "카메라 ROI, threshold, cooldown 설정을 확인하세요."
+        ),
+    }
     return {
         "scope": "model_fallback_smoke",
         "mode": "dry_run_no_db_write",
@@ -1858,6 +1874,7 @@ def public_model_fallback_smoke(db_path: Path) -> dict[str, Any]:
             "model_path_configured": bool(detector_status.get("model_path_configured")),
             "model_file_present": bool(detector_status.get("model_file_present")),
         },
+        "operator_verdict": operator_verdict,
         "operator_status_ko": "fallback dry-run 통과" if would_create_event else "fallback dry-run 정책 차단",
         "next_step_ko": (
             "실제 이벤트 생성은 /api/detect-metadata 입력 때만 수행합니다. 이 smoke는 DB에 행을 추가하지 않습니다."
@@ -4734,6 +4751,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "model_operator_brief": public_model_operator_brief(capture_dir),
         "model_operator_action_plan": public_model_operator_action_plan(),
         "yolo_assignment_status": public_yolo_assignment_status(),
+        "model_fallback_smoke": public_model_fallback_smoke(db_path),
         "model_event_generation": public_model_event_generation_summary(db_path),
         "model_event_action_queue": public_model_event_action_queue(db_path),
         "captures": list_local_capture_records(capture_dir, limit=5),
@@ -10215,6 +10233,7 @@ refreshCurrentSession();
 <tr><td>허용 metadata</td><td>{html.escape(', '.join(pipeline['input_contract']['metadata_fields']))}</td><td>프레임 픽셀/로컬 경로 없이 판단</td></tr>
 <tr><td>ROI/중복 정책</td><td>활성 가능</td><td>카메라 설정의 roi와 event_cooldown_seconds 기준</td></tr>
 <tr><td>fallback dry-run smoke</td><td>{html.escape(str(fallback_smoke['operator_status_ko']))}</td><td>DB 행을 만들지 않고 metadata→policy→event 후보 경로를 점검</td></tr>
+<tr><td>운영자 dry-run 판정</td><td>{html.escape(str((fallback_smoke.get('operator_verdict') or {}).get('state_ko') or '확인 필요'))}</td><td>{html.escape(str((fallback_smoke.get('operator_verdict') or {}).get('evidence_ko') or 'sample metadata 기준 판정 대기'))}</td></tr>
 <tr><td>다음 조치</td><td colspan="2">{html.escape(str(pipeline['next_step_ko']))}</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>최근 fallback 이벤트 생성</h2><p class="small">metadata detector가 실제 이벤트 DB 행으로 이어졌는지 운영자가 확인하는 요약입니다. 이벤트 원문/모델 경로/프레임 경로는 표시하지 않고, raw JSON은 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>운영자 판단</th></tr></thead><tbody>
