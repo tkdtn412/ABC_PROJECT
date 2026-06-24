@@ -1050,6 +1050,36 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_admin_entrypoint_contract_is_advanced_only_and_operator_safe(self):
+        contract = self.get_json("/api/admin-entrypoint-contract")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        landing = self.html("/")
+        raw = json.dumps(contract, ensure_ascii=False)
+
+        self.assertEqual(contract["scope"], "admin_entrypoint_contract")
+        self.assertTrue(contract["ok"])
+        self.assertEqual(contract["first_screen"]["route"], "/")
+        self.assertEqual(contract["first_screen"]["renders_as"], "/login")
+        self.assertTrue(contract["first_screen"]["login_signup_first"])
+        self.assertFalse(contract["first_screen"]["full_dashboard_first"])
+        self.assertEqual(contract["after_login"]["default_route"], "/dashboard")
+        self.assertEqual(contract["boundaries"]["raw_json_links_visible_only_on"], "/developer")
+        self.assertEqual(contract["boundaries"]["db_commands_visible_only_on"], "/db-guide")
+        self.assertEqual(contract["links"]["work_status"], "/work-status")
+        self.assertGreaterEqual(len(contract["operator_routes"]), 6)
+        for row in contract["operator_routes"]:
+            self.assertTrue(row["ok"])
+            self.assertFalse(row["raw_api_links_visible"])
+            self.assertFalse(row["db_commands_visible"])
+        self.assertIn("camera_count", contract["after_login"]["overview_cards"])
+        self.assertIn('href="/api/admin-entrypoint-contract"', developer)
+        self.assertNotIn('href="/api/admin-entrypoint-contract"', dashboard)
+        self.assertNotIn('href="/api/admin-entrypoint-contract"', landing)
+        self.assertNotIn("<!doctype html", raw.lower())
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_status_operator_contract_is_visible_without_real_inference_claim(self):
         model_status = self.get_json("/api/model/status")["detector"]
         dashboard_state = self.get_json("/api/dashboard-state")
