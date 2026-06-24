@@ -963,6 +963,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         operator_next_step = self.get_json("/api/model/operator-next-step")["next_step"]
         operator_next_queue = self.get_json("/api/model/operator-next-queue")["queue"]
         claim_guard = self.get_json("/api/model/claim-guard")["guard"]
+        field_acceptance = self.get_json("/api/model/field-acceptance-checklist")["checklist"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
@@ -977,6 +978,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "safe_start_checklist": safe_start_checklist,
                 "next_safe_work": next_safe_work,
                 "operator_next_queue": operator_next_queue,
+                "field_acceptance": field_acceptance,
                 "local_preflight": local_preflight,
                 "state_guide": state_guide,
                 "public_status": public_status,
@@ -1217,6 +1219,24 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("완료 주장 전 필요 증거", model_html)
         self.assertNotIn('href="/api/model/claim-guard"', model_html)
         self.assertIn('href="/api/model/claim-guard"', developer_html)
+        self.assertEqual(field_acceptance["scope"], "model_field_acceptance_checklist")
+        self.assertEqual(field_acceptance["normal_operator_page"], "/model")
+        self.assertEqual(field_acceptance["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(field_acceptance["completion_claim_allowed"])
+        self.assertGreaterEqual(field_acceptance["blocking_count"], 1)
+        self.assertEqual(
+            [row["key"] for row in field_acceptance["rows"]],
+            ["fallback_pipeline", "model_configuration", "cpu_dependencies", "real_inference", "camera_quality_gate"],
+        )
+        self.assertFalse(field_acceptance["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(field_acceptance["privacy"]["contains_frame_pixels"])
+        self.assertIn("YOLO 현장 인수 체크리스트", model_html)
+        self.assertIn("<td><code>camera_quality_gate</code></td>", model_html)
+        self.assertIn("렌더링된 /cctv-live에서 display FPS", model_html)
+        self.assertIn("model_field_acceptance_checklist", dashboard_state)
+        self.assertEqual(dashboard_state["model_field_acceptance_checklist"]["blocking_count"], field_acceptance["blocking_count"])
+        self.assertIn('href="/api/model/field-acceptance-checklist"', developer_html)
+        self.assertNotIn('href="/api/model/field-acceptance-checklist"', model_html)
         yolo_step_groups = dashboard_state["yolo_assignment_status"]["operator_step_groups"]
         groups_by_key = {group["key"]: group for group in yolo_step_groups}
         self.assertEqual([group["key"] for group in yolo_step_groups], ["safety_baseline", "local_model_preparation", "activation_proof"])
