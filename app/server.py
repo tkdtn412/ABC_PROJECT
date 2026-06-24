@@ -10223,6 +10223,7 @@ def admin_safe_return_targets(requested_return_to: Any = None) -> dict[str, Any]
     """Return the login landing return_to allow-list for developer diagnostics."""
     targets = [
         {"path": "/dashboard", "title": "관리자 개요", "group": "operator", "default": True},
+        {"path": "/overview", "title": "관리자 개요 별칭", "group": "operator", "default": False},
         {"path": "/cameras", "title": "카메라 관리", "group": "operator", "default": False},
         {"path": "/cctv-live", "title": "CCTV 실시간 영상", "group": "operator", "default": False},
         {"path": "/events", "title": "이벤트/처리", "group": "operator", "default": False},
