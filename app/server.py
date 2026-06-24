@@ -9695,7 +9695,7 @@ def _page_operator_handoff_html(active_path: str) -> str:
         "/login": ("로그인 또는 회원가입", "/dashboard", "관리자 개요에서 전체 상태 확인"),
         "/signup": ("로컬 mock 계정 생성", "/dashboard", "관리자 개요에서 전체 상태 확인"),
         "/dashboard": ("상태 요약 확인", "/cameras", "카메라 online/stale/offline 확인"),
-        "/cameras": ("카메라 연결 상태 확인", "/cctv-register", "CCTV 등록·지도 선택"),
+        "/cameras": ("카메라 연결 상태 확인", "/events?unresolved_only=1", "미해결 이벤트 처리"),
         "/cctv-register": ("CCTV DB 등록과 지도/검색 선택", "/cctv-live", "선택 CCTV 실시간 영상 확인"),
         "/events": ("new/acknowledged/resolved 처리", "/session", "현재 브라우저 세션 확인"),
         "/operator-checklist": ("운영 체크리스트 확인", "/events?unresolved_only=1", "미해결 이벤트 처리"),

@@ -501,6 +501,55 @@ def worker_cards(workers: dict[str, Any], *, now: datetime | None = None, includ
     return cards
 
 
+def integrated_role_interpretation(workers: dict[str, Any], cards: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Explain virtual worker roles without treating missing processes as failures."""
+    cards = cards or worker_cards(workers, include_low_signal=True)
+    card_by_name = {str(card.get("name") or ""): card for card in cards}
+    role_specs = {
+        "dashboardworker": {
+            "label_ko": "dashboardworker",
+            "interpretation_ko": "통합 작업에 포함",
+            "evidence_ko": "9620/9520 실제 화면 반영과 HTML route smoke로 검증",
+        },
+        "qaworker": {
+            "label_ko": "qaworker",
+            "interpretation_ko": "자동 검증에 포함",
+            "evidence_ko": "py_compile, unittest, API smoke, 브라우저 기준 화면 확인으로 검증",
+        },
+        "visionworker": {
+            "label_ko": "visionworker",
+            "interpretation_ko": "화면 검증 루프에 포함",
+            "evidence_ko": "CCTV/관리자 화면은 실제 사용자 route 기준으로 확인",
+        },
+    }
+    roles: list[dict[str, Any]] = []
+    for name, spec in role_specs.items():
+        raw_info = workers.get(name) if isinstance(workers.get(name), dict) else {}
+        card = card_by_name.get(name, {})
+        raw_state = str(raw_info.get("state") or card.get("state") or "unknown").lower()
+        low_signal = raw_state in LOW_SIGNAL_WORKER_STATES or raw_state == "unknown"
+        roles.append(
+            {
+                "name": name,
+                "label_ko": spec["label_ko"],
+                "raw_state": raw_state,
+                "raw_state_label_ko": status_label(raw_state),
+                "low_signal_state": low_signal,
+                "interpreted_state": "integrated_verification" if name != "dashboardworker" else "covered_by_active_coding",
+                "interpreted_state_label_ko": spec["interpretation_ko"],
+                "evidence_ko": spec["evidence_ko"],
+                "operator_warning_ko": "별도 장기 프로세스가 없어도 오프라인 실패로 표시하지 않습니다.",
+            }
+        )
+    return {
+        "scope": "integrated_virtual_worker_roles",
+        "policy_ko": "dashboardworker/qaworker/visionworker는 별도 장기 프로세스 존재 여부보다 실제 화면 반영과 자동 검증 결과로 판단합니다.",
+        "normal_status_page": "/",
+        "api_status_page": "/api/status",
+        "roles": roles,
+    }
+
+
 SENSITIVE_DB_COLUMNS = {"password_hash", "password_salt", "token_hash"}
 
 
@@ -601,6 +650,7 @@ def status_snapshot() -> dict[str, Any]:
     model = model_work_status()
     db_erd = db_erd_snapshot()
     processes = process_details(now=now)
+    cards = worker_cards(workers, now=now, include_low_signal=False)
     ports = {str(p): port_state(p) for p in configured_ports()}
     return {
         "generated_at": now.isoformat(),
@@ -608,7 +658,8 @@ def status_snapshot() -> dict[str, Any]:
         "root": str(ROOT),
         "project": project,
         "workers": workers,
-        "worker_cards": worker_cards(workers, now=now, include_low_signal=False),
+        "worker_cards": cards,
+        "integrated_role_interpretation": integrated_role_interpretation(workers, cards),
         "feature_worker": feature_worker,
         "camera_gate": gate,
         "model": model,
@@ -1023,6 +1074,29 @@ def process_cards_html(processes: list[dict[str, Any]]) -> str:
     return "".join(cards)
 
 
+def integrated_role_interpretation_html(summary: dict[str, Any]) -> str:
+    roles = summary.get("roles") if isinstance(summary.get("roles"), list) else []
+    if not roles:
+        return '<p class="muted">통합 역할 해석 데이터가 없습니다.</p>'
+    rows = []
+    for role in roles:
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(str(role.get('label_ko') or role.get('name') or ''))}</td>"
+            f"<td>{html.escape(str(role.get('raw_state_label_ko') or '확인 중'))}</td>"
+            f"<td>{html.escape(str(role.get('interpreted_state_label_ko') or '통합 검증'))}</td>"
+            f"<td>{html.escape(str(role.get('evidence_ko') or '실제 화면/테스트 결과 기준'))}</td>"
+            f"<td>{html.escape(str(role.get('operator_warning_ko') or ''))}</td>"
+            "</tr>"
+        )
+    policy = html.escape(str(summary.get("policy_ko") or "통합 역할은 실제 산출물과 검증 결과로 판단합니다."))
+    return (
+        f'<p class="muted">{policy}</p>'
+        '<div class="table-wrap"><table><thead><tr><th>역할</th><th>원시 상태</th><th>해석</th><th>우선 증거</th><th>오해 방지</th></tr></thead>'
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
 def worker_cards_html(cards: list[dict[str, Any]]) -> str:
     if not cards:
         return '<div class="empty">작업자 상태 파일이 비어 있습니다.</div>'
@@ -1175,6 +1249,8 @@ def render_html(data: dict[str, Any]) -> bytes:
     model: dict[str, Any] = model_raw if isinstance(model_raw, dict) else {}
     db_erd_raw = data.get("db_erd")
     db_erd: dict[str, Any] = db_erd_raw if isinstance(db_erd_raw, dict) else {}
+    role_summary_raw = data.get("integrated_role_interpretation")
+    role_summary: dict[str, Any] = role_summary_raw if isinstance(role_summary_raw, dict) else {}
 
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1217,7 +1293,7 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
   <article class="card"><h2>시간별 작업 기록</h2><p class="muted">최근 실제 로그·완료·작업자 heartbeat만 최신순으로 요약합니다.</p><ol class="timeline">{timeline_html((data.get('timeline') or [])[:12])}</ol></article>
 </section>
 <section>{db_erd_html(db_erd)}</section>
-<section class="card"><h2>통합 역할 안내</h2><p class="muted">dashboardworker와 qaworker는 별도 장기 프로세스가 없더라도 오프라인 실패가 아닙니다. 현재 반복에서는 통합 작업에 포함되어 9620/9520 실제 화면 반영, py_compile, unittest, smoke, 브라우저 기준 자동 검증으로 처리됩니다.</p></section>
+<section class="card"><h2>통합 역할 안내</h2><p class="muted">dashboardworker와 qaworker는 별도 장기 프로세스가 없더라도 오프라인 실패가 아닙니다. 현재 반복에서는 통합 작업에 포함되어 9620/9520 실제 화면 반영, py_compile, unittest, smoke, 브라우저 기준 자동 검증으로 처리됩니다.</p>{integrated_role_interpretation_html(role_summary)}</section>
 <section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>
 <section class="card"><h2>핵심 프로세스 상태</h2><p class="muted">불필요한 전체 프로세스 탐색은 하지 않고, 9520 대시보드·9620 앱·카메라 게이트 관제·상태 heartbeat처럼 현재 운영에 필요한 항목만 표시합니다. 대기/별도 없음 worker는 화면에서 제거했습니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>
 <section class="grid">

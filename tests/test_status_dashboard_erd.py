@@ -62,6 +62,25 @@ class StatusDashboardErdTests(unittest.TestCase):
         self.assertNotIn("password_hash", body)
         self.assertNotIn("token_hash", body)
 
+    def test_integrated_worker_roles_are_interpreted_without_offline_failure(self):
+        workers = {
+            "dashboardworker": {"state": "offline", "task": "별도 장기 프로세스 없음"},
+            "qaworker": {"state": "idle", "task": "idle"},
+            "visionworker": {"state": "standby", "task": "standby"},
+        }
+        cards = status_dashboard.worker_cards(workers, include_low_signal=True)
+        summary = status_dashboard.integrated_role_interpretation(workers, cards)
+        rendered = status_dashboard.integrated_role_interpretation_html(summary)
+        roles = {role["name"]: role for role in summary["roles"]}
+
+        self.assertEqual(summary["scope"], "integrated_virtual_worker_roles")
+        self.assertEqual(roles["dashboardworker"]["interpreted_state_label_ko"], "통합 작업에 포함")
+        self.assertEqual(roles["qaworker"]["interpreted_state_label_ko"], "자동 검증에 포함")
+        self.assertTrue(roles["dashboardworker"]["low_signal_state"])
+        self.assertIn("별도 장기 프로세스가 없어도 오프라인 실패로 표시하지 않습니다.", rendered)
+        self.assertIn("<td>dashboardworker</td><td>별도 프로세스 없음</td><td>통합 작업에 포함</td>", rendered)
+        self.assertIn("<td>qaworker</td><td>대기</td><td>자동 검증에 포함</td>", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
