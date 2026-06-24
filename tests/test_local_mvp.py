@@ -957,6 +957,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         safe_start_checklist = self.get_json("/api/model/safe-start-checklist")["checklist"]
         next_safe_work = self.get_json("/api/model/next-safe-work")["next_safe_work"]
+        operator_next_queue = self.get_json("/api/model/operator-next-queue")["queue"]
         claim_guard = self.get_json("/api/model/claim-guard")["guard"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
@@ -971,6 +972,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "step_groups": step_groups,
                 "safe_start_checklist": safe_start_checklist,
                 "next_safe_work": next_safe_work,
+                "operator_next_queue": operator_next_queue,
                 "local_preflight": local_preflight,
                 "state_guide": state_guide,
                 "public_status": public_status,
@@ -1169,6 +1171,23 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>fallback 이벤트 경로</td><td>활성</td>", model_html)
         self.assertIn('href="/api/model/next-safe-work"', developer_html)
         self.assertNotIn('href="/api/model/next-safe-work"', model_html)
+        self.assertEqual(operator_next_queue["scope"], "model_operator_next_queue")
+        self.assertEqual(operator_next_queue["normal_operator_page"], "/model")
+        self.assertEqual(operator_next_queue["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(operator_next_queue["first_item"]["key"], "model_safe_work")
+        self.assertEqual(operator_next_queue["first_item"]["label_ko"], "모델 경로 설정")
+        self.assertFalse(operator_next_queue["completion_claim_allowed"])
+        self.assertGreaterEqual(operator_next_queue["item_count"], 3)
+        self.assertIn("model_operator_next_queue", dashboard_state)
+        self.assertIn("model_operator_next_queue", public_status)
+        self.assertEqual(dashboard_state["model_operator_next_queue"]["first_item"], operator_next_queue["first_item"])
+        self.assertEqual(public_status["model_operator_next_queue"]["completion_claim_allowed"], operator_next_queue["completion_claim_allowed"])
+        self.assertIn("운영자 다음 작업 큐", model_html)
+        self.assertIn("<th>순서</th><th>작업</th><th>상태</th><th>운영자 조치</th><th>화면</th>", model_html)
+        self.assertIn("<td>1</td><td>모델 경로 설정</td><td>미설정</td>", model_html)
+        self.assertIn("<td>3</td><td>카메라 게이트 실측</td><td>미통과</td>", model_html)
+        self.assertIn('href="/api/model/operator-next-queue"', developer_html)
+        self.assertNotIn('href="/api/model/operator-next-queue"', model_html)
         self.assertEqual(claim_guard["scope"], "model_claim_guard")
         self.assertEqual(claim_guard["normal_operator_page"], "/model")
         self.assertEqual(claim_guard["raw_json_link_visible_only_on"], "/developer")
