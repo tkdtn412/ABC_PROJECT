@@ -76,6 +76,9 @@ C920_CAMERA_LOCATION = os.getenv("ABC_C920_CAMERA_LOCATION", "현재 노트북 U
 C920_TARGET_WIDTH = 1920
 C920_TARGET_HEIGHT = 1080
 C920_TARGET_FPS = 30.0
+CCTV_STREAM_MAX_CONNECTION_SECONDS = float(os.getenv("ABC_CCTV_STREAM_MAX_CONNECTION_SECONDS", "25"))
+CCTV_STREAM_IDLE_CLOSE_SECONDS = float(os.getenv("ABC_CCTV_STREAM_IDLE_CLOSE_SECONDS", "5"))
+CCTV_STREAM_EVENT_LOG_PATH = RUNTIME_DIR / "cctv_stream_events.jsonl"
 LIVE_FRAME_LOCK = threading.RLock()
 LIVE_FRAME_CONDITION = threading.Condition(LIVE_FRAME_LOCK)
 LIVE_FRAME_CACHE: dict[str, Any] = {}
@@ -284,12 +287,16 @@ def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float
     cutoff = now - max(1.0, window_seconds)
     with LIVE_FRAME_LOCK:
         samples = [(ts, frame_id) for ts, frame_id, sample_dir in LIVE_FRAME_TIMES if sample_dir == safe_dir and ts >= cutoff]
+    frame_ids = [frame_id for _ts, frame_id in samples]
     if len(samples) >= 2:
         elapsed = max(0.001, samples[-1][0] - samples[0][0])
-        actual_ingress_fps = round((len(samples) - 1) / elapsed, 2)
+        accepted_callback_fps = round((len(samples) - 1) / elapsed, 2)
+        frame_id_delta_fps = round(max(0, frame_ids[-1] - frame_ids[0]) / elapsed, 2)
+        actual_ingress_fps = max(accepted_callback_fps, frame_id_delta_fps)
     else:
+        accepted_callback_fps = 0.0
+        frame_id_delta_fps = 0.0
         actual_ingress_fps = 0.0
-    frame_ids = [frame_id for _ts, frame_id in samples]
     duplicate_count = len(frame_ids) - len(set(frame_ids))
     out_of_order_count = sum(1 for previous, current in zip(frame_ids, frame_ids[1:]) if current <= previous)
     ignored_cutoff = now - max(1.0, window_seconds)
@@ -301,6 +308,8 @@ def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float
         ]
     return {
         "actual_ingress_fps": actual_ingress_fps,
+        "accepted_callback_fps": accepted_callback_fps,
+        "frame_id_delta_fps": frame_id_delta_fps,
         "sample_window_seconds": window_seconds,
         "sample_count": len(samples),
         "duplicate_count": duplicate_count,
@@ -310,6 +319,27 @@ def live_frame_metrics(capture_dir: Path = CAPTURE_DIR, *, window_seconds: float
         "duplicate_frame_policy": "frame_id_monotonic_no_repeat",
         "buffer_policy": "latest_frame_only_drop_old_frames",
     }
+
+
+def append_cctv_stream_event(event: dict[str, Any]) -> None:
+    """Append privacy-safe MJPEG stream lifecycle diagnostics for freeze/buffer analysis."""
+    safe_event = {
+        "ts": utc_now(),
+        "event": str(event.get("event") or "stream_event"),
+        "reason": str(event.get("reason") or ""),
+        "duration_seconds": event.get("duration_seconds"),
+        "frames_sent": event.get("frames_sent"),
+        "last_frame_id": event.get("last_frame_id"),
+        "bytes_sent": event.get("bytes_sent"),
+        "client": str(event.get("client") or "")[:80],
+        "policy": "latest_frame_only_no_server_backlog; browser_mjpeg_connections_rotated_to_avoid_stale_buffer",
+    }
+    try:
+        CCTV_STREAM_EVENT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with CCTV_STREAM_EVENT_LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(safe_event, ensure_ascii=False, sort_keys=True) + "\n")
+    except OSError:
+        pass
 
 
 def live_cctv_status_from_cache(capture_dir: Path = CAPTURE_DIR) -> dict[str, Any] | None:
@@ -500,9 +530,30 @@ def default_c920_settings() -> dict[str, Any]:
     }
 
 
+def c920_camera_needs_metadata_refresh(existing: dict[str, Any] | None) -> bool:
+    """Return True only when the C920 DB row is missing or static metadata drifted."""
+    if not existing:
+        return True
+    settings = existing.get("settings") if isinstance(existing.get("settings"), dict) else {}
+    return any(
+        [
+            existing.get("name") != C920_CAMERA_NAME,
+            existing.get("location") != C920_CAMERA_LOCATION,
+            int(existing.get("heartbeat_interval_seconds") or 0) != 2,
+            settings.get("fps") != C920_TARGET_FPS,
+            settings.get("width") != C920_TARGET_WIDTH,
+            settings.get("height") != C920_TARGET_HEIGHT,
+            settings.get("camera_model") != "Logitech C920",
+            settings.get("connection_mode") != "usb_hotplug_resilient",
+        ]
+    )
+
+
 def ensure_c920_camera(db_path: Path) -> dict[str, Any]:
     """Ensure the temporary real C920 camera record exists as actual DB metadata."""
-    existing = {camera["camera_id"]: camera for camera in list_cameras(db_path)}.get(C920_CAMERA_ID)
+    existing = get_camera(db_path, C920_CAMERA_ID)
+    if existing and not c920_camera_needs_metadata_refresh(existing):
+        return existing
     merged_settings = default_c920_settings()
     if existing and isinstance(existing.get("settings"), dict):
         merged_settings.update({k: v for k, v in existing["settings"].items() if k not in {"private_path", "stream_url", "token_hash"}})
@@ -730,8 +781,9 @@ def _cctv_live_content(db_path: Path, capture_dir: str | Path | None = None) -> 
 </div>
 <section class=\"card warning\"><h2>노트북 sender 실행 명령</h2><p class=\"small\">운영 화면 아래의 매니저용 참고입니다. 1단계 관제형은 프레임별 POST가 아니라 장기 MJPEG 업로드 연결을 사용합니다. USB를 뺐다 다시 꽂아도 같은 <code>{html.escape(C920_CAMERA_ID)}</code>로 재등록합니다.</p><pre>python3 scripts/c920_stream_sender.py --server-host 32.192.196.129 --server-port 9620 --camera-id {html.escape(C920_CAMERA_ID)} --name \"{html.escape(C920_CAMERA_NAME)}\" --windows-device-name \"HD Pro Webcam C920\" --width 1920 --height 1080 --fps 30 --copy-camera-mjpeg</pre></section>
 <script>
-const CCTV_STREAM_WATCHDOG_MS = 45000;
+const CCTV_STREAM_WATCHDOG_MS = 25000;
 const CCTV_STREAM_IDLE_RESTART_MS = 8000;
+const CCTV_STREAM_PERIODIC_RESTART_MS = 22000;
 let cctvStreamRestartedAt = 0;
 let cctvLastLiveFrameId = 0;
 let cctvLastFrameAdvancedAt = Date.now();
@@ -743,6 +795,9 @@ function restartCctvStream(reason) {{
   img.dataset.streamStarted = '1';
   img.dataset.streamRestartReason = reason || 'watchdog';
   cctvStreamRestartedAt = now;
+  // Explicitly detach the old MJPEG decoder first; otherwise some browsers keep
+  // the previous multipart HTTP connection alive until its socket times out.
+  img.removeAttribute('src');
   img.src = `/api/cctv/stream.mjpg?fps=30&no_repeat=1&watchdog=1&reason=${{encodeURIComponent(reason || 'watchdog')}}&t=${{now}}`;
   if (source) source.textContent = `표시 경로: 서버 메모리 최신 프레임 relay (/api/cctv/stream.mjpg), frame_id 중복 방지, 자동 복구 watchdog 동작 중 (${{reason || 'watchdog'}})`;
 }}
@@ -762,8 +817,16 @@ function watchdogCctvStream() {{
     restartCctvStream('not-started');
     return;
   }}
-  if (now - cctvStreamRestartedAt > CCTV_STREAM_WATCHDOG_MS && now - cctvLastFrameAdvancedAt < CCTV_STREAM_IDLE_RESTART_MS) {{
-    restartCctvStream('periodic-stall-prevention');
+  if (now - cctvLastFrameAdvancedAt > CCTV_STREAM_IDLE_RESTART_MS) {{
+    restartCctvStream('live-state-idle');
+    return;
+  }}
+  if (now - cctvStreamRestartedAt > CCTV_STREAM_PERIODIC_RESTART_MS) {{
+    restartCctvStream('periodic-browser-buffer-rotation');
+    return;
+  }}
+  if (now - cctvStreamRestartedAt > CCTV_STREAM_WATCHDOG_MS) {{
+    restartCctvStream('watchdog-rotation');
   }}
 }}
 window.addEventListener('focus', () => restartCctvStream('window-focus'));
@@ -1757,6 +1820,35 @@ def public_model_dependency_status() -> dict[str, Any]:
             "contains_secret_values": False,
             "contains_frame_pixels": False,
         },
+    }
+
+
+def public_model_safe_config_template() -> dict[str, Any]:
+    """Return copy-safe local YOLO env guidance without exposing real paths."""
+    detector = public_detector_summary()
+    configuration = detector.get("configuration") if isinstance(detector.get("configuration"), dict) else {}
+    selected_key = configuration.get("selected_model_path_env_key")
+    return {
+        "scope": "model_safe_config_template",
+        "normal_operator_page": "/model",
+        "raw_json_link_visible_only_on": "/developer",
+        "model_path_value_exposed": False,
+        "selected_model_path_env_key": selected_key,
+        "template_env_keys": ["ABC_DETECTOR_MODEL_PATH", "ABC_YOLO11_MODEL"],
+        "recommended_key": "ABC_DETECTOR_MODEL_PATH",
+        "copy_safe_examples": [
+            "export ABC_DETECTOR_MODEL_PATH=/path/to/local/yolo11.pt",
+            "export ABC_DETECTOR_DEVICE=cpu",
+            "export ABC_DETECTOR_FPS=1",
+            "export ABC_DETECTOR_CONFIDENCE_THRESHOLD=0.55",
+        ],
+        "operator_next_step_ko": (
+            "이미 설정된 env 키의 로컬 모델 파일 존재 여부를 확인하세요."
+            if selected_key
+            else "승인된 로컬 YOLO11 모델 파일을 준비한 뒤 ABC_DETECTOR_MODEL_PATH에 설정하세요."
+        ),
+        "safety_policy_ko": "유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 없이 로컬 파일 경로만 설정합니다.",
+        "privacy": "placeholder_paths_only_no_real_model_path_no_secret_values",
     }
 
 
@@ -5236,8 +5328,10 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
         }
         status["frame_quality"] = frame_quality_summary(status)
         return status
-    tmp_path.write_bytes(frame_bytes)
-    tmp_path.replace(frame_path)
+    should_persist = frame_count <= 1 or frame_count % 30 == 0
+    if should_persist:
+        tmp_path.write_bytes(frame_bytes)
+        tmp_path.replace(frame_path)
     elapsed = max(0.001, time.time() - started_at)
     width, height = image_dimensions_from_bytes(frame_bytes, "image/jpeg")
     status = {
@@ -5255,9 +5349,10 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
     }
     status["frame_quality"] = frame_quality_summary(status)
     status_path = safe_dir / "live_status.json"
-    tmp_status_path = status_path.with_name(f".{status_path.name}.{frame_count}.{time.time_ns()}.tmp")
-    tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-    tmp_status_path.replace(status_path)
+    if should_persist:
+        tmp_status_path = status_path.with_name(f".{status_path.name}.{frame_count}.{time.time_ns()}.tmp")
+        tmp_status_path.write_text(json.dumps(status, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+        tmp_status_path.replace(status_path)
     with LIVE_FRAME_CONDITION:
         accepted, current_frame_id = should_accept_live_frame(safe_dir, frame_count)
         if not accepted:
@@ -5276,6 +5371,7 @@ def save_live_cctv_frame(camera_id: str, frame_bytes: bytes, *, frame_count: int
                 "frame_count": frame_count,
                 "source": status["source"],
                 "capture_dir": str(safe_dir),
+                "status": status,
             }
         )
         LIVE_FRAME_CONDITION.notify_all()
@@ -10743,6 +10839,8 @@ refreshCurrentSession();
         camera_gate_evidence = public_camera_quality_gate_evidence(capture_dir)
         camera_gate_requirements = public_model_camera_gate_requirements(capture_dir)
         completion_claim_check = public_model_completion_claim_check()
+        safe_config_template = public_model_safe_config_template()
+        safe_config_examples = "\n".join(str(line) for line in safe_config_template["copy_safe_examples"])
         gate_metrics = camera_gate_evidence["current_metrics"]
         model_configuration = detector.get("configuration") if isinstance(detector.get("configuration"), dict) else {}
         missing_dependencies = dependency_status.get("missing") if isinstance(dependency_status.get("missing"), list) else []
@@ -10930,6 +11028,7 @@ refreshCurrentSession();
 <tr><td>경로값 공개</td><td>{'아니오' if model_configuration.get('model_path_value_exposed') is False else '확인 필요'}</td><td>절대경로/비공개 파일 위치는 화면에 렌더링하지 않음</td></tr>
 <tr><td>설정 다음 조치</td><td colspan="2">{html.escape(str(model_configuration.get('next_step_ko') or 'ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL을 확인하세요.'))}</td></tr>
 </tbody></table></section>
+<section class="card ok"><h2>YOLO 로컬 설정 템플릿</h2><p class="small">실제 모델 절대경로는 표시하지 않고 placeholder만 제공합니다. 서버에 모델 파일을 직접 내려받지 않으며, 유료 GPU/클라우드 생성 없이 로컬 파일만 지정합니다.</p><pre>{html.escape(safe_config_examples)}</pre><p class="small">{html.escape(str(safe_config_template['operator_next_step_ko']))}</p></section>
 <section class="card warning"><h2>카메라 품질 게이트 실측 근거</h2><p class="small">서버 수신 지표가 있어도 브라우저의 <code>/cctv-live</code> 실제 표시 화면을 확인하기 전에는 게이트를 통과로 표시하지 않습니다.</p><table><thead><tr><th>지표</th><th>현재 값</th><th>판정</th></tr></thead><tbody>
 <tr><td>서버 수신 FPS</td><td>{html.escape(str(gate_metrics.get('server_ingress_fps')))}</td><td>{'기준 근접' if gate_metrics.get('server_ingress_fps', 0) >= 29.5 else '실측 대기/미달'}</td></tr>
 <tr><td>샘플 수</td><td>{html.escape(str(gate_metrics.get('sample_count')))}</td><td>{'충분' if gate_metrics.get('sample_count', 0) >= 2 else '실측 대기'}</td></tr>
@@ -11213,7 +11312,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/safe-config-template">model-safe-config-template</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card ok"><h2>YOLO/카메라 게이트 raw 확인</h2><p class="small">운영 화면에는 판단표만 표시하고 원문 JSON은 고급/API 화면에서만 확인합니다.</p><p><a class="button" href="/api/model/operator-brief">model-operator-brief</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
@@ -11514,34 +11613,50 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 pass
             self.send_response(200)
             self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Cache-Control", "no-store, no-cache, no-transform, must-revalidate, max-age=0")
             self.send_header("Pragma", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
             self.send_common_security_headers()
             self.end_headers()
             frame_interval = 1.0 / stream_fps
+            stream_started_at = time.time()
             last_frame_id = None
-            last_send_at = 0.0
+            last_send_at = stream_started_at
             sequence = 0
+            bytes_sent = 0
+            close_reason = "client_disconnected"
+            client_label = f"{self.client_address[0]}:{self.client_address[1]}" if self.client_address else "unknown"
+            append_cctv_stream_event({"event": "stream_start", "client": client_label, "reason": "operator_view", "frames_sent": 0, "bytes_sent": 0})
             # Operator live view policy: no duplicate frames, no backlog. Wait for a
             # new frame_id and send only the freshest in-memory frame; slow clients
-            # naturally skip old frames instead of building delayed buffers.
-            while True:
-                deadline = time.time() + max(1.0, frame_interval)
-                snapshot = live_cctv_frame_snapshot(self.capture_dir)
-                while (snapshot is None or snapshot.get("frame_id") == last_frame_id) and time.time() < deadline:
-                    with LIVE_FRAME_CONDITION:
-                        LIVE_FRAME_CONDITION.wait(timeout=min(0.05, frame_interval))
+            # naturally skip old frames instead of building delayed buffers. Close
+            # long-lived MJPEG connections periodically because some browsers/proxies
+            # keep a stale multipart decoder showing the last frame after minutes.
+            try:
+                while True:
+                    now = time.time()
+                    if now - stream_started_at >= CCTV_STREAM_MAX_CONNECTION_SECONDS:
+                        close_reason = "max_connection_age_rotate_to_prevent_browser_stall"
+                        break
+                    if last_frame_id is not None and now - last_send_at >= CCTV_STREAM_IDLE_CLOSE_SECONDS:
+                        close_reason = "no_new_frame_idle_close"
+                        break
+                    deadline = time.time() + min(1.0, max(0.1, frame_interval * 3))
                     snapshot = live_cctv_frame_snapshot(self.capture_dir)
-                if snapshot is None or snapshot.get("frame_id") == last_frame_id:
-                    continue
-                frame = snapshot["body"]
-                content_type = snapshot["content_type"]
-                file_name = snapshot["file_name"]
-                frame_id = int(snapshot.get("frame_id") or 0)
-                captured_at = str(snapshot.get("captured_at") or "")
-                latency_ms = int(max(0.0, time.time() - float(snapshot.get("mtime") or time.time())) * 1000)
-                sequence += 1
-                try:
+                    while (snapshot is None or snapshot.get("frame_id") == last_frame_id) and time.time() < deadline:
+                        with LIVE_FRAME_CONDITION:
+                            LIVE_FRAME_CONDITION.wait(timeout=min(0.05, frame_interval))
+                        snapshot = live_cctv_frame_snapshot(self.capture_dir)
+                    if snapshot is None or snapshot.get("frame_id") == last_frame_id:
+                        continue
+                    frame = snapshot["body"]
+                    content_type = snapshot["content_type"]
+                    file_name = snapshot["file_name"]
+                    frame_id = int(snapshot.get("frame_id") or 0)
+                    captured_at = str(snapshot.get("captured_at") or "")
+                    latency_ms = int(max(0.0, time.time() - float(snapshot.get("mtime") or time.time())) * 1000)
+                    sequence += 1
                     header = (
                         f"--{boundary}\r\n"
                         f"Content-Type: {content_type}\r\n"
@@ -11553,12 +11668,26 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                         f"X-ABC-Target-FPS: {stream_fps}\r\n"
                         f"X-ABC-Latency-MS: {latency_ms}\r\n\r\n"
                     ).encode("utf-8")
-                    self.wfile.write(header + frame + b"\r\n")
+                    payload = header + frame + b"\r\n"
+                    self.wfile.write(payload)
                     self.wfile.flush()
+                    bytes_sent += len(payload)
                     last_frame_id = frame_id
                     last_send_at = time.time()
-                except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
-                    break
+            except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                close_reason = "client_disconnected_or_socket_error"
+            finally:
+                append_cctv_stream_event(
+                    {
+                        "event": "stream_end",
+                        "client": client_label,
+                        "reason": close_reason,
+                        "duration_seconds": round(time.time() - stream_started_at, 3),
+                        "frames_sent": sequence,
+                        "last_frame_id": last_frame_id,
+                        "bytes_sent": bytes_sent,
+                    }
+                )
         elif path == "/api/cctv/latest-frame":
             file_name = Path(str(params.get("file_name", [""])[0] or "")).name
             if not file_name.lower().endswith((".jpg", ".jpeg", ".png")):
@@ -11608,6 +11737,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json({"roi_policy": public_model_roi_policy_status(self.db_path)})
         elif path == "/api/model/dependency-status":
             self.send_json({"dependency_status": public_model_dependency_status()})
+        elif path == "/api/model/safe-config-template":
+            self.send_json({"template": public_model_safe_config_template()})
         elif path == "/api/model/readiness-matrix":
             self.send_json({"matrix": public_model_readiness_matrix()})
         elif path == "/api/model/public-state-guide":

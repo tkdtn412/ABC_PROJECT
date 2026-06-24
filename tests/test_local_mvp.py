@@ -1090,6 +1090,31 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_safe_config_template_is_placeholder_only_and_developer_raw_only(self):
+        template = self.get_json("/api/model/safe-config-template")["template"]
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps(template, ensure_ascii=False)
+
+        self.assertEqual(template["scope"], "model_safe_config_template")
+        self.assertEqual(template["normal_operator_page"], "/model")
+        self.assertEqual(template["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(template["model_path_value_exposed"])
+        self.assertEqual(template["recommended_key"], "ABC_DETECTOR_MODEL_PATH")
+        self.assertIn("ABC_YOLO11_MODEL", template["template_env_keys"])
+        self.assertIn("export ABC_DETECTOR_MODEL_PATH=/path/to/local/yolo11.pt", template["copy_safe_examples"])
+        self.assertIn("YOLO 로컬 설정 템플릿", model_html)
+        self.assertIn("export ABC_DETECTOR_MODEL_PATH=/path/to/local/yolo11.pt", model_html)
+        self.assertIn("유료 GPU/클라우드 생성 없이 로컬 파일만 지정", model_html)
+        self.assertIn('href="/api/model/safe-config-template"', developer_html)
+        self.assertNotIn('href="/api/model/safe-config-template"', model_html)
+        self.assertNotIn('href="/api/model/safe-config-template"', dashboard_html)
+        self.assertNotIn("/home/", raw)
+        self.assertNotIn("local_storage", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_operator_brief_is_visible_on_overview_and_work_status_only_raw_on_developer(self):
         brief = self.get_json("/api/model/operator-brief")["brief"]
         dashboard_state = self.get_json("/api/dashboard-state")
@@ -1470,7 +1495,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("서버 메모리 최신 프레임 relay", cctv_html)
         self.assertIn("frame_id 중복 방지", cctv_html)
         self.assertIn("CCTV_STREAM_WATCHDOG_MS", cctv_html)
-        self.assertIn("restartCctvStream('periodic-stall-prevention')", cctv_html)
+        self.assertIn("CCTV_STREAM_PERIODIC_RESTART_MS", cctv_html)
+        self.assertIn("periodic-browser-buffer-rotation", cctv_html)
+        self.assertIn("live-state-idle", cctv_html)
         self.assertIn("visibilitychange", cctv_html)
         self.assertIn("setInterval(watchdogCctvStream, 5000)", cctv_html)
         self.assertIn("watchdog=1", cctv_html)
