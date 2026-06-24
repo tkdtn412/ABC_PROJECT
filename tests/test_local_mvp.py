@@ -7075,6 +7075,45 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_yolo_background_work_packet_guides_fallback_without_raw_link_on_model(self):
+        packet = self.get_json("/api/model/background-work-packet")["packet"]
+        state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps({"packet": packet, "state": state["yolo_background_work_packet"]}, ensure_ascii=False)
+        steps = {item["key"]: item for item in packet["command_steps"]}
+
+        self.assertEqual(packet["scope"], "yolo_background_work_packet")
+        self.assertEqual(packet["normal_operator_page"], "/model")
+        self.assertEqual(packet["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(packet["fallback_detector_active"])
+        self.assertFalse(packet["real_model_inference_active"])
+        self.assertFalse(packet["camera_gate_passed"])
+        self.assertFalse(packet["completion_claim_allowed"])
+        self.assertTrue(packet["ready_for_metadata_dry_run"])
+        self.assertTrue(packet["ready_for_metadata_event_write"])
+        self.assertEqual(
+            set(steps),
+            {"fallback_dry_run", "fallback_write_event", "operator_event_queue", "camera_gate_keep_open"},
+        )
+        self.assertEqual(steps["fallback_dry_run"]["route"], "/api/detect-metadata?dry_run=1")
+        self.assertEqual(steps["fallback_write_event"]["route"], "/api/detect-metadata")
+        self.assertEqual(steps["operator_event_queue"]["route"], "/events?unresolved_only=1")
+        self.assertEqual(steps["camera_gate_keep_open"]["route"], "/cctv-live")
+        self.assertEqual(packet["dry_run_payload_shape"]["metadata"]["bbox"]["y"], 0.65)
+        self.assertEqual(state["yolo_background_work_packet"]["scope"], packet["scope"])
+        self.assertEqual(state["yolo_background_work_packet"]["command_steps"], packet["command_steps"])
+        self.assertIn("배경 프로세서 다음 실행 패킷", model_html)
+        self.assertIn("<td>fallback dry-run</td><td>POST</td><td><code>/api/detect-metadata?dry_run=1</code></td>", model_html)
+        self.assertIn("<td>미처리 이벤트 확인</td><td>GET</td><td><code>/events?unresolved_only=1</code></td>", model_html)
+        self.assertIn('href="/api/model/background-work-packet"', developer_html)
+        self.assertNotIn('href="/api/model/background-work-packet"', model_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
+
     def test_model_event_pipeline_endpoint_and_developer_link_are_advanced_only(self):
         pipeline = self.get_json("/api/model/event-pipeline")["pipeline"]
         model_html = self.html("/model")
