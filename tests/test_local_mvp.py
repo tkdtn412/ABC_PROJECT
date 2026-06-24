@@ -1019,6 +1019,48 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_admin_rendered_route_audit_checks_actual_html_boundaries(self):
+        audit = self.get_json("/api/admin-rendered-route-audit")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        db_guide = self.html("/db-guide")
+        by_path = {row["path"]: row for row in audit["routes"]}
+        raw = json.dumps(audit, ensure_ascii=False)
+
+        self.assertTrue(audit["ok"])
+        self.assertEqual(audit["scope"], "admin_rendered_route_audit")
+        self.assertEqual(audit["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(audit["db_commands_visible_only_on"], "/db-guide")
+        self.assertTrue(audit["policy"]["rendered_html_checked"])
+        self.assertFalse(audit["policy"]["html_bodies_returned"])
+        self.assertTrue(audit["checks"]["login_signup_first"])
+        self.assertTrue(audit["checks"]["normal_operator_pages_hide_raw_api"])
+        self.assertTrue(audit["checks"]["normal_operator_pages_hide_db_commands"])
+        self.assertTrue(audit["checks"]["developer_pages_hold_raw_api_links"])
+        self.assertTrue(audit["checks"]["db_guide_is_only_db_command_page"])
+        self.assertTrue(audit["checks"]["no_same_page_anchor_navigation"])
+
+        self.assertEqual(by_path["/"]["renders_as"], "/login")
+        self.assertTrue(by_path["/"]["title_present"])
+        for path in ("/dashboard", "/cameras", "/events", "/auth", "/model", "/settings"):
+            self.assertTrue(by_path[path]["ok"])
+            self.assertEqual(by_path[path]["surface"], "operator")
+            self.assertFalse(by_path[path]["raw_api_links_visible"])
+            self.assertFalse(by_path[path]["db_commands_visible"])
+            self.assertEqual(by_path[path]["secret_markers_visible"], [])
+        self.assertTrue(by_path["/developer"]["raw_api_links_visible"])
+        self.assertFalse(by_path["/developer"]["db_commands_visible"])
+        self.assertTrue(by_path["/db-guide"]["db_commands_visible"])
+        self.assertFalse(by_path["/db-guide"]["raw_api_links_visible"])
+
+        self.assertIn('href="/api/admin-rendered-route-audit"', developer)
+        self.assertNotIn('href="/api/admin-rendered-route-audit"', dashboard)
+        self.assertNotIn('href="/api/admin-rendered-route-audit"', db_guide)
+        self.assertNotIn("<!doctype html", raw.lower())
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+
     def test_admin_live_reflection_report_combines_smoke_ui_and_model_gate(self):
         report = self.get_json("/api/admin-live-reflection-report")
         developer = self.html("/developer")

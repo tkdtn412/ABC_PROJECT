@@ -6740,6 +6740,117 @@ def admin_operator_surface_contract(db_path: Path) -> dict[str, Any]:
     }
 
 
+def admin_rendered_route_audit(db_path: Path, capture_dir: Path) -> dict[str, Any]:
+    """Audit rendered admin HTML boundaries without returning page bodies."""
+    routes = [
+        {"path": "/", "expected_title": "로그인 / 회원가입", "surface": "entry", "raw_allowed": False, "db_allowed": False},
+        {"path": "/login", "expected_title": "로그인 / 회원가입", "surface": "entry", "raw_allowed": False, "db_allowed": False},
+        {"path": "/dashboard", "expected_title": "관리자 개요", "surface": "operator", "raw_allowed": False, "db_allowed": False},
+        {"path": "/cameras", "expected_title": "카메라 관리", "surface": "operator", "raw_allowed": False, "db_allowed": False},
+        {"path": "/events", "expected_title": "이벤트/처리 workflow", "surface": "operator", "raw_allowed": False, "db_allowed": False},
+        {"path": "/auth", "expected_title": "인증/세션 관리", "surface": "operator", "raw_allowed": False, "db_allowed": False},
+        {"path": "/model", "expected_title": "모델/YOLO 상태", "surface": "operator", "raw_allowed": False, "db_allowed": False},
+        {"path": "/settings", "expected_title": "운영 설정", "surface": "operator", "raw_allowed": False, "db_allowed": False},
+        {"path": "/developer", "expected_title": "고급/API/테스트", "surface": "developer", "raw_allowed": True, "db_allowed": False},
+        {"path": "/api-tools", "expected_title": "고급/API/테스트", "surface": "developer", "raw_allowed": True, "db_allowed": False},
+        {"path": "/db-guide", "expected_title": "DB 확인 안내", "surface": "manager", "raw_allowed": False, "db_allowed": True},
+        {"path": "/work-status", "expected_title": "작업 현황", "surface": "manager", "raw_allowed": False, "db_allowed": False},
+    ]
+    secret_markers = ["password_hash", "password_salt", "token_hash", "session_token", "stream_url"]
+    rows: list[dict[str, Any]] = []
+    for route in routes:
+        path = str(route["path"])
+        if path in {"/", "/login"}:
+            body = render_login_page("/login")
+            rendered_as = "/login"
+        elif path == "/api-tools":
+            body = render_admin_page(db_path, "/developer", {}, capture_dir)
+            rendered_as = "/developer"
+        else:
+            body = render_admin_page(db_path, path, {}, capture_dir)
+            rendered_as = path
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", errors="replace")
+        title_present = str(route["expected_title"]) in body
+        raw_links_visible = 'href="/api/' in body
+        db_commands_visible = "sqlite3 -readonly local_storage/abc_road_cctv.db" in body
+        hash_href = 'href="' + "#"
+        anchor_navigation_visible = any(
+            marker in body
+            for marker in (
+                f"{hash_href}overview\"",
+                f"{hash_href}cameras\"",
+                f"{hash_href}events\"",
+                f"{hash_href}auth\"",
+                f"{hash_href}model\"",
+            )
+        )
+        secret_markers_visible = [marker for marker in secret_markers if marker in body]
+        rows.append(
+            {
+                "path": path,
+                "renders_as": rendered_as,
+                "surface": route["surface"],
+                "expected_title": route["expected_title"],
+                "title_present": title_present,
+                "raw_api_links_visible": raw_links_visible,
+                "raw_api_allowed": route["raw_allowed"],
+                "raw_api_boundary_ok": raw_links_visible == route["raw_allowed"],
+                "db_commands_visible": db_commands_visible,
+                "db_commands_allowed": route["db_allowed"],
+                "db_boundary_ok": db_commands_visible == route["db_allowed"],
+                "anchor_navigation_visible": anchor_navigation_visible,
+                "secret_markers_visible": secret_markers_visible,
+                "ok": title_present
+                and raw_links_visible == route["raw_allowed"]
+                and db_commands_visible == route["db_allowed"]
+                and not anchor_navigation_visible
+                and not secret_markers_visible,
+            }
+        )
+    checks = {
+        "login_signup_first": rows[0]["renders_as"] == "/login" and rows[0]["title_present"],
+        "normal_operator_pages_hide_raw_api": all(
+            not row["raw_api_links_visible"] for row in rows if row["surface"] == "operator"
+        ),
+        "normal_operator_pages_hide_db_commands": all(
+            not row["db_commands_visible"] for row in rows if row["surface"] == "operator"
+        ),
+        "developer_pages_hold_raw_api_links": all(
+            row["raw_api_links_visible"] for row in rows if row["surface"] == "developer"
+        ),
+        "db_guide_is_only_db_command_page": all(
+            (row["path"] == "/db-guide") == bool(row["db_commands_visible"]) for row in rows
+        ),
+        "no_same_page_anchor_navigation": all(not row["anchor_navigation_visible"] for row in rows),
+        "no_secret_markers_visible": all(not row["secret_markers_visible"] for row in rows),
+        "all_titles_present": all(row["title_present"] for row in rows),
+    }
+    return {
+        "project": PROJECT_NAME,
+        "mode": RUNTIME_MODE,
+        "scope": "admin_rendered_route_audit",
+        "ok": all(checks.values()) and all(row["ok"] for row in rows),
+        "route_count": len(rows),
+        "routes": rows,
+        "checks": checks,
+        "raw_json_link_visible_only_on": "/developer",
+        "db_commands_visible_only_on": "/db-guide",
+        "policy": {
+            "rendered_html_checked": True,
+            "html_bodies_returned": False,
+            "normal_operator_pages_show_raw_json_links": False,
+            "normal_operator_pages_show_db_commands": False,
+        },
+        "privacy": {
+            "contains_auth_token_values": False,
+            "contains_auth_hashes": False,
+            "contains_private_paths": False,
+            "contains_stream_references": False,
+        },
+    }
+
+
 def public_status(db_path: Path) -> dict[str, Any]:
     """Return safe status for product/admin clients without secrets or private paths."""
     now = datetime.now(timezone.utc)
@@ -14656,6 +14767,7 @@ refreshCurrentSession();
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
 <section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-post-restart-smoke-summary">admin-post-restart-smoke-summary</a> <a class="button" href="/api/admin-live-route-smoke-contract">admin-live-route-smoke-contract</a> <a class="button" href="/api/admin-live-reflection-report">admin-live-reflection-report</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-visible-route-matrix">admin-visible-route-matrix</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-entrypoint-contract">admin-entrypoint-contract</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-operator-surface-contract">admin-operator-surface-contract</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cctv/header-sample">cctv-header-sample</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/dependency-runbook">model-dependency-runbook</a> <a class="button" href="/api/model/safe-config-template">model-safe-config-template</a> <a class="button" href="/api/model/local-preflight">model-local-preflight</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/detect-metadata/contract">detect-metadata-contract</a> <a class="button" href="/api/model/frame-processing-policy">model-frame-processing-policy</a> <a class="button" href="/api/model/overlay-contract">model-overlay-contract</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/background-monitor">model-background-monitor</a> <a class="button" href="/api/model/operator-status-card">model-operator-status-card</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/metadata-input-examples">model-metadata-input-examples</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/fallback-operator-packet">model-fallback-operator-packet</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/verification-evidence">model-verification-evidence</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a> <a class="button" href="/api/db/table-previews">db-table-previews</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card ok"><h2>렌더링 route 감사</h2><p class="small">실제 HTML을 렌더링해 로그인 첫 화면, 별도 route, raw API/DB 명령 격리, 비밀 마커 미노출을 확인합니다.</p><p><a class="button" href="/api/admin-rendered-route-audit">admin-rendered-route-audit</a></p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card ok"><h2>YOLO/카메라 게이트 raw 확인</h2><p class="small">운영 화면에는 판단표만 표시하고 원문 JSON은 고급/API 화면에서만 확인합니다.</p><p><a class="button" href="/api/model/operator-brief">model-operator-brief</a> <a class="button" href="/api/model/current-operator-step">model-current-operator-step</a> <a class="button" href="/api/model/safe-start-checklist">model-safe-start-checklist</a> <a class="button" href="/api/model/next-safe-work">model-next-safe-work</a> <a class="button" href="/api/model/operator-next-step">model-operator-next-step</a> <a class="button" href="/api/model/operator-next-queue">model-operator-next-queue</a> <a class="button" href="/api/model/claim-guard">model-claim-guard</a> <a class="button" href="/api/model/field-acceptance-checklist">model-field-acceptance-checklist</a> <a class="button" href="/api/model/event-candidate-preview">model-event-candidate-preview</a> <a class="button" href="/api/model/fallback-decision-matrix">model-fallback-decision-matrix</a> <a class="button" href="/api/model/camera-fallback-readiness">model-camera-fallback-readiness</a> <a class="button" href="/api/model/fallback-ingestion-checklist">model-fallback-ingestion-checklist</a> <a class="button" href="/api/model/privacy-self-check">model-privacy-self-check</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
@@ -14971,6 +15083,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_operator_next_actions(self.db_path))
         elif path == "/api/admin-operator-surface-contract":
             self.send_json(admin_operator_surface_contract(self.db_path))
+        elif path == "/api/admin-rendered-route-audit":
+            self.send_json(admin_rendered_route_audit(self.db_path, self.capture_dir))
         elif path == "/api/admin-db-safety-check":
             self.send_json(admin_db_safety_check(self.db_path))
         elif path == "/api/health":
