@@ -40,7 +40,7 @@ from app.db import (
 )
 from app.detector import detect_from_metadata, yolo_overlay_detection_allowed
 from app.event_policy import apply_event_policy
-from app.server import create_server, evaluate_metadata_detector_event
+from app.server import create_server, evaluate_metadata_detector_event, yolo_assignment_consistency, yolo_assignment_summary
 
 
 class LocalMvpDbTests(unittest.TestCase):
@@ -6963,6 +6963,46 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
 
+    def test_yolo_assignment_consistency_blocks_stale_real_inference_claims(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assignment_path = Path(tmp) / "yolo_assignment.json"
+            assignment_path.write_text(
+                json.dumps(
+                    {
+                        "state": "running_with_default_yolo11n_cpu_model",
+                        "action": "start_yolo_default_model_automation",
+                        "default_model": {"name": "yolo11n.pt", "path": "/private/models/yolo11n.pt"},
+                        "verified": {
+                            "model_downloaded": True,
+                            "dependencies_present_in_runtime_venv": True,
+                            "cpu_smoke_inference_passed": True,
+                            "live_state_real_model_inference_active": True,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            assignment = yolo_assignment_summary(assignment_path)
+
+        detector = {
+            "model_file_present": False,
+            "real_model_inference_active": False,
+            "camera_gate_passed": False,
+            "dependency_status": {"all_present": False},
+        }
+        consistency = yolo_assignment_consistency(assignment, detector)
+        raw = json.dumps({"assignment": assignment, "consistency": consistency}, ensure_ascii=False)
+
+        self.assertEqual(assignment["verified_flags"]["live_state_real_model_inference_active"], True)
+        self.assertEqual(assignment["default_model_name"], "yolo11n.pt")
+        self.assertFalse(consistency["consistent_with_current_detector"])
+        self.assertIn("assignment_claims_real_inference_but_detector_inactive", consistency["mismatch_reasons"])
+        self.assertFalse(consistency["completion_claim_allowed"])
+        self.assertIn("현재 detector 상태", consistency["operator_action_ko"])
+        self.assertNotIn("/private/models", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_yolo_assignment_next_step_is_visible_on_model_and_dashboard_state(self):
         status = self.get_json("/api/model/yolo-assignment")["yolo_assignment"]
         state = self.get_json("/api/dashboard-state")
@@ -6971,8 +7011,15 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("pending_action_count", status)
         self.assertGreaterEqual(status["pending_action_count"], 1)
-        self.assertEqual(status["current_blocker_ko"], "로컬 모델 경로 설정")
-        self.assertIn("ABC_DETECTOR_MODEL_PATH", status["next_operator_step_ko"])
+        if status["assignment_detector_consistency"]["consistent_with_current_detector"]:
+            self.assertEqual(status["current_blocker_ko"], "로컬 모델 경로 설정")
+            self.assertIn("ABC_DETECTOR_MODEL_PATH", status["next_operator_step_ko"])
+            self.assertIn("<td>현재 차단 사유</td><td>로컬 모델 경로 설정</td>", model_html)
+            self.assertIn("<td>바로 다음 조치</td><td>필요 시 ABC_DETECTOR_MODEL_PATH", model_html)
+        else:
+            self.assertEqual(status["current_blocker_ko"], "배정/현재 detector 상태 불일치")
+            self.assertIn("현재 detector 상태", status["next_operator_step_ko"])
+            self.assertIn("<td>배정/현재 detector 일치</td><td>불일치/현재 상태 우선</td>", model_html)
         self.assertIn("fallback 이벤트 경로를 유지", status["background_processor_status_ko"])
         self.assertEqual(state["yolo_assignment_status"]["current_blocker_ko"], status["current_blocker_ko"])
         self.assertEqual(state["yolo_assignment_status"]["next_operator_step_ko"], status["next_operator_step_ko"])
@@ -6980,8 +7027,7 @@ class LocalMvpHttpTests(unittest.TestCase):
             state["yolo_assignment_status"]["background_processor_next_checks"],
             status["background_processor_next_checks"],
         )
-        self.assertIn("<td>현재 차단 사유</td><td>로컬 모델 경로 설정</td>", model_html)
-        self.assertIn("<td>바로 다음 조치</td><td>필요 시 ABC_DETECTOR_MODEL_PATH", model_html)
+        self.assertIn("<td>배정/현재 detector 일치</td>", model_html)
         self.assertIn("배경 프로세서 역할", model_html)
         self.assertIn("배경 프로세서 다음 확인", model_html)
         self.assertIn("<td>모델 경로 상태</td><td>미설정</td>", model_html)

@@ -1690,8 +1690,9 @@ def public_model_overview_badge() -> dict[str, Any]:
     }
 
 
-def yolo_assignment_summary(path: Path = YOLO_ASSIGNMENT_PATH) -> dict[str, Any]:
+def yolo_assignment_summary(path: Path | None = None) -> dict[str, Any]:
     """Return manager-issued YOLO work assignment state without exposing raw runtime data."""
+    path = path or YOLO_ASSIGNMENT_PATH
     default = {
         "assignment_present": False,
         "state": "not_assigned",
@@ -1703,6 +1704,8 @@ def yolo_assignment_summary(path: Path = YOLO_ASSIGNMENT_PATH) -> dict[str, Any]
         "constraints_summary_ko": "유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지",
         "camera_gate_honest": True,
         "real_inference_claim_allowed": False,
+        "verified_flags": {},
+        "default_model_name": None,
     }
     if not path.is_file():
         return default
@@ -1721,6 +1724,18 @@ def yolo_assignment_summary(path: Path = YOLO_ASSIGNMENT_PATH) -> dict[str, Any]
     next_steps = data.get("next_steps") if isinstance(data.get("next_steps"), list) else default["next_steps"]
     safe_steps = [str(step)[:180] for step in next_steps[:6] if str(step).strip()]
     state = str(data.get("state") or "assigned").strip()[:80]
+    verified = data.get("verified") if isinstance(data.get("verified"), dict) else {}
+    safe_verified = {
+        key: bool(verified.get(key))
+        for key in (
+            "model_downloaded",
+            "dependencies_present_in_runtime_venv",
+            "cpu_smoke_inference_passed",
+            "systemd_env_configured",
+            "live_state_real_model_inference_active",
+        )
+    }
+    default_model = data.get("default_model") if isinstance(data.get("default_model"), dict) else {}
     return {
         "assignment_present": True,
         "state": state,
@@ -1732,6 +1747,48 @@ def yolo_assignment_summary(path: Path = YOLO_ASSIGNMENT_PATH) -> dict[str, Any]
         "constraints_summary_ko": default["constraints_summary_ko"],
         "camera_gate_honest": True,
         "real_inference_claim_allowed": False,
+        "verified_flags": safe_verified,
+        "default_model_name": str(default_model.get("name") or "")[:80] or None,
+    }
+
+
+def yolo_assignment_consistency(assignment: dict[str, Any], detector: dict[str, Any]) -> dict[str, Any]:
+    """Compare assignment claims with live detector state without exposing paths."""
+    verified = assignment.get("verified_flags") if isinstance(assignment.get("verified_flags"), dict) else {}
+    assignment_claims_real = bool(verified.get("live_state_real_model_inference_active"))
+    detector_real = bool(detector.get("real_model_inference_active"))
+    model_file_matches = (not bool(verified.get("model_downloaded"))) or bool(detector.get("model_file_present"))
+    dependency_matches = (not bool(verified.get("dependencies_present_in_runtime_venv"))) or bool(
+        (detector.get("dependency_status") or {}).get("all_present")
+        if isinstance(detector.get("dependency_status"), dict)
+        else False
+    )
+    real_inference_matches = (not assignment_claims_real) or detector_real
+    consistent = model_file_matches and dependency_matches and real_inference_matches
+    mismatches: list[str] = []
+    if not model_file_matches:
+        mismatches.append("assignment_model_downloaded_but_detector_file_missing")
+    if not dependency_matches:
+        mismatches.append("assignment_dependencies_ready_but_detector_dependency_missing")
+    if not real_inference_matches:
+        mismatches.append("assignment_claims_real_inference_but_detector_inactive")
+    return {
+        "scope": "yolo_assignment_detector_consistency",
+        "consistent_with_current_detector": consistent,
+        "assignment_claims_real_inference": assignment_claims_real,
+        "detector_real_inference_active": detector_real,
+        "model_file_matches_current_detector": model_file_matches,
+        "dependency_matches_current_detector": dependency_matches,
+        "mismatch_reasons": mismatches,
+        "operator_state_ko": "현재 detector 상태와 배정 기록 일치" if consistent else "배정 기록과 현재 detector 상태 불일치",
+        "operator_action_ko": (
+            "현재 detector 값을 기준으로 계속 운영하세요."
+            if consistent
+            else "배정 파일의 과거 완료 문구를 증거로 쓰지 말고 /model의 현재 detector 상태, 모델 파일, 의존성, 실제 추론 상태를 기준으로 판단하세요."
+        ),
+        "completion_claim_allowed": consistent and detector_real and bool(detector.get("camera_gate_passed")),
+        "normal_operator_page": "/model",
+        "raw_json_link_visible_only_on": "/developer",
     }
 
 
@@ -1739,6 +1796,7 @@ def public_yolo_assignment_status() -> dict[str, Any]:
     """Expose the manager YOLO assignment as a safe operator/developer contract."""
     assignment = yolo_assignment_summary()
     detector = public_detector_summary()
+    consistency = yolo_assignment_consistency(assignment, detector)
     action_items = [
         {
             "key": "keep_camera_gate_honest",
@@ -1853,15 +1911,20 @@ def public_yolo_assignment_status() -> dict[str, Any]:
         "action_items": action_items,
         "operator_step_groups": operator_step_groups,
         "background_processor_next_checks": background_processor_next_checks,
+        "assignment_detector_consistency": consistency,
         "pending_action_count": len(pending_items),
         "next_operator_action": next_item,
         "current_blocker_ko": (
-            str(next_item.get("label_ko") or "확인 필요")
+            "배정/현재 detector 상태 불일치"
+            if not consistency["consistent_with_current_detector"]
+            else str(next_item.get("label_ko") or "확인 필요")
             if next_item
             else "YOLO 배정 항목은 모두 완료됨"
         ),
         "next_operator_step_ko": (
-            str(next_item.get("operator_action_ko") or "상태를 확인하세요.")
+            str(consistency["operator_action_ko"])
+            if not consistency["consistent_with_current_detector"]
+            else str(next_item.get("operator_action_ko") or "상태를 확인하세요.")
             if next_item
             else "실제 YOLO 추론과 카메라 게이트 최종 증거를 유지하세요."
         ),
@@ -15233,6 +15296,7 @@ refreshCurrentSession();
 <tr><td>발행 시각</td><td>{html.escape(str(assignment.get('issued_at') or '없음'))}</td></tr>
 <tr><td>제약</td><td>{html.escape(str(assignment.get('constraints_summary_ko') or '유료 GPU/대형 다운로드 금지'))}</td></tr>
 <tr><td>카메라 게이트 표시</td><td>{'정직 표시 유지' if assignment.get('camera_gate_honest') else '확인 필요'}</td></tr>
+<tr><td>배정/현재 detector 일치</td><td>{'일치' if (assignment_status.get('assignment_detector_consistency') or {}).get('consistent_with_current_detector') else '불일치/현재 상태 우선'}</td></tr>
 <tr><td>현재 차단 사유</td><td>{html.escape(str(assignment_status.get('current_blocker_ko') or '확인 필요'))}</td></tr>
 <tr><td>바로 다음 조치</td><td>{html.escape(str(assignment_status.get('next_operator_step_ko') or '상태 확인'))}</td></tr>
 <tr><td>배경 프로세서 역할</td><td>{html.escape(str(assignment_status.get('background_processor_status_ko') or 'fallback 경로 유지'))}</td></tr>
