@@ -537,10 +537,19 @@ def model_work_status() -> dict[str, Any]:
     detector_status = build_detector_from_env().status()
     dependency = detector_status.get("dependency_status") if isinstance(detector_status.get("dependency_status"), dict) else {}
     assignment = read_json(RUNTIME / "yolo_assignment.json", {})
-    assignment_status = assignment.get("status") if isinstance(assignment, dict) else None
+    assignment_status = None
+    if isinstance(assignment, dict):
+        assignment_status = assignment.get("status") or assignment.get("state") or assignment.get("action")
+    constraints = assignment.get("constraints") if isinstance(assignment, dict) and isinstance(assignment.get("constraints"), list) else []
+    real_inference_active = bool(detector_status.get("real_inference_active"))
+    camera_gate_passed = bool(detector_status.get("camera_gate_passed"))
+    claim_allowed = real_inference_active and camera_gate_passed
     return {
         "scope": "yolo_model_safe_cpu_fallback",
         "assignment_status": assignment_status or "not_recorded",
+        "assignment_state_ko": "배정됨" if assignment_status else "배정 기록 없음",
+        "assignment_scope_ko": assignment.get("scope_ko") if isinstance(assignment, dict) else None,
+        "safe_assignment_constraints": constraints[:6],
         "backend_type": detector_status.get("backend_type"),
         "model_status": detector_status.get("model_status"),
         "model_path_configured": bool(detector_status.get("model_path_configured")),
@@ -554,8 +563,15 @@ def model_work_status() -> dict[str, Any]:
         },
         "public_state": detector_status.get("public_state"),
         "fallback_detector_active": bool(detector_status.get("fallback_detector_active")),
-        "real_inference_active": bool(detector_status.get("real_inference_active")),
-        "camera_gate_passed": bool(detector_status.get("camera_gate_passed")),
+        "real_inference_active": real_inference_active,
+        "camera_gate_passed": camera_gate_passed,
+        "real_inference_claim_allowed": claim_allowed,
+        "completion_claim_allowed": claim_allowed,
+        "completion_claim_ko": (
+            "실제 YOLO 추론과 카메라 게이트가 모두 통과되어 완료 주장 가능"
+            if claim_allowed
+            else "fallback 작업은 진행 가능하지만 실제 YOLO/카메라 게이트 완료로 주장하지 않음"
+        ),
         "camera_gate_note_ko": detector_status.get("camera_gate_note_ko"),
         "operator_status_ko": detector_status.get("operator_status_ko"),
         "operator_next_step_ko": detector_status.get("operator_next_step_ko"),
@@ -812,10 +828,16 @@ def gate_card_html(review: dict[str, Any]) -> str:
 def model_card_html(model: dict[str, Any]) -> str:
     state = "ready" if model.get("real_inference_active") else "ready_with_warnings"
     dependency = model.get("dependency_status") if isinstance(model.get("dependency_status"), dict) else {}
+    assignment_scope = model.get("assignment_scope_ko") or "YOLO CPU/fallback 검출 파이프라인 배정 상태를 확인합니다."
+    constraints = model.get("safe_assignment_constraints") if isinstance(model.get("safe_assignment_constraints"), list) else []
+    constraint_text = " · ".join(str(item) for item in constraints[:3]) or "유료 GPU/대형 모델 자동 다운로드 없이 안전한 CPU/fallback 경로만 진행"
     return f"""<article class="card kpi model-card"><h2>YOLO/모델 사전작업</h2>
   <div>{badge(state)}</div>
   <p class="work-title">{html.escape(str(model.get('operator_status_ko') or '모델 상태 확인 중'))}</p>
   <p class="summary-text">상태 {html.escape(str(model.get('public_state') or 'unknown'))} · backend {html.escape(str(model.get('backend_type') or 'unknown'))} · 경로 설정 {html.escape('예' if model.get('model_path_configured') else '아니오')} · 파일 존재 {html.escape('예' if model.get('model_file_present') else '아니오')} · CPU 의존성 {html.escape('준비' if dependency.get('all_present') else '누락/확인')} · fallback {html.escape('활성' if model.get('fallback_detector_active') else '비활성')} · 실제 추론 {html.escape('활성' if model.get('real_inference_active') else '비활성')}</p>
+  <p class="summary-text">YOLO 배정 {html.escape(str(model.get('assignment_state_ko') or '확인 중'))} · {html.escape(str(assignment_scope))}</p>
+  <p class="small">제약: {html.escape(constraint_text)}</p>
+  <p class="small">완료 주장: {html.escape(str(model.get('completion_claim_ko') or '실제 YOLO/카메라 게이트 완료로 주장하지 않음'))}</p>
   <p class="small">다음 조치: {html.escape(str(model.get('operator_next_step_ko') or '모델 경로와 카메라 게이트를 확인합니다.'))} · 카메라 게이트: {html.escape('통과' if model.get('camera_gate_passed') else '미통과')}</p>
 </article>"""
 
