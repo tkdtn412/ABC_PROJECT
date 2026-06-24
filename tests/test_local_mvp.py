@@ -5766,6 +5766,39 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_model_operator_timeline_is_visible_but_raw_link_is_developer_only(self):
+        timeline = self.get_json("/api/model/operator-timeline")["timeline"]
+        model_html = self.html("/model")
+        dashboard_html = self.html("/dashboard")
+        developer_html = self.html("/developer")
+        raw = json.dumps(timeline, ensure_ascii=False)
+        items = {item["key"]: item for item in timeline["items"]}
+
+        self.assertEqual(timeline["scope"], "model_operator_timeline")
+        self.assertEqual(timeline["normal_operator_page"], "/model")
+        self.assertEqual(timeline["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(timeline["completion_claim_allowed"])
+        self.assertIn("fallback부터 모델 파일", timeline["operator_summary_ko"])
+        self.assertEqual(items["keep_fallback_pipeline"]["state_ko"], "완료")
+        self.assertEqual(items["configure_model_path"]["state_ko"], "현재 조치")
+        self.assertEqual(items["verify_camera_quality_gate"]["state_ko"], "대기")
+        self.assertFalse(timeline["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(timeline["privacy"]["contains_private_paths"])
+        self.assertFalse(timeline["privacy"]["contains_secret_values"])
+        self.assertFalse(timeline["privacy"]["contains_frame_pixels"])
+
+        self.assertIn("YOLO 운영 타임라인", model_html)
+        self.assertIn("<th>순서</th><th>단계</th><th>상태</th><th>운영자 조치</th><th>화면</th>", model_html)
+        self.assertIn("<td>fallback 이벤트 경로 유지</td><td>완료</td>", model_html)
+        self.assertIn("<td>YOLO 모델 경로 설정</td><td>현재 조치</td>", model_html)
+        self.assertNotIn('href="/api/model/operator-timeline"', model_html)
+        self.assertNotIn('href="/api/model/operator-timeline"', dashboard_html)
+        self.assertIn('href="/api/model/operator-timeline"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_dependency_status_endpoint_and_developer_link_are_advanced_only(self):
         dependency = self.get_json("/api/model/dependency-status")["dependency_status"]
         model_html = self.html("/model")
