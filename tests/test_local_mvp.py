@@ -5999,6 +5999,39 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_completion_claim_check_blocks_premature_yolo_completion_claim(self):
+        claim_check = self.get_json("/api/model/completion-claim-check")["claim_check"]
+        state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps({"claim_check": claim_check, "state": state["model_completion_claim_check"]}, ensure_ascii=False)
+        evidence = {item["key"]: item for item in claim_check["required_evidence"]}
+
+        self.assertEqual(claim_check["scope"], "model_completion_claim_check")
+        self.assertFalse(claim_check["claim_allowed"])
+        self.assertEqual(claim_check["claim_state_ko"], "완료 주장 불가")
+        self.assertTrue(claim_check["fallback_event_generation_active"])
+        self.assertFalse(claim_check["real_model_inference_active"])
+        self.assertFalse(claim_check["camera_gate_passed"])
+        self.assertEqual(claim_check["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(claim_check["normal_operator_page"], "/model")
+        self.assertEqual(claim_check["camera_verification_page"], "/cctv-live")
+        self.assertIn("실제 YOLO/카메라 게이트 완료로 보고하지 않습니다.", claim_check["operator_message_ko"])
+        self.assertEqual(evidence["real_model_inference_active"]["route"], "/model")
+        self.assertEqual(evidence["camera_quality_gate_passed"]["route"], "/cctv-live")
+        self.assertFalse(state["model_completion_claim_check"]["claim_allowed"])
+
+        self.assertIn("YOLO 완료 주장 판정", model_html)
+        self.assertIn("<td>완료 주장</td><td>완료 주장 불가</td>", model_html)
+        self.assertNotIn('href="/api/model/completion-claim-check"', model_html)
+        self.assertNotIn('href="/api/model/completion-claim-check"', dashboard_html)
+        self.assertIn('href="/api/model/completion-claim-check"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_camera_gate_requirements_are_visible_without_raw_operator_link(self):
         requirements = self.get_json("/api/model/camera-gate-requirements")["requirements"]
         state = self.get_json("/api/dashboard-state")
