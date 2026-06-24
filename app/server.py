@@ -1196,6 +1196,19 @@ def public_detector_summary() -> dict[str, Any]:
         "run_background_cpu_smoke_inference_and_quality_loop": "CPU 백그라운드 smoke 추론을 실행하고 카메라 품질 게이트와 함께 확인하세요.",
         "run_cpu_smoke_inference": "CPU smoke 추론과 카메라 품질 게이트를 함께 확인하세요.",
     }
+    operator_next_route_by_step = {
+        "set_ABC_DETECTOR_MODEL_PATH_to_local_model_file": "/model",
+        "place_model_file_at_configured_path_or_update_config": "/model",
+        "implement_and_enable_cpu_safe_real_model_loader": "/model",
+        "install_ultralytics_torch_opencv_numpy_for_cpu_yolo11": "/model",
+        "run_background_cpu_smoke_inference_and_quality_loop": "/cctv-live",
+        "run_cpu_smoke_inference": "/cctv-live",
+    }
+    operator_next_route_label_by_route = {
+        "/model": "모델/YOLO 상태",
+        "/cctv-live": "CCTV 라이브",
+    }
+    operator_next_route = operator_next_route_by_step.get(readiness["next_step"], "/model")
     public_state = (
         "not_configured"
         if not model_path_configured
@@ -1446,6 +1459,8 @@ def public_detector_summary() -> dict[str, Any]:
         "readiness_warning": readiness["readiness_warning"],
         "next_step": readiness["next_step"],
         "operator_next_step_ko": operator_next_steps_ko.get(readiness["next_step"], "모델 상태를 확인하고 fallback detector로 MVP 이벤트 생성을 유지하세요."),
+        "operator_next_route": operator_next_route,
+        "operator_next_route_label_ko": operator_next_route_label_by_route.get(operator_next_route, "모델/YOLO 상태"),
         "operator_one_line_ko": operator_one_line_ko,
         "operator_status_ko": {
             "not_configured": "모델 경로 미설정",
@@ -14024,6 +14039,7 @@ refreshCurrentSession();
 <tr><td>실제 YOLO 추론</td><td>{'활성' if detector.get('real_model_inference_active') else '비활성'}</td><td>{'카메라 게이트까지 확인 필요' if detector.get('real_model_inference_active') else '실제 추론 완료로 주장하지 않음'}</td></tr>
 <tr><td>카메라 게이트</td><td>{'통과' if detector.get('camera_gate_passed') else '미통과'}</td><td>display FPS, frame_id 단조 증가, duplicate 0, latency 100ms 이하 실측 필요</td></tr>
 <tr><td>다음 운영자 조치</td><td colspan="2">{html.escape(str(detector.get('operator_next_step_ko') or detector.get('next_step') or '상태 확인'))}</td></tr>
+<tr><td>다음 확인 화면</td><td colspan="2"><a class="button" href="{html.escape(str(detector.get('operator_next_route') or '/model'))}">{html.escape(str(detector.get('operator_next_route_label_ko') or '모델/YOLO 상태'))}</a></td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>YOLO 오버레이 공개 계약</h2><p class="small">{html.escape(str(overlay_contract.get('operator_next_step_ko') or '박스 오버레이 상태를 확인합니다.'))} raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><tbody>
 <tr><td>오버레이 상태</td><td>{'활성' if overlay_contract.get('overlay_active') else '대기'}</td></tr>
