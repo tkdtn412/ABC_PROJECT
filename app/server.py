@@ -11249,24 +11249,10 @@ def _page_access_scope_html(active_path: str) -> str:
 
 def _page_operator_handoff_html(active_path: str) -> str:
     canonical_path = canonical_admin_page(active_path)
-    handoffs = {
-        "/login": ("로그인 또는 회원가입", "/dashboard", "관리자 개요에서 전체 상태 확인"),
-        "/signup": ("로컬 mock 계정 생성", "/dashboard", "관리자 개요에서 전체 상태 확인"),
-        "/dashboard": ("상태 요약 확인", "/cameras", "카메라 online/stale/offline 확인"),
-        "/cameras": ("카메라 연결 상태 확인", "/events?unresolved_only=1", "미해결 이벤트 처리"),
-        "/cctv-register": ("CCTV DB 등록과 지도/검색 선택", "/cctv-live", "선택 CCTV 실시간 영상 확인"),
-        "/events": ("new/acknowledged/resolved 처리", "/session", "현재 브라우저 세션 확인"),
-        "/operator-checklist": ("운영 체크리스트 확인", "/events?unresolved_only=1", "미해결 이벤트 처리"),
-        "/auth": ("로그인/회원가입 상태 확인", "/session", "현재 세션 확인"),
-        "/session": ("현재 세션 확인 또는 폐기", "/model", "모델/YOLO 상태 확인"),
-        "/model": ("모델 준비 상태 확인", "/settings", "운영 설정 확인"),
-        "/settings": ("운영 설정 기준 확인", "/dashboard", "관리자 개요로 복귀"),
-        "/developer": ("고급/API smoke 확인", "/dashboard", "운영 화면으로 복귀"),
-        "/db-guide": ("SQLite 읽기 전용 절차 확인", "/dashboard", "운영 화면으로 복귀"),
-        "/work-status": ("9520 작업 현황 확인", "/dashboard", "제품 관리자 화면으로 복귀"),
-        "/logout": ("브라우저/서버 세션 폐기", "/login", "로그인 화면으로 복귀"),
-    }
-    action, next_path, next_label = handoffs.get(canonical_path, handoffs["/dashboard"])
+    handoff = admin_operator_handoff_map()["by_route"].get(canonical_path) or admin_operator_handoff_map()["by_route"]["/dashboard"]
+    action = str(handoff["current_action_ko"])
+    next_path = str(handoff["next_route"])
+    next_label = str(handoff["next_label_ko"])
     return (
         '<section class="page-guide operator-handoff" aria-label="운영자 handoff">'
         '<div><span>운영자 handoff</span>'
@@ -11276,6 +11262,52 @@ def _page_operator_handoff_html(active_path: str) -> str:
         f"<a href=\"{html.escape(next_path)}\">다음 업무: {html.escape(next_label)}</a>"
         "</section>"
     )
+
+
+def admin_operator_handoff_map() -> dict[str, Any]:
+    rows = [
+        ("/login", "로그인 또는 회원가입", "/dashboard", "관리자 개요에서 전체 상태 확인", "auth_start"),
+        ("/signup", "로컬 mock 계정 생성", "/dashboard", "관리자 개요에서 전체 상태 확인", "auth_start"),
+        ("/dashboard", "상태 요약 확인", "/cameras", "카메라 online/stale/offline 확인", "operator"),
+        ("/cameras", "카메라 연결 상태 확인", "/events?unresolved_only=1", "미해결 이벤트 처리", "operator"),
+        ("/cctv-register", "CCTV DB 등록과 지도/검색 선택", "/cctv-live", "선택 CCTV 실시간 영상 확인", "operator"),
+        ("/cctv-live", "실시간 영상 품질 확인", "/events?unresolved_only=1", "미처리 이벤트 처리", "operator"),
+        ("/events", "new/acknowledged/resolved 처리", "/session", "현재 브라우저 세션 확인", "operator"),
+        ("/operator-checklist", "운영 체크리스트 확인", "/events?unresolved_only=1", "미해결 이벤트 처리", "operator"),
+        ("/auth", "로그인/회원가입 상태 확인", "/session", "현재 세션 확인", "operator"),
+        ("/session", "현재 세션 확인 또는 폐기", "/model", "모델/YOLO 상태 확인", "operator"),
+        ("/model", "모델 준비 상태 확인", "/settings", "운영 설정 확인", "operator"),
+        ("/settings", "운영 설정 기준 확인", "/dashboard", "관리자 개요로 복귀", "operator"),
+        ("/developer", "고급/API smoke 확인", "/dashboard", "운영 화면으로 복귀", "developer_advanced"),
+        ("/db-guide", "SQLite 읽기 전용 절차 확인", "/dashboard", "운영 화면으로 복귀", "manager"),
+        ("/work-status", "9520 작업 현황 확인", "/dashboard", "제품 관리자 화면으로 복귀", "manager"),
+        ("/logout", "브라우저/서버 세션 폐기", "/login", "로그인 화면으로 복귀", "auth_start"),
+    ]
+    records = [
+        {
+            "route": route,
+            "current_action_ko": action,
+            "next_route": next_route,
+            "next_label_ko": next_label,
+            "group": group,
+            "raw_json_link_visible": False,
+            "db_command_visible": False,
+        }
+        for route, action, next_route, next_label, group in rows
+    ]
+    return {
+        "scope": "admin_operator_handoff_map",
+        "visible_on_admin_pages": True,
+        "raw_json_link_visible_only_on": "/developer",
+        "db_commands_visible_only_on": "/db-guide",
+        "policy": {
+            "html_routes_only": True,
+            "normal_operator_pages_show_raw_json_links": False,
+            "normal_operator_pages_show_db_commands": False,
+        },
+        "routes": records,
+        "by_route": {record["route"]: record for record in records},
+    }
 
 
 def _page_flow_strip_html(active_path: str) -> str:
@@ -13507,7 +13539,7 @@ refreshCurrentSession();
 <section class="card"><h2>관리자 route flow</h2><p class="small">상단에 보이는 이전/다음 페이지 흐름을 고급/API에서만 표로 점검합니다. 일반 운영 화면에는 이 raw 진단 링크를 표시하지 않습니다.</p><table><thead><tr><th>순서</th><th>경로</th><th>제목</th><th>이전</th><th>다음</th><th>그룹</th></tr></thead><tbody>{route_flow_rows}</tbody></table><p><a class="button" href="/api/admin-route-flow">/api/admin-route-flow 열기</a></p></section>
 <section class="card"><h2>필수 route readiness</h2><p class="small">Priority 0 필수 페이지가 실제 별도 route로 준비됐는지 고급/API에서만 확인합니다. 일반 운영 화면에는 이 raw 진단 링크를 표시하지 않습니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>그룹</th><th>상태</th><th>화면 확인 포인트</th></tr></thead><tbody>{route_readiness_rows}</tbody></table><p><a class="button" href="/api/admin-route-readiness">/api/admin-route-readiness 열기</a></p></section>
 <section class="card"><h2>페이지 경계 매트릭스</h2><p class="small">일반 운영 화면, 매니저 DB 확인, 고급/API 화면이 어떤 정보를 표시할 수 있는지 route별로 고정합니다. 이 표와 raw endpoint는 고급/API 페이지에만 둡니다.</p><table><thead><tr><th>경로</th><th>그룹</th><th>raw JSON</th><th>DB 명령</th><th>표시 역할</th></tr></thead><tbody>{boundary_rows}</tbody></table><p><a class="button" href="/api/admin-page-boundary-matrix">/api/admin-page-boundary-matrix 열기</a></p></section>
-<section class="card"><h2>일반 운영 페이지 경계 점검</h2><p class="small">운영자가 쓰는 별도 페이지가 raw API 링크, DB 직접 조회 명령, 인증 검증값을 숨기는지 고급/API에서만 점검합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>상태</th><th>raw API</th><th>DB 명령</th><th>인증 검증값</th></tr></thead><tbody>{operator_boundary_rows}</tbody></table><p><a class="button" href="/api/admin-operator-page-boundary">/api/admin-operator-page-boundary 열기</a></p></section>
+<section class="card"><h2>일반 운영 페이지 경계 점검</h2><p class="small">운영자가 쓰는 별도 페이지가 raw API 링크, DB 직접 조회 명령, 인증 검증값을 숨기는지 고급/API에서만 점검합니다.</p><table><thead><tr><th>경로</th><th>제목</th><th>상태</th><th>raw API</th><th>DB 명령</th><th>인증 검증값</th></tr></thead><tbody>{operator_boundary_rows}</tbody></table><p><a class="button" href="/api/admin-operator-page-boundary">/api/admin-operator-page-boundary 열기</a> <a class="button" href="/api/admin-operator-handoff">/api/admin-operator-handoff 열기</a></p></section>
 <section class="card"><h2>멀티페이지 구성 진단</h2><table><thead><tr><th>항목</th><th>상태</th></tr></thead><tbody>
 <tr><td>첫 화면</td><td><code>/</code>는 로그인/회원가입 랜딩이며 대시보드를 바로 열지 않음</td></tr>
 <tr><td>개요 별칭</td><td><code>/overview</code>는 <code>/dashboard</code>와 같은 관리자 개요로 렌더링</td></tr>
@@ -13781,6 +13813,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json(admin_operator_readiness(self.db_path))
         elif path == "/api/admin-operator-page-boundary":
             self.send_json(admin_operator_page_boundary_check(self.db_path))
+        elif path == "/api/admin-operator-handoff":
+            self.send_json(admin_operator_handoff_map())
         elif path == "/api/admin-operator-checklist":
             self.send_json(admin_operator_checklist(self.db_path))
         elif path == "/api/admin-operator-next-actions":

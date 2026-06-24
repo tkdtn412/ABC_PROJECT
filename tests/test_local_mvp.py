@@ -7210,6 +7210,36 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn('href="/api/dashboard-state"', body)
             self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
 
+    def test_operator_handoff_map_is_visible_but_raw_contract_is_developer_only(self):
+        dashboard = self.html("/dashboard")
+        cameras = self.html("/cameras")
+        developer = self.html("/developer")
+        handoff = self.get_json("/api/admin-operator-handoff")
+        raw = json.dumps(handoff, ensure_ascii=False)
+        by_route = {row["route"]: row for row in handoff["routes"]}
+
+        self.assertEqual(handoff["scope"], "admin_operator_handoff_map")
+        self.assertTrue(handoff["visible_on_admin_pages"])
+        self.assertEqual(handoff["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(handoff["db_commands_visible_only_on"], "/db-guide")
+        self.assertFalse(handoff["policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertFalse(handoff["policy"]["normal_operator_pages_show_db_commands"])
+        self.assertEqual(by_route["/dashboard"]["next_route"], "/cameras")
+        self.assertEqual(by_route["/cameras"]["next_route"], "/events?unresolved_only=1")
+        self.assertEqual(by_route["/developer"]["next_route"], "/dashboard")
+
+        for body in (dashboard, cameras):
+            self.assertIn("운영자 handoff", body)
+            self.assertIn("다음 업무:", body)
+            self.assertNotIn('href="/api/admin-operator-handoff"', body)
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+
+        self.assertIn('href="/api/admin-operator-handoff"', developer)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_role_start_map_is_visible_as_html_routes_and_raw_link_is_developer_only(self):
         landing = self.html("/")
         dashboard = self.html("/dashboard")
