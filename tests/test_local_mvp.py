@@ -1151,6 +1151,43 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_frame_processing_policy_is_visible_without_pixel_or_path_leak(self):
+        policy = self.get_json("/api/model/frame-processing-policy")["policy"]
+        dashboard_state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps(
+            {
+                "policy": policy,
+                "dashboard_policy": dashboard_state["model_frame_processing_policy"],
+                "public_status_policy": public_status["model_frame_processing_policy"],
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertEqual(policy["scope"], "model_frame_processing_policy")
+        self.assertEqual(policy["normal_operator_page"], "/model")
+        self.assertEqual(policy["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(policy["frame_pixels_returned_by_api"])
+        self.assertFalse(policy["frame_references_returned_by_api"])
+        self.assertFalse(policy["frame_storage_required_for_detection"])
+        self.assertTrue(policy["metadata_event_generation_active"])
+        self.assertIn("stream_reference", policy["blocked_public_fields"])
+        self.assertIn("model_path_value", policy["blocked_public_fields"])
+        self.assertEqual(dashboard_state["model_frame_processing_policy"]["scope"], policy["scope"])
+        self.assertEqual(public_status["model_frame_processing_policy"]["scope"], policy["scope"])
+        self.assertIn("프레임 처리/저장 정책", model_html)
+        self.assertIn("metadata 기반 이벤트 처리 상태", model_html)
+        self.assertIn('href="/api/model/frame-processing-policy"', developer_html)
+        self.assertNotIn('href="/api/model/frame-processing-policy"', model_html)
+        self.assertNotIn('href="/api/model/frame-processing-policy"', dashboard_html)
+        self.assertNotIn("/home/", raw)
+        self.assertNotIn("local_storage", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_operator_brief_is_visible_on_overview_and_work_status_only_raw_on_developer(self):
         brief = self.get_json("/api/model/operator-brief")["brief"]
         dashboard_state = self.get_json("/api/dashboard-state")
