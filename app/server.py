@@ -2694,6 +2694,36 @@ def public_model_local_preflight_packet() -> dict[str, Any]:
         "curl -fsS http://127.0.0.1:9620/api/model/status",
         "curl -fsS http://127.0.0.1:9620/api/model/local-preflight",
     ]
+    command_steps = [
+        {
+            "key": "syntax_check",
+            "label_ko": "서버/검출 코드 문법 확인",
+            "command": commands[0],
+            "success_criteria_ko": "명령이 0으로 종료되고 py_compile 오류가 없어야 합니다.",
+            "safe_before_model_file": True,
+        },
+        {
+            "key": "unit_tests",
+            "label_ko": "전체 로컬 테스트",
+            "command": commands[1],
+            "success_criteria_ko": "모든 unittest가 통과해야 합니다.",
+            "safe_before_model_file": True,
+        },
+        {
+            "key": "model_public_state",
+            "label_ko": "모델 공개 상태 확인",
+            "command": commands[2],
+            "success_criteria_ko": "not_configured/model_missing/fallback/real_inference 상태가 정직하게 분리되어야 합니다.",
+            "safe_before_model_file": True,
+        },
+        {
+            "key": "local_preflight",
+            "label_ko": "로컬 YOLO preflight 확인",
+            "command": commands[3],
+            "success_criteria_ko": "모델 경로, 파일, CPU 의존성, fallback, 카메라 게이트가 단계별로 보여야 합니다.",
+            "safe_before_model_file": True,
+        },
+    ]
     return {
         "scope": "model_local_preflight_packet",
         "normal_operator_page": "/model",
@@ -2709,6 +2739,8 @@ def public_model_local_preflight_packet() -> dict[str, Any]:
         "rows": rows,
         "next_step": next_row,
         "copy_safe_commands": commands,
+        "command_steps": command_steps,
+        "command_policy_ko": "명령은 서버 로컬 검증과 읽기 전용 상태 확인만 수행하며, 모델 다운로드/유료 GPU 생성/비밀 출력은 포함하지 않습니다.",
         "operator_summary_ko": "로컬 모델 파일, CPU 의존성, fallback 이벤트, 실제 추론, 카메라 게이트를 한 순서로 점검합니다.",
         "safety_policy_ko": "유료 GPU/클라우드 생성, 대형 모델 자동 다운로드, 모델 절대경로 공개 없이 진행합니다.",
         "privacy": {
@@ -14164,6 +14196,16 @@ refreshCurrentSession();
             for item in local_preflight_packet.get("rows", [])
             if isinstance(item, dict)
         )
+        local_preflight_command_rows = "".join(
+            "<tr>"
+            f"<td><code>{html.escape(str(item.get('key') or ''))}</code></td>"
+            f"<td>{html.escape(str(item.get('label_ko') or ''))}</td>"
+            f"<td><code>{html.escape(str(item.get('command') or ''))}</code></td>"
+            f"<td>{html.escape(str(item.get('success_criteria_ko') or '0 종료'))}</td>"
+            "</tr>"
+            for item in local_preflight_packet.get("command_steps", [])
+            if isinstance(item, dict)
+        ) or '<tr><td colspan="4">안전 실행 명령 없음</td></tr>'
         local_preflight_commands = "\n".join(str(command) for command in local_preflight_packet.get("copy_safe_commands", []))
         overlay_allowed_rows = "".join(
             "<tr>"
@@ -14626,7 +14668,7 @@ refreshCurrentSession();
 <tr><td>설정 다음 조치</td><td colspan="2">{html.escape(str(model_configuration.get('next_step_ko') or 'ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL을 확인하세요.'))}</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>YOLO 로컬 설정 템플릿</h2><p class="small">실제 모델 절대경로는 표시하지 않고 placeholder만 제공합니다. 서버에 모델 파일을 직접 내려받지 않으며, 유료 GPU/클라우드 생성 없이 로컬 파일만 지정합니다.</p><pre>{html.escape(safe_config_examples)}</pre><p class="small">{html.escape(str(safe_config_template['operator_next_step_ko']))}</p></section>
-<section class="card ok"><h2>YOLO 로컬 적용 preflight</h2><p class="small">{html.escape(str(local_preflight_packet.get('operator_summary_ko') or '로컬 YOLO 적용 전 점검 순서를 확인합니다.'))} {html.escape(str(local_preflight_packet.get('safety_policy_ko') or ''))}</p><table><thead><tr><th>키</th><th>항목</th><th>상태</th><th>판정</th><th>운영자 조치</th></tr></thead><tbody>{local_preflight_rows}</tbody></table><p class="small">다음 조치: {html.escape(str((local_preflight_packet.get('next_step') or {}).get('operator_action_ko') or '상태 확인'))}</p><pre>{html.escape(local_preflight_commands)}</pre></section>
+<section class="card ok"><h2>YOLO 로컬 적용 preflight</h2><p class="small">{html.escape(str(local_preflight_packet.get('operator_summary_ko') or '로컬 YOLO 적용 전 점검 순서를 확인합니다.'))} {html.escape(str(local_preflight_packet.get('safety_policy_ko') or ''))}</p><table><thead><tr><th>키</th><th>항목</th><th>상태</th><th>판정</th><th>운영자 조치</th></tr></thead><tbody>{local_preflight_rows}</tbody></table><p class="small">다음 조치: {html.escape(str((local_preflight_packet.get('next_step') or {}).get('operator_action_ko') or '상태 확인'))}</p><h3>안전 실행 명령</h3><p class="small">{html.escape(str(local_preflight_packet.get('command_policy_ko') or '서버 로컬 검증 명령만 제공합니다.'))}</p><table><thead><tr><th>키</th><th>목적</th><th>명령</th><th>성공 기준</th></tr></thead><tbody>{local_preflight_command_rows}</tbody></table><pre>{html.escape(local_preflight_commands)}</pre></section>
 <section class="card warning"><h2>카메라 품질 게이트 실측 근거</h2><p class="small">서버 수신 지표가 있어도 브라우저의 <code>/cctv-live</code> 실제 표시 화면을 확인하기 전에는 게이트를 통과로 표시하지 않습니다.</p><table><thead><tr><th>지표</th><th>현재 값</th><th>판정</th></tr></thead><tbody>
 <tr><td>서버 수신 FPS</td><td>{html.escape(str(gate_metrics.get('server_ingress_fps')))}</td><td>{'기준 근접' if gate_metrics.get('server_ingress_fps', 0) >= 29.5 else '실측 대기/미달'}</td></tr>
 <tr><td>샘플 수</td><td>{html.escape(str(gate_metrics.get('sample_count')))}</td><td>{'충분' if gate_metrics.get('sample_count', 0) >= 2 else '실측 대기'}</td></tr>

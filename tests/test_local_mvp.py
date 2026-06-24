@@ -1254,6 +1254,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("준비 전 차단", model_html)
         self.assertIn("모델 준비 runbook", model_html)
         self.assertIn("YOLO 로컬 적용 preflight", model_html)
+        self.assertIn("안전 실행 명령", model_html)
+        self.assertIn("명령은 서버 로컬 검증과 읽기 전용 상태 확인만 수행", model_html)
         self.assertIn("모델 공개 상태 해석표", model_html)
         self.assertIn("운영자용 YOLO 공개 상태 요약", model_html)
         self.assertIn("모델 운영 상태 카드", model_html)
@@ -1549,6 +1551,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(local_preflight["camera_gate_passed"])
         self.assertFalse(local_preflight["completion_claim_allowed"])
         self.assertIn("python3 -m unittest discover -s tests -v", local_preflight["copy_safe_commands"])
+        self.assertEqual(
+            [step["key"] for step in local_preflight["command_steps"]],
+            ["syntax_check", "unit_tests", "model_public_state", "local_preflight"],
+        )
+        self.assertTrue(all(step["safe_before_model_file"] for step in local_preflight["command_steps"]))
+        self.assertIn("모델 다운로드/유료 GPU 생성/비밀 출력은 포함하지 않습니다", local_preflight["command_policy_ko"])
+        self.assertEqual(
+            dashboard_state["model_local_preflight_packet"]["command_steps"],
+            local_preflight["command_steps"],
+        )
         self.assertFalse(local_preflight["privacy"]["contains_model_absolute_path"])
         self.assertFalse(local_preflight["privacy"]["contains_secret_values"])
         self.assertEqual([row["key"] for row in local_preflight["rows"]], ["env_key", "model_file", "cpu_dependencies", "fallback_pipeline", "real_inference", "camera_quality_gate"])
