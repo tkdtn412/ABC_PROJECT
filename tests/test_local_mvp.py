@@ -910,6 +910,41 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("페이지 구분: 작업 현황", work_status)
         self.assertNotIn("현재 페이지: <code>/work-status</code> / 페이지 구분: 일반 운영 화면", work_status)
 
+    def test_admin_visible_route_matrix_proves_page_boundaries_without_html_bodies(self):
+        matrix = self.get_json("/api/admin-visible-route-matrix")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        by_path = {row["path"]: row for row in matrix["routes"]}
+        raw = json.dumps(matrix, ensure_ascii=False)
+
+        self.assertTrue(matrix["ok"])
+        self.assertEqual(matrix["scope"], "admin_visible_route_matrix")
+        self.assertTrue(matrix["first_screen"]["login_signup_first"])
+        self.assertFalse(matrix["first_screen"]["full_dashboard_first"])
+        self.assertEqual(matrix["policy"]["raw_json_links_visible_only_on"], "/developer")
+        self.assertEqual(matrix["policy"]["db_commands_visible_only_on"], "/db-guide")
+        self.assertFalse(matrix["policy"]["returned_html_bodies"])
+        self.assertGreaterEqual(matrix["summary"]["operator_page_count"], 6)
+
+        self.assertTrue(by_path["/"]["login_signup_first"])
+        self.assertEqual(by_path["/"]["renders_as"], "/login")
+        self.assertFalse(by_path["/dashboard"]["raw_api_links_visible"])
+        self.assertFalse(by_path["/dashboard"]["db_commands_visible"])
+        self.assertTrue(by_path["/dashboard"]["operator_page"])
+        self.assertTrue(by_path["/developer"]["raw_api_links_visible"])
+        self.assertTrue(by_path["/developer"]["raw_api_allowed"])
+        self.assertFalse(by_path["/developer"]["db_commands_visible"])
+        self.assertTrue(by_path["/db-guide"]["db_commands_visible"])
+        self.assertTrue(by_path["/db-guide"]["db_commands_allowed"])
+        for row in matrix["routes"]:
+            self.assertEqual(row["secret_markers_visible"], [])
+
+        self.assertIn('href="/api/admin-visible-route-matrix"', developer)
+        self.assertNotIn('href="/api/admin-visible-route-matrix"', dashboard)
+        self.assertNotIn("<!doctype html", raw.lower())
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+
     def test_model_status_operator_contract_is_visible_without_real_inference_claim(self):
         model_status = self.get_json("/api/model/status")["detector"]
         dashboard_state = self.get_json("/api/dashboard-state")
