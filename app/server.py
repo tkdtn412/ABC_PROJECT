@@ -1346,6 +1346,36 @@ def public_detector_summary() -> dict[str, Any]:
         f"fallback {'활성' if fallback_event_generation_active else '비활성'} · "
         "카메라 게이트 미통과"
     )
+    fallback_event_generation_readiness_contract = {
+        "scope": "fallback_event_generation_readiness_contract",
+        "ready_for_metadata_event": fallback_event_generation_active,
+        "endpoint": "/api/detect-metadata",
+        "accepted_input": "camera_id_and_metadata_json_only",
+        "required_metadata_fields": ["camera_available", "motion_score", "obstruction_score"],
+        "optional_metadata_fields": ["bbox", "event_cooldown_seconds", "roi"],
+        "uses_roi_and_cooldown_policy": True,
+        "frame_pixels_required": False,
+        "model_file_required": False,
+        "operator_status_ko": (
+            "metadata fallback 이벤트 입력 가능"
+            if fallback_event_generation_active
+            else "metadata fallback 이벤트 입력 전 detector 상태 점검 필요"
+        ),
+        "operator_next_step_ko": (
+            "카메라 sender가 최신 metadata를 보내면 ROI/중복 정책 후 이벤트를 생성합니다."
+            if fallback_event_generation_active
+            else "fallback detector 활성 상태와 event policy 설정을 먼저 확인하세요."
+        ),
+        "normal_operator_page": "/model",
+        "raw_json_link_visible_only_on": "/developer",
+        "privacy": {
+            "metadata_only": True,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_model_absolute_path": False,
+            "contains_auth_hashes": False,
+        },
+    }
     return {
         "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
         "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
@@ -1393,6 +1423,7 @@ def public_detector_summary() -> dict[str, Any]:
         "camera_gate_note_ko": "카메라 게이트는 별도 실측 기준(display FPS, frame_id 단조 증가, duplicate, latency)으로 통과해야 합니다.",
         "event_pipeline_ready": fallback_event_generation_active or bool(status.get("real_model_inference_active")),
         "fallback_event_generation_active": fallback_event_generation_active,
+        "fallback_event_generation_readiness_contract": fallback_event_generation_readiness_contract,
         "event_generation_endpoint": "/api/detect-metadata",
         "real_inference_claim_allowed": bool(status.get("real_model_inference_active")),
         "model_operator_gate": model_operator_gate,
@@ -11419,6 +11450,7 @@ refreshCurrentSession();
 <tr><td>파이프라인 활성</td><td>{'활성' if pipeline['pipeline_active'] else '점검 필요'}</td><td>{html.escape(str(pipeline['operator_state_ko']))}</td></tr>
 <tr><td>허용 metadata</td><td>{html.escape(', '.join(pipeline['input_contract']['metadata_fields']))}</td><td>프레임 픽셀/로컬 경로 없이 판단</td></tr>
 <tr><td>ROI/중복 정책</td><td>활성 가능</td><td>카메라 설정의 roi와 event_cooldown_seconds 기준</td></tr>
+<tr><td>fallback readiness 계약</td><td>{html.escape(str((detector.get('fallback_event_generation_readiness_contract') or {}).get('operator_status_ko') or '확인 필요'))}</td><td>{html.escape(str((detector.get('fallback_event_generation_readiness_contract') or {}).get('operator_next_step_ko') or 'metadata fallback 상태 확인'))}</td></tr>
 <tr><td>fallback 계약</td><td>{html.escape(str(fallback_contract['contract_version']))}</td><td>{html.escape(str(fallback_contract['operator_summary_ko']))}</td></tr>
 <tr><td>필수 입력</td><td>{html.escape(', '.join(fallback_contract['request_contract']['required_fields']))}</td><td>metadata만 사용, 프레임/경로/모델 경로 불필요</td></tr>
 <tr><td>fallback dry-run smoke</td><td>{html.escape(str(fallback_smoke['operator_status_ko']))}</td><td>DB 행을 만들지 않고 metadata→policy→event 후보 경로를 점검</td></tr>
