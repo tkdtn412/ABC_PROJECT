@@ -4575,6 +4575,38 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_admin_post_restart_smoke_summary_is_developer_only_and_local_authoritative(self):
+        summary = self.get_json("/api/admin-post-restart-smoke-summary")
+        raw = json.dumps(summary, ensure_ascii=False)
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+
+        self.assertTrue(summary["ok"])
+        self.assertEqual(summary["scope"], "admin_post_restart_smoke_summary")
+        self.assertEqual(summary["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(summary["local_base_url"], f"http://127.0.0.1:{self.port}/")
+        self.assertEqual(summary["wifi_health_url"], "http://32.192.196.129:9620/api/health")
+        self.assertTrue(summary["required_api_smoke_ok"])
+        self.assertTrue(summary["required_html_smoke_ok"])
+        self.assertEqual(summary["failed_local_paths"], [])
+        for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status"):
+            self.assertIn(path, summary["required_api_smoke"])
+        for path in ("/", "/login", "/dashboard", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/db-guide", "/work-status"):
+            self.assertIn(path, summary["required_html_smoke"])
+        self.assertFalse(summary["wifi_health"]["checked"])
+        self.assertIn("네트워크 경로/방화벽 문제", summary["wifi_health"]["timeout_when_local_ok_means_ko"])
+        self.assertTrue(summary["policy"]["developer_page_only"])
+        self.assertTrue(summary["policy"]["local_health_summary_dashboard_state_status_required"])
+        self.assertTrue(summary["policy"]["wifi_health_is_informational_when_local_ok"])
+        self.assertIn("Wi-Fi health는 별도 네트워크 경로 확인 항목", summary["operator_message_ko"])
+        self.assertIn('href="/api/admin-post-restart-smoke-summary"', developer_html)
+        self.assertNotIn('href="/api/admin-post-restart-smoke-summary"', dashboard_html)
+        self.assertFalse(summary["privacy"]["contains_auth_hashes"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_network_health_links_are_developer_only_and_privacy_safe(self):
         links = self.get_json("/api/network/health-links")
         summary = self.get_json("/api/network/health-summary")
