@@ -6937,12 +6937,17 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(generation["latest_detector_event"]["backend_type"], "metadata_fallback")
         self.assertTrue(generation["latest_detector_event"]["fallback_detector_active"])
         self.assertFalse(generation["latest_detector_event"]["real_model_inference_active"])
+        self.assertEqual(
+            generation["latest_verified_event_ko"],
+            f"이벤트 #{detected['event']['id']} · model-summary-cam · new",
+        )
         self.assertEqual(generation["operator_status_ko"], "최근 metadata fallback 이벤트 생성 확인됨")
         self.assertEqual(generation["raw_json_link_visible_only_on"], "/developer")
         self.assertEqual(generation["normal_operator_page"], "/model")
         self.assertTrue(generation["privacy"]["metadata_only"])
         self.assertEqual(direct_generation["generation"]["latest_detector_event"]["event"]["id"], detected["event"]["id"])
         self.assertEqual(direct_generation["generation"]["fallback_detector_event_count"], 1)
+        self.assertEqual(direct_generation["generation"]["latest_verified_event_ko"], generation["latest_verified_event_ko"])
         self.assertEqual(readiness["scope"], "model_event_generation_readiness")
         self.assertTrue(readiness["ready_for_metadata_event"])
         self.assertTrue(readiness["fallback_pipeline_active"])
@@ -6961,6 +6966,10 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("최근 fallback 이벤트 생성", model_html)
         self.assertIn("<tr><td>최근 detector 이벤트</td><td>1건</td><td>최근 metadata fallback 이벤트 생성 확인됨</td></tr>", model_html)
+        self.assertIn(
+            f"<tr><td>최근 검증 이벤트</td><td>이벤트 #{detected['event']['id']} · model-summary-cam · new</td><td>생성된 DB 이벤트 ID, 카메라, 처리 상태를 한 줄로 확인</td></tr>",
+            model_html,
+        )
         self.assertIn("<tr><td>최근 detector 카메라</td><td>model-summary-cam</td><td>model-summary-cam 1건</td></tr>", model_html)
         self.assertIn("<tr><td>fallback 생성 이벤트</td><td>1건</td><td>모델 파일 없이 metadata fallback 경로가 이벤트 DB까지 연결됨</td></tr>", model_html)
         self.assertIn("<tr><td>실제 추론 이벤트</td><td>0건</td><td>0건이면 실제 YOLO 완료로 주장하지 않음</td></tr>", model_html)

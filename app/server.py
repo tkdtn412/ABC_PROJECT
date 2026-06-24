@@ -3210,12 +3210,19 @@ def public_model_event_generation_summary(db_path: Path, *, limit: int = 5) -> d
         if len(detector_events) >= bounded_limit:
             break
     latest = detector_events[0] if detector_events else None
+    latest_event = latest["event"] if latest else None
+    latest_verified_event_ko = (
+        f"이벤트 #{latest_event['id']} · {latest_event['camera_id']} · {latest_event['status']}"
+        if latest_event
+        else "최근 detector 이벤트 없음"
+    )
     return {
         "scope": "model_event_generation_summary",
         "generated_at": utc_now(),
         "event_generation_endpoint": "/api/detect-metadata",
         "recent_detector_event_count": len(detector_events),
-        "latest_detector_camera_id": latest["event"]["camera_id"] if latest else None,
+        "latest_detector_camera_id": latest_event["camera_id"] if latest_event else None,
+        "latest_verified_event_ko": latest_verified_event_ko,
         "per_camera_detector_event_counts": [
             {"camera_id": camera_id, "count": count}
             for camera_id, count in sorted(per_camera_counts.items(), key=lambda item: (-item[1], item[0]))
@@ -13768,6 +13775,7 @@ refreshCurrentSession();
 <section class="card ok"><h2>fallback 운영 패킷</h2><p class="small">metadata fallback 경로를 입력 준비, dry-run, 최근 생성, 미해결 처리 큐로 묶어 운영자가 한 화면에서 판단합니다. raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>판정</th><th>화면</th></tr></thead><tbody>{fallback_packet_rows}</tbody></table><p class="small">{html.escape(str(fallback_operator_packet['operator_status_ko']))} · 다음 조치: {html.escape(str(fallback_operator_packet['next_step_ko']))}</p></section>
 <section class="card ok"><h2>최근 fallback 이벤트 생성</h2><p class="small">metadata detector가 실제 이벤트 DB 행으로 이어졌는지 운영자가 확인하는 요약입니다. 이벤트 원문/모델 경로/프레임 경로는 표시하지 않고, raw JSON은 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>상태</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>최근 detector 이벤트</td><td>{html.escape(str(event_generation['recent_detector_event_count']))}건</td><td>{html.escape(str(event_generation['operator_status_ko']))}</td></tr>
+<tr><td>최근 검증 이벤트</td><td>{html.escape(str(event_generation.get('latest_verified_event_ko') or '최근 detector 이벤트 없음'))}</td><td>생성된 DB 이벤트 ID, 카메라, 처리 상태를 한 줄로 확인</td></tr>
 <tr><td>최근 detector 카메라</td><td>{html.escape(str(event_generation.get('latest_detector_camera_id') or '기록 없음'))}</td><td>{html.escape(', '.join(f"{row['camera_id']} {row['count']}건" for row in event_generation.get('per_camera_detector_event_counts', [])) or '카메라별 기록 없음')}</td></tr>
 <tr><td>fallback 생성 이벤트</td><td>{html.escape(str(event_generation['fallback_detector_event_count']))}건</td><td>모델 파일 없이 metadata fallback 경로가 이벤트 DB까지 연결됨</td></tr>
 <tr><td>실제 추론 이벤트</td><td>{html.escape(str(event_generation['real_inference_event_count']))}건</td><td>0건이면 실제 YOLO 완료로 주장하지 않음</td></tr>
