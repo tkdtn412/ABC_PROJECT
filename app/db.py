@@ -166,13 +166,19 @@ def _parse_utc(value: str) -> datetime | None:
 def connect(db_path: str | Path) -> sqlite3.Connection:
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30.0)
     conn.row_factory = sqlite3.Row
+    # Frequent camera heartbeats/live-state polling can briefly overlap writes.
+    # Give SQLite time to wait instead of throwing transient "database is locked".
+    conn.execute("pragma busy_timeout=30000")
+    conn.execute("pragma foreign_keys=ON")
     return conn
 
 
 def init_db(db_path: str | Path) -> None:
     with connect(db_path) as conn:
+        conn.execute("pragma journal_mode=WAL")
+        conn.execute("pragma synchronous=NORMAL")
         conn.executescript(SCHEMA)
         _migrate_schema(conn)
         conn.executescript(INDEX_SCHEMA)

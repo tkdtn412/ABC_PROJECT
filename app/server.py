@@ -23,6 +23,7 @@ from app.db import (
     create_event,
     create_session,
     get_auth_summary,
+    get_camera,
     get_camera_heartbeat_summary,
     get_camera_event_summary,
     create_user,
