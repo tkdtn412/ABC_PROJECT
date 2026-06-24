@@ -2171,6 +2171,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("사용자/세션 집계", rendered)
         self.assertIn("select (select count(*) from users) as user_count, (select count(*) from sessions where revoked_at is null) as non_revoked_session_count", rendered)
         self.assertIn("non_revoked_session_count", json.dumps(guide, ensure_ascii=False))
+        self.assertIn("SQLite 보조 파일 주의", rendered)
+        self.assertIn("local_storage/abc_road_cctv.db-wal", rendered)
+        self.assertIn("local_storage/abc_road_cctv.db-shm", rendered)
+        self.assertIn("읽기 전용 조회 대상은 항상 <code>local_storage/abc_road_cctv.db</code>", rendered)
+        self.assertEqual(
+            [item["path"] for item in guide["sqlite_sidecar_files"]],
+            ["local_storage/abc_road_cctv.db-wal", "local_storage/abc_road_cctv.db-shm"],
+        )
+        self.assertFalse(guide["sidecar_policy"]["delete_or_commit_sidecars"])
+        self.assertEqual(guide["sidecar_policy"]["read_only_open_target"], "local_storage/abc_road_cctv.db")
         self.assertIn("매니저 DB 점검 runbook", rendered)
         self.assertIn("<th>순서</th><th>확인</th><th>명령</th><th>정상 기준</th><th>공유 범위</th>", rendered)
         self.assertIn("<td>1</td><td>서버 health 확인</td><td><code>curl -fsS http://127.0.0.1:9620/api/health</code></td><td>status ok</td><td>HTTP 200 여부만 공유</td>", rendered)
@@ -3510,6 +3520,11 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertTrue(inspection["db_exists"])
         self.assertEqual(inspection["db_path"], "local_storage/abc_road_cctv.db")
+        self.assertEqual(
+            [item["path"] for item in inspection["sqlite_sidecar_files"]],
+            ["local_storage/abc_road_cctv.db-wal", "local_storage/abc_road_cctv.db-shm"],
+        )
+        self.assertTrue(all("직접 열거나 삭제하지 않습니다" in item["purpose_ko"] for item in inspection["sqlite_sidecar_files"]))
         self.assertIn("check_9620_health_first", inspection["manager_check_steps"])
         self.assertIn("run_sqlite3_readonly_from_project_root", inspection["manager_check_steps"])
         self.assertIn("inspect_tables_counts_and_operational_rows", inspection["manager_check_steps"])
@@ -3550,6 +3565,8 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertEqual(guide["scope"], "manager_db_read_only_guide")
         self.assertEqual(guide["db_path"], "local_storage/abc_road_cctv.db")
+        self.assertEqual(guide["sidecar_policy"]["read_only_open_target"], "local_storage/abc_road_cctv.db")
+        self.assertFalse(guide["sidecar_policy"]["delete_or_commit_sidecars"])
         self.assertEqual(guide["visible_page"], "/db-guide")
         self.assertEqual(guide["raw_json_link_visible_only_on"], "/developer")
         self.assertIn("check_9620_health_first", guide["steps"])

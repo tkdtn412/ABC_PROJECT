@@ -4218,10 +4218,21 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
     """Return manager-safe SQLite table metadata without secret columns or row values."""
     db_path = Path(db_path)
     relative_db_path = "local_storage/abc_road_cctv.db"
+    sidecar_files = [
+        {
+            "path": "local_storage/abc_road_cctv.db-wal",
+            "purpose_ko": "SQLite WAL 저널 파일입니다. DB가 켜져 있을 때 생길 수 있으며 직접 열거나 삭제하지 않습니다.",
+        },
+        {
+            "path": "local_storage/abc_road_cctv.db-shm",
+            "purpose_ko": "SQLite 공유 메모리 보조 파일입니다. DB가 켜져 있을 때 생길 수 있으며 직접 열거나 삭제하지 않습니다.",
+        },
+    ]
     if not db_path.exists():
         return {
             "db_exists": False,
             "db_path": relative_db_path,
+            "sqlite_sidecar_files": sidecar_files,
             "tables": [],
             "table_count": 0,
             "manager_check_steps": [
@@ -4267,6 +4278,7 @@ def public_db_inspection(db_path: Path) -> dict[str, Any]:
     return {
         "db_exists": True,
         "db_path": relative_db_path,
+        "sqlite_sidecar_files": sidecar_files,
         "tables": tables,
         "table_count": len(tables),
         "safe_read_only_commands": [
@@ -4375,6 +4387,21 @@ def public_db_guide() -> dict[str, Any]:
         "mode": RUNTIME_MODE,
         "scope": "manager_db_read_only_guide",
         "db_path": "local_storage/abc_road_cctv.db",
+        "sqlite_sidecar_files": [
+            {
+                "path": "local_storage/abc_road_cctv.db-wal",
+                "purpose_ko": "WAL 저널 파일로 앱 실행 중 생성될 수 있으며 직접 열거나 삭제하지 않습니다.",
+            },
+            {
+                "path": "local_storage/abc_road_cctv.db-shm",
+                "purpose_ko": "SQLite 공유 메모리 보조 파일로 앱 실행 중 생성될 수 있으며 직접 열거나 삭제하지 않습니다.",
+            },
+        ],
+        "sidecar_policy": {
+            "manager_action_ko": "db, db-wal, db-shm 파일은 한 세트로 취급하고 점검 중 삭제/이동하지 않습니다.",
+            "read_only_open_target": "local_storage/abc_road_cctv.db",
+            "delete_or_commit_sidecars": False,
+        },
         "visible_page": "/db-guide",
         "raw_json_link_visible_only_on": "/developer",
         "steps": [
@@ -10758,6 +10785,13 @@ def _db_guide_content(db_path: Path) -> str:
         "</tr>"
         for item in preview_plan
     )
+    sidecar_rows = "".join(
+        "<tr>"
+        f"<td><code>{html.escape(str(item.get('path', '')))}</code></td>"
+        f"<td>{html.escape(str(item.get('purpose_ko', '')))}</td>"
+        "</tr>"
+        for item in inspection.get("sqlite_sidecar_files", [])
+    )
     if inspection.get("db_exists"):
         table_rows = "".join(
             "<tr>"
@@ -10783,6 +10817,7 @@ def _db_guide_content(db_path: Path) -> str:
 <section class="card warning"><h2>SQLite DB 파일</h2><p><code>{db_path_text}</code></p><p class="small">운영 UI와 API는 password/session hash, 실제 토큰, 로컬 프레임/영상 경로를 노출하지 않습니다. 터미널에서도 아래 안전 조회 예시만 사용합니다.</p><p class="small">안내 별칭: <code>/db</code>, <code>/database</code>, <code>/database-guide</code>, <code>/manager-db</code>도 이 페이지로 연결됩니다.</p></section>
 <div class="grid"><section class="card"><div class="label">DB 파일 상태</div><div class="metric">{db_exists_text}</div><p class="small"><code>{db_path_text}</code></p></section><section class="card"><div class="label">테이블 수</div><div class="metric">{table_count_text}</div><p class="small">SQLite schema에서 확인한 일반 테이블 수</p></section><section class="card ok"><div class="label">매니저 확인 상태</div><div class="metric">안전</div><p class="small">{html.escape(manager_status_text)} / {html.escape(manager_next_step_text)}</p></section><section class="card ok"><div class="label">행 값 표시</div><div class="metric">안 함</div><p class="small">테이블명, 행 수, 공개 컬럼 메타데이터만 표시</p></section></div>
 {table_summary}
+<section class="card warning"><h2>SQLite 보조 파일 주의</h2><p class="small">앱 서버가 WAL 모드로 DB를 사용할 때 <code>.db-wal</code>, <code>.db-shm</code> 파일이 함께 보일 수 있습니다. 매니저 점검 중에는 이 파일들을 삭제하거나 따로 이동하지 않고, 읽기 전용 조회 대상은 항상 <code>local_storage/abc_road_cctv.db</code>로 둡니다.</p><table><thead><tr><th>파일</th><th>처리 원칙</th></tr></thead><tbody>{sidecar_rows}</tbody></table></section>
 <section class="card ok"><h2>DB 빠른 확인 절차</h2><ol><li>9620 서버가 떠 있는지 먼저 <code>/api/health</code>로 확인합니다.</li><li>터미널에서 프로젝트 루트로 이동한 뒤 아래 <code>sqlite3 -readonly</code> 명령만 실행합니다.</li><li>결과를 공유할 때는 카메라 ID, 이벤트 상태, 시간 같은 운영 컬럼만 공유하고 인증 검증값이나 로컬 파일 경로는 제외합니다.</li></ol></section>
 <section class="card ok"><h2>보고용 최소 확인 결과</h2><p class="small">매니저가 DB 점검 결과를 보고할 때는 아래 항목만 적습니다. 행 원문, 인증 검증값, 세션 원문, 로컬 캡처 경로는 보고하지 않습니다.</p><table><thead><tr><th>보고 항목</th><th>허용 값</th><th>확인 명령 위치</th></tr></thead><tbody><tr><td>DB 파일 상태</td><td>있음/없음</td><td>상단 DB 파일 상태 카드</td></tr><tr><td>테이블 수</td><td>일반 테이블 개수</td><td>현재 DB 안전 요약</td></tr><tr><td>카메라 운영 상태</td><td>camera_id, name, status, last_seen_at</td><td>테이블별 빠른 읽기 명령</td></tr><tr><td>이벤트 처리 상태</td><td>id, camera_id, label, risk, status, created_at</td><td>테이블별 빠른 읽기 명령</td></tr><tr><td>세션 안전 요약</td><td>id, user_id, created_at, expires_at, revoked_at</td><td>테이블별 빠른 읽기 명령</td></tr></tbody></table></section>
 <section class="card ok"><h2>읽기 전용 사전 환경 점검</h2><p class="small">DB 내용을 열기 전에 프로젝트 루트, DB 파일 존재, sqlite3 CLI 사용 가능 여부를 먼저 확인합니다. 이 단계도 값을 출력하지 않는 안전 점검입니다.</p><pre>pwd
