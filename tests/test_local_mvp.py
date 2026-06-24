@@ -7345,6 +7345,30 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_model_status_endpoint_has_top_level_operator_summary_without_paths(self):
+        response = self.get_json("/api/model/status")
+        detector = response["detector"]
+        model_status = response["model_status"]
+        raw = json.dumps(response, ensure_ascii=False)
+
+        self.assertEqual(model_status["public_state"], detector["public_state"])
+        self.assertEqual(model_status["backend_type"], detector["backend_type"])
+        self.assertEqual(model_status["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertTrue(model_status["fallback_event_generation_active"])
+        self.assertFalse(model_status["real_model_inference_active"])
+        self.assertFalse(model_status["camera_gate_passed"])
+        self.assertEqual(model_status["normal_operator_page"], "/model")
+        self.assertEqual(model_status["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(response["operator_summary"]["next_route"], detector["operator_next_route"])
+        self.assertFalse(response["operator_summary"]["completion_claim_allowed"])
+        self.assertTrue(response["policy"]["do_not_create_paid_gpu_or_cloud"])
+        self.assertTrue(response["policy"]["do_not_download_large_weights_automatically"])
+        self.assertFalse(model_status["privacy"]["contains_model_absolute_path"])
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_overlay_contract_is_visible_and_developer_raw_only(self):
         contract = self.get_json("/api/model/overlay-contract")["contract"]
         state = self.get_json("/api/dashboard-state")

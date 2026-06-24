@@ -1560,6 +1560,53 @@ def public_detector_summary() -> dict[str, Any]:
     }
 
 
+def public_model_status_response() -> dict[str, Any]:
+    """Return a client-friendly model status payload while preserving detector compatibility."""
+    detector = public_detector_summary()
+    model_status = {
+        "public_state": detector.get("public_state"),
+        "model_status": detector.get("model_status"),
+        "yolo_status": detector.get("yolo_status"),
+        "backend_type": detector.get("backend_type"),
+        "model_path_configured": bool(detector.get("model_path_configured")),
+        "model_file_present": bool(detector.get("model_file_present")),
+        "dependency_status": detector.get("dependency_status"),
+        "fallback_detector_active": bool(detector.get("fallback_detector_active")),
+        "fallback_event_generation_active": bool(detector.get("fallback_event_generation_active")),
+        "real_model_inference_active": bool(detector.get("real_model_inference_active")),
+        "camera_gate_passed": bool(detector.get("camera_gate_passed")),
+        "operator_status_ko": detector.get("operator_status_ko"),
+        "operator_next_step_ko": detector.get("operator_next_step_ko"),
+        "operator_next_route": detector.get("operator_next_route"),
+        "event_generation_endpoint": detector.get("event_generation_endpoint"),
+        "raw_json_link_visible_only_on": "/developer",
+        "normal_operator_page": "/model",
+        "privacy": {
+            "contains_model_absolute_path": False,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_auth_hashes": False,
+        },
+    }
+    return {
+        "detector": detector,
+        "model_status": model_status,
+        "operator_summary": {
+            "one_line_ko": detector.get("operator_one_line_ko"),
+            "next_step_ko": detector.get("operator_next_step_ko"),
+            "next_route": detector.get("operator_next_route"),
+            "completion_claim_allowed": bool(detector.get("real_inference_claim_allowed"))
+            and bool(detector.get("camera_gate_passed")),
+        },
+        "policy": {
+            "do_not_download_large_weights_automatically": True,
+            "do_not_create_paid_gpu_or_cloud": True,
+            "real_inference_claim_requires_camera_gate": True,
+            "raw_json_link_visible_only_on": "/developer",
+        },
+    }
+
+
 def yolo_assignment_summary(path: Path = YOLO_ASSIGNMENT_PATH) -> dict[str, Any]:
     """Return manager-issued YOLO work assignment state without exposing raw runtime data."""
     default = {
@@ -15640,7 +15687,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/cameras/heartbeat-retention":
             self.send_json(public_camera_heartbeat_retention(self.db_path))
         elif path in ("/api/detector/status", "/api/model/status"):
-            self.send_json({"detector": public_detector_summary()})
+            self.send_json(public_model_status_response())
         elif path == "/api/model/event-pipeline":
             self.send_json({"pipeline": public_model_event_pipeline()})
         elif path == "/api/detect-metadata/contract":
