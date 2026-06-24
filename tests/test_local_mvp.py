@@ -6730,6 +6730,45 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("/home/ubuntu", raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_model_overlay_contract_is_visible_and_developer_raw_only(self):
+        contract = self.get_json("/api/model/overlay-contract")["contract"]
+        state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps(contract, ensure_ascii=False)
+
+        self.assertEqual(contract["scope"], "model_overlay_contract")
+        self.assertEqual(contract["normal_operator_page"], "/model")
+        self.assertEqual(contract["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(contract["overlay_active"])
+        self.assertFalse(contract["real_model_inference_active"])
+        self.assertTrue(contract["fallback_detector_active"])
+        self.assertIn(contract["public_state"], {"not_configured", "model_missing", "real_inference_disabled"})
+        self.assertIn("bbox_xyxy", contract["allowed_overlay_fields"])
+        self.assertIn("bbox_normalized", contract["allowed_overlay_fields"])
+        self.assertTrue(contract["display_policy"]["never_block_video_stream"])
+        self.assertTrue(contract["display_policy"]["completion_requires_camera_gate"])
+        self.assertTrue(contract["privacy"]["boxes_only"])
+        self.assertFalse(contract["privacy"]["contains_frame_pixels"])
+        self.assertFalse(contract["privacy"]["contains_frame_file_paths"])
+        self.assertEqual(state["model_overlay_contract"]["scope"], contract["scope"])
+        self.assertEqual(public_status["model_overlay_contract"]["public_state"], contract["public_state"])
+
+        self.assertIn("YOLO 오버레이 공개 계약", model_html)
+        self.assertIn("<h3>공개 가능 overlay 필드</h3>", model_html)
+        self.assertIn("<h3>공개 금지 필드</h3>", model_html)
+        self.assertIn("<td><code>bbox_xyxy</code></td><td>공개 가능</td>", model_html)
+        self.assertIn("<td><code>frame_pixels</code></td><td>공개 금지</td>", model_html)
+        self.assertNotIn('href="/api/model/overlay-contract"', model_html)
+        self.assertNotIn('href="/api/model/overlay-contract"', dashboard_html)
+        self.assertIn('href="/api/model/overlay-contract"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_event_generation_summary_tracks_fallback_events_in_dashboard_state_and_html(self):
         detected = self.post_json(
             "/api/detect-metadata",
