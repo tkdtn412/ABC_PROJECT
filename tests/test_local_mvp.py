@@ -957,6 +957,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         safe_start_checklist = self.get_json("/api/model/safe-start-checklist")["checklist"]
         next_safe_work = self.get_json("/api/model/next-safe-work")["next_safe_work"]
+        operator_next_step = self.get_json("/api/model/operator-next-step")["next_step"]
         operator_next_queue = self.get_json("/api/model/operator-next-queue")["queue"]
         claim_guard = self.get_json("/api/model/claim-guard")["guard"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
@@ -1171,6 +1172,19 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>fallback 이벤트 경로</td><td>활성</td>", model_html)
         self.assertIn('href="/api/model/next-safe-work"', developer_html)
         self.assertNotIn('href="/api/model/next-safe-work"', model_html)
+        self.assertEqual(operator_next_step["scope"], "model_operator_next_step")
+        self.assertEqual(operator_next_step["normal_operator_page"], "/model")
+        self.assertEqual(operator_next_step["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(operator_next_step["next_step"], next_safe_work["next_step"])
+        self.assertEqual(operator_next_step["label_ko"], "모델 경로 설정")
+        self.assertEqual(operator_next_step["state_ko"], "미설정")
+        self.assertEqual(operator_next_step["route"], "/model")
+        self.assertTrue(operator_next_step["fallback_event_generation_active"])
+        self.assertFalse(operator_next_step["completion_claim_allowed"])
+        self.assertFalse(operator_next_step["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(operator_next_step["privacy"]["contains_private_paths"])
+        self.assertIn('href="/api/model/operator-next-step"', developer_html)
+        self.assertNotIn('href="/api/model/operator-next-step"', model_html)
         self.assertEqual(operator_next_queue["scope"], "model_operator_next_queue")
         self.assertEqual(operator_next_queue["normal_operator_page"], "/model")
         self.assertEqual(operator_next_queue["raw_json_link_visible_only_on"], "/developer")
