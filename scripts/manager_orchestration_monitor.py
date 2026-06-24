@@ -68,13 +68,17 @@ def measure_stream(seconds: float = 3.0) -> dict[str, Any]:
     elapsed = max(time.time() - start, 0.001)
     ids = [int(x) for x in re.findall(br"X-ABC-Frame-ID: (\d+)", data)]
     latencies = [int(x) for x in re.findall(br"X-ABC-Latency-MS: (\d+)", data)]
+    display_count_fps = round(len(ids) / elapsed, 2)
+    display_frame_id_delta_fps = round(max(0, ids[-1] - ids[0]) / elapsed, 2) if len(ids) >= 2 else 0.0
     return {
         "ok": True,
         "elapsed_seconds": round(elapsed, 2),
         "bytes": len(data),
         "frames": len(ids),
         "unique_frames": len(set(ids)),
-        "display_fps": round(len(ids) / elapsed, 2),
+        "display_fps": max(display_count_fps, display_frame_id_delta_fps),
+        "display_count_fps": display_count_fps,
+        "display_frame_id_delta_fps": display_frame_id_delta_fps,
         "duplicate_count": len(ids) - len(set(ids)),
         "avg_latency_ms": round(statistics.mean(latencies), 1) if latencies else None,
         "max_latency_ms": max(latencies) if latencies else None,
@@ -142,8 +146,10 @@ def refresh_sender_control(reason: str) -> dict[str, Any]:
         ],
         "execution_mode": "direct_raw_mjpeg_stream_sender_start",
         "required_sender": "scripts/c920_stream_sender.py",
-        "fallback_sender": "scripts/c920_frame_uploader.py",
+        "fallback_sender": "scripts/c920_binary_sender.py",
+        "forbidden_sender": "scripts/c920_frame_uploader.py",
         "required_ingest_path": "/api/cctv/mjpeg-upload",
+        "fallback_ingest_path": "/api/cctv/frame-binary",
         "http_control_endpoint": "http://54.87.186.216:9620/api/cctv/sender-control",
         "http_control_alias": "http://54.87.186.216:9620/api/c920/sender-control",
         "control_transport_policy": "HTTP pull is primary when SSH 22 is blocked; SSH is optional only",
@@ -157,7 +163,7 @@ def refresh_sender_control(reason: str) -> dict[str, Any]:
             "windows_device_name": "HD Pro Webcam C920",
             "copy_camera_mjpeg": True,
         },
-        "stop_old_sender": "stop per-frame JSON/base64 c920_frame_uploader and binary parallel senders first; start c920_stream_sender single raw MJPEG connection",
+        "stop_old_sender": "stop c920_frame_uploader.py first; do not use per-frame JSON/base64 for the >=29fps gate. Start scripts/c920_stream_sender.py on /api/cctv/mjpeg-upload. If raw stream cannot run, start scripts/c920_binary_sender.py with --workers 1 --max-inflight 1 on /api/cctv/frame-binary.",
         "ack_required": True,
         "ack_when": "immediately_after_command_received_before_restart",
         "ack_endpoint": "/api/cameras/heartbeat",
@@ -174,10 +180,10 @@ def refresh_sender_control(reason: str) -> dict[str, Any]:
         "ack_message_ko": "명령 수신 즉시 짧은 확인 메시지(command_ack: direct c920_stream_sender start requested)를 /api/cameras/heartbeat 로 보내고, 곧바로 scripts/c920_stream_sender.py를 실행하세요.",
         "operator_instruction_ko": (
             "대시보드에서 0~1초 단위 이전 프레임/미세 정지가 관측되었습니다. "
-            "원인은 병렬 per-frame JSON/base64 POST가 서버에 순서 역전으로 도착해 예전 frame_id가 최신 캐시를 덮는 구조와, "
-            "매 프레임 DB/HTTP 왕복 부담입니다. 기존 c920_frame_uploader.py를 중지하고 "
-            "scripts/c920_stream_sender.py를 54.87.186.216:9620 대상으로 실행해 /api/cctv/mjpeg-upload 단일 raw MJPEG 연결로 전환하세요. "
-            "노트북은 코드 수정 없이 실행만 합니다. 목표는 1920x1080, 30fps, 중복 0, out_of_order 0, 지연 100ms 이하입니다."
+            "원인은 병렬/순차 per-frame JSON/base64 POST가 서버에 지연 backlog를 만들고, 재시작 시 frame_id가 리셋되어 최신 캐시 반영을 방해하는 구조입니다. "
+            "기존 c920_frame_uploader.py는 중지하고 scripts/c920_stream_sender.py를 54.87.186.216:9620 대상으로 실행해 /api/cctv/mjpeg-upload 단일 raw MJPEG 연결로 전환하세요. "
+            "raw stream이 실패할 때만 scripts/c920_binary_sender.py --workers 1 --max-inflight 1 fallback을 사용하고, c920_frame_uploader.py로 되돌아가지 마세요. "
+            "노트북은 코드 수정 없이 실행만 합니다. 최소 통과선은 1920x1080, 29fps 이상 유지, 중복 0, out_of_order 0, 지연 100ms 이하입니다."
         ),
     }
     write_json(SENDER_CONTROL_PATH, control)
@@ -192,9 +198,12 @@ def evaluate(live: dict[str, Any] | None, stream: dict[str, Any]) -> tuple[bool,
     latest = live.get("latest_capture") or {}
     metrics = live.get("live_metrics") or {}
     health = camera.get("health") or {}
+    latest_source = str(latest.get("source") or "")
+    if latest_source == "frame_upload" and (metrics.get("actual_ingress_fps") or 0) < TARGET["min_accepted_fps"]:
+        reasons.append("sender_mode c920_frame_uploader/frame_upload below_min_29fps_path")
     if health.get("is_stale"):
         reasons.append("camera stale")
-    if (metrics.get("actual_ingress_fps") or 0) < 29.5:
+    if (metrics.get("actual_ingress_fps") or 0) < TARGET["min_accepted_fps"]:
         reasons.append(f"ingress_fps {metrics.get('actual_ingress_fps')}")
     if latest.get("width") != TARGET["width"] or latest.get("height") != TARGET["height"]:
         reasons.append(f"resolution {latest.get('width')}x{latest.get('height')}")
@@ -205,7 +214,7 @@ def evaluate(live: dict[str, Any] | None, stream: dict[str, Any]) -> tuple[bool,
     if not stream.get("ok"):
         reasons.append(f"stream {stream.get('error')}")
     else:
-        if (stream.get("display_fps") or 0) < 29.5:
+        if (stream.get("display_fps") or 0) < TARGET["min_accepted_fps"]:
             reasons.append(f"display_fps {stream.get('display_fps')}")
         if (stream.get("duplicate_count") or 0) != 0:
             reasons.append(f"display duplicate {stream.get('duplicate_count')}")

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -31,6 +32,7 @@ from app.detector import build_detector_from_env, manager_quality_loop_summary
 
 RUNTIME = ROOT / "runtime"
 LOGS = ROOT / "logs"
+DB_PATH = ROOT / "local_storage" / "abc_road_cctv.db"
 DEFAULT_PORT = 9520
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
 OLD_PROJECT_PATH = "/home/jjy_laptop/hrd/ABC_PROJECT/project_file"
@@ -499,6 +501,95 @@ def worker_cards(workers: dict[str, Any], *, now: datetime | None = None, includ
     return cards
 
 
+SENSITIVE_DB_COLUMNS = {"password_hash", "password_salt", "token_hash"}
+
+
+def db_erd_snapshot(db_path: Path = DB_PATH) -> dict[str, Any]:
+    """Return a live, read-only ERD snapshot for the operations dashboard."""
+    now = datetime.now(timezone.utc)
+    base: dict[str, Any] = {
+        "generated_at": now.isoformat(),
+        "generated_at_display": display_time(now),
+        "db_path": str(db_path),
+        "state": "missing",
+        "state_ko": "DB 파일 없음",
+        "tables": [],
+        "relationships": [],
+        "table_count": 0,
+        "relationship_count": 0,
+        "sensitive_column_hidden_count": len(SENSITIVE_DB_COLUMNS),
+        "privacy_note_ko": "비밀번호/세션 해시 같은 민감 컬럼명은 작업 현황 화면과 API에서 숨깁니다.",
+    }
+    if not db_path.exists():
+        return base
+    try:
+        uri = f"file:{db_path}?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=2.0) as conn:
+            conn.row_factory = sqlite3.Row
+            table_names = [
+                str(row["name"])
+                for row in conn.execute(
+                    "select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name"
+                ).fetchall()
+            ]
+            tables: list[dict[str, Any]] = []
+            relationships: list[dict[str, Any]] = []
+            for table_name in table_names:
+                columns = []
+                hidden_count = 0
+                for col in conn.execute(f'pragma table_info("{table_name}")').fetchall():
+                    column_name = str(col["name"])
+                    if column_name in SENSITIVE_DB_COLUMNS:
+                        hidden_count += 1
+                        continue
+                    columns.append(
+                        {
+                            "name": column_name,
+                            "type": str(col["type"] or ""),
+                            "primary_key": bool(col["pk"]),
+                            "required": bool(col["notnull"]),
+                            "default": col["dflt_value"],
+                        }
+                    )
+                try:
+                    row_count = int(conn.execute(f'select count(*) from "{table_name}"').fetchone()[0])
+                except sqlite3.Error:
+                    row_count = None
+                for fk in conn.execute(f'pragma foreign_key_list("{table_name}")').fetchall():
+                    relationships.append(
+                        {
+                            "from_table": table_name,
+                            "from_column": str(fk["from"]),
+                            "to_table": str(fk["table"]),
+                            "to_column": str(fk["to"]),
+                            "label": f'{table_name}.{fk["from"]} → {fk["table"]}.{fk["to"]}',
+                        }
+                    )
+                tables.append(
+                    {
+                        "name": table_name,
+                        "columns": columns,
+                        "hidden_sensitive_column_count": hidden_count,
+                        "row_count": row_count,
+                    }
+                )
+        base.update(
+            {
+                "state": "ready",
+                "state_ko": "실시간 읽기 가능",
+                "tables": tables,
+                "relationships": relationships,
+                "table_count": len(tables),
+                "relationship_count": len(relationships),
+                "db_mtime_display": display_time(datetime.fromtimestamp(db_path.stat().st_mtime, tz=timezone.utc)),
+            }
+        )
+        return base
+    except Exception as exc:
+        base.update({"state": "error", "state_ko": "DB 읽기 오류", "error": str(exc)})
+        return base
+
+
 def status_snapshot() -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     project = read_json(RUNTIME / "project_status.json", {})
@@ -508,6 +599,7 @@ def status_snapshot() -> dict[str, Any]:
     feature_worker = read_json(RUNTIME / "abc_road_feature_dev_status.json", {})
     gate = camera_gate_status()
     model = model_work_status()
+    db_erd = db_erd_snapshot()
     processes = process_details(now=now)
     ports = {str(p): port_state(p) for p in configured_ports()}
     return {
@@ -520,6 +612,7 @@ def status_snapshot() -> dict[str, Any]:
         "feature_worker": feature_worker,
         "camera_gate": gate,
         "model": model,
+        "db_erd": db_erd,
         "cost": cost,
         "codex": codex,
         "ports": ports,
@@ -991,6 +1084,72 @@ def codex_usage_html(codex: dict[str, Any]) -> str:
 </article>"""
 
 
+def db_erd_html(db_erd: dict[str, Any]) -> str:
+    tables = db_erd.get("tables") if isinstance(db_erd.get("tables"), list) else []
+    relationships = db_erd.get("relationships") if isinstance(db_erd.get("relationships"), list) else []
+    if db_erd.get("state") != "ready":
+        return f"""<article class="card db-erd-card warning"><h2>실시간 DB ERD</h2>
+  <div>{badge(db_erd.get('state') or 'unknown')}</div>
+  <p class="work-title">{html.escape(str(db_erd.get('state_ko') or 'DB 확인 필요'))}</p>
+  <p class="small">경로: {html.escape(str(db_erd.get('db_path') or DB_PATH))}</p>
+</article>"""
+    table_cards: list[str] = []
+    for table in tables:
+        columns = table.get("columns") if isinstance(table.get("columns"), list) else []
+        column_rows = []
+        for col in columns:
+            flags = []
+            if col.get("primary_key"):
+                flags.append("PK")
+            if col.get("required"):
+                flags.append("필수")
+            flag_text = f'<span class="erd-flags">{" · ".join(flags)}</span>' if flags else ""
+            column_rows.append(
+                f'<li><code>{html.escape(str(col.get("name")))}</code> '
+                f'<em>{html.escape(str(col.get("type") or "type 없음"))}</em>{flag_text}</li>'
+            )
+        hidden = int(table.get("hidden_sensitive_column_count") or 0)
+        if hidden:
+            column_rows.append(f'<li class="muted">보안 컬럼 {hidden}개 숨김</li>')
+        table_cards.append(
+            f'<section class="erd-table"><div class="row between"><h3>{html.escape(str(table.get("name")))}</h3>'
+            f'<span class="pill">행 {html.escape(str(table.get("row_count") if table.get("row_count") is not None else "확인 중"))}</span></div>'
+            f'<ul>{"".join(column_rows)}</ul></section>'
+        )
+    relation_rows = "".join(
+        f'<li><code>{html.escape(str(rel.get("from_table")))}.{html.escape(str(rel.get("from_column")))}</code> '
+        f'<span>→</span> <code>{html.escape(str(rel.get("to_table")))}.{html.escape(str(rel.get("to_column")))}</code></li>'
+        for rel in relationships
+    ) or '<li class="muted">외래키 관계가 없습니다.</li>'
+    return f"""<article class="card db-erd-card"><h2>실시간 DB ERD</h2>
+  <div class="row"><span>{badge(db_erd.get('state') or 'ready')}</span><span class="pill">테이블 {html.escape(str(db_erd.get('table_count')))}개</span><span class="pill">관계 {html.escape(str(db_erd.get('relationship_count')))}개</span><span class="pill">갱신 {html.escape(str(db_erd.get('generated_at_display')))}</span></div>
+  <p class="summary-text">현재 SQLite DB를 읽기 전용으로 바로 introspection한 ERD입니다. 대시보드 자동 갱신 때 같이 새로 읽습니다.</p>
+  <p class="small">DB 수정시각: {html.escape(str(db_erd.get('db_mtime_display') or '확인 중'))} · {html.escape(str(db_erd.get('privacy_note_ko') or '민감값은 표시하지 않습니다.'))}</p>
+  <div class="erd-layout"><div class="erd-tables">{"".join(table_cards)}</div><div class="erd-relations"><h3>관계선</h3><ul>{relation_rows}</ul><p class="small"><a href="/api/db-erd">/api/db-erd</a>에서 같은 실시간 구조를 JSON으로 확인할 수 있습니다.</p></div></div>
+</article>"""
+
+
+def render_db_erd_page(data: dict[str, Any] | None = None) -> bytes:
+    """Render a human-friendly standalone ERD page for direct browser use."""
+    db_erd = data if isinstance(data, dict) else db_erd_snapshot()
+    html_text = f"""<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{PROJECT_NAME} 실시간 DB ERD</title>
+<style>
+:root{{color-scheme:dark;--bg:#08090a;--panel:#0f1011;--surface:rgba(255,255,255,.045);--border:rgba(255,255,255,.08);--text:#f7f8f8;--muted:#8a8f98;--accent:#7170ff;--good:#27a644;--warn:#d99a27;--bad:#ef4444;}}
+*{{box-sizing:border-box}} body{{margin:0;background:radial-gradient(circle at 15% -10%,rgba(113,112,255,.18),transparent 35%),linear-gradient(180deg,#08090a,#0b0d10 40%,#08090a);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}}
+a{{color:#a8b0ff}} .page{{width:min(1440px,100%);margin:0 auto;padding:24px}} .hero{{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:14px}} h1{{font-size:clamp(30px,5vw,52px);line-height:1;margin:0 0 10px;letter-spacing:0}} h2{{font-size:20px;margin:0 0 14px}} h3{{font-size:15px;margin:0}} p{{line-height:1.55}} .muted,.small{{color:var(--muted);font-size:13px}} .card{{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:18px;box-shadow:inset 0 0 24px rgba(255,255,255,.015)}} .row{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}} .pill{{border:1px solid var(--border);border-radius:999px;padding:8px 12px;background:rgba(255,255,255,.03);color:#d0d6e0;font-size:13px}} .badge{{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:590;border:1px solid var(--border);color:var(--good);background:rgba(39,166,68,.12)}} .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}}
+.erd-layout{{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:14px;margin-top:14px}} .erd-tables{{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:12px}} .erd-table{{border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025);padding:12px}} .erd-table ul,.erd-relations ul{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px}} .erd-table li,.erd-relations li{{font-size:12px;color:#d0d6e0;display:flex;gap:7px;align-items:center;flex-wrap:wrap}} code{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#dce2ff}} .erd-table em{{font-style:normal;color:#8a8f98}} .erd-flags{{border:1px solid rgba(113,112,255,.35);color:#c4c8ff;border-radius:999px;padding:2px 6px;font-size:10px}} .erd-relations{{border:1px solid var(--border);border-radius:14px;background:rgba(113,112,255,.06);padding:12px;align-self:start}} .actions{{display:flex;gap:10px;flex-wrap:wrap}} .button{{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:9px 13px;background:rgba(255,255,255,.04);text-decoration:none;color:#dfe3ff}}
+@media (max-width:900px){{.page{{padding:16px}}.erd-layout{{grid-template-columns:1fr}}}}
+</style></head><body><main class="page">
+<section class="hero"><div><h1>실시간 DB ERD</h1><p class="muted">브라우저에서 바로 보는 사람용 화면입니다. JSON 원문은 <code>/api/db-erd</code>, 작업 현황 포함 화면은 <code>/</code> 입니다.</p></div><div class="actions"><a class="button" href="/">작업 현황으로 돌아가기</a><a class="button" href="/api/db-erd">JSON API 열기</a></div></section>
+{db_erd_html(db_erd)}
+</main><script>
+setInterval(async()=>{{try{{const r=await fetch(`/db-erd?live=1&t=${{Date.now()}}`,{{cache:'no-store'}}); if(!r.ok) return; const text=await r.text(); const doc=new DOMParser().parseFromString(text,'text/html'); const next=doc.querySelector('main.page'); const cur=document.querySelector('main.page'); if(next&&cur) cur.innerHTML=next.innerHTML;}}catch(e){{console.warn('db erd live update failed', e)}}}},5000);
+</script></body></html>"""
+    return html_text.encode("utf-8")
+
+
 def render_html(data: dict[str, Any]) -> bytes:
     project = data.get("project", {})
     cost = data.get("cost", {})
@@ -1012,7 +1171,10 @@ def render_html(data: dict[str, Any]) -> bytes:
     work_title = current_work_title(project, feature_worker, camera_gate)
     work_summary = background_summary(project, feature_worker, data.get("workers") or {}, camera_gate)
     review = operations_review(data)
-    model = data.get("model") if isinstance(data.get("model"), dict) else {}
+    model_raw = data.get("model")
+    model: dict[str, Any] = model_raw if isinstance(model_raw, dict) else {}
+    db_erd_raw = data.get("db_erd")
+    db_erd: dict[str, Any] = db_erd_raw if isinstance(db_erd_raw, dict) else {}
 
     html_text = f"""<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1021,20 +1183,21 @@ def render_html(data: dict[str, Any]) -> bytes:
 :root{{color-scheme:dark;--bg:#08090a;--panel:#0f1011;--surface:rgba(255,255,255,.045);--surface2:rgba(255,255,255,.07);--border:rgba(255,255,255,.08);--text:#f7f8f8;--muted:#8a8f98;--muted2:#62666d;--accent:#7170ff;--good:#27a644;--done:#10b981;--warn:#d99a27;--bad:#ef4444;}}
 *{{box-sizing:border-box}} body{{margin:0;background:radial-gradient(circle at 15% -10%,rgba(113,112,255,.18),transparent 35%),linear-gradient(180deg,#08090a,#0b0d10 40%,#08090a);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-feature-settings:"cv01","ss03";}}
 a{{color:#a8b0ff}} .page{{width:min(1440px,100%);margin:0 auto;padding:24px}} .hero{{display:flex;gap:20px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;padding:24px 0 12px}}
-h1{{font-size:clamp(30px,5vw,56px);line-height:1;letter-spacing:-1.05px;margin:0 0 12px;font-weight:590}} h2{{font-size:20px;margin:0 0 14px;letter-spacing:-.24px}} h3{{font-size:15px;margin:0;font-weight:590}} p{{line-height:1.55}} .muted,.small{{color:var(--muted);font-size:13px}} .mono,code,pre{{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}}
+h1{{font-size:clamp(30px,5vw,56px);line-height:1;letter-spacing:0;margin:0 0 12px;font-weight:590}} h2{{font-size:20px;margin:0 0 14px;letter-spacing:0}} h3{{font-size:15px;margin:0;font-weight:590}} p{{line-height:1.55}} .muted,.small{{color:var(--muted);font-size:13px}} .mono,code,pre{{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}}
 .card,.worker-card,.process-card{{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:18px;box-shadow:inset 0 0 24px rgba(255,255,255,.015)}} .card strong{{font-weight:590}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}} .top-grid{{display:grid;grid-template-columns:1.2fr .9fr .9fr;gap:14px}} .wide-grid{{display:grid;grid-template-columns:1.05fr .95fr;gap:14px}} .worker-grid,.process-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}}
 .row{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}} .between{{justify-content:space-between}} .hero-actions{{display:flex;gap:10px;flex-wrap:wrap}} .pill{{border:1px solid var(--border);border-radius:999px;padding:8px 12px;background:rgba(255,255,255,.03);color:#d0d6e0;font-size:13px}}
 .badge{{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:5px 10px;font-size:12px;font-weight:590;border:1px solid var(--border)}} .badge::before{{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}} .badge-good{{color:var(--good);background:rgba(39,166,68,.12)}} .badge-done{{color:var(--done);background:rgba(16,185,129,.12)}} .badge-warn{{color:var(--warn);background:rgba(217,154,39,.12)}} .badge-bad{{color:var(--bad);background:rgba(239,68,68,.12)}} .badge-neutral{{color:#a8b3c5;background:rgba(255,255,255,.04)}}
-.kpi{{display:flex;flex-direction:column;gap:8px;min-height:145px}} .kpi-value{{font-size:34px;font-weight:590;letter-spacing:-.7px}} .task{{min-height:48px;color:#d0d6e0}} .percent{{text-align:right;margin:.45rem 0 0;color:#d0d6e0;font-size:13px}}
+.kpi{{display:flex;flex-direction:column;gap:8px;min-height:145px}} .kpi-value{{font-size:34px;font-weight:590;letter-spacing:0}} .task{{min-height:48px;color:#d0d6e0}} .percent{{text-align:right;margin:.45rem 0 0;color:#d0d6e0;font-size:13px}}
 .progress{{height:10px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.06)}} .progress span{{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),#8bd3ff)}}
 .checklist{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px;max-height:520px;overflow:auto}} .checklist-compact{{max-height:none}} .check-item{{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:13px;padding:10px;background:rgba(255,255,255,.025)}} .check-box{{width:19px;height:19px;margin-top:1px;accent-color:var(--done)}} .state-mark{{display:inline-grid!important;place-items:center;width:21px;height:21px;margin-top:0;border-radius:7px;font-size:12px;font-weight:800;border:1px solid var(--border)}} .state-working{{color:var(--good);background:rgba(39,166,68,.13)}} .state-waiting{{color:#a8b3c5;background:rgba(255,255,255,.05)}} .state-blocked{{color:var(--bad);background:rgba(239,68,68,.13)}} .state-open{{color:#a8b3c5;background:rgba(255,255,255,.04)}} .check-item span:not(.state-mark){{display:grid;gap:4px}} .check-item b{{font-size:14px;font-weight:560;color:#eef2f8}} .check-item em{{font-style:normal;font-size:12px;color:#a8b3c5}} .check-item small{{font-size:12px;color:var(--muted)}} .check-done{{border-color:rgba(16,185,129,.35);background:rgba(16,185,129,.06)}} .check-good{{border-color:rgba(39,166,68,.35)}} .check-warn{{border-color:rgba(217,154,39,.45);background:rgba(217,154,39,.06)}} .check-bad{{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.06)}} .summary-card{{grid-column:span 1}} .work-title{{font-size:18px;font-weight:650;margin:6px 0 10px;color:#fff}} .summary-text{{color:#d0d6e0;margin:0}} .watch-good{{color:var(--good)}} .watch-warn{{color:var(--warn)}} .watch-bad{{color:var(--bad)}} .watch-neutral{{color:#a8b3c5}}
 .meta-grid{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}} dt{{color:var(--muted2);font-size:11px;margin-bottom:4px}} dd{{margin:0;font-size:13px;color:#d0d6e0;word-break:break-word}}
 .codex-card{{grid-column:span 1}} .score-grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}} .score-grid span{{border:1px solid var(--border);border-radius:12px;padding:9px;background:rgba(255,255,255,.025);font-size:12px;color:var(--muted)}} .score-grid b{{display:block;color:#fff;font-size:18px;margin-top:3px}} .codex-meters{{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}} .codex-meters div{{display:grid;gap:5px;border:1px solid var(--border);border-radius:14px;padding:12px;background:rgba(255,255,255,.025)}} .codex-meters strong{{font-size:20px}} .codex-meters small{{color:var(--muted);font-size:12px}}
 .timeline{{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-height:680px;overflow:auto}} .timeline-item{{position:relative;padding:12px 12px 12px 42px;border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025)}} .timeline-item::before{{content:"";position:absolute;left:16px;top:18px;width:10px;height:10px;border-radius:50%;background:#8a8f98;box-shadow:0 0 0 5px rgba(255,255,255,.04)}} .timeline-good::before{{background:var(--good)}} .timeline-done::before{{background:var(--done)}} .timeline-warn::before{{background:var(--warn)}} .timeline-bad::before{{background:var(--bad)}} .timeline time{{display:block;color:#d0d6e0;font-family:ui-monospace,monospace;font-size:12px;margin-bottom:4px}} .timeline p{{margin:4px 0 0;color:#a8b3c5;font-size:14px}}
 table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-bottom:1px solid var(--border);padding:10px;text-align:left;vertical-align:top}} th{{color:#d0d6e0;font-weight:510;font-size:12px}} .table-wrap{{overflow:auto}} pre{{background:#050607;color:#d0d6e0;padding:14px;border-radius:12px;border:1px solid var(--border);overflow:auto;font-size:12px}} details{{margin-top:10px}} summary{{cursor:pointer;color:#d0d6e0;font-size:13px}} details code{{display:block;margin-top:8px;color:#a8b3c5;word-break:break-all}}
+.erd-layout{{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;margin-top:14px}} .erd-tables{{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:12px}} .erd-table{{border:1px solid var(--border);border-radius:14px;background:rgba(255,255,255,.025);padding:12px}} .erd-table ul,.erd-relations ul{{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px}} .erd-table li,.erd-relations li{{font-size:12px;color:#d0d6e0;display:flex;gap:7px;align-items:center;flex-wrap:wrap}} .erd-table em{{font-style:normal;color:#8a8f98}} .erd-flags{{border:1px solid rgba(113,112,255,.35);color:#c4c8ff;border-radius:999px;padding:2px 6px;font-size:10px}} .erd-relations{{border:1px solid var(--border);border-radius:14px;background:rgba(113,112,255,.06);padding:12px;align-self:start}}
 .empty{{border:1px dashed var(--border);border-radius:14px;padding:18px;color:var(--muted);background:rgba(255,255,255,.02)}} .warning{{border-color:rgba(217,154,39,.5);background:rgba(217,154,39,.08)}}
-@media (max-width:900px){{.page{{padding:16px}}.wide-grid,.top-grid{{grid-template-columns:1fr}}.meta-grid{{grid-template-columns:1fr}}.hero{{padding-top:16px}}.card,.worker-card,.process-card{{padding:15px;border-radius:15px}}}}
+@media (max-width:900px){{.page{{padding:16px}}.wide-grid,.top-grid,.erd-layout{{grid-template-columns:1fr}}.meta-grid{{grid-template-columns:1fr}}.hero{{padding-top:16px}}.card,.worker-card,.process-card{{padding:15px;border-radius:15px}}}}
 @media (max-width:560px){{.page{{padding:12px}}h1{{font-size:30px}}.grid,.worker-grid,.process-grid{{grid-template-columns:1fr}}.hero-actions{{width:100%}}.pill{{width:100%;justify-content:center}}}}
 </style></head><body><main class="page">
 <section class="hero">
@@ -1053,6 +1216,7 @@ table{{width:100%;border-collapse:collapse;min-width:520px}} th,td{{border-botto
   <article class="card"><h2>작업 체크리스트</h2><p class="muted">완료만 체크(✓)하고, 진행 중은 ▶, 대기는 ○, 막힘/확인 필요는 !로 구분합니다.</p>{checklist_html(project_checks)}</article>
   <article class="card"><h2>시간별 작업 기록</h2><p class="muted">최근 실제 로그·완료·작업자 heartbeat만 최신순으로 요약합니다.</p><ol class="timeline">{timeline_html((data.get('timeline') or [])[:12])}</ol></article>
 </section>
+<section>{db_erd_html(db_erd)}</section>
 <section class="card"><h2>통합 역할 안내</h2><p class="muted">dashboardworker와 qaworker는 별도 장기 프로세스가 없더라도 오프라인 실패가 아닙니다. 현재 반복에서는 통합 작업에 포함되어 9620/9520 실제 화면 반영, py_compile, unittest, smoke, 브라우저 기준 자동 검증으로 처리됩니다.</p></section>
 <section class="card"><h2>작업자별 상태</h2><div class="worker-grid">{worker_cards_html(data.get('worker_cards') or [])}</div></section>
 <section class="card"><h2>핵심 프로세스 상태</h2><p class="muted">불필요한 전체 프로세스 탐색은 하지 않고, 9520 대시보드·9620 앱·카메라 게이트 관제·상태 heartbeat처럼 현재 운영에 필요한 항목만 표시합니다. 대기/별도 없음 worker는 화면에서 제거했습니다.</p><div class="process-grid">{process_cards_html(processes)}</div></section>
@@ -1100,6 +1264,25 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(status_snapshot(), ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith("/api/db-erd"):
+            erd = db_erd_snapshot()
+            erd["viewer_url"] = "/db-erd"
+            erd["usage_ko"] = "브라우저에서 보기 좋게 보려면 /db-erd, 프로그램/API로 쓰려면 /api/db-erd를 사용하세요."
+            body = json.dumps(erd, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path in ("/db-erd", "/erd"):
+            body = render_db_erd_page(db_erd_snapshot())
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
