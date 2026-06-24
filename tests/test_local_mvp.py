@@ -912,6 +912,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
+        preflight_runbook = self.get_json("/api/model/preflight-runbook")["runbook"]
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
@@ -959,6 +960,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지", model_html)
         self.assertIn("YOLO 운영 게이트 체크리스트", model_html)
         self.assertIn("YOLO 운영자 다음 조치 계획", model_html)
+        self.assertIn("모델 준비 runbook", model_html)
         self.assertIn("모델 공개 상태 해석표", model_html)
         self.assertIn("운영자용 YOLO 공개 상태 요약", model_html)
         self.assertIn("<td>공개 상태</td>", model_html)
@@ -993,6 +995,21 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertGreaterEqual(action_plan["blocking_count"], 1)
         self.assertEqual(action_plan["actions"][0]["key"], "keep_fallback_pipeline")
         self.assertEqual(action_plan["actions"][-1]["key"], "verify_camera_quality_gate")
+        self.assertEqual(preflight_runbook["scope"], "model_preflight_runbook")
+        self.assertEqual(preflight_runbook["normal_operator_page"], "/model")
+        self.assertEqual(preflight_runbook["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(preflight_runbook["completion_claim_allowed"])
+        self.assertEqual(
+            [step["key"] for step in preflight_runbook["steps"]],
+            ["fallback_baseline", "model_path", "model_file", "cpu_dependencies", "real_inference", "camera_quality_gate"],
+        )
+        self.assertEqual(preflight_runbook["next_step"]["key"], "model_path")
+        self.assertIn("유료 GPU/클라우드 생성", preflight_runbook["safety_policy_ko"])
+        self.assertIn("model_preflight_runbook", dashboard_state)
+        self.assertEqual(dashboard_state["model_preflight_runbook"]["next_step"]["key"], preflight_runbook["next_step"]["key"])
+        self.assertIn("<td>모델 경로 설정</td>", model_html)
+        self.assertIn("<td>CPU 의존성</td>", model_html)
+        self.assertIn("<td>카메라 품질 게이트</td>", model_html)
         self.assertEqual(step_groups["scope"], "model_operator_step_groups")
         self.assertEqual(step_groups["normal_operator_page"], "/model")
         self.assertEqual(step_groups["raw_json_link_visible_only_on"], "/developer")
@@ -1011,8 +1028,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(groups_by_key["activation_proof"]["done"])
         self.assertEqual(groups_by_key["activation_proof"]["route"], "/cctv-live")
         self.assertIn('href="/api/model/operator-action-plan"', developer_html)
+        self.assertIn('href="/api/model/preflight-runbook"', developer_html)
         self.assertIn('href="/api/model/operator-step-groups"', developer_html)
         self.assertNotIn('href="/api/model/operator-action-plan"', model_html)
+        self.assertNotIn('href="/api/model/preflight-runbook"', model_html)
         self.assertNotIn('href="/api/model/operator-step-groups"', model_html)
         self.assertIn("yolo_assignment", model_status)
         self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
