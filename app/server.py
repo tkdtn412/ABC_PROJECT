@@ -4072,9 +4072,9 @@ def public_model_claim_guard(capture_dir: str | Path | None = None) -> dict[str,
     }
 
 
-def public_model_completion_claim_check() -> dict[str, Any]:
+def public_model_completion_claim_check(capture_dir: str | Path | None = None) -> dict[str, Any]:
     """State whether it is honest to claim YOLO/model completion yet."""
-    gate = public_model_operator_gate()
+    gate = public_model_operator_gate(capture_dir)
     detector = public_detector_summary()
     required = [
         {
@@ -4093,6 +4093,25 @@ def public_model_completion_claim_check() -> dict[str, Any]:
         },
     ]
     allowed = all(item["ok"] for item in required)
+    blocking = [item for item in required if not item["ok"]]
+    claim_boundary = {
+        "allowed_claims_ko": [
+            "metadata fallback 이벤트 생성 경로가 활성입니다.",
+            "YOLO 모델 파일/의존성/카메라 게이트는 각 항목별 현재 상태로만 보고합니다.",
+        ],
+        "forbidden_claims_ko": [
+            "실제 YOLO 추론 완료",
+            "카메라 품질 게이트 통과",
+            "CCTV/webcam road-hazard MVP 최종 영상 게이트 통과",
+        ]
+        if not allowed
+        else [],
+        "operator_boundary_ko": (
+            "실제 YOLO 추론과 카메라 품질 게이트가 모두 통과하기 전에는 fallback 진행 상태만 말합니다."
+            if not allowed
+            else "완료 주장 전에도 /cctv-live와 /developer smoke 증거를 함께 보존합니다."
+        ),
+    }
     return {
         "project": PROJECT_NAME,
         "mode": RUNTIME_MODE,
@@ -4109,6 +4128,15 @@ def public_model_completion_claim_check() -> dict[str, Any]:
         "real_model_inference_active": bool(gate.get("real_inference_active")),
         "camera_gate_passed": bool(gate.get("camera_gate_passed")),
         "required_evidence": required,
+        "blocking_evidence": blocking,
+        "blocking_keys": [item["key"] for item in blocking],
+        "blocking_count": len(blocking),
+        "claim_boundary": claim_boundary,
+        "next_operator_step_ko": (
+            blocking[0]["evidence_ko"]
+            if blocking
+            else "완료 주장 전 /cctv-live와 고급 smoke 증거를 함께 보존하세요."
+        ),
         "normal_operator_page": "/model",
         "camera_verification_page": "/cctv-live",
         "raw_json_link_visible_only_on": "/developer",
@@ -4125,7 +4153,7 @@ def public_model_completion_claim_check() -> dict[str, Any]:
 def public_model_verification_evidence(capture_dir: str | Path | None = None) -> dict[str, Any]:
     """Bundle the minimum evidence required before reporting real YOLO completion."""
     detector = public_detector_summary()
-    claim = public_model_completion_claim_check()
+    claim = public_model_completion_claim_check(capture_dir)
     camera_requirements = public_model_camera_gate_requirements(capture_dir)
     dependency = public_model_dependency_status()
     required = [
@@ -4961,6 +4989,7 @@ def public_model_privacy_self_check(db_path: Path, capture_dir: str | Path | Non
         "model_event_candidate_preview": public_model_event_candidate_preview(db_path),
         "model_fallback_decision_matrix": public_model_fallback_decision_matrix(db_path),
         "model_operator_next_queue": public_model_operator_next_queue(db_path, capture_dir),
+        "model_completion_claim_check": public_model_completion_claim_check(capture_dir),
     }
     checks = []
     failed_categories: set[str] = set()
@@ -6361,6 +6390,7 @@ def public_status(db_path: Path) -> dict[str, Any]:
         "model_safe_start_checklist": public_model_safe_start_checklist(),
         "model_next_safe_work": public_model_next_safe_work(),
         "model_operator_next_queue": public_model_operator_next_queue(db_path),
+        "model_completion_claim_check": public_model_completion_claim_check(),
         "model_camera_fallback_readiness": public_model_camera_fallback_readiness(db_path),
         "model_fallback_ingestion_checklist": public_model_fallback_ingestion_checklist(db_path),
         "model_event_candidate_preview": public_model_event_candidate_preview(db_path),
@@ -7465,7 +7495,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "yolo_assignment_status": public_yolo_assignment_status(),
         "yolo_background_monitor_status": public_yolo_background_monitor_status(capture_dir),
         "model_claim_guard": public_model_claim_guard(capture_dir),
-        "model_completion_claim_check": public_model_completion_claim_check(),
+        "model_completion_claim_check": public_model_completion_claim_check(capture_dir),
         "model_verification_evidence": public_model_verification_evidence(capture_dir),
         "model_frame_processing_policy": public_model_frame_processing_policy(),
         "model_fallback_contract": public_model_fallback_contract(),
@@ -13195,7 +13225,7 @@ refreshCurrentSession();
         dependency_status = detector.get("dependency_status") if isinstance(detector.get("dependency_status"), dict) else {}
         camera_gate_evidence = public_camera_quality_gate_evidence(capture_dir)
         camera_gate_requirements = public_model_camera_gate_requirements(capture_dir)
-        completion_claim_check = public_model_completion_claim_check()
+        completion_claim_check = public_model_completion_claim_check(capture_dir)
         verification_evidence = public_model_verification_evidence(capture_dir)
         safe_config_template = public_model_safe_config_template()
         safe_config_examples = "\n".join(str(line) for line in safe_config_template["copy_safe_examples"])
@@ -13542,6 +13572,25 @@ refreshCurrentSession();
             for item in claim_guard.get("blocking_rows", [])
             if isinstance(item, dict)
         ) or '<tr><td colspan="5">완료 주장 차단 항목 없음</td></tr>'
+        completion_claim_blocker_rows = "".join(
+            "<tr>"
+            f"<td><code>{html.escape(str(item.get('key') or ''))}</code></td>"
+            f"<td>{html.escape(str(item.get('label_ko') or ''))}</td>"
+            f"<td>{'통과' if item.get('ok') else '차단'}</td>"
+            f"<td>{html.escape(str(item.get('evidence_ko') or '증거 확인 필요'))}</td>"
+            f"<td><a class=\"button\" href=\"{html.escape(str(item.get('route') or '/model'))}\">확인</a></td>"
+            "</tr>"
+            for item in completion_claim_check.get("blocking_evidence", [])
+            if isinstance(item, dict)
+        ) or '<tr><td colspan="5">완료 주장 차단 항목 없음</td></tr>'
+        completion_allowed_claims = "".join(
+            f"<li>{html.escape(str(item))}</li>"
+            for item in (completion_claim_check.get("claim_boundary") or {}).get("allowed_claims_ko", [])
+        )
+        completion_forbidden_claims = "".join(
+            f"<li>{html.escape(str(item))}</li>"
+            for item in (completion_claim_check.get("claim_boundary") or {}).get("forbidden_claims_ko", [])
+        ) or "<li>현재 차단된 주장 없음</li>"
         roi_camera_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(item.get('camera_id') or ''))}</td>"
@@ -13658,7 +13707,7 @@ refreshCurrentSession();
 <tr><td>fallback 이벤트 경로</td><td>{'활성' if completion_claim_check.get('fallback_event_generation_active') else '비활성'}</td><td>모델 파일이 없어도 metadata 기반 이벤트 생성 경로는 계속 사용</td></tr>
 <tr><td>실제 YOLO 추론</td><td>{'활성' if completion_claim_check.get('real_model_inference_active') else '비활성'}</td><td>비활성이면 실제 추론 완료로 보고하지 않음</td></tr>
 <tr><td>카메라 품질 게이트</td><td>{'통과' if completion_claim_check.get('camera_gate_passed') else '미통과'}</td><td><a class="button" href="/cctv-live">CCTV 실시간 관제 확인</a></td></tr>
-</tbody></table></section>
+</tbody></table><h3>완료 주장 차단 항목</h3><table><thead><tr><th>키</th><th>항목</th><th>판정</th><th>필요 증거</th><th>확인 화면</th></tr></thead><tbody>{completion_claim_blocker_rows}</tbody></table><div class="grid"><section><h3>현재 말할 수 있는 것</h3><ul>{completion_allowed_claims}</ul></section><section><h3>아직 말하면 안 되는 것</h3><ul>{completion_forbidden_claims}</ul></section></div><p class="small">{html.escape(str((completion_claim_check.get('claim_boundary') or {}).get('operator_boundary_ko') or '완료 주장은 실제 근거가 있을 때만 허용합니다.'))} 다음 조치: {html.escape(str(completion_claim_check.get('next_operator_step_ko') or '상태 확인'))}</p></section>
 <section class="card warning"><h2>YOLO 검증 증거 스냅샷</h2><p class="small">{html.escape(str(verification_evidence.get('operator_summary_ko') or '실제 YOLO 완료 보고 전 증거 상태를 확인합니다.'))} fallback 이벤트 경로는 유지하되, 모든 증거가 통과하기 전에는 실제 YOLO 완료로 보고하지 않습니다.</p><table><thead><tr><th>키</th><th>증거</th><th>현재 판정</th><th>다음 조치</th><th>확인 화면</th></tr></thead><tbody>{verification_evidence_rows}</tbody></table><p class="small">차단 항목: {html.escape(str(verification_evidence.get('blocking_count')))}개 · 다음 조치: {html.escape(str(verification_evidence.get('next_operator_step_ko') or '상태 확인'))}</p></section>
 <section class="card warning"><h2>카메라 품질 게이트 기준</h2><p class="small">YOLO 상태가 준비되어도 카메라 실측 게이트는 별도입니다. 아래 항목을 실제 사용자 화면에서 확인하기 전까지 카메라 게이트와 실제 추론 완료를 통과로 표시하지 않습니다.</p><table><thead><tr><th>지표</th><th>기준</th><th>현재 판정</th></tr></thead><tbody>
 <tr><td>display_fps</td><td>1920×1080 화면 표시 기준 30fps 근접</td><td>미통과/실측 대기</td></tr>
@@ -14444,7 +14493,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
         elif path == "/api/model/claim-guard":
             self.send_json({"guard": public_model_claim_guard(capture_dir_for_db(self.db_path))})
         elif path == "/api/model/completion-claim-check":
-            self.send_json({"claim_check": public_model_completion_claim_check()})
+            self.send_json({"claim_check": public_model_completion_claim_check(capture_dir_for_db(self.db_path))})
         elif path == "/api/model/verification-evidence":
             self.send_json({"evidence": public_model_verification_evidence(capture_dir_for_db(self.db_path))})
         elif path == "/api/model/camera-gate-requirements":
