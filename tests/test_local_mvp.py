@@ -9965,6 +9965,64 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(inside["event"]["label"], "road_obstacle")
         self.assertEqual(inside["event"]["details"]["event_policy"]["roi"]["center"], {"x": 0.4, "y": 0.8})
 
+    def test_model_fallback_write_receipt_tracks_latest_safe_db_event(self):
+        before = self.get_json("/api/model/fallback-write-receipt")["receipt"]
+        created = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "receipt-cam",
+                "metadata": {
+                    "motion_score": 0.91,
+                    "obstruction_score": 0.93,
+                    "camera_available": True,
+                    "bbox": {"x": 0.45, "y": 0.70, "w": 0.10, "h": 0.08},
+                },
+            },
+        )
+        receipt = self.get_json("/api/model/fallback-write-receipt")["receipt"]
+        dashboard_state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps(
+            {
+                "before": before,
+                "created": created,
+                "receipt": receipt,
+                "dashboard_state_receipt": dashboard_state["model_fallback_write_receipt"],
+                "public_status_receipt": public_status["model_fallback_write_receipt"],
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertTrue(created["event_created"])
+        self.assertIsNotNone(created["event"])
+        self.assertTrue(receipt["receipt_available"])
+        self.assertEqual(receipt["scope"], "model_fallback_write_receipt")
+        self.assertEqual(receipt["normal_operator_page"], "/model")
+        self.assertEqual(receipt["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(receipt["receipt"]["event_id"], created["event"]["id"])
+        self.assertEqual(receipt["receipt"]["camera_id"], "receipt-cam")
+        self.assertEqual(receipt["receipt"]["label"], "road_obstacle")
+        self.assertEqual(receipt["receipt"]["backend_type"], "metadata_fallback")
+        self.assertTrue(receipt["receipt"]["fallback_detector_active"])
+        self.assertFalse(receipt["receipt"]["real_model_inference_active"])
+        self.assertFalse(receipt["completion_claim_allowed"])
+        self.assertFalse(receipt["privacy"]["contains_frame_pixels"])
+        self.assertFalse(receipt["privacy"]["contains_model_absolute_path"])
+        self.assertIn("최근 fallback DB 쓰기 영수증", model_html)
+        self.assertIn("<td>카메라</td><td>receipt-cam</td>", model_html)
+        self.assertIn("<td>완료 주장</td><td>아직 불가</td>", model_html)
+        self.assertIn('href="/events?unresolved_only=1">이벤트/처리 workflow 열기</a>', model_html)
+        self.assertIn('href="/api/model/fallback-write-receipt"', developer_html)
+        self.assertNotIn('href="/api/model/fallback-write-receipt"', model_html)
+        self.assertEqual(dashboard_state["model_fallback_write_receipt"]["receipt"]["event_id"], created["event"]["id"])
+        self.assertEqual(public_status["model_fallback_write_receipt"]["receipt"]["event_id"], created["event"]["id"])
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+
     def test_signup_login_and_session_me_are_local_mock_only(self):
         signup = self.post_json(
             "/api/auth/signup",
