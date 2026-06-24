@@ -535,18 +535,28 @@ def status_snapshot() -> dict[str, Any]:
 def model_work_status() -> dict[str, Any]:
     """Return a public YOLO/model work summary for the 9520 operations dashboard."""
     detector_status = build_detector_from_env().status()
+    dependency = detector_status.get("dependency_status") if isinstance(detector_status.get("dependency_status"), dict) else {}
     assignment = read_json(RUNTIME / "yolo_assignment.json", {})
     assignment_status = assignment.get("status") if isinstance(assignment, dict) else None
     return {
         "scope": "yolo_model_safe_cpu_fallback",
         "assignment_status": assignment_status or "not_recorded",
+        "backend_type": detector_status.get("backend_type"),
+        "model_status": detector_status.get("model_status"),
         "model_path_configured": bool(detector_status.get("model_path_configured")),
         "model_file_present": bool(detector_status.get("model_file_present")),
-        "dependency_status": detector_status.get("model_status") or detector_status.get("yolo_status"),
+        "dependency_status": {
+            "backend": dependency.get("backend") or "python_optional_cpu",
+            "all_present": bool(dependency.get("all_present")),
+            "missing": dependency.get("missing") if isinstance(dependency.get("missing"), list) else [],
+            "operator_state_ko": dependency.get("operator_state_ko") or "의존성 상태 확인 필요",
+            "next_step_ko": dependency.get("next_step_ko") or "유료 GPU/자동 다운로드 없이 CPU 의존성을 확인하세요.",
+        },
         "public_state": detector_status.get("public_state"),
         "fallback_detector_active": bool(detector_status.get("fallback_detector_active")),
         "real_inference_active": bool(detector_status.get("real_inference_active")),
         "camera_gate_passed": bool(detector_status.get("camera_gate_passed")),
+        "camera_gate_note_ko": detector_status.get("camera_gate_note_ko"),
         "operator_status_ko": detector_status.get("operator_status_ko"),
         "operator_next_step_ko": detector_status.get("operator_next_step_ko"),
         "quality_loop": manager_quality_loop_summary(),
@@ -801,10 +811,11 @@ def gate_card_html(review: dict[str, Any]) -> str:
 
 def model_card_html(model: dict[str, Any]) -> str:
     state = "ready" if model.get("real_inference_active") else "ready_with_warnings"
+    dependency = model.get("dependency_status") if isinstance(model.get("dependency_status"), dict) else {}
     return f"""<article class="card kpi model-card"><h2>YOLO/모델 사전작업</h2>
   <div>{badge(state)}</div>
   <p class="work-title">{html.escape(str(model.get('operator_status_ko') or '모델 상태 확인 중'))}</p>
-  <p class="summary-text">경로 설정 {html.escape('예' if model.get('model_path_configured') else '아니오')} · 파일 존재 {html.escape('예' if model.get('model_file_present') else '아니오')} · fallback {html.escape('활성' if model.get('fallback_detector_active') else '비활성')} · 실제 추론 {html.escape('활성' if model.get('real_inference_active') else '비활성')}</p>
+  <p class="summary-text">상태 {html.escape(str(model.get('public_state') or 'unknown'))} · backend {html.escape(str(model.get('backend_type') or 'unknown'))} · 경로 설정 {html.escape('예' if model.get('model_path_configured') else '아니오')} · 파일 존재 {html.escape('예' if model.get('model_file_present') else '아니오')} · CPU 의존성 {html.escape('준비' if dependency.get('all_present') else '누락/확인')} · fallback {html.escape('활성' if model.get('fallback_detector_active') else '비활성')} · 실제 추론 {html.escape('활성' if model.get('real_inference_active') else '비활성')}</p>
   <p class="small">다음 조치: {html.escape(str(model.get('operator_next_step_ko') or '모델 경로와 카메라 게이트를 확인합니다.'))} · 카메라 게이트: {html.escape('통과' if model.get('camera_gate_passed') else '미통과')}</p>
 </article>"""
 

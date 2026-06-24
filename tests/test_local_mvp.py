@@ -8991,5 +8991,39 @@ class PlaceholderDetectorTests(unittest.TestCase):
         self.assertEqual(config.target_fps, 1.0)
 
 
+class StatusDashboardModelTests(unittest.TestCase):
+    def test_9520_model_work_status_is_structured_and_privacy_safe(self):
+        import scripts.status_dashboard as status_dashboard
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_model = str(Path(tmp) / "missing-yolo11.pt")
+            with patch.dict(os.environ, {"ABC_DETECTOR_MODEL_PATH": missing_model}, clear=False):
+                model = status_dashboard.model_work_status()
+                rendered = status_dashboard.model_card_html(model)
+            raw = json.dumps(model, ensure_ascii=False)
+
+        self.assertEqual(model["scope"], "yolo_model_safe_cpu_fallback")
+        self.assertEqual(model["public_state"], "model_missing")
+        self.assertEqual(model["model_status"], "missing")
+        self.assertTrue(model["model_path_configured"])
+        self.assertFalse(model["model_file_present"])
+        self.assertIn(model["backend_type"], {"metadata_fallback", "yolo11_cpu_optional"})
+        self.assertIsInstance(model["dependency_status"], dict)
+        self.assertIn("all_present", model["dependency_status"])
+        self.assertIn("operator_state_ko", model["dependency_status"])
+        self.assertTrue(model["fallback_detector_active"])
+        self.assertFalse(model["real_inference_active"])
+        self.assertFalse(model["camera_gate_passed"])
+        self.assertIn("카메라 게이트", model["camera_gate_note_ko"])
+        self.assertIn("상태 model_missing", rendered)
+        self.assertIn("CPU 의존성", rendered)
+        self.assertIn("fallback 활성", rendered)
+        self.assertIn("실제 추론 비활성", rendered)
+        self.assertNotIn(missing_model, raw)
+        self.assertNotIn(str(Path(missing_model).parent), raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
+
 if __name__ == "__main__":
     unittest.main()
