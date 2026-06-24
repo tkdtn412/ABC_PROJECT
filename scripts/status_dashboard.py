@@ -766,6 +766,9 @@ def model_work_status() -> dict[str, Any]:
         "event_generation_endpoint": "/api/detect-metadata",
         "fallback_event_generation_active": bool(detector_status.get("fallback_detector_active")) or real_inference_active,
         "next_safe_work": next_safe_work,
+        "next_operator_route": next_safe_work["route"],
+        "next_operator_route_label_ko": next_safe_work["label_ko"],
+        "next_operator_route_policy_ko": "9520 작업 현황은 raw JSON 대신 운영자가 다음에 열어야 할 9620 화면 route를 먼저 안내합니다.",
         "next_safe_work_policy_ko": "모델 파일이 없거나 의존성이 부족해도 metadata fallback 이벤트 생성과 카메라 게이트 감시는 계속 진행합니다.",
         "operator_gate_checklist": [
             {
@@ -1054,6 +1057,7 @@ def model_card_html(model: dict[str, Any]) -> str:
   <p class="small">완료 주장: {html.escape(str(model.get('completion_claim_ko') or '실제 YOLO/카메라 게이트 완료로 주장하지 않음'))}</p>
   <p class="small">다음 조치: {html.escape(str(model.get('operator_next_step_ko') or '모델 경로와 카메라 게이트를 확인합니다.'))} · 카메라 게이트: {html.escape('통과' if model.get('camera_gate_passed') else '미통과')}</p>
   <p class="small">fallback 이벤트 경로: <code>{html.escape(str(model.get('event_generation_endpoint') or '/api/detect-metadata'))}</code> · 상태 {html.escape('활성' if model.get('fallback_event_generation_active') else '대기')}</p>
+  <p class="small">다음 운영자 화면: <a href="http://127.0.0.1:9620{html.escape(str(model.get('next_operator_route') or '/model'))}">{html.escape(str(model.get('next_operator_route_label_ko') or '모델/YOLO 상태'))}</a> · {html.escape(str(model.get('next_operator_route_policy_ko') or '9620 운영 화면에서 확인'))}</p>
   <p class="small">다음 안전 작업: {html.escape(str((model.get('next_safe_work') or {}).get('label_ko') or '확인 필요'))} / {html.escape(str((model.get('next_safe_work') or {}).get('state_ko') or '대기'))} · {html.escape(str((model.get('next_safe_work') or {}).get('operator_action_ko') or model.get('next_safe_work_policy_ko') or '안전 정책 확인'))}</p>
   <table class="compact-table"><thead><tr><th>YOLO 게이트</th><th>상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{checklist_rows}</tbody></table>
 </article>"""
