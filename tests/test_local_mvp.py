@@ -956,6 +956,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         local_preflight = self.get_json("/api/model/local-preflight")["preflight"]
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         safe_start_checklist = self.get_json("/api/model/safe-start-checklist")["checklist"]
+        claim_guard = self.get_json("/api/model/claim-guard")["guard"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
@@ -1138,6 +1139,18 @@ class LocalMvpHttpTests(unittest.TestCase):
             public_status["model_safe_start_checklist"]["completion_claim_allowed"],
             safe_start_checklist["completion_claim_allowed"],
         )
+        self.assertEqual(claim_guard["scope"], "model_claim_guard")
+        self.assertEqual(claim_guard["normal_operator_page"], "/model")
+        self.assertEqual(claim_guard["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(claim_guard["claim_allowed"])
+        self.assertEqual(claim_guard["claim_state_ko"], "완료 주장 차단")
+        self.assertIn("metadata fallback 이벤트는 계속 사용할 수 있지만", claim_guard["operator_message_ko"])
+        self.assertIn("model_claim_guard", dashboard_state)
+        self.assertEqual(dashboard_state["model_claim_guard"]["blocking_count"], claim_guard["blocking_count"])
+        self.assertIn("YOLO 완료 주장 가드", model_html)
+        self.assertIn("완료 주장 전 필요 증거", model_html)
+        self.assertNotIn('href="/api/model/claim-guard"', model_html)
+        self.assertIn('href="/api/model/claim-guard"', developer_html)
         yolo_step_groups = dashboard_state["yolo_assignment_status"]["operator_step_groups"]
         groups_by_key = {group["key"]: group for group in yolo_step_groups}
         self.assertEqual([group["key"] for group in yolo_step_groups], ["safety_baseline", "local_model_preparation", "activation_proof"])
