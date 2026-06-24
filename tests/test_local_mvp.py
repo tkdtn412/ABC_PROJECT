@@ -1656,13 +1656,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         ingestion_checklist = self.get_json("/api/model/fallback-ingestion-checklist")["checklist"]
         matrix = self.get_json("/api/model/fallback-decision-matrix")["matrix"]
+        trace = self.get_json("/api/model/fallback-decision-trace")["trace"]
         privacy_check = self.get_json("/api/model/privacy-self-check")["self_check"]
         dashboard_state = self.get_json("/api/dashboard-state")
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
         developer_html = self.html("/developer")
         rows_by_key = {row["key"]: row for row in matrix["rows"]}
+        trace_by_key = {row["key"]: row for row in trace["rows"]}
         raw = json.dumps(matrix, ensure_ascii=False)
+        trace_raw = json.dumps(trace, ensure_ascii=False)
 
         self.assertEqual(matrix["scope"], "model_fallback_decision_matrix")
         self.assertEqual(matrix["mode"], "dry_run_no_db_write")
@@ -1678,13 +1681,35 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("model_fallback_decision_matrix", dashboard_state)
         self.assertIn("model_fallback_decision_matrix", public_status)
         self.assertEqual(dashboard_state["model_fallback_decision_matrix"]["case_count"], matrix["case_count"])
+        self.assertEqual(trace["scope"], "model_fallback_decision_trace")
+        self.assertEqual(trace["mode"], "dry_run_no_db_write")
+        self.assertEqual(trace["normal_operator_page"], "/model")
+        self.assertEqual(trace["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(trace["privacy"]["db_write_performed"])
+        self.assertEqual(set(trace_by_key), {"high_road_obstruction", "low_score_motion", "roi_outside_candidate"})
+        self.assertTrue(trace_by_key["high_road_obstruction"]["would_create_event"])
+        self.assertFalse(trace_by_key["low_score_motion"]["would_create_event"])
+        self.assertFalse(trace_by_key["roi_outside_candidate"]["would_create_event"])
+        self.assertEqual(trace_by_key["roi_outside_candidate"]["policy_status"], "filtered_outside_roi")
+        self.assertEqual(
+            [step["key"] for step in trace_by_key["high_road_obstruction"]["steps"]],
+            ["metadata_received", "fallback_detector", "roi_cooldown_policy", "db_write_boundary"],
+        )
+        self.assertIn("model_fallback_decision_trace", dashboard_state)
+        self.assertIn("model_fallback_decision_trace", public_status)
+        self.assertEqual(dashboard_state["model_fallback_decision_trace"]["trace_count"], trace["trace_count"])
+        self.assertEqual(public_status["model_fallback_decision_trace"]["blocked_count"], trace["blocked_count"])
         self.assertIn("fallback 판단표", model_html)
+        self.assertIn("fallback 단계별 결정 trace", model_html)
         self.assertIn("도로 위 장애물 후보", model_html)
+        self.assertIn("도로 장애물 후보", model_html)
         self.assertIn("낮은 점수 움직임", model_html)
-        self.assertIn("카메라 연결 불가", model_html)
+        self.assertIn("ROI 밖 후보", model_html)
         self.assertIn("모델 공개 payload 안전 점검", model_html)
         self.assertNotIn('href="/api/model/fallback-decision-matrix"', model_html)
+        self.assertNotIn('href="/api/model/fallback-decision-trace"', model_html)
         self.assertIn('href="/api/model/fallback-decision-matrix"', developer_html)
+        self.assertIn('href="/api/model/fallback-decision-trace"', developer_html)
         self.assertEqual(privacy_check["scope"], "model_privacy_self_check")
         self.assertTrue(privacy_check["ok"])
         self.assertEqual(privacy_check["normal_operator_page"], "/model")
@@ -1700,6 +1725,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
         self.assertNotIn("stream_url", raw)
+        self.assertNotIn("token_hash", trace_raw)
+        self.assertNotIn("password_hash", trace_raw)
+        self.assertNotIn("stream_url", trace_raw)
+        self.assertNotIn("/home/ubuntu", trace_raw)
         self.assertIn("camera_quality_gate", dashboard_state)
         self.assertEqual(dashboard_state["camera_quality_gate"]["scope"], "camera_quality_gate_evidence")
         self.assertFalse(dashboard_state["camera_quality_gate"]["gate_passed"])
