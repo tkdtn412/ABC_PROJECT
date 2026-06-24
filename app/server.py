@@ -11456,6 +11456,8 @@ def render_admin_page(
     last_refresh = utc_now()
 
     if page in {"/dashboard", "/overview"}:
+        event_generation = public_model_event_generation_summary(db_path, limit=3)
+        event_generation_readiness = public_model_event_generation_readiness(db_path)
         content = f"""<section class="hero"><h1>관리자 개요</h1><p class="lead">카메라, 이벤트, 인증, 모델 상태를 한눈에 보고 필요한 세부 페이지로 이동합니다.</p></section>
 <div class="grid">
  <section class="card"><div class="label">카메라 수/온라인</div><div class="metric" id="overview-camera-count">{summary['online_camera_count']} / {summary['camera_count']}</div><p class="small">세부 관리는 카메라 관리 페이지에서 확인</p></section>
@@ -11463,6 +11465,7 @@ def render_admin_page(
  <section class="card"><div class="label">가장 오래된 미해결</div><div class="metric" id="overview-oldest-unresolved">{html.escape(str(workflow.get('oldest_unresolved_age_minutes') if workflow.get('oldest_unresolved_age_minutes') is not None else '없음'))}</div><p class="small">분 단위 경과 / 상태 {html.escape(str(workflow.get('unresolved_sla_status') or 'none'))}</p></section>
  <section class="card"><div class="label">인증/세션 상태</div><div class="metric" id="overview-auth-count">{auth_summary['user_count']} / {auth_summary['active_session_count']}</div><p class="small">로컬 사용자 / 활성 세션, 인증 내부값 비공개</p></section>
  <section class="card"><div class="label">탐지기/모델 준비</div><div class="metric" id="overview-model-status">{html.escape(str(detector.get('model_status')))}</div><p class="small" id="overview-model-detail">backend {html.escape(str(detector.get('backend_type')))} / real inference {str(detector.get('real_model_inference_active')).lower()}</p></section>
+ <section class="card"><div class="label">fallback 이벤트 수집</div><div class="metric" id="overview-fallback-event-count">{int(event_generation.get('recent_detector_event_count') or 0)} / {int(event_generation_readiness.get('unresolved_detector_event_count') or 0)}</div><p class="small" id="overview-fallback-event-detail">{html.escape(str(event_generation_readiness.get('operator_status_ko') or 'metadata fallback 상태 확인'))}</p></section>
  <section class="card"><div class="label">관리자 UI 전환</div><div class="metric" id="overview-admin-ui-status">점검 중</div><p class="small" id="overview-admin-ui-detail">로그인-first / 별도 페이지 / 고급 API 분리</p></section>
  <section class="card"><div class="label">마지막 갱신 시각</div><div class="metric" id="overview-last-refresh">{html.escape(last_refresh)}</div><p class="small" id="overview-live-status">서버 생성 시각 기준, 이후 30초마다 자동 갱신</p></section>
 </div>
@@ -11471,7 +11474,14 @@ def render_admin_page(
 <tr><td>이벤트 count/new/unresolved</td><td>{summary['event_count']} / {summary['new_event_count']} / {workflow.get('unresolved', 0)}</td><td><a class="button" href="/events?unresolved_only=1">이벤트/처리</a></td></tr>
 <tr><td>auth/session status</td><td>사용자 {auth_summary['user_count']} / 활성 세션 {auth_summary['active_session_count']}</td><td><a class="button" href="/auth">인증/세션 관리</a> <a class="button neutral" href="/session">현재 세션</a></td></tr>
 <tr><td>detector/model readiness</td><td>{html.escape(str(detector.get('model_status')))} / {html.escape(str(detector.get('backend_type')))}</td><td><a class="button" href="/model">모델/YOLO</a></td></tr>
+<tr><td>fallback event ingestion</td><td>최근 {int(event_generation.get('recent_detector_event_count') or 0)}건 / 미해결 {int(event_generation_readiness.get('unresolved_detector_event_count') or 0)}건</td><td><a class="button" href="/model">모델/YOLO</a> <a class="button neutral" href="/events?unresolved_only=1">미해결 이벤트</a></td></tr>
 <tr><td>last refresh</td><td>{html.escape(last_refresh)}</td><td><a class="button" href="/dashboard">개요 새로고침</a></td></tr>
+</tbody></table></section>
+<section class="card ok"><h2>fallback 이벤트 수집 상태</h2><p class="small">모델 파일이 없어도 카메라 metadata가 들어오면 fallback detector가 이벤트 DB와 처리 workflow로 연결되는지 관리자 개요에서 바로 확인합니다. raw JSON 링크는 이 화면에 표시하지 않고 고급/API 화면에만 둡니다.</p><table><thead><tr><th>항목</th><th>현재 상태</th><th>운영자 판단</th></tr></thead><tbody>
+<tr><td>metadata 입력 준비</td><td id="overview-fallback-readiness">{html.escape(str(event_generation_readiness.get('operator_status_ko') or '확인 필요'))}</td><td>{html.escape(str(event_generation_readiness.get('next_step_ko') or '카메라 sender metadata 입력을 확인하세요.'))}</td></tr>
+<tr><td>최근 detector 이벤트</td><td id="overview-fallback-recent-count">{int(event_generation.get('recent_detector_event_count') or 0)}건</td><td>{html.escape(str(event_generation.get('operator_status_ko') or '최근 이벤트 없음'))}</td></tr>
+<tr><td>미해결 detector 이벤트</td><td id="overview-fallback-unresolved-count">{int(event_generation_readiness.get('unresolved_detector_event_count') or 0)}건</td><td><a class="button" href="/events?unresolved_only=1">이벤트/처리</a></td></tr>
+<tr><td>완료 주장</td><td>{'허용' if event_generation_readiness.get('completion_claim_allowed') else '아직 불가'}</td><td>실제 YOLO 추론과 카메라 품질 게이트를 모두 통과하기 전까지 완료로 주장하지 않습니다.</td></tr>
 </tbody></table></section>
 <section class="card warning"><h2>YOLO/카메라 게이트 브리핑</h2><p class="small">모델 상태, fallback detector, 실제 추론, 카메라 품질 게이트를 한 표로 분리합니다. 둘 다 통과하기 전에는 실제 YOLO/카메라 완료로 주장하지 않습니다.</p>{_model_operator_brief_table(public_model_operator_brief(capture_dir))}<p><a class="button" href="/model">모델/YOLO 상태</a> <a class="button" href="/cctv-live">CCTV 실시간 영상</a></p></section>
 <section class="card ok"><h2>CCTV 등록/선택 관제</h2><p class="small">새 현장 PC 카메라는 관리자 대시보드에서 먼저 DB 등록 후, 충청도 지도형 목록 또는 검색으로 CCTV 1개를 선택해 실시간 영상으로 확인합니다. 한 화면에 동시에 2개 영상을 띄우지 않습니다.</p><p><a class="button" href="/cctv-register">CCTV 등록·지도 선택</a> <a class="button" href="/cctv-live">선택 CCTV 실시간 관제</a></p></section>
@@ -11598,6 +11608,8 @@ async function refreshOverviewCards() {
     const workflow = data.event_workflow || {};
     const auth = data.auth || {};
     const detector = data.detector || {};
+    const eventGeneration = data.model_event_generation || {};
+    const eventReadiness = data.model_event_generation_readiness || {};
     const adminUi = data.admin_ui || {};
     const adminSummary = adminUi.summary || {};
     document.getElementById('overview-camera-count').textContent = `${summary.online_camera_count || 0} / ${summary.camera_count || 0}`;
@@ -11606,6 +11618,11 @@ async function refreshOverviewCards() {
     document.getElementById('overview-auth-count').textContent = `${auth.user_count || 0} / ${auth.active_session_count || 0}`;
     document.getElementById('overview-model-status').textContent = detector.model_status || 'unknown';
     document.getElementById('overview-model-detail').textContent = `backend ${detector.backend_type || 'unknown'} / real inference ${Boolean(detector.real_model_inference_active)}`;
+    document.getElementById('overview-fallback-event-count').textContent = `${eventGeneration.recent_detector_event_count || 0} / ${eventReadiness.unresolved_detector_event_count || 0}`;
+    document.getElementById('overview-fallback-event-detail').textContent = eventReadiness.operator_status_ko || 'metadata fallback 상태 확인';
+    document.getElementById('overview-fallback-readiness').textContent = eventReadiness.operator_status_ko || '확인 필요';
+    document.getElementById('overview-fallback-recent-count').textContent = `${eventGeneration.recent_detector_event_count || 0}건`;
+    document.getElementById('overview-fallback-unresolved-count').textContent = `${eventReadiness.unresolved_detector_event_count || 0}건`;
     document.getElementById('overview-admin-ui-status').textContent = adminUi.ok ? '통과' : '점검 필요';
     document.getElementById('overview-admin-ui-detail').textContent = `API ${adminSummary.raw_json_links_page || '/developer'} / DB ${adminSummary.db_guide_route || '/db-guide'}`;
     document.getElementById('overview-last-refresh').textContent = data.generated_at || new Date().toISOString();
