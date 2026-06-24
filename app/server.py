@@ -4003,6 +4003,98 @@ def event_action_queue(db_path: Path, *, limit: int = 5) -> dict[str, Any]:
     }
 
 
+def bulk_update_event_status(
+    db_path: Path,
+    *,
+    event_ids: list[int],
+    status: str,
+    actor_user_id: int | None = None,
+    note: str = "",
+) -> dict[str, Any]:
+    """Apply the existing forward-only event workflow to multiple selected rows."""
+    normalized_status = str(status or "").strip().lower()
+    if normalized_status not in ALLOWED_EVENT_STATUSES:
+        return {
+            "error": "invalid_event_status",
+            "allowed_statuses": ["new", "acknowledged", "resolved"],
+        }
+
+    cleaned_ids: list[int] = []
+    seen_ids: set[int] = set()
+    for raw_id in event_ids:
+        try:
+            event_id = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if event_id <= 0 or event_id in seen_ids:
+            continue
+        seen_ids.add(event_id)
+        cleaned_ids.append(event_id)
+
+    if not cleaned_ids:
+        return {
+            "error": "event_ids_required",
+            "allowed_statuses": ["new", "acknowledged", "resolved"],
+        }
+
+    updated: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    for event_id in cleaned_ids[:50]:
+        before = get_event(db_path, event_id)
+        if before is None:
+            skipped.append({"event_id": event_id, "reason": "event_not_found"})
+            continue
+        after = update_event_status(
+            db_path,
+            event_id=event_id,
+            status=normalized_status,
+            actor_user_id=actor_user_id,
+            note=note or "bulk_event_status_update",
+        )
+        if after is None:
+            skipped.append(
+                {
+                    "event_id": event_id,
+                    "reason": "invalid_transition",
+                    "from_status": before.get("status"),
+                    "to_status": normalized_status,
+                }
+            )
+            continue
+        updated.append(public_event(after))
+
+    workflow = event_workflow_summary(db_path)
+    return {
+        "updated": updated,
+        "skipped": skipped,
+        "updated_count": len(updated),
+        "skipped_count": len(skipped),
+        "requested_count": len(cleaned_ids[:50]),
+        "status": normalized_status,
+        "workflow_summary": {
+            "new": workflow["new"],
+            "acknowledged": workflow["acknowledged"],
+            "resolved": workflow["resolved"],
+            "unresolved": workflow["unresolved"],
+            "overdue_unresolved_count": workflow["overdue_unresolved_count"],
+        },
+        "policy": {
+            "max_event_ids": 50,
+            "uses_existing_forward_only_transitions": True,
+            "allowed_statuses": ["new", "acknowledged", "resolved"],
+            "actor_authenticated": actor_user_id is not None,
+            "normal_operator_page": "/events",
+            "raw_json_link_visible_only_on": "/developer",
+        },
+        "privacy": {
+            "contains_private_details": False,
+            "contains_stream_urls": False,
+            "contains_auth_hashes": False,
+            "metadata_only": True,
+        },
+    }
+
+
 def public_camera_event_summary(db_path: Path) -> dict[str, Any]:
     """Return per-camera event workload without event details or private paths."""
     records = []
@@ -6598,9 +6690,11 @@ def _event_actions_html(event: dict[str, Any]) -> str:
 
 
 def _event_row_html(event: dict[str, Any]) -> str:
+    event_id = html.escape(str(event.get("id") or ""))
     return (
         f"<tr data-risk=\"{html.escape(str(event.get('risk') or ''))}\" data-status=\"{html.escape(str(event.get('status') or ''))}\">"
-        f"<td>{html.escape(str(event.get('id') or ''))}</td>"
+        f'<td><input type="checkbox" data-event-select="1" value="{event_id}" aria-label="이벤트 {event_id} 선택"></td>'
+        f"<td>{event_id}</td>"
         f"<td>{html.escape(str(event.get('camera_id') or ''))}</td>"
         f"<td>{html.escape(str(event.get('label') or ''))}</td>"
         f"<td>{float(event.get('confidence') or 0):.2f}</td>"
@@ -10902,8 +10996,8 @@ def _filter_camera_event_summary(summary: dict[str, Any], cameras: list[dict[str
 
 
 def _event_table(events: list[dict[str, Any]]) -> str:
-    rows = "".join(_event_row_html(event) for event in events) or "<tr><td colspan=8>이벤트 없음</td></tr>"
-    return f"<table><thead><tr><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
+    rows = "".join(_event_row_html(event) for event in events) or "<tr><td colspan=9>이벤트 없음</td></tr>"
+    return f"<table><thead><tr><th>선택</th><th>ID</th><th>카메라</th><th>라벨</th><th>신뢰도</th><th>위험도</th><th>상태</th><th>시간</th><th>처리</th></tr></thead><tbody>{rows}</tbody></table>"
 
 
 def _overview_attention_table(
@@ -11606,6 +11700,7 @@ setInterval(refreshOverviewCards, 30000);
 <section class="card ok"><h2>처리 단계 안내</h2><p class="small">운영자는 이벤트를 삭제하거나 건너뛰지 않고 아래 순서로만 처리합니다. 이 안내는 raw API가 아니라 화면 버튼 기준입니다.</p><table><thead><tr><th>현재 상태</th><th>운영자 버튼</th><th>다음 상태</th><th>확인 위치</th></tr></thead><tbody><tr><td><code>new</code></td><td>확인</td><td><code>acknowledged</code></td><td>확인됨 필터</td></tr><tr><td><code>acknowledged</code></td><td>해결</td><td><code>resolved</code></td><td>해결됨 필터</td></tr><tr><td><code>resolved</code></td><td>처리 완료</td><td><code>resolved</code> 유지</td><td>처리 이력/DB 안내</td></tr></tbody></table><p class="small">세션이 있으면 Bearer 인증으로 처리자 ID만 기록하고, 세션 원문과 인증 검증값은 화면에 표시하지 않습니다.</p></section>
 <section class="card ok"><h2>이벤트 다음 조치</h2><p class="small">SLA 초과와 미해결 상태를 기준으로 운영자가 먼저 열 페이지를 보여줍니다. API 원문 링크는 고급/API에만 있습니다.</p>{_operator_next_actions_table(db_path, only_event=True)}</section>
 <section class="card ok"><h2>이벤트 우선 처리 큐</h2><p class="small">SLA 초과, 신규, 확인됨 순서로 실제 이벤트를 정렬합니다. 표의 링크는 운영 화면 필터만 열고 raw JSON 링크는 표시하지 않습니다.</p>{_event_action_queue_table(db_path, only_overdue=overdue_only)}</section>
+<section class="card ok"><h2>선택 이벤트 일괄 처리</h2><p class="small">현재 표에서 선택한 이벤트만 기존 workflow 규칙으로 처리합니다. 잘못된 전환은 건너뛰고 성공/건너뜀 개수만 보여주며 raw API 링크는 표시하지 않습니다.</p><p><button type="button" id="event-select-visible-button">현재 목록 선택</button> <button type="button" id="event-clear-selection-button">선택 해제</button> <button type="button" data-bulk-next-status="acknowledged">선택 이벤트 확인</button> <button type="button" data-bulk-next-status="resolved">선택 이벤트 해결</button></p><p class="small">일괄 처리 결과: <span id="event-bulk-action-result">대기</span></p></section>
 <section class="card"><h2>최근 이벤트</h2><p class="small">확인/해결 버튼은 현재 브라우저의 로컬 mock 세션이 있으면 Bearer 인증으로 처리자를 기록하고, 세션이 없어도 상태 workflow만 갱신합니다.</p><p class="small">처리 결과: <span id="event-action-result">대기</span></p>{_event_table(filtered_events)}</section>
 <script>
 function eventActionToken() {{
@@ -11630,8 +11725,44 @@ async function updateEventStatus(eventId, nextStatus) {{
   result.textContent = `이벤트 #${{data.event.id}} 상태: ${{data.event.status}}`;
   setTimeout(() => window.location.reload(), 450);
 }}
+function selectedEventIds() {{
+  return Array.from(document.querySelectorAll('[data-event-select]:checked')).map((item) => Number(item.value)).filter(Boolean);
+}}
+async function bulkUpdateEventStatus(nextStatus) {{
+  const result = document.getElementById('event-bulk-action-result');
+  const eventIds = selectedEventIds();
+  if (!eventIds.length) {{
+    result.textContent = '선택된 이벤트 없음';
+    return;
+  }}
+  result.textContent = '일괄 처리 중';
+  const headers = {{'Content-Type': 'application/json'}};
+  const token = eventActionToken();
+  if (token) headers.Authorization = `Bearer ${{token}}`;
+  const response = await fetch('/api/events/bulk-status', {{
+    method: 'POST',
+    headers,
+    body: JSON.stringify({{event_ids: eventIds, status: nextStatus, note: 'admin_events_bulk_action'}}),
+  }});
+  const data = await response.json();
+  if (!response.ok) {{
+    result.textContent = data.error || '일괄 처리 실패';
+    return;
+  }}
+  result.textContent = `성공 ${{data.updated_count}}건 / 건너뜀 ${{data.skipped_count}}건`;
+  setTimeout(() => window.location.reload(), 650);
+}}
 document.querySelectorAll('[data-event-id][data-next-status]').forEach((button) => {{
   button.addEventListener('click', () => updateEventStatus(button.dataset.eventId, button.dataset.nextStatus));
+}});
+document.getElementById('event-select-visible-button').addEventListener('click', () => {{
+  document.querySelectorAll('[data-event-select]').forEach((item) => {{ item.checked = true; }});
+}});
+document.getElementById('event-clear-selection-button').addEventListener('click', () => {{
+  document.querySelectorAll('[data-event-select]').forEach((item) => {{ item.checked = false; }});
+}});
+document.querySelectorAll('[data-bulk-next-status]').forEach((button) => {{
+  button.addEventListener('click', () => bulkUpdateEventStatus(button.dataset.bulkNextStatus));
 }});
 </script>"""
         return _admin_layout("이벤트/처리", "/events", content)
@@ -13633,6 +13764,36 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     },
                 }
             )
+        elif path == "/api/events/bulk-status":
+            raw_ids = payload.get("event_ids")
+            if not isinstance(raw_ids, list):
+                self.send_json({"error": "event_ids_required"}, status=400)
+                return
+            status_value = str(payload.get("status") or "").strip().lower()
+            if status_value not in {"new", "acknowledged", "resolved"}:
+                self.send_json({"error": "invalid_event_status", "allowed_statuses": ["new", "acknowledged", "resolved"]}, status=400)
+                return
+            actor_user = None
+            supplied_bearer_token = bool(self.bearer_token())
+            if supplied_bearer_token:
+                actor_user = get_user_by_session(self.db_path, self.bearer_token())
+                if actor_user is None:
+                    self.send_json({"error": "invalid_session"}, status=401)
+                    return
+            result = bulk_update_event_status(
+                self.db_path,
+                event_ids=raw_ids,
+                status=status_value,
+                actor_user_id=int(actor_user["id"]) if actor_user else None,
+                note=str(payload.get("note") or "bulk_event_status_update"),
+            )
+            if result.get("error") == "event_ids_required":
+                self.send_json(result, status=400)
+                return
+            if result.get("error") == "invalid_event_status":
+                self.send_json(result, status=400)
+                return
+            self.send_json(result)
         elif path == "/api/detect-metadata":
             camera_id = str(payload.get("camera_id") or "").strip()
             if not camera_id:

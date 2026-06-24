@@ -7577,6 +7577,98 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("must-not-leak", raw)
 
+    def test_event_bulk_status_updates_selected_rows_and_operator_page_controls(self):
+        first_new = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "bulk-events-cam",
+                "label": "road_obstacle",
+                "confidence": 0.91,
+                "risk": "high",
+                "status": "new",
+                "details": {
+                    "private_path": "/home/jjy_laptop/private/bulk-one.jpg",
+                    "token_hash": "must-not-leak",
+                },
+            },
+        )
+        second_new = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "bulk-events-cam",
+                "label": "road_obstacle",
+                "confidence": 0.82,
+                "risk": "medium",
+                "status": "new",
+            },
+        )
+        resolved = self.post_json(
+            "/api/events",
+            {
+                "camera_id": "bulk-events-cam",
+                "label": "road_obstacle",
+                "confidence": 0.71,
+                "risk": "medium",
+                "status": "resolved",
+                "details": {"stream_url": "http://127.0.0.1:9621/private"},
+            },
+        )
+
+        acknowledged = self.post_json(
+            "/api/events/bulk-status",
+            {
+                "event_ids": [first_new["event"]["id"], second_new["event"]["id"], resolved["event"]["id"], first_new["event"]["id"]],
+                "status": "acknowledged",
+                "note": "bulk test note",
+            },
+        )
+        resolved_bulk = self.post_json(
+            "/api/events/bulk-status",
+            {
+                "event_ids": [first_new["event"]["id"], second_new["event"]["id"]],
+                "status": "resolved",
+            },
+        )
+        missing_ids = self.post_json_error("/api/events/bulk-status", {"status": "acknowledged"}, expected_status=400)
+        invalid_status = self.post_json_error(
+            "/api/events/bulk-status",
+            {"event_ids": [first_new["event"]["id"]], "status": "deleted"},
+            expected_status=400,
+        )
+        events = self.get_json("/api/events?camera_id=bulk-events-cam&limit=10")
+        history = self.get_json(f"/api/events/status-history?event_id={first_new['event']['id']}")
+        events_html = self.html("/events")
+        developer_html = self.html("/developer")
+        raw = json.dumps({"ack": acknowledged, "resolved": resolved_bulk, "events": events, "history": history}, ensure_ascii=False)
+
+        self.assertEqual(acknowledged["updated_count"], 2)
+        self.assertEqual(acknowledged["skipped_count"], 1)
+        self.assertEqual(acknowledged["skipped"][0]["reason"], "invalid_transition")
+        self.assertEqual(acknowledged["skipped"][0]["from_status"], "resolved")
+        self.assertEqual(acknowledged["policy"]["normal_operator_page"], "/events")
+        self.assertEqual(acknowledged["policy"]["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(acknowledged["privacy"]["contains_private_details"])
+        self.assertEqual(resolved_bulk["updated_count"], 2)
+        by_id = {event["id"]: event for event in events["events"]}
+        self.assertEqual(by_id[first_new["event"]["id"]]["status"], "resolved")
+        self.assertEqual(by_id[second_new["event"]["id"]]["status"], "resolved")
+        self.assertEqual(by_id[resolved["event"]["id"]]["status"], "resolved")
+        self.assertEqual(missing_ids["error"], "event_ids_required")
+        self.assertEqual(invalid_status["error"], "invalid_event_status")
+        self.assertIn("선택 이벤트 일괄 처리", events_html)
+        self.assertIn('data-event-select="1"', events_html)
+        self.assertIn('data-bulk-next-status="acknowledged"', events_html)
+        self.assertIn('data-bulk-next-status="resolved"', events_html)
+        self.assertIn("/api/events/bulk-status", events_html)
+        self.assertNotIn('href="/api/events/bulk-status"', events_html)
+        self.assertNotIn('href="/api/events/bulk-status"', developer_html)
+        self.assertEqual(history["records"][0]["to_status"], "resolved")
+        self.assertNotIn("/home/jjy_laptop/private", raw)
+        self.assertNotIn('"stream_url"', raw)
+        self.assertNotIn("http://127.0.0.1:9621/private", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("must-not-leak", raw)
+
     def test_event_create_api_sanitizes_details_and_rejects_invalid_status(self):
         created = self.post_json(
             "/api/events",
