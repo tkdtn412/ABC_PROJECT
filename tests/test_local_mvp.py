@@ -1440,6 +1440,7 @@ class LocalMvpHttpTests(unittest.TestCase):
 
     def test_model_operator_brief_is_visible_on_overview_and_work_status_only_raw_on_developer(self):
         brief = self.get_json("/api/model/operator-brief")["brief"]
+        current_step = self.get_json("/api/model/current-operator-step")["step"]
         dashboard_state = self.get_json("/api/dashboard-state")
         public_status = self.get_json("/api/status")
         dashboard_html = self.html("/dashboard")
@@ -1449,8 +1450,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         raw = json.dumps(
             {
                 "brief": brief,
+                "current_step": current_step,
                 "dashboard_state": dashboard_state["model_operator_brief"],
+                "dashboard_step": dashboard_state["model_current_operator_step"],
                 "public_status": public_status["model_operator_brief"],
+                "public_step": public_status["model_current_operator_step"],
             },
             ensure_ascii=False,
         )
@@ -1472,6 +1476,20 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(dashboard_state["model_operator_brief"]["completion_claim_allowed"], brief["completion_claim_allowed"])
         self.assertEqual(public_status["model_operator_brief"]["model_public_state"], brief["model_public_state"])
         self.assertEqual(public_status["model_operator_brief"]["blocked_completion_reason_ko"], brief["blocked_completion_reason_ko"])
+        self.assertEqual(current_step["scope"], "model_current_operator_step")
+        self.assertEqual(current_step["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(current_step["normal_operator_page"], "/model")
+        self.assertEqual(current_step["current_key"], "model_path")
+        self.assertEqual(current_step["label_ko"], "모델 경로 설정")
+        self.assertEqual(current_step["state_ko"], "현재 조치")
+        self.assertEqual(current_step["route"], "/model")
+        self.assertTrue(current_step["fallback_detector_active"])
+        self.assertFalse(current_step["real_inference_active"])
+        self.assertFalse(current_step["camera_gate_passed"])
+        self.assertFalse(current_step["completion_claim_allowed"])
+        self.assertIn("완료로 주장하지 않습니다", current_step["honesty_guard_ko"])
+        self.assertEqual(dashboard_state["model_current_operator_step"]["current_key"], current_step["current_key"])
+        self.assertEqual(public_status["model_current_operator_step"]["operator_summary_ko"], current_step["operator_summary_ko"])
 
         for body in (dashboard_html, work_status_html):
             self.assertIn("YOLO/카메라 게이트", body)
@@ -1483,8 +1501,12 @@ class LocalMvpHttpTests(unittest.TestCase):
             self.assertNotIn('href="/api/model/operator-brief"', body)
 
         self.assertIn('href="/api/model/operator-brief"', developer_html)
+        self.assertIn('href="/api/model/current-operator-step"', developer_html)
         self.assertIn("YOLO/카메라 게이트 raw 확인", developer_html)
+        self.assertIn("현재 운영자 모델 조치", model_html)
+        self.assertIn("모델 경로 설정", model_html)
         self.assertNotIn('href="/api/model/operator-brief"', model_html)
+        self.assertNotIn('href="/api/model/current-operator-step"', model_html)
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
