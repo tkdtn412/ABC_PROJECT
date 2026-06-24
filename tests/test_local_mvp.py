@@ -5912,6 +5912,47 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn('"stream_url":', raw)
         self.assertNotIn("token_hash", raw)
 
+    def test_cctv_stream_header_sample_is_visible_on_live_screen_and_raw_link_is_developer_only(self):
+        header_sample = self.get_json("/api/cctv/header-sample")["header_sample"]
+        live_state = self.get_json("/api/cctv/live-state")
+        dashboard_state = self.get_json("/api/dashboard-state")
+        cctv_html = self.html("/cctv-live")
+        developer_html = self.html("/developer")
+        raw = json.dumps(
+            {
+                "header_sample": header_sample,
+                "live_state": live_state.get("stream_header_sample"),
+                "dashboard_state": dashboard_state.get("cctv_stream_header_sample"),
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertEqual(header_sample["scope"], "cctv_stream_header_sample")
+        self.assertEqual(header_sample["verification_screen"], "/cctv-live")
+        self.assertEqual(header_sample["stream_endpoint"], "/api/cctv/stream.mjpg")
+        self.assertFalse(header_sample["gate_passed"])
+        self.assertFalse(header_sample["browser_display_verified"])
+        self.assertIn("X-ABC-Frame-ID", header_sample["required_headers"])
+        self.assertIn("X-ABC-Latency-MS", header_sample["required_headers"])
+        self.assertIn("display_fps_proxy", header_sample["latest_sample"])
+        self.assertTrue(header_sample["acceptance"]["server_metrics_alone_are_not_final_acceptance"])
+        self.assertEqual(header_sample["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(header_sample["privacy"]["metadata_only"])
+        self.assertFalse(header_sample["privacy"]["contains_frame_pixels"])
+        self.assertFalse(header_sample["privacy"]["contains_private_paths"])
+        self.assertFalse(header_sample["privacy"]["contains_stream_urls"])
+        self.assertEqual(live_state["stream_header_sample"]["scope"], "cctv_stream_header_sample")
+        self.assertEqual(dashboard_state["cctv_stream_header_sample"]["scope"], "cctv_stream_header_sample")
+        self.assertIn("스트림 헤더 샘플", cctv_html)
+        self.assertIn("cctv-live-header-frame-id", cctv_html)
+        self.assertIn("cctv-live-header-verdict", cctv_html)
+        self.assertNotIn('href="/api/cctv/header-sample"', cctv_html)
+        self.assertIn('href="/api/cctv/header-sample"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn('"stream_url":', raw)
+        self.assertNotIn("token_hash", raw)
+
     def test_model_configuration_reports_selected_env_key_without_path_value(self):
         missing_model = str(Path(self.tmp.name) / "private" / "missing-yolo11.pt")
 
