@@ -15796,6 +15796,39 @@ refreshCurrentSession();
         return _admin_layout("모델/YOLO 상태", "/model", content)
 
     if page == "/settings":
+        settings_policy = settings_policy_summary()
+        source_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
+            f"<td><code>{html.escape(str(item.get('source') or 'unknown'))}</code></td>"
+            f"<td><a class=\"button\" href=\"{html.escape(str(item.get('operator_route') or '/settings'))}\">확인</a></td>"
+            "</tr>"
+            for item in settings_policy.get("settings_sources", [])
+            if isinstance(item, dict)
+        ) or '<tr><td colspan="3">설정 출처 정보 없음</td></tr>'
+        sync_range_labels = {
+            "0.1-60.0": "0.1~60.0",
+            "0.0-1.0": "0.0~1.0",
+            "0-86400": "0~86400",
+            "normalized_rectangle_or_polygon": "문자열 또는 0~1 좌표 rectangle/polygon",
+        }
+        sync_target_labels = {
+            "sender_frame_rate": "카메라 sender 처리 속도",
+            "event_candidate_threshold": "탐지 결과 이벤트 후보 기준",
+            "duplicate_event_suppression": "중복 이벤트 억제 정책",
+            "road_area_filter": "도로 영역 필터 정책",
+        }
+        sync_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('key') or ''))}</td>"
+            f"<td>{html.escape(sync_range_labels.get(str(item.get('range') or ''), str(item.get('range') or '')))}</td>"
+            f"<td>{html.escape(sync_target_labels.get(str(item.get('applies_to') or ''), str(item.get('applies_to') or '')))}</td>"
+            "</tr>"
+            for item in settings_policy.get("camera_sender_sync_allowlist", [])
+            if isinstance(item, dict)
+        ) or '<tr><td colspan="3">sender 동기화 허용 항목 없음</td></tr>'
+        operator_policy = settings_policy.get("operator_policy", {}) if isinstance(settings_policy.get("operator_policy"), dict) else {}
+        privacy_policy = settings_policy.get("privacy", {}) if isinstance(settings_policy.get("privacy"), dict) else {}
         content = f"""<section class="hero"><h1>운영 설정</h1><p class="lead">서버 URL, 카메라 ID, confidence, FPS, ROI, 이벤트 정책은 코드 하드코딩 대신 DB/env/config 기반으로 관리합니다.</p></section>
 <div class="grid">
  <section class="card"><div class="label">실행 모드</div><div class="metric">{html.escape(RUNTIME_MODE)}</div><p class="small">기본 실행 대상은 항상 켜진 서버입니다.</p></section>
@@ -15810,10 +15843,17 @@ refreshCurrentSession();
 <tr><td>인증 세션</td><td>로컬 mock users/sessions 기반, 검증값 비공개</td><td>인증/세션 및 현재 세션 페이지</td></tr>
 </tbody></table></section>
 <section class="card ok"><h2>카메라 sender 동기화 범위</h2><p class="small">노트북/서버 sender가 가져갈 수 있는 값은 운영 안전 설정으로 제한합니다. 스트림 주소, 로컬 캡처 경로, 인증 값은 동기화 대상이 아닙니다.</p><table><thead><tr><th>동기화 항목</th><th>허용 범위</th><th>적용 대상</th></tr></thead><tbody>
-<tr><td>fps</td><td>0.1~60.0</td><td>카메라 sender 처리 속도</td></tr>
-<tr><td>confidence_threshold</td><td>0.0~1.0</td><td>탐지 결과 이벤트 후보 기준</td></tr>
-<tr><td>event_cooldown_seconds</td><td>0~86400</td><td>중복 이벤트 억제 정책</td></tr>
-<tr><td>roi</td><td>문자열 또는 0~1 좌표 rectangle/polygon</td><td>도로 영역 필터 정책</td></tr>
+{sync_rows}
+</tbody></table></section>
+<section class="card ok"><h2>설정 정책 요약</h2><p class="small">현재 설정 정책은 운영 화면에서 경계만 보여주고 원문 JSON은 고급/API 화면에만 둡니다.</p><table><tbody>
+<tr><td>정책 scope</td><td><code>{html.escape(str(settings_policy.get('scope') or 'settings_policy'))}</code></td></tr>
+<tr><td>운영 페이지</td><td><code>{html.escape(str(settings_policy.get('operator_page') or '/settings'))}</code></td></tr>
+<tr><td>raw JSON 위치</td><td><code>{html.escape(str(settings_policy.get('raw_json_link_visible_only_on') or '/developer'))}</code></td></tr>
+<tr><td>DB 안내 위치</td><td><a class="button" href="{html.escape(str(settings_policy.get('db_guide_route') or '/db-guide'))}">매니저 DB 화면</a></td></tr>
+<tr><td>일반 운영 화면 raw JSON 숨김</td><td>{'예' if operator_policy.get('normal_operator_pages_hide_raw_json_links') else '확인 필요'}</td></tr>
+<tr><td>일반 운영 화면 DB 명령 숨김</td><td>{'예' if operator_policy.get('normal_operator_pages_hide_db_commands') else '확인 필요'}</td></tr>
+<tr><td>모델 절대경로 비공개</td><td>{'예' if not privacy_policy.get('contains_model_absolute_path') else '확인 필요'}</td></tr>
+<tr><td>토큰/해시 비공개</td><td>{'예' if not privacy_policy.get('contains_auth_hashes') and not privacy_policy.get('contains_auth_token_values') else '확인 필요'}</td></tr>
 </tbody></table></section>
 <section class="card"><h2>운영 정책 기준값</h2><p class="small">운영자가 설정을 바꾸기 전에 확인할 수 있는 안전 기준입니다. 실제 값 변경은 각 전용 페이지나 검증된 API 흐름을 통해서만 처리합니다.</p><table><thead><tr><th>정책</th><th>기준</th><th>운영자가 볼 화면</th></tr></thead><tbody>
 <tr><td>카메라 stale 판정</td><td>last_seen_at이 heartbeat interval의 2배를 넘으면 stale</td><td>카메라 관리</td></tr>
@@ -15827,6 +15867,7 @@ refreshCurrentSession();
 <tr><td>카메라 ID/heartbeat/FPS/ROI</td><td>SQLite 카메라 설정</td><td>카메라 관리 / 운영 설정</td></tr>
 <tr><td>모델 경로/confidence</td><td>환경 변수와 모델 상태 계약</td><td>모델/YOLO 상태</td></tr>
 <tr><td>이벤트 처리 정책/SLA</td><td>서버 정책 상수와 DB 이벤트 상태</td><td>이벤트/처리 workflow</td></tr>
+{source_rows}
 </tbody></table></section>
 <section class="card warning"><h2>고급 변경</h2><p class="small">raw JSON, curl, DB 직접 조회 절차는 일반 운영 화면이 아니라 고급/API와 매니저용 DB 페이지에서만 다룹니다.</p></section>"""
         return _admin_layout("운영 설정", "/settings", content)
