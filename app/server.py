@@ -1647,6 +1647,93 @@ def public_yolo_assignment_status() -> dict[str, Any]:
     }
 
 
+def public_yolo_background_monitor_status(capture_dir: str | Path | None = None) -> dict[str, Any]:
+    """Summarize the next safe background-processor checks for YOLO work."""
+    detector = public_detector_summary()
+    assignment_status = public_yolo_assignment_status()
+    gate = public_camera_quality_gate_evidence(capture_dir)
+    header_sample = public_cctv_stream_header_sample(capture_dir)
+    metrics = gate.get("current_metrics") if isinstance(gate.get("current_metrics"), dict) else {}
+    latest_sample = header_sample.get("latest_sample") if isinstance(header_sample.get("latest_sample"), dict) else {}
+    real_active = bool(detector.get("real_model_inference_active"))
+    camera_gate_passed = bool(gate.get("gate_passed"))
+    checks = [
+        {
+            "key": "watch_model_config",
+            "label_ko": "모델 설정 감시",
+            "state_ko": "설정됨" if detector.get("model_path_configured") else "미설정",
+            "ok": bool(detector.get("model_path_configured")),
+            "route": "/model",
+            "operator_action_ko": "env 키 설정 여부만 표시하고 절대경로 값은 공개하지 않습니다.",
+        },
+        {
+            "key": "watch_model_file",
+            "label_ko": "모델 파일 감시",
+            "state_ko": "있음" if detector.get("model_file_present") else "없음",
+            "ok": bool(detector.get("model_file_present")),
+            "route": "/model",
+            "operator_action_ko": "자동 다운로드 없이 로컬 파일 존재 여부만 확인합니다.",
+        },
+        {
+            "key": "watch_fallback_events",
+            "label_ko": "fallback 이벤트 감시",
+            "state_ko": "활성" if detector.get("fallback_event_generation_active") else "점검 필요",
+            "ok": bool(detector.get("fallback_event_generation_active")),
+            "route": "/events?unresolved_only=1",
+            "operator_action_ko": "metadata 기반 위험 이벤트가 생성되면 미해결 큐에서 처리합니다.",
+        },
+        {
+            "key": "watch_camera_headers",
+            "label_ko": "카메라 헤더 샘플",
+            "state_ko": "샘플 있음" if latest_sample.get("sample_count") else "샘플 대기",
+            "ok": bool(header_sample.get("server_sample_ok")),
+            "route": "/cctv-live",
+            "operator_action_ko": "display FPS, frame_id 단조 증가, duplicate 0, latency 100ms 이하를 실제 화면에서 확인합니다.",
+        },
+        {
+            "key": "block_completion_claim",
+            "label_ko": "완료 주장 차단",
+            "state_ko": "차단 중" if not (real_active and camera_gate_passed) else "허용 가능",
+            "ok": not (real_active and camera_gate_passed),
+            "route": "/work-status",
+            "operator_action_ko": "실제 YOLO 추론과 카메라 게이트가 모두 통과하기 전까지 완료로 표시하지 않습니다.",
+        },
+    ]
+    next_check = next((item for item in checks if not bool(item.get("ok"))), None)
+    return {
+        "scope": "yolo_background_monitor_status",
+        "normal_operator_page": "/model",
+        "raw_json_link_visible_only_on": "/developer",
+        "background_processor_role_ko": "배경 프로세서는 모델 설정/파일/의존성/fallback 이벤트와 카메라 헤더 샘플을 계속 감시합니다.",
+        "assignment_present": bool((assignment_status.get("assignment") or {}).get("assignment_present")),
+        "detector_public_state": detector.get("public_state"),
+        "fallback_detector_active": bool(detector.get("fallback_detector_active")),
+        "real_model_inference_active": real_active,
+        "camera_gate_passed": camera_gate_passed,
+        "completion_claim_allowed": bool(real_active and camera_gate_passed),
+        "next_check": next_check,
+        "checks": checks,
+        "camera_sample": {
+            "server_ingress_fps": metrics.get("server_ingress_fps"),
+            "sample_count": latest_sample.get("sample_count"),
+            "duplicate_count": latest_sample.get("duplicate_count"),
+            "out_of_order_count": latest_sample.get("out_of_order_count"),
+            "latest_latency_ms": latest_sample.get("max_latency_ms"),
+            "browser_display_verified": bool(gate.get("browser_display_verified")),
+        },
+        "operator_summary_ko": (
+            "fallback 이벤트 경로는 유지하고, 모델 파일/실제 추론/카메라 게이트 증거가 부족하면 완료로 주장하지 않습니다."
+        ),
+        "privacy": {
+            "metadata_only": True,
+            "contains_model_absolute_path": False,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_auth_hashes": False,
+        },
+    }
+
+
 def public_model_operator_step_groups() -> dict[str, Any]:
     """Return the YOLO assignment step groups as a compact raw-API contract."""
     assignment_status = public_yolo_assignment_status()
@@ -5898,6 +5985,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "model_preflight_runbook": public_model_preflight_runbook(),
         "model_operator_step_groups": public_model_operator_step_groups(),
         "yolo_assignment_status": public_yolo_assignment_status(),
+        "yolo_background_monitor_status": public_yolo_background_monitor_status(capture_dir),
         "model_completion_claim_check": public_model_completion_claim_check(),
         "model_verification_evidence": public_model_verification_evidence(capture_dir),
         "model_frame_processing_policy": public_model_frame_processing_policy(),
@@ -11405,6 +11493,7 @@ refreshCurrentSession();
         state_guide = public_model_public_state_guide()
         assignment = detector.get("yolo_assignment") if isinstance(detector.get("yolo_assignment"), dict) else yolo_assignment_summary()
         assignment_status = public_yolo_assignment_status()
+        background_monitor = public_yolo_background_monitor_status(capture_dir)
         dependency_status = detector.get("dependency_status") if isinstance(detector.get("dependency_status"), dict) else {}
         camera_gate_evidence = public_camera_quality_gate_evidence(capture_dir)
         camera_gate_requirements = public_model_camera_gate_requirements(capture_dir)
@@ -11452,6 +11541,18 @@ refreshCurrentSession();
             for item in assignment_status.get("background_processor_next_checks", [])
             if isinstance(item, dict)
         )
+        background_monitor_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
+            f"<td>{html.escape(str(item.get('state_ko') or '확인 필요'))}</td>"
+            f"<td>{'통과' if item.get('ok') else '대기'}</td>"
+            f"<td>{html.escape(str(item.get('operator_action_ko') or '상태 확인'))}</td>"
+            f"<td><a class=\"button\" href=\"{html.escape(str(item.get('route') or '/model'))}\">확인</a></td>"
+            "</tr>"
+            for item in background_monitor.get("checks", [])
+            if isinstance(item, dict)
+        )
+        background_camera_sample = background_monitor.get("camera_sample") if isinstance(background_monitor.get("camera_sample"), dict) else {}
         gate_rows = "".join(
             "<tr>"
             f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
@@ -11611,6 +11712,14 @@ refreshCurrentSession();
 <tr><td>바로 다음 조치</td><td>{html.escape(str(assignment_status.get('next_operator_step_ko') or '상태 확인'))}</td></tr>
 <tr><td>배경 프로세서 역할</td><td>{html.escape(str(assignment_status.get('background_processor_status_ko') or 'fallback 경로 유지'))}</td></tr>
 </tbody></table><h3>배경 프로세서 다음 확인</h3><table><thead><tr><th>확인 항목</th><th>현재 상태</th><th>조치</th><th>화면</th></tr></thead><tbody>{background_processor_check_rows}</tbody></table><h3>YOLO 단계 그룹</h3><table><thead><tr><th>단계</th><th>상태</th><th>포함 항목</th><th>운영자 조치</th><th>화면</th></tr></thead><tbody>{assignment_step_group_rows}</tbody></table><h3>다음 작업</h3><ul>{assignment_steps}</ul></section>
+<section class="card warning"><h2>배경 프로세서 YOLO 모니터</h2><p class="small">{html.escape(str(background_monitor.get('background_processor_role_ko') or '배경 프로세서가 YOLO 안전 상태를 감시합니다.'))} raw JSON은 고급/API 화면에만 둡니다.</p><table><thead><tr><th>감시 항목</th><th>현재 상태</th><th>판정</th><th>조치</th><th>화면</th></tr></thead><tbody>{background_monitor_rows}</tbody></table><table><tbody>
+<tr><td>서버 수신 FPS</td><td>{html.escape(str(background_camera_sample.get('server_ingress_fps')))}</td></tr>
+<tr><td>헤더 샘플 수</td><td>{html.escape(str(background_camera_sample.get('sample_count')))}</td></tr>
+<tr><td>중복/역순 프레임</td><td>{html.escape(str(background_camera_sample.get('duplicate_count')))} / {html.escape(str(background_camera_sample.get('out_of_order_count')))}</td></tr>
+<tr><td>최근 지연 ms</td><td>{html.escape(str(background_camera_sample.get('latest_latency_ms')))}</td></tr>
+<tr><td>브라우저 표시 검증</td><td>{'완료' if background_camera_sample.get('browser_display_verified') else '미완료'}</td></tr>
+<tr><td>다음 감시 항목</td><td>{html.escape(str((background_monitor.get('next_check') or {}).get('label_ko') or '상태 유지'))}</td></tr>
+</tbody></table><p class="small">{html.escape(str(background_monitor.get('operator_summary_ko') or '완료 주장은 실제 추론과 카메라 게이트 이후에만 허용합니다.'))}</p></section>
 <section class="card ok"><h2>YOLO 운영 게이트 체크리스트</h2><p class="small">실제 추론 완료와 카메라 게이트 통과를 분리해서 표시합니다. 하나라도 대기 상태이면 완료로 주장하지 않습니다.</p><table><thead><tr><th>게이트</th><th>현재 상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{gate_rows}</tbody></table></section>
 <section class="card ok"><h2>운영자 모델 판정표</h2><p class="small">모델 준비 상태를 운영자가 바로 해석할 수 있게 현재 판정, 다음 조치, 금지 사항을 분리해서 표시합니다. 모델 절대경로와 원본 파일 내용은 화면에 표시하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 값</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>YOLO 설정 여부</td><td>{'설정됨' if detector.get('model_path_configured') else '미설정'}</td><td>{'설정 파일 존재 여부 확인' if detector.get('model_path_configured') else '필요 시 ABC_DETECTOR_MODEL_PATH를 로컬 모델 파일로 설정'}</td></tr>
@@ -11923,7 +12032,7 @@ refreshCurrentSession();
 <tr><td>DB 안내 별칭 수</td><td>{html.escape(str(diagnostics['manager_db_alias_count']))}</td></tr>
 <tr><td>일반 페이지 raw API 링크</td><td>노출 안 함</td></tr>
 </tbody></table><p class="small">이 진단은 고급/API 페이지에서만 보여주며, 운영자용 정상 화면에는 raw API 링크와 진단 표를 섞지 않습니다.</p></section>
-<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cctv/header-sample">cctv-header-sample</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/safe-config-template">model-safe-config-template</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/model/frame-processing-policy">model-frame-processing-policy</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/operator-status-card">model-operator-status-card</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/fallback-operator-packet">model-fallback-operator-packet</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/verification-evidence">model-verification-evidence</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
+<section class="card warning"><h2>API raw JSON 링크</h2><p><a class="button" href="/api/health">health</a> <a class="button" href="/api/summary">summary</a> <a class="button" href="/api/dashboard-state">dashboard-state</a> <a class="button" href="/api/status">status</a> <a class="button" href="/api/network/health-links">network-health-links</a> <a class="button" href="/api/network/health-summary">network-health-summary</a> <a class="button" href="/api/readiness">readiness</a> <a class="button" href="/api/settings/policy">settings-policy</a> <a class="button" href="/api/admin-first-screen">admin-first-screen</a> <a class="button" href="/api/admin-login-flow">admin-login-flow</a> <a class="button" href="/api/admin-landing-session-policy">admin-landing-session-policy</a> <a class="button" href="/api/admin-login-destination-checklist">admin-login-destination-checklist</a> <a class="button" href="/api/admin-pages">admin-pages</a> <a class="button" href="/api/admin-required-routes">admin-required-routes</a> <a class="button" href="/api/admin-page-cards">admin-page-cards</a> <a class="button" href="/api/admin-route-purpose-summary">admin-route-purpose-summary</a> <a class="button" href="/api/admin-page-summary">admin-page-summary</a> <a class="button" href="/api/admin-page-titles">admin-page-titles</a> <a class="button" href="/api/admin-page-role-cards">admin-page-role-cards</a> <a class="button" href="/api/admin-page-split-evidence">admin-page-split-evidence</a> <a class="button" href="/api/admin-smoke-plan">admin-smoke-plan</a> <a class="button" href="/api/admin-html-route-smoke-checklist">html-route-smoke-checklist</a> <a class="button" href="/api/admin-live-smoke-targets">admin-live-smoke-targets</a> <a class="button" href="/api/admin-live-smoke-result">admin-live-smoke-result</a> <a class="button" href="/api/admin-route-audit">admin-route-audit</a> <a class="button" href="/api/admin-navigation">admin-navigation</a> <a class="button" href="/api/admin-route-flow">admin-route-flow</a> <a class="button" href="/api/admin-route-readiness">admin-route-readiness</a> <a class="button" href="/api/admin-page-guide">admin-page-guide</a> <a class="button" href="/api/admin-user-journey">admin-user-journey</a> <a class="button" href="/api/admin-role-start-map">admin-role-start-map</a> <a class="button" href="/api/admin-safe-return-targets">admin-safe-return-targets</a> <a class="button" href="/api/admin-page-boundary-matrix">admin-page-boundary-matrix</a> <a class="button" href="/api/admin-site-map">admin-site-map</a> <a class="button" href="/api/admin-render-check">admin-render-check</a> <a class="button" href="/api/admin-nontechnical-acceptance-proof">admin-nontechnical-acceptance-proof</a> <a class="button" href="/api/admin-html-contract">admin-html-contract</a> <a class="button" href="/api/admin-rendered-completion-evidence">admin-rendered-completion-evidence</a> <a class="button" href="/api/admin-live-check">admin-live-check</a> <a class="button" href="/api/admin-live-page-matrix">admin-live-page-matrix</a> <a class="button" href="/api/admin-route-health">admin-route-health</a> <a class="button" href="/api/admin-live-reflection">admin-live-reflection</a> <a class="button" href="/api/admin-page-policy">admin-page-policy</a> <a class="button" href="/api/admin-completion-status">admin-completion-status</a> <a class="button" href="/api/admin-overview-at-a-glance">admin-overview-at-a-glance</a> <a class="button" href="/api/admin-operator-start-check">admin-operator-start-check</a> <a class="button" href="/api/admin-priority-zero-acceptance">admin-priority-zero-acceptance</a> <a class="button" href="/api/admin-ui-release-status">admin-ui-release-status</a> <a class="button" href="/api/admin-operator-readiness">admin-operator-readiness</a> <a class="button" href="/api/admin-operator-page-boundary">admin-operator-page-boundary</a> <a class="button" href="/api/admin-operator-checklist">admin-operator-checklist</a> <a class="button" href="/api/admin-operator-next-actions">admin-operator-next-actions</a> <a class="button" href="/api/admin-db-safety-check">admin-db-safety-check</a> <a class="button" href="/api/cameras/primary">primary-camera</a> <a class="button" href="/api/cameras/health">cameras-health</a> <a class="button" href="/api/cameras/quality-gate">camera-quality-gate</a> <a class="button" href="/api/cctv/header-sample">cctv-header-sample</a> <a class="button" href="/api/cameras/attention-queue">camera-attention-queue</a> <a class="button" href="/api/cameras/event-summary">camera-event-summary</a> <a class="button" href="/api/cameras/heartbeat-retention">camera-heartbeat-retention</a> <a class="button" href="/api/captures/recent">captures-recent</a> <a class="button" href="/api/cameras">cameras</a> <a class="button" href="/api/events">events</a> <a class="button" href="/api/model/status">model-status</a> <a class="button" href="/api/model/dependency-status">model-dependency-status</a> <a class="button" href="/api/model/safe-config-template">model-safe-config-template</a> <a class="button" href="/api/model/event-pipeline">model-event-pipeline</a> <a class="button" href="/api/model/frame-processing-policy">model-frame-processing-policy</a> <a class="button" href="/api/model/fallback-contract">model-fallback-contract</a> <a class="button" href="/api/model/roi-policy">model-roi-policy</a> <a class="button" href="/api/model/readiness-matrix">model-readiness-matrix</a> <a class="button" href="/api/model/public-state-guide">model-public-state-guide</a> <a class="button" href="/api/model/operator-action-plan">model-operator-action-plan</a> <a class="button" href="/api/model/preflight-runbook">model-preflight-runbook</a> <a class="button" href="/api/model/operator-step-groups">model-operator-step-groups</a> <a class="button" href="/api/model/operator-timeline">model-operator-timeline</a> <a class="button" href="/api/model/yolo-assignment">model-yolo-assignment</a> <a class="button" href="/api/model/background-monitor">model-background-monitor</a> <a class="button" href="/api/model/operator-status-card">model-operator-status-card</a> <a class="button" href="/api/model/event-generation">model-event-generation</a> <a class="button" href="/api/model/event-generation-readiness">model-event-generation-readiness</a> <a class="button" href="/api/model/event-action-queue">model-event-action-queue</a> <a class="button" href="/api/model/fallback-smoke">model-fallback-smoke</a> <a class="button" href="/api/model/fallback-operator-packet">model-fallback-operator-packet</a> <a class="button" href="/api/model/operator-gate">model-operator-gate</a> <a class="button" href="/api/model/completion-claim-check">model-completion-claim-check</a> <a class="button" href="/api/model/verification-evidence">model-verification-evidence</a> <a class="button" href="/api/model/camera-gate-requirements">model-camera-gate-requirements</a> <a class="button" href="/api/auth/status">auth-status</a> <a class="button" href="/api/auth/session-check">auth-session-check</a> <a class="button" href="/api/auth/logout-policy">auth-logout-policy</a> <a class="button" href="/api/db/guide">db-guide-json</a> <a class="button" href="/api/db/inspection">db-inspection</a> <a class="button" href="/api/db/read-only-checklist">db-read-only-checklist</a></p><p class="small">이 raw JSON 링크들은 고급/API 페이지에만 둡니다.</p></section>
 <section class="card"><h2>관리자 smoke plan</h2><p class="small">다중 페이지 UI 수동 점검 순서와 로컬/Wi-Fi 확인 URL은 고급 전용 smoke plan에서 확인합니다.</p><p><a class="button" href="/api/admin-smoke-plan">/api/admin-smoke-plan 열기</a></p></section>
 <section class="card ok"><h2>YOLO/카메라 게이트 raw 확인</h2><p class="small">운영 화면에는 판단표만 표시하고 원문 JSON은 고급/API 화면에서만 확인합니다.</p><p><a class="button" href="/api/model/operator-brief">model-operator-brief</a></p></section>
 <section class="card"><h2>DB 확인 안내</h2><p class="small">별도 안내 페이지: <a class="button" href="/db-guide">/db-guide 열기</a></p></section>
@@ -12380,6 +12489,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             self.send_json({"timeline": public_model_operator_timeline()})
         elif path == "/api/model/yolo-assignment":
             self.send_json({"yolo_assignment": public_yolo_assignment_status()})
+        elif path == "/api/model/background-monitor":
+            self.send_json({"monitor": public_yolo_background_monitor_status(capture_dir_for_db(self.db_path))})
         elif path == "/api/model/fallback-smoke":
             self.send_json({"smoke": public_model_fallback_smoke(self.db_path)})
         elif path == "/api/model/fallback-operator-packet":

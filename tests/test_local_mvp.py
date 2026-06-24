@@ -6075,6 +6075,42 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_yolo_background_monitor_status_is_visible_without_raw_link_on_model(self):
+        monitor = self.get_json("/api/model/background-monitor")["monitor"]
+        state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps({"monitor": monitor, "state": state["yolo_background_monitor_status"]}, ensure_ascii=False)
+        checks = {item["key"]: item for item in monitor["checks"]}
+
+        self.assertEqual(monitor["scope"], "yolo_background_monitor_status")
+        self.assertEqual(monitor["normal_operator_page"], "/model")
+        self.assertEqual(monitor["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(monitor["fallback_detector_active"])
+        self.assertFalse(monitor["real_model_inference_active"])
+        self.assertFalse(monitor["camera_gate_passed"])
+        self.assertFalse(monitor["completion_claim_allowed"])
+        self.assertEqual(
+            set(checks),
+            {"watch_model_config", "watch_model_file", "watch_fallback_events", "watch_camera_headers", "block_completion_claim"},
+        )
+        self.assertEqual(checks["watch_fallback_events"]["state_ko"], "활성")
+        self.assertEqual(checks["block_completion_claim"]["state_ko"], "차단 중")
+        self.assertIn("camera_sample", monitor)
+        self.assertFalse(monitor["camera_sample"]["browser_display_verified"])
+        self.assertEqual(state["yolo_background_monitor_status"]["scope"], monitor["scope"])
+        self.assertEqual(state["yolo_background_monitor_status"]["next_check"], monitor["next_check"])
+        self.assertIn("배경 프로세서 YOLO 모니터", model_html)
+        self.assertIn("<td>fallback 이벤트 감시</td><td>활성</td>", model_html)
+        self.assertIn("<td>완료 주장 차단</td><td>차단 중</td>", model_html)
+        self.assertIn("브라우저 표시 검증", model_html)
+        self.assertIn('href="/api/model/background-monitor"', developer_html)
+        self.assertNotIn('href="/api/model/background-monitor"', model_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_event_pipeline_endpoint_and_developer_link_are_advanced_only(self):
         pipeline = self.get_json("/api/model/event-pipeline")["pipeline"]
         model_html = self.html("/model")
