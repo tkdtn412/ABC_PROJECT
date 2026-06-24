@@ -5928,6 +5928,36 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_camera_gate_requirements_are_visible_without_raw_operator_link(self):
+        requirements = self.get_json("/api/model/camera-gate-requirements")["requirements"]
+        state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps(requirements, ensure_ascii=False)
+        rows = {row["key"]: row for row in requirements["rows"]}
+
+        self.assertEqual(requirements["scope"], "model_camera_gate_requirements")
+        self.assertFalse(requirements["gate_passed"])
+        self.assertFalse(requirements["browser_display_verified"])
+        self.assertEqual(requirements["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(requirements["normal_operator_pages"], ["/model", "/cctv-live"])
+        self.assertEqual(set(rows), {"display_fps", "frame_id_monotonic", "duplicate_count", "max_latency_ms"})
+        self.assertEqual(rows["display_fps"]["verification_route"], "/cctv-live")
+        self.assertIn("카메라 게이트는 /cctv-live 사용자 화면", requirements["operator_summary_ko"])
+        self.assertEqual(state["model_camera_gate_requirements"]["scope"], "model_camera_gate_requirements")
+
+        self.assertIn("카메라 게이트 요구사항", model_html)
+        self.assertIn("<code>display_fps</code>", model_html)
+        self.assertIn("브라우저 표시 FPS", model_html)
+        self.assertIn('href="/cctv-live"', model_html)
+        self.assertNotIn('href="/api/model/camera-gate-requirements"', model_html)
+        self.assertNotIn('href="/api/model/camera-gate-requirements"', dashboard_html)
+        self.assertIn('href="/api/model/camera-gate-requirements"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+
     def test_dashboard_state_exposes_model_operator_gate_without_completion_claim(self):
         state = self.get_json("/api/dashboard-state")
         detector = state["detector"]
