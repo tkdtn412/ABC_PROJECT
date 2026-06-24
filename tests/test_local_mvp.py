@@ -1946,6 +1946,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("http://32.192.196.129:9520/", html)
         self.assertIn("<td>9620 health 확인 URL</td>", html)
         self.assertIn("<code>http://127.0.0.1:9620/api/health</code>", html)
+
         self.assertIn("<code>http://32.192.196.129:9620/api/health</code>", html)
         self.assertIn("일반 로그인 화면에는 raw JSON API 링크를 두지 않습니다.", html)
         self.assertIn("성공 후 목적지 확인", html)
@@ -2030,6 +2031,30 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password_hash", html)
         self.assertNotIn("token hash", html)
         self.assertNotIn("password hash", html)
+
+    def test_priority_zero_operator_boundary_smoke_contract(self):
+        landing = self.html("/")
+        dashboard = self.html("/dashboard")
+        model = self.html("/model")
+        developer = self.html("/developer")
+        db_guide = self.html("/db-guide")
+
+        self.assertIn("로그인 / 회원가입", landing)
+        self.assertIn("로컬 mock 회원가입", landing)
+        self.assertIn("비기술 운영자는 이 화면에서 로그인 또는 회원가입을 먼저 선택합니다.", landing)
+
+        for body in (landing, dashboard, model):
+            self.assertNotIn('href="/api/dashboard-state"', body)
+            self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", body)
+
+        self.assertIn('href="/api/dashboard-state"', developer)
+        self.assertIn("API raw JSON 링크", developer)
+        self.assertIn("이 raw JSON 링크들은 고급/API 페이지에만 둡니다.", developer)
+
+        self.assertIn("DB 확인 안내", db_guide)
+        self.assertIn("매니저 복사용 DB 확인 순서", db_guide)
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
+        self.assertNotIn('href="/api/dashboard-state"', db_guide)
 
     def test_local_mock_auth_mode_notice_stays_on_landing_not_operator_pages(self):
         landing = self.html("/")
