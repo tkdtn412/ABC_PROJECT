@@ -37,7 +37,7 @@ from app.db import (
     upsert_camera,
     verify_user_password,
 )
-from app.detector import detect_from_metadata
+from app.detector import detect_from_metadata, yolo_overlay_detection_allowed
 from app.event_policy import apply_event_policy
 from app.server import create_server, evaluate_metadata_detector_event
 
@@ -7929,6 +7929,10 @@ class LocalMvpHttpTests(unittest.TestCase):
             },
         )
         summary = self.get_json("/api/model/event-generation")
+        packet = self.get_json("/api/model/fallback-operator-packet")["packet"]
+        dashboard_state = self.get_json("/api/dashboard-state")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
         raw = json.dumps({"dry_run": dry_run, "created": created, "summary": summary}, ensure_ascii=False)
 
         self.assertTrue(dry_run["would_create_event"])
@@ -7939,6 +7943,20 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(summary["generation"]["recent_detector_event_count"], 1)
         self.assertEqual(summary["generation"]["latest_detector_event"]["detector_mode"], created["detector_pipeline"]["mode"])
         self.assertEqual(summary["generation"]["latest_detector_event"]["backend_type"], "metadata_fallback")
+        self.assertEqual(packet["scope"], "model_fallback_operator_packet")
+        self.assertEqual(packet["normal_operator_page"], "/model")
+        self.assertEqual(packet["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(packet["ready_for_metadata_event"])
+        self.assertEqual(packet["recent_detector_event_count"], 1)
+        self.assertEqual(packet["unresolved_detector_event_count"], 1)
+        self.assertEqual(packet["next_operator_route"], "/events?unresolved_only=1")
+        self.assertFalse(packet["real_model_inference_active"])
+        self.assertFalse(packet["completion_claim_allowed"])
+        self.assertIn("fallback 운영 패킷", model_html)
+        self.assertIn("metadata fallback 경로를 입력 준비, dry-run, 최근 생성, 미해결 처리 큐", model_html)
+        self.assertNotIn('href="/api/model/fallback-operator-packet"', model_html)
+        self.assertIn('href="/api/model/fallback-operator-packet"', developer_html)
+        self.assertEqual(dashboard_state["model_fallback_operator_packet"]["recent_detector_event_count"], 1)
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH", raw)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
@@ -9593,6 +9611,14 @@ class PlaceholderDetectorTests(unittest.TestCase):
         self.assertNotIn(str(Path(private_model).parent), raw)
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("token_hash", raw)
+
+    def test_yolo_overlay_detection_filters_non_road_objects(self):
+        self.assertTrue(yolo_overlay_detection_allowed("car"))
+        self.assertTrue(yolo_overlay_detection_allowed("person"))
+        self.assertTrue(yolo_overlay_detection_allowed("bicycle"))
+        self.assertFalse(yolo_overlay_detection_allowed("laptop"))
+        self.assertFalse(yolo_overlay_detection_allowed("tv"))
+        self.assertFalse(yolo_overlay_detection_allowed("keyboard"))
 
     def test_model_readiness_summary_returns_operator_next_steps(self):
         from app.detector import model_readiness_summary

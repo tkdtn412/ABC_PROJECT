@@ -307,6 +307,8 @@ class MetadataFallbackDetector:
                     if conf < self.config.confidence_threshold:
                         continue
                     label = str(names.get(cls_id, cls_id)) if isinstance(names, dict) else str(cls_id)
+                    if not yolo_overlay_detection_allowed(label):
+                        continue
                     x1, y1, x2, y2 = [round(float(v), 2) for v in xyxy_values]
                     detections.append(
                         {
@@ -384,6 +386,26 @@ def manager_quality_loop_summary() -> dict[str, Any]:
         ],
         "user_rule_ko": "탐지 FPS보다 영상 송출 목표 품질을 우선하고, 매니저가 백그라운드 테스트/수정요청/품질상향 루프를 지속합니다.",
     }
+
+
+def yolo_overlay_detection_allowed(label: str) -> bool:
+    """Allow only road-relevant YOLO labels on the operator overlay."""
+    normalized = str(label or "").strip().lower().replace("_", " ")
+    allowed = {
+        "person",
+        "car",
+        "truck",
+        "bus",
+        "motorcycle",
+        "bicycle",
+        "traffic light",
+        "stop sign",
+        "pothole",
+        "road obstacle",
+        "road facility damage",
+        "camera unavailable",
+    }
+    return normalized in allowed
 
 
 def yolo11_empty_result(*, status: dict[str, Any], started: float, frame_width: int | None, frame_height: int | None) -> dict[str, Any]:
