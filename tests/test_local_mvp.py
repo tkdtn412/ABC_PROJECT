@@ -6647,6 +6647,45 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_event_candidate_preview_is_dry_run_and_visible_without_raw_operator_link(self):
+        before = self.get_json("/api/summary")
+        preview = self.get_json("/api/model/event-candidate-preview")["preview"]
+        after = self.get_json("/api/summary")
+        state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps(preview, ensure_ascii=False)
+        rows_by_key = {item["key"]: item for item in preview["rows"]}
+
+        self.assertEqual(preview["scope"], "model_event_candidate_preview")
+        self.assertEqual(preview["mode"], "dry_run_no_db_write")
+        self.assertEqual(preview["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertEqual(preview["normal_operator_page"], "/model")
+        self.assertEqual(preview["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(preview["privacy"]["db_write_performed"])
+        self.assertEqual(before["event_count"], after["event_count"])
+        self.assertGreaterEqual(preview["candidate_count"], 1)
+        self.assertIn("road_roi_obstacle", rows_by_key)
+        self.assertIn("off_road_obstacle", rows_by_key)
+        self.assertIn("camera_unavailable", rows_by_key)
+        self.assertEqual(rows_by_key["road_roi_obstacle"]["detected_label"], "road_obstacle")
+        self.assertIn(rows_by_key["road_roi_obstacle"]["policy_status"], {"emit", "deduped_cooldown", "filtered_outside_roi"})
+        self.assertEqual(state["model_event_candidate_preview"]["scope"], preview["scope"])
+        self.assertEqual(public_status["model_event_candidate_preview"]["candidate_count"], preview["candidate_count"])
+
+        self.assertIn("fallback 이벤트 후보 미리보기", model_html)
+        self.assertIn("<th>후보</th><th>판정</th><th>결과</th><th>정책</th><th>ROI</th><th>운영 의미</th>", model_html)
+        self.assertIn("도로 ROI 안 장애물", model_html)
+        self.assertIn("도로 ROI 밖 후보", model_html)
+        self.assertIn("카메라 연결 불가", model_html)
+        self.assertNotIn('href="/api/model/event-candidate-preview"', model_html)
+        self.assertIn('href="/api/model/event-candidate-preview"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_event_action_queue_tracks_unresolved_detector_events(self):
         detected = self.post_json(
             "/api/detect-metadata",
