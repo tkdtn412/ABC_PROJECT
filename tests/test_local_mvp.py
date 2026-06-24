@@ -910,6 +910,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         model_status = self.get_json("/api/model/status")["detector"]
         dashboard_state = self.get_json("/api/dashboard-state")
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
+        fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
@@ -1036,6 +1037,18 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(dashboard_state["detector"]["public_state"], model_status["public_state"])
         self.assertEqual(dashboard_state["detector"]["configuration"]["operator_config_status_ko"], "모델 경로 env 미설정")
         self.assertEqual(public_status["detector"]["operator_next_step_ko"], model_status["operator_next_step_ko"])
+        self.assertEqual(fallback_contract["scope"], "model_fallback_event_contract")
+        self.assertEqual(fallback_contract["endpoint"], "/api/detect-metadata")
+        self.assertTrue(fallback_contract["fallback_active"])
+        self.assertFalse(fallback_contract["completion_claim_allowed"])
+        self.assertFalse(fallback_contract["request_contract"]["frame_pixels_required"])
+        self.assertFalse(fallback_contract["request_contract"]["local_file_references_allowed"])
+        self.assertFalse(fallback_contract["request_contract"]["model_path_required"])
+        self.assertIn("metadata", fallback_contract["request_contract"]["required_fields"])
+        self.assertEqual(dashboard_state["model_fallback_contract"]["contract_version"], "metadata-fallback-event-v1")
+        self.assertIn("metadata-fallback-event-v1", model_html)
+        self.assertNotIn('href="/api/model/fallback-contract"', model_html)
+        self.assertIn('href="/api/model/fallback-contract"', developer_html)
         self.assertIn('href="/api/model/public-state-guide"', developer_html)
         self.assertNotIn('href="/api/model/public-state-guide"', model_html)
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
