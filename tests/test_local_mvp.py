@@ -953,6 +953,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         preflight_runbook = self.get_json("/api/model/preflight-runbook")["runbook"]
+        local_preflight = self.get_json("/api/model/local-preflight")["preflight"]
         step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         safe_start_checklist = self.get_json("/api/model/safe-start-checklist")["checklist"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
@@ -967,6 +968,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "action_plan": action_plan,
                 "step_groups": step_groups,
                 "safe_start_checklist": safe_start_checklist,
+                "local_preflight": local_preflight,
                 "state_guide": state_guide,
                 "public_status": public_status,
             },
@@ -1010,6 +1012,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("지금 가능한 작업", model_html)
         self.assertIn("준비 전 차단", model_html)
         self.assertIn("모델 준비 runbook", model_html)
+        self.assertIn("YOLO 로컬 적용 preflight", model_html)
         self.assertIn("모델 공개 상태 해석표", model_html)
         self.assertIn("운영자용 YOLO 공개 상태 요약", model_html)
         self.assertIn("모델 운영 상태 카드", model_html)
@@ -1104,6 +1107,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>모델 경로 설정</td>", model_html)
         self.assertIn("<td>CPU 의존성</td>", model_html)
         self.assertIn("<td>카메라 품질 게이트</td>", model_html)
+        self.assertIn("<code>env_key</code>", model_html)
+        self.assertIn("python3 -m py_compile app/server.py app/db.py app/detector.py app/event_policy.py scripts/camera_sender.py", model_html)
         self.assertEqual(step_groups["scope"], "model_operator_step_groups")
         self.assertEqual(step_groups["normal_operator_page"], "/model")
         self.assertEqual(step_groups["raw_json_link_visible_only_on"], "/developer")
@@ -1112,9 +1117,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(step_groups["next_group"]["key"], "local_model_preparation")
         self.assertIn("model_operator_action_plan", dashboard_state)
         self.assertIn("model_operator_step_groups", dashboard_state)
+        self.assertIn("model_local_preflight_packet", dashboard_state)
         self.assertIn("model_safe_start_checklist", dashboard_state)
         self.assertEqual(dashboard_state["model_operator_action_plan"]["blocking_count"], action_plan["blocking_count"])
         self.assertEqual(dashboard_state["model_operator_step_groups"]["pending_count"], step_groups["pending_count"])
+        self.assertEqual(dashboard_state["model_local_preflight_packet"]["scope"], "model_local_preflight_packet")
+        self.assertFalse(dashboard_state["model_local_preflight_packet"]["completion_claim_allowed"])
         self.assertEqual(safe_start_checklist["scope"], "model_safe_start_checklist")
         self.assertEqual(safe_start_checklist["normal_operator_page"], "/model")
         self.assertEqual(safe_start_checklist["raw_json_link_visible_only_on"], "/developer")
@@ -1139,12 +1147,26 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(groups_by_key["activation_proof"]["route"], "/cctv-live")
         self.assertIn('href="/api/model/operator-action-plan"', developer_html)
         self.assertIn('href="/api/model/preflight-runbook"', developer_html)
+        self.assertIn('href="/api/model/local-preflight"', developer_html)
         self.assertIn('href="/api/model/operator-step-groups"', developer_html)
         self.assertIn('href="/api/model/safe-start-checklist"', developer_html)
         self.assertNotIn('href="/api/model/operator-action-plan"', model_html)
         self.assertNotIn('href="/api/model/preflight-runbook"', model_html)
+        self.assertNotIn('href="/api/model/local-preflight"', model_html)
         self.assertNotIn('href="/api/model/operator-step-groups"', model_html)
         self.assertNotIn('href="/api/model/safe-start-checklist"', model_html)
+        self.assertEqual(local_preflight["scope"], "model_local_preflight_packet")
+        self.assertEqual(local_preflight["normal_operator_page"], "/model")
+        self.assertEqual(local_preflight["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(local_preflight["model_path_value_exposed"])
+        self.assertEqual(local_preflight["template_env_keys"], ["ABC_DETECTOR_MODEL_PATH", "ABC_YOLO11_MODEL"])
+        self.assertFalse(local_preflight["real_model_inference_active"])
+        self.assertFalse(local_preflight["camera_gate_passed"])
+        self.assertFalse(local_preflight["completion_claim_allowed"])
+        self.assertIn("python3 -m unittest discover -s tests -v", local_preflight["copy_safe_commands"])
+        self.assertFalse(local_preflight["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(local_preflight["privacy"]["contains_secret_values"])
+        self.assertEqual([row["key"] for row in local_preflight["rows"]], ["env_key", "model_file", "cpu_dependencies", "fallback_pipeline", "real_inference", "camera_quality_gate"])
         self.assertIn("yolo_assignment", model_status)
         self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
         self.assertFalse(model_status["yolo_assignment"]["real_inference_claim_allowed"])
