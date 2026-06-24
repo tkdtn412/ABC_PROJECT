@@ -888,6 +888,10 @@ def _bounded_int(value: Any, *, minimum: int, maximum: int) -> int | None:
     return parsed
 
 
+def _truthy(value: Any) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def normalize_heartbeat_interval(value: Any) -> int | None:
     if value in (None, ""):
         return None
@@ -11453,12 +11457,13 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                 return
             metadata_payload = payload.get("metadata")
             metadata: dict[str, Any] = metadata_payload if isinstance(metadata_payload, dict) else {}
+            dry_run = _truthy(payload.get("dry_run")) or _truthy(params.get("dry_run", [""])[0])
             evaluation = evaluate_metadata_detector_event(
                 self.db_path,
                 camera_id=camera_id,
                 metadata=metadata,
                 status=str(payload.get("status") or "new"),
-                write_event=True,
+                write_event=not dry_run,
             )
             if evaluation.get("error") == "invalid_event_status":
                 self.send_json(
@@ -11473,6 +11478,9 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                     "policy": evaluation["policy"],
                     "detector_pipeline": evaluation["detector_pipeline"],
                     "event_created": evaluation["event_created"],
+                    "would_create_event": bool(evaluation.get("would_create_event")),
+                    "dry_run": dry_run,
+                    "write_event_requested": bool(evaluation.get("write_event_requested")),
                     "operator_status_ko": evaluation["operator_status_ko"],
                     "privacy": evaluation["privacy"],
                 }

@@ -7641,6 +7641,37 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("frame_bytes", raw)
         self.assertNotIn("base64", raw)
 
+    def test_detect_metadata_dry_run_does_not_write_event_row(self):
+        metadata = {"motion_score": 0.93, "obstruction_score": 0.89, "camera_available": True}
+        dry_run = self.post_json(
+            "/api/detect-metadata?dry_run=1",
+            {
+                "camera_id": "dry-run-cam",
+                "metadata": metadata,
+            },
+        )
+        after_dry_run = self.get_json("/api/summary")
+        created = self.post_json(
+            "/api/detect-metadata",
+            {
+                "camera_id": "dry-run-cam",
+                "metadata": metadata,
+            },
+        )
+        after_create = self.get_json("/api/summary")
+
+        self.assertTrue(dry_run["dry_run"])
+        self.assertTrue(dry_run["would_create_event"])
+        self.assertFalse(dry_run["event_created"])
+        self.assertFalse(dry_run["write_event_requested"])
+        self.assertIsNone(dry_run["event"])
+        self.assertEqual(after_dry_run["event_count"], 0)
+        self.assertFalse(created["dry_run"])
+        self.assertTrue(created["event_created"])
+        self.assertTrue(created["write_event_requested"])
+        self.assertEqual(created["event"]["label"], "road_obstacle")
+        self.assertEqual(after_create["event_count"], 1)
+
     def test_detect_metadata_applies_roi_and_cooldown_policy(self):
         self.post_json(
             "/api/cameras",
