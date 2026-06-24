@@ -1371,6 +1371,41 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("password", raw.lower())
         self.assertNotIn("image_base64", raw)
 
+    def test_live_frame_upload_restart_keeps_effective_frame_ids_monotonic(self):
+        jpeg_bytes = (
+            b"\xff\xd8"
+            b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            b"\xff\xc0\x00\x11\x08\x04\x38\x07\x80\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+            b"\xff\xd9"
+        )
+        first = self.post_json(
+            "/api/cctv/frame-upload",
+            {
+                "camera_id": "c920-laptop-usb",
+                "file_name": "c920-laptop-usb_live.jpg",
+                "image_base64": base64.b64encode(jpeg_bytes).decode("ascii"),
+                "source": "c920_frame_uploader_1080p30",
+                "frame_count": 100,
+            },
+        )
+        restarted = self.post_json(
+            "/api/cctv/frame-upload",
+            {
+                "camera_id": "c920-laptop-usb",
+                "file_name": "c920-laptop-usb_live.jpg",
+                "image_base64": base64.b64encode(jpeg_bytes).decode("ascii"),
+                "source": "c920_frame_uploader_1080p30",
+                "frame_count": 1,
+            },
+        )
+        state = self.get_json("/api/cctv/live-state")
+
+        self.assertEqual(first["frame"]["frame_count"], 100)
+        self.assertFalse(restarted["frame"].get("ignored_stale_frame", False))
+        self.assertGreater(restarted["frame"]["frame_count"], first["frame"]["frame_count"])
+        self.assertEqual(state["latest_capture"]["frame_count"], restarted["frame"]["frame_count"])
+        self.assertEqual(state["live_metrics"]["out_of_order_count"], 0)
+
     def test_cctv_frame_upload_makes_latest_real_frame_visible(self):
         jpeg_bytes = (
             b"\xff\xd8"

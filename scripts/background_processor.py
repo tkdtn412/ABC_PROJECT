@@ -352,15 +352,16 @@ def update_once() -> dict[str, Any]:
             "admin_dashboard_url_local": "http://127.0.0.1:9620",
             "legacy_project_policy": "ignore /home/jjy_laptop/hrd/ABC_PROJECT/project_file processes, ports, tunnels, and dashboard design",
             "overall_status": "working" if dashboard_running else "blocked",
-            "current_work_ko": "실제 /cctv-live 화면 기준 카메라 프레임/FPS/지연 게이트 검증",
+            "current_work_ko": "카메라 게이트 관제 유지 + YOLO CPU/fallback 검출 파이프라인 사전작업 할당",
             "verification_policy": "모든 processor/worker 판단은 코드/API만이 아니라 실제 user-facing dashboard route와 브라우저 화면 기준 smoke/visual 검증을 포함해야 함",
             "progress_percent": max(int(project.get("progress_percent") or 0), 25),
             "last_3h_achievements": achievements[-8:],
             "next_actions": [
+                "YOLO CPU/fallback 검출 파이프라인을 실제 이벤트 생성 경로에 연결하고 /model·/api/dashboard-state에 준비/실행 상태를 노출",
+                "모델 파일이 없으면 not_configured로 유지하되, 모델 경로 설정·파일 존재·의존성·실추론 활성 여부를 한국어 대시보드에 명확히 표시",
                 "노트북 sender가 scripts/c920_stream_sender.py / /api/cctv/mjpeg-upload로 실제 전환됐는지 endpoint 로그와 live-state로 확인",
                 "실제 /cctv-live 브라우저 화면에서 frame_id 순서, display FPS, latency, duplicate/out-of-order를 10초 이상 반복 검증",
                 "관리자 대시보드/작업 현황 대시보드는 코드 변경 후 실제 렌더 화면을 열어 문구와 상태가 맞는지 확인",
-                "CPU fallback detector skeleton을 실제 이벤트 생성 파이프라인에 연결",
             ],
             "blockers": blockers,
             "updated_at": ts,
@@ -384,7 +385,7 @@ def update_once() -> dict[str, Any]:
     role_defaults = {
         "backendworker": {
             "state": "covered_by_manager",
-            "task": "별도 Hermes backendworker 장기 프로세스 없음; backend 변경/검증은 현재 manager 작업 루프와 필요 시 Codex 기능 개발 반복에 통합",
+            "task": "YOLO CPU/fallback 검출 파이프라인 연결을 manager/Codex 기능 개발 루프에 할당: 모델 경로/파일/의존성 상태 표시, 실제 이벤트 생성 경로 연결, 테스트 검증",
             "last_heartbeat": ts,
         },
         "visionworker": {
@@ -397,22 +398,16 @@ def update_once() -> dict[str, Any]:
             "task": "작업 현황/관리자 화면 변경은 실제 렌더된 dashboard route 기준으로 검증",
             "last_heartbeat": ts,
         },
-        "devopsworker": {
-            "state": "standby",
-            "task": "별도 devops 장기 프로세스 없음; 서버/포트/프로세스 확인은 manager가 수행",
-            "last_heartbeat": ts,
-        },
         "qaworker": {
             "state": "integrated_verification",
             "task": "py_compile·unittest·smoke와 실제 브라우저 화면 검증 기준을 manager 작업에 통합",
             "last_heartbeat": ts,
         },
-        "docsworker": {
-            "state": "standby",
-            "task": "별도 docs 장기 프로세스 없음; 문서/상태 문구는 manager가 필요 시 갱신",
-            "last_heartbeat": ts,
-        },
     }
+    # Reduce low-signal standby pseudo-workers: they are not real long-running
+    # processors, and showing them makes the dashboard look busier than reality.
+    for stale_worker in ("devopsworker", "docsworker"):
+        worker_status.pop(stale_worker, None)
     for name, defaults in role_defaults.items():
         info = worker_status.setdefault(name, {})
         info.update(defaults)

@@ -29,10 +29,12 @@ TARGET = {
     "width": 1920,
     "height": 1080,
     "fps": 30,
+    "min_accepted_fps": 29.0,
     "max_latency_ms": 100,
     "duplicate_count": 0,
     "consecutive_required": 3,
 }
+CONTROL_REFRESH_MIN_SECONDS = 120.0
 
 running = True
 
@@ -80,6 +82,15 @@ def measure_stream(seconds: float = 3.0) -> dict[str, Any]:
     }
 
 
+def parse_iso_epoch(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -88,10 +99,26 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def refresh_sender_control(reason: str) -> dict[str, Any]:
+    existing: dict[str, Any] = {}
+    try:
+        loaded = json.loads(SENDER_CONTROL_PATH.read_text(encoding="utf-8"))
+        existing = loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        existing = {}
+    issued_epoch = parse_iso_epoch(str(existing.get("issued_at") or "")) if existing else None
+    age_seconds = None if issued_epoch is None else max(0.0, time.time() - issued_epoch)
+    if existing and age_seconds is not None and age_seconds < CONTROL_REFRESH_MIN_SECONDS and "sender_mode" not in reason and "c920_frame_uploader" not in reason:
+        suppressed = dict(existing)
+        suppressed["last_observed_reason"] = reason
+        suppressed["refresh_suppressed"] = True
+        suppressed["refresh_suppressed_reason"] = "same camera gate failure; avoid notebook sender restart storm"
+        suppressed["refresh_suppressed_age_seconds"] = round(age_seconds, 1)
+        suppressed["restart_cooldown_seconds"] = CONTROL_REFRESH_MIN_SECONDS
+        return suppressed
     control = {
         "action": "start_sender",
         "command": "start_camera_loop",
-        "sender_action": "start_or_restart_stable_sender",
+        "sender_action": "switch_to_raw_or_binary_sender_for_min_29fps",
         "issued_by": "background-server-manager",
         "issued_at": now_iso(),
         "reason": reason,
@@ -105,6 +132,8 @@ def refresh_sender_control(reason: str) -> dict[str, Any]:
         "receiver_required_mode": "run existing scripts/c920_stream_sender.py directly; single long-lived /api/cctv/mjpeg-upload connection; ACK-only mode is insufficient",
         "supervision_required": True,
         "supervision_interval_seconds": 30,
+        "restart_cooldown_seconds": CONTROL_REFRESH_MIN_SECONDS,
+        "restart_policy": "do_not_restart_existing_sender_on_every_fps_miss; report status while cooldown is active",
         "expected_sender_status_file": "runtime/c920_stream_sender_status.json",
         "required_sender_ack_sources": [
             "command_ack: direct c920_stream_sender start requested",

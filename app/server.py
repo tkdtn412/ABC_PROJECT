@@ -84,6 +84,7 @@ LIVE_DETECTION_RUNNING = False
 LIVE_FRAME_TIMES: deque[tuple[float, int, str]] = deque(maxlen=300)
 LIVE_FRAME_IGNORED_TIMES: deque[tuple[float, int, int, str]] = deque(maxlen=300)
 LIVE_UPLOAD_FRAME_OFFSETS: dict[str, int] = {}
+LIVE_UPLOAD_RAW_FRAME_IDS: dict[str, int] = {}
 EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
     "password_hash",
@@ -115,6 +116,71 @@ def note_live_frame_arrival(capture_dir: Path, frame_id: int) -> None:
     LIVE_FRAME_TIMES.append((time.time(), int(frame_id or 0), safe_dir))
 
 
+def current_live_frame_id(capture_dir: Path) -> int:
+    """Return the current accepted live frame id for one capture directory."""
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    with LIVE_FRAME_LOCK:
+        if str(LIVE_FRAME_CACHE.get("capture_dir") or "") != safe_dir:
+            return 0
+        return int(LIVE_FRAME_CACHE.get("frame_count") or 0)
+
+
+def live_frame_id_with_restart_offset(capture_dir: Path, camera_id: str, source: str, raw_frame_id: int) -> int:
+    """Keep frame IDs monotonic when a laptop sender restarts from frame 1."""
+    raw_id = int(raw_frame_id or 0)
+    if raw_id <= 0:
+        return raw_id
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    key = f"{safe_dir}:{camera_id}:{source or 'unknown'}"
+    with LIVE_FRAME_LOCK:
+        current_id = current_live_frame_id(capture_dir)
+        offset = int(LIVE_UPLOAD_FRAME_OFFSETS.get(key) or 0)
+        previous_raw_id = int(LIVE_UPLOAD_RAW_FRAME_IDS.get(key) or 0)
+        candidate_id = raw_id + offset
+        restart_reset = previous_raw_id > 2 and raw_id <= 2
+        if previous_raw_id > 0 and raw_id <= previous_raw_id and not restart_reset:
+            LIVE_UPLOAD_RAW_FRAME_IDS[key] = raw_id
+            return candidate_id
+        LIVE_UPLOAD_RAW_FRAME_IDS[key] = raw_id
+        if current_id > 0 and candidate_id <= current_id and raw_id <= 2:
+            offset = current_id
+            LIVE_UPLOAD_FRAME_OFFSETS[key] = offset
+            candidate_id = raw_id + offset
+        if len(LIVE_UPLOAD_FRAME_OFFSETS) > 64:
+            for old_key in list(LIVE_UPLOAD_FRAME_OFFSETS)[:32]:
+                LIVE_UPLOAD_FRAME_OFFSETS.pop(old_key, None)
+                LIVE_UPLOAD_RAW_FRAME_IDS.pop(old_key, None)
+        return candidate_id
+
+
+def reset_live_runtime_state(capture_dir: Path) -> None:
+    """Isolate in-memory live CCTV state when a server instance starts."""
+    try:
+        safe_dir = str(capture_dir.resolve())
+    except OSError:
+        safe_dir = str(capture_dir)
+    with LIVE_FRAME_CONDITION:
+        if str(LIVE_FRAME_CACHE.get("capture_dir") or "") == safe_dir:
+            LIVE_FRAME_CACHE.clear()
+        if str(LIVE_DETECTION_CACHE.get("capture_dir") or "") == safe_dir:
+            LIVE_DETECTION_CACHE.clear()
+        LIVE_FRAME_TIMES.clear()
+        LIVE_FRAME_IGNORED_TIMES.clear()
+        for key in list(LIVE_UPLOAD_FRAME_OFFSETS):
+            if key.startswith(f"{safe_dir}:"):
+                LIVE_UPLOAD_FRAME_OFFSETS.pop(key, None)
+                LIVE_UPLOAD_RAW_FRAME_IDS.pop(key, None)
+        for key in list(LIVE_UPLOAD_RAW_FRAME_IDS):
+            if key.startswith(f"{safe_dir}:"):
+                LIVE_UPLOAD_RAW_FRAME_IDS.pop(key, None)
+
+
 def should_accept_live_frame(capture_dir: Path, frame_id: int) -> tuple[bool, int]:
     """Reject duplicate/older frame IDs so the operator view never goes backward."""
     try:
@@ -122,7 +188,7 @@ def should_accept_live_frame(capture_dir: Path, frame_id: int) -> tuple[bool, in
     except OSError:
         safe_dir = str(capture_dir)
     with LIVE_FRAME_LOCK:
-        current_id = int(LIVE_FRAME_CACHE.get("frame_count") or 0) if str(LIVE_FRAME_CACHE.get("capture_dir") or "") == safe_dir else 0
+        current_id = current_live_frame_id(capture_dir)
         candidate_id = int(frame_id or 0)
         if candidate_id > 0 and current_id > 0 and candidate_id <= current_id:
             LIVE_FRAME_IGNORED_TIMES.append((time.time(), candidate_id, current_id, safe_dir))
@@ -542,6 +608,11 @@ def public_c920_sender_control() -> dict[str, Any]:
             "ack_message_ko": "HTTP sender-control fallback 수신 확인 후 scripts/c920_stream_sender.py를 실행하세요.",
         }
     sender_status = _safe_json_file(SENDER_STATUS_PATH)
+    sender_status_source = str(SENDER_STATUS_PATH.name)
+    legacy_sender_status = _safe_json_file(LEGACY_SENDER_STATUS_PATH)
+    if not sender_status and legacy_sender_status:
+        sender_status = legacy_sender_status
+        sender_status_source = str(LEGACY_SENDER_STATUS_PATH.name)
     status_updated_at = sender_status.get("updated_at")
     status_age_seconds = None
     if status_updated_at:
@@ -577,6 +648,9 @@ def public_c920_sender_control() -> dict[str, Any]:
         "updated_at": status_updated_at,
         "age_seconds": status_age_seconds,
         "stale": status_age_seconds is None or status_age_seconds > 10.0,
+        "status_file": sender_status_source,
+        "expected_status_file": str(SENDER_STATUS_PATH.name),
+        "legacy_status_file": str(LEGACY_SENDER_STATUS_PATH.name),
         "policy": "status_file_is_not_proof_of_running_when_stale; require process ACK and fresh frame ingress",
     }
     safe_control["policy"] = {
@@ -4989,8 +5063,10 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
         raise ValueError("invalid_file_name")
     captured_at = str(payload.get("captured_at") or utc_now())
     width, height = image_dimensions_from_bytes(frame_bytes, content_type)
-    frame_count = int(payload.get("frame_count") or 0)
+    raw_frame_count = int(payload.get("frame_count") or 0)
     is_live_frame = frame_path.name.endswith("_live.jpg")
+    source = str(payload.get("source") or "frame_upload")
+    frame_count = live_frame_id_with_restart_offset(safe_dir, camera_id, source, raw_frame_count) if is_live_frame else raw_frame_count
     if is_live_frame:
         accepted, current_frame_id = should_accept_live_frame(safe_dir, frame_count)
         if not accepted:
@@ -5044,6 +5120,9 @@ def save_uploaded_cctv_frame(payload: dict[str, Any], *, capture_dir: Path = CAP
             "height": height,
             "content_type": content_type,
         }
+        record["frame_count"] = frame_count
+        record["received_fps"] = live_status["received_fps"]
+        record["source"] = live_status["source"]
         if should_persist:
             status_path = safe_dir / "live_status.json"
             tmp_status_path = status_path.with_name(f".{status_path.name}.upload.{time.time_ns()}.tmp")
@@ -11919,6 +11998,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             frame_bytes = self.rfile.read(length)
             frame_number = _bounded_int(params.get("frame", ["1"])[0], minimum=1, maximum=10_000_000) or 1
             stream_started_at = _bounded_float(params.get("started_at", [str(time.time())])[0], minimum=0.0, maximum=time.time() + 3600) or time.time()
+            frame_number = live_frame_id_with_restart_offset(self.capture_dir, camera_id, f"binary_frame_upload:{stream_started_at}", frame_number)
             try:
                 live_status = save_live_cctv_frame(
                     camera_id,
@@ -11959,6 +12039,7 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             update_camera_settings(self.db_path, camera_id=camera_id, settings={"last_probe": report})
             started_at = time.time()
             frame_count = 0
+            stream_frame_offset = current_live_frame_id(self.capture_dir)
             byte_count = 0
             buffer = bytearray()
             max_buffer = 16 * 1024 * 1024
@@ -11986,10 +12067,11 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
                         frame = bytes(buffer[start : end + 2])
                         del buffer[: end + 2]
                         frame_count += 1
+                        effective_frame_count = stream_frame_offset + frame_count
                         live_status = save_live_cctv_frame(
                             camera_id,
                             frame,
-                            frame_count=frame_count,
+                            frame_count=effective_frame_count,
                             started_at=started_at,
                             capture_dir=self.capture_dir,
                         )
@@ -12434,6 +12516,7 @@ def create_server(host: str, port: int, db_path: str | Path) -> ThreadingHTTPSer
 
     Handler.db_path = db
     Handler.capture_dir = capture_dir_for_db(db)
+    reset_live_runtime_state(Handler.capture_dir)
     return OperatorThreadingHTTPServer((host, port), Handler)
 
 
