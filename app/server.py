@@ -1491,6 +1491,30 @@ def public_detector_summary() -> dict[str, Any]:
             "contains_auth_hashes": False,
         },
     }
+    safety_receipt = {
+        "scope": "model_safety_receipt",
+        "normal_operator_page": "/model",
+        "raw_json_link_visible_only_on": "/developer",
+        "no_paid_gpu_or_cloud_started": True,
+        "no_large_model_download_started": True,
+        "model_path_value_exposed": False,
+        "fallback_kept_active": fallback_event_generation_active,
+        "real_inference_active": bool(status.get("real_model_inference_active")),
+        "camera_gate_passed": False,
+        "completion_claim_allowed": bool(status.get("real_model_inference_active")) and bool(status.get("camera_gate_passed")),
+        "operator_status_ko": "안전 모드 유지",
+        "operator_next_step_ko": operator_next_steps_ko.get(
+            readiness["next_step"],
+            "모델 상태를 확인하고 fallback detector로 MVP 이벤트 생성을 유지하세요.",
+        ),
+        "policy_ko": "유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 없이 로컬 설정, 파일 존재, CPU 의존성, 카메라 게이트를 분리 확인합니다.",
+        "privacy": {
+            "contains_model_absolute_path": False,
+            "contains_frame_pixels": False,
+            "contains_private_paths": False,
+            "contains_auth_hashes": False,
+        },
+    }
     return {
         "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
         "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
@@ -1545,6 +1569,7 @@ def public_detector_summary() -> dict[str, Any]:
         "real_inference_claim_allowed": bool(status.get("real_model_inference_active")),
         "model_operator_gate": model_operator_gate,
         "operator_progress_summary": operator_progress_summary,
+        "model_safety_receipt": safety_receipt,
         "operator_gate_checklist": operator_gate_checklist,
         "operator_status_badges": operator_status_badges,
         "operator_recheck_points": operator_recheck_points,
@@ -1580,6 +1605,7 @@ def public_model_status_response() -> dict[str, Any]:
         "operator_next_step_ko": detector.get("operator_next_step_ko"),
         "operator_next_route": detector.get("operator_next_route"),
         "event_generation_endpoint": detector.get("event_generation_endpoint"),
+        "model_safety_receipt": detector.get("model_safety_receipt"),
         "raw_json_link_visible_only_on": "/developer",
         "normal_operator_page": "/model",
         "privacy": {
@@ -15290,6 +15316,7 @@ refreshCurrentSession();
         gate_metrics = camera_gate_evidence["current_metrics"]
         model_configuration = detector.get("configuration") if isinstance(detector.get("configuration"), dict) else {}
         operator_progress = detector.get("operator_progress_summary") if isinstance(detector.get("operator_progress_summary"), dict) else {}
+        model_safety_receipt = detector.get("model_safety_receipt") if isinstance(detector.get("model_safety_receipt"), dict) else {}
         operator_progress_blockers = "".join(
             f"<li>{html.escape(str(item))}</li>"
             for item in operator_progress.get("blocked_until_ko", [])
@@ -15883,6 +15910,13 @@ refreshCurrentSession();
 <tr><td>다음 조치</td><td>{html.escape(str(detector.get('next_step') or 'monitor'))}</td><td>유료 GPU 생성, 대형 모델 다운로드, 비공개 경로 노출 없이 진행</td></tr>
 <tr><td>카메라 게이트</td><td>{'통과' if detector.get('camera_gate_passed') else '미통과/별도 확인'}</td><td>{html.escape(str(detector.get('camera_gate_note_ko') or '실제 화면 품질 지표를 별도로 확인'))}</td></tr>
 <tr><td>완료 주장 기준</td><td>{'허용' if detector.get('real_inference_claim_allowed') and detector.get('camera_gate_passed') else '아직 불가'}</td><td>실제 YOLO 추론 활성과 카메라 display FPS/frame_id/duplicate/latency 실측을 모두 확인해야 합니다.</td></tr>
+</tbody></table></section>
+<section class="card ok"><h2>YOLO 안전 실행 영수증</h2><p class="small">{html.escape(str(model_safety_receipt.get('policy_ko') or '유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 없이 안전 상태를 유지합니다.'))}</p><table><thead><tr><th>항목</th><th>현재 상태</th><th>운영자 안내</th></tr></thead><tbody>
+<tr><td>유료 GPU/클라우드 생성</td><td>{'미시작' if model_safety_receipt.get('no_paid_gpu_or_cloud_started') else '확인 필요'}</td><td>별도 승인 전 생성하지 않음</td></tr>
+<tr><td>대형 모델 자동 다운로드</td><td>{'미시작' if model_safety_receipt.get('no_large_model_download_started') else '확인 필요'}</td><td>로컬 모델 파일만 사용</td></tr>
+<tr><td>모델 경로값 공개</td><td>{'아니오' if model_safety_receipt.get('model_path_value_exposed') is False else '확인 필요'}</td><td>절대경로/비공개 위치를 화면에 표시하지 않음</td></tr>
+<tr><td>fallback 유지</td><td>{'활성' if model_safety_receipt.get('fallback_kept_active') else '점검 필요'}</td><td>실제 YOLO 전까지 metadata 이벤트 경로 유지</td></tr>
+<tr><td>완료 주장</td><td>{'허용' if model_safety_receipt.get('completion_claim_allowed') else '아직 불가'}</td><td>{html.escape(str(model_safety_receipt.get('operator_next_step_ko') or '모델과 카메라 게이트를 분리 확인'))}</td></tr>
 </tbody></table></section>
 <section class="card warning"><h2>YOLO 진행 판정 요약</h2><p class="small">{html.escape(str(operator_progress.get('headline_ko') or detector.get('operator_one_line_ko') or '모델 상태 확인'))}</p><table><tbody>
 <tr><td>지금 가능한 작업</td><td>{html.escape(str(operator_progress.get('ready_now_ko') or 'metadata fallback 유지'))}</td></tr>
