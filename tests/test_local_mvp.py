@@ -911,6 +911,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         dashboard_state = self.get_json("/api/dashboard-state")
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
+        state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
         developer_html = self.html("/developer")
@@ -920,6 +921,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "dashboard_state": dashboard_state,
                 "operator_gate": operator_gate,
                 "action_plan": action_plan,
+                "state_guide": state_guide,
                 "public_status": public_status,
             },
             ensure_ascii=False,
@@ -945,10 +947,23 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지", model_html)
         self.assertIn("YOLO 운영 게이트 체크리스트", model_html)
         self.assertIn("YOLO 운영자 다음 조치 계획", model_html)
+        self.assertIn("모델 공개 상태 해석표", model_html)
+        self.assertIn("<code>not_configured</code>", model_html)
+        self.assertIn("<code>model_missing</code>", model_html)
         self.assertIn("fallback 이벤트 경로 유지", model_html)
         self.assertIn("카메라 품질 게이트 실측 근거", model_html)
         self.assertIn("브라우저 표시 실측 대기", model_html)
         self.assertIn("fallback metadata 이벤트 생성은 사용 가능하지만", model_html)
+        self.assertEqual(state_guide["scope"], "model_public_state_guide")
+        self.assertEqual(state_guide["normal_operator_page"], "/model")
+        self.assertEqual(state_guide["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(state_guide["current_public_state"], model_status["public_state"])
+        self.assertFalse(state_guide["completion_claim_allowed"])
+        self.assertEqual(state_guide["completion_requires"], ["real_inference_active", "camera_quality_gate_passed"])
+        guide_by_state = {row["public_state"]: row for row in state_guide["rows"]}
+        self.assertTrue(guide_by_state["not_configured"]["fallback_expected"])
+        self.assertFalse(guide_by_state["model_missing"]["real_inference_active"])
+        self.assertEqual(guide_by_state["real_inference_active"]["operator_action_ko"], "카메라 품질 게이트까지 통과한 뒤에만 최종 완료로 주장합니다.")
         self.assertEqual(action_plan["scope"], "model_operator_action_plan")
         self.assertEqual(action_plan["normal_operator_page"], "/model")
         self.assertEqual(action_plan["raw_json_link_visible_only_on"], "/developer")
@@ -993,6 +1008,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(dashboard_state["detector"]["public_state"], model_status["public_state"])
         self.assertEqual(dashboard_state["detector"]["configuration"]["operator_config_status_ko"], "모델 경로 env 미설정")
         self.assertEqual(public_status["detector"]["operator_next_step_ko"], model_status["operator_next_step_ko"])
+        self.assertIn('href="/api/model/public-state-guide"', developer_html)
+        self.assertNotIn('href="/api/model/public-state-guide"', model_html)
         self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
