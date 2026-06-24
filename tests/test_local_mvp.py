@@ -6613,6 +6613,40 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_metadata_input_examples_are_dry_run_and_developer_raw_only(self):
+        before = self.get_json("/api/summary")
+        examples = self.get_json("/api/model/metadata-input-examples")["examples"]
+        after = self.get_json("/api/summary")
+        model_html = self.html("/model")
+        developer_html = self.html("/developer")
+        raw = json.dumps(examples, ensure_ascii=False)
+        by_key = {item["key"]: item for item in examples["examples"]}
+
+        self.assertEqual(examples["scope"], "model_metadata_input_examples")
+        self.assertEqual(examples["mode"], "dry_run_no_db_write")
+        self.assertEqual(examples["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertEqual(examples["example_count"], 3)
+        self.assertGreaterEqual(examples["event_candidate_count"], 1)
+        self.assertTrue(by_key["road_obstacle_candidate"]["would_create_event"])
+        self.assertFalse(by_key["low_risk_motion"]["would_create_event"])
+        self.assertEqual(by_key["camera_unavailable"]["detection"]["label"], "camera_unavailable")
+        self.assertFalse(examples["privacy"]["db_write_performed"])
+        self.assertEqual(before["event_count"], after["event_count"])
+        self.assertEqual(examples["normal_operator_page"], "/model")
+        self.assertEqual(examples["raw_json_link_visible_only_on"], "/developer")
+
+        self.assertIn("metadata dry-run 판정 예시", model_html)
+        self.assertIn("<th>예시</th><th>판정</th><th>결과</th><th>탐지 라벨</th><th>정책</th><th>운영 의미</th>", model_html)
+        self.assertIn("도로 장애물 후보", model_html)
+        self.assertIn("낮은 위험 움직임", model_html)
+        self.assertIn("카메라 연결 불가", model_html)
+        self.assertNotIn('href="/api/model/metadata-input-examples"', model_html)
+        self.assertIn('href="/api/model/metadata-input-examples"', developer_html)
+        self.assertNotIn("/home/jjy_laptop", raw)
+        self.assertNotIn("/home/ubuntu", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_model_event_action_queue_tracks_unresolved_detector_events(self):
         detected = self.post_json(
             "/api/detect-metadata",
