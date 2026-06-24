@@ -1050,6 +1050,33 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_admin_live_route_smoke_contract_is_developer_only_and_lists_required_routes(self):
+        contract = self.get_json("/api/admin-live-route-smoke-contract")
+        developer = self.html("/developer")
+        dashboard = self.html("/dashboard")
+        work_status = self.html("/work-status")
+        raw = json.dumps(contract, ensure_ascii=False)
+        html_paths = {row["path"] for row in contract["html_routes"]}
+        api_paths = {row["path"] for row in contract["api_routes"]}
+
+        self.assertTrue(contract["ok"])
+        self.assertEqual(contract["scope"], "admin_live_route_smoke_contract")
+        self.assertEqual(contract["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(contract["db_commands_visible_only_on"], "/db-guide")
+        self.assertFalse(contract["normal_operator_pages_show_raw_json_links"])
+        self.assertEqual(contract["wifi_health_url"], "http://32.192.196.129:9620/api/health")
+        self.assertGreaterEqual(contract["required_html_count"], 10)
+        self.assertEqual(api_paths, {"/api/health", "/api/summary", "/api/dashboard-state", "/api/status"})
+        for path in {"/", "/login", "/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/db-guide", "/work-status"}:
+            self.assertIn(path, html_paths)
+        self.assertIn('href="/api/admin-live-route-smoke-contract"', developer)
+        self.assertNotIn('href="/api/admin-live-route-smoke-contract"', dashboard)
+        self.assertNotIn('href="/api/admin-live-route-smoke-contract"', work_status)
+        self.assertNotIn("<!doctype html", raw.lower())
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_admin_entrypoint_contract_is_advanced_only_and_operator_safe(self):
         contract = self.get_json("/api/admin-entrypoint-contract")
         developer = self.html("/developer")
