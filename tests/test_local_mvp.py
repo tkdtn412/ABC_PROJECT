@@ -5674,6 +5674,35 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn(missing_model, rendered)
         self.assertNotIn(str(Path(missing_model).parent), rendered)
 
+    def test_yolo_assignment_status_endpoint_is_developer_only_and_blocks_completion_claim(self):
+        status = self.get_json("/api/model/yolo-assignment")["yolo_assignment"]
+        developer_html = self.html("/developer")
+        model_html = self.html("/model")
+        raw = json.dumps(status, ensure_ascii=False)
+        actions = {item["key"]: item for item in status["action_items"]}
+
+        self.assertEqual(status["scope"], "yolo_assignment_status")
+        self.assertEqual(status["normal_operator_page"], "/model")
+        self.assertEqual(status["raw_json_link_visible_only_on"], "/developer")
+        self.assertIn("assignment", status)
+        self.assertIn(
+            status["detector_public_state"],
+            {"not_configured", "model_missing", "dependency_missing", "real_inference_disabled", "real_inference_active"},
+        )
+        self.assertTrue(status["fallback_detector_active"])
+        self.assertFalse(status["camera_gate_passed"])
+        self.assertFalse(status["real_inference_claim_allowed"])
+        self.assertFalse(status["completion_claim_allowed"])
+        self.assertTrue(actions["keep_camera_gate_honest"]["done"])
+        self.assertTrue(actions["keep_fallback_pipeline"]["done"])
+        self.assertTrue(actions["avoid_completion_claim"]["done"])
+        self.assertIn("유료 GPU/대형 다운로드 없이 fallback 이벤트 경로를 유지", status["operator_summary_ko"])
+        self.assertIn('href="/api/model/yolo-assignment"', developer_html)
+        self.assertNotIn('href="/api/model/yolo-assignment"', model_html)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
+
     def test_model_event_pipeline_endpoint_and_developer_link_are_advanced_only(self):
         pipeline = self.get_json("/api/model/event-pipeline")["pipeline"]
         model_html = self.html("/model")
