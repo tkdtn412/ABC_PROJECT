@@ -1014,6 +1014,50 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", raw)
         self.assertNotIn("password_hash", raw)
 
+    def test_model_operator_brief_is_visible_on_overview_and_work_status_only_raw_on_developer(self):
+        brief = self.get_json("/api/model/operator-brief")["brief"]
+        dashboard_state = self.get_json("/api/dashboard-state")
+        public_status = self.get_json("/api/status")
+        dashboard_html = self.html("/dashboard")
+        work_status_html = self.html("/work-status")
+        developer_html = self.html("/developer")
+        model_html = self.html("/model")
+        raw = json.dumps(
+            {
+                "brief": brief,
+                "dashboard_state": dashboard_state["model_operator_brief"],
+                "public_status": public_status["model_operator_brief"],
+            },
+            ensure_ascii=False,
+        )
+
+        self.assertEqual(brief["scope"], "model_operator_brief")
+        self.assertEqual(brief["raw_json_link_visible_only_on"], "/developer")
+        self.assertIn("/dashboard", brief["normal_operator_pages"])
+        self.assertIn("/work-status", brief["normal_operator_pages"])
+        self.assertIn(brief["model_public_state"], {"not_configured", "model_missing", "real_inference_disabled"})
+        self.assertTrue(brief["fallback_detector_active"])
+        self.assertFalse(brief["real_inference_active"])
+        self.assertFalse(brief["camera_gate_passed"])
+        self.assertFalse(brief["completion_claim_allowed"])
+        self.assertEqual(brief["completion_claim_ko"], "실제 YOLO/카메라 게이트 완료로 주장하지 않음")
+        self.assertEqual(dashboard_state["model_operator_brief"]["completion_claim_allowed"], brief["completion_claim_allowed"])
+        self.assertEqual(public_status["model_operator_brief"]["model_public_state"], brief["model_public_state"])
+
+        for body in (dashboard_html, work_status_html):
+            self.assertIn("YOLO/카메라 게이트", body)
+            self.assertIn("완료 주장", body)
+            self.assertIn("실제 YOLO/카메라 게이트 완료로 주장하지 않음", body)
+            self.assertIn("fallback detector", body)
+            self.assertNotIn('href="/api/model/operator-brief"', body)
+
+        self.assertIn('href="/api/model/operator-brief"', developer_html)
+        self.assertIn("YOLO/카메라 게이트 raw 확인", developer_html)
+        self.assertNotIn('href="/api/model/operator-brief"', model_html)
+        self.assertNotIn("ABC_DETECTOR_MODEL_PATH=", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("password_hash", raw)
+
     def test_landing_shows_local_wifi_entry_points_without_raw_api_buttons(self):
         landing = self.html("/")
 
