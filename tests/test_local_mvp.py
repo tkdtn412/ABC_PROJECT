@@ -1176,6 +1176,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         claim_guard = self.get_json("/api/model/claim-guard")["guard"]
         field_acceptance = self.get_json("/api/model/field-acceptance-checklist")["checklist"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
+        fallback_audit = self.get_json("/api/model/fallback-audit")["audit"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
         developer_html = self.html("/developer")
@@ -1194,6 +1195,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "field_acceptance": field_acceptance,
                 "local_preflight": local_preflight,
                 "state_guide": state_guide,
+                "fallback_audit": fallback_audit,
                 "public_status": public_status,
             },
             ensure_ascii=False,
@@ -1584,6 +1586,29 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(model_status["model_operator_gate"]["real_inference_claim_allowed"])
         self.assertFalse(model_status["model_operator_gate"]["camera_quality_gate_passed"])
         self.assertIn("display_fps", model_status["model_operator_gate"]["camera_quality_required_metrics"])
+        self.assertEqual(fallback_audit["scope"], "model_fallback_audit")
+        self.assertTrue(fallback_audit["ok"])
+        self.assertEqual(fallback_audit["mode"], "deterministic_metadata_policy_audit_no_event_write")
+        self.assertEqual(fallback_audit["normal_operator_page"], "/model")
+        self.assertEqual(fallback_audit["raw_json_link_visible_only_on"], "/developer")
+        audit_by_key = {row["key"]: row for row in fallback_audit["rows"]}
+        self.assertEqual(set(audit_by_key), {"road_hazard_candidate", "outside_road_roi", "camera_unavailable"})
+        self.assertTrue(audit_by_key["road_hazard_candidate"]["event_candidate"])
+        self.assertFalse(audit_by_key["outside_road_roi"]["event_candidate"])
+        self.assertEqual(audit_by_key["outside_road_roi"]["policy_status"], "filtered_outside_roi")
+        self.assertTrue(audit_by_key["camera_unavailable"]["event_candidate"])
+        self.assertFalse(fallback_audit["policy"]["creates_event_rows"])
+        self.assertTrue(fallback_audit["policy"]["covers_roi_filter"])
+        self.assertFalse(fallback_audit["privacy"]["contains_frame_pixels"])
+        self.assertFalse(fallback_audit["privacy"]["contains_model_absolute_path"])
+        self.assertIn("model_fallback_audit", dashboard_state)
+        self.assertIn("model_fallback_audit", public_status)
+        self.assertTrue(dashboard_state["model_fallback_audit"]["ok"])
+        self.assertIn("fallback 이벤트 감사", model_html)
+        self.assertIn("도로 ROI 밖 후보", model_html)
+        self.assertIn("filtered_outside_roi", model_html)
+        self.assertIn('href="/api/model/fallback-audit"', developer_html)
+        self.assertNotIn('href="/api/model/fallback-audit"', model_html)
 
     def test_detect_metadata_contract_is_developer_only_and_privacy_safe(self):
         contract = self.get_json("/api/detect-metadata/contract")["contract"]
