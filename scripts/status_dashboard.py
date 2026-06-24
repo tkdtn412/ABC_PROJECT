@@ -689,6 +689,49 @@ def model_work_status() -> dict[str, Any]:
     real_inference_active = bool(detector_status.get("real_inference_active"))
     camera_gate_passed = bool(detector_status.get("camera_gate_passed"))
     claim_allowed = real_inference_active and camera_gate_passed
+    model_path_configured = bool(detector_status.get("model_path_configured"))
+    model_file_present = bool(detector_status.get("model_file_present"))
+    dependency_ready = bool(dependency.get("all_present"))
+    if not model_path_configured:
+        next_safe_work = {
+            "key": "model_path_config",
+            "label_ko": "모델 경로 설정",
+            "state_ko": "미설정",
+            "route": "/model",
+            "operator_action_ko": "유료 GPU나 자동 다운로드 없이 로컬 YOLO 모델 파일 경로만 설정합니다.",
+        }
+    elif not model_file_present:
+        next_safe_work = {
+            "key": "model_file_present",
+            "label_ko": "모델 파일 확인",
+            "state_ko": "파일 없음",
+            "route": "/model",
+            "operator_action_ko": "설정된 위치에 모델 파일을 두거나 env 경로를 바꿉니다.",
+        }
+    elif not dependency_ready:
+        next_safe_work = {
+            "key": "cpu_dependency_ready",
+            "label_ko": "CPU 의존성 확인",
+            "state_ko": "누락/확인 필요",
+            "route": "/model",
+            "operator_action_ko": "유료 GPU 없이 CPU 패키지 상태만 확인합니다.",
+        }
+    elif not real_inference_active:
+        next_safe_work = {
+            "key": "real_inference_smoke",
+            "label_ko": "실제 추론 smoke",
+            "state_ko": "대기",
+            "route": "/model",
+            "operator_action_ko": "로컬 CPU smoke 추론을 확인하되 카메라 게이트 완료로 주장하지 않습니다.",
+        }
+    else:
+        next_safe_work = {
+            "key": "camera_quality_gate",
+            "label_ko": "카메라 품질 게이트",
+            "state_ko": "미통과" if not camera_gate_passed else "통과",
+            "route": "/cctv-live",
+            "operator_action_ko": "display FPS, frame_id 단조 증가, duplicate 0, latency 100ms 이하를 실측합니다.",
+        }
     return {
         "scope": "yolo_model_safe_cpu_fallback",
         "assignment_status": assignment_status or "not_recorded",
@@ -720,6 +763,10 @@ def model_work_status() -> dict[str, Any]:
         "camera_gate_note_ko": detector_status.get("camera_gate_note_ko"),
         "operator_status_ko": detector_status.get("operator_status_ko"),
         "operator_next_step_ko": detector_status.get("operator_next_step_ko"),
+        "event_generation_endpoint": "/api/detect-metadata",
+        "fallback_event_generation_active": bool(detector_status.get("fallback_detector_active")) or real_inference_active,
+        "next_safe_work": next_safe_work,
+        "next_safe_work_policy_ko": "모델 파일이 없거나 의존성이 부족해도 metadata fallback 이벤트 생성과 카메라 게이트 감시는 계속 진행합니다.",
         "operator_gate_checklist": [
             {
                 "key": str(item.get("key") or ""),
@@ -1006,6 +1053,8 @@ def model_card_html(model: dict[str, Any]) -> str:
   <p class="small">제약: {html.escape(constraint_text)}</p>
   <p class="small">완료 주장: {html.escape(str(model.get('completion_claim_ko') or '실제 YOLO/카메라 게이트 완료로 주장하지 않음'))}</p>
   <p class="small">다음 조치: {html.escape(str(model.get('operator_next_step_ko') or '모델 경로와 카메라 게이트를 확인합니다.'))} · 카메라 게이트: {html.escape('통과' if model.get('camera_gate_passed') else '미통과')}</p>
+  <p class="small">fallback 이벤트 경로: <code>{html.escape(str(model.get('event_generation_endpoint') or '/api/detect-metadata'))}</code> · 상태 {html.escape('활성' if model.get('fallback_event_generation_active') else '대기')}</p>
+  <p class="small">다음 안전 작업: {html.escape(str((model.get('next_safe_work') or {}).get('label_ko') or '확인 필요'))} / {html.escape(str((model.get('next_safe_work') or {}).get('state_ko') or '대기'))} · {html.escape(str((model.get('next_safe_work') or {}).get('operator_action_ko') or model.get('next_safe_work_policy_ko') or '안전 정책 확인'))}</p>
   <table class="compact-table"><thead><tr><th>YOLO 게이트</th><th>상태</th><th>판정</th><th>다음 조치</th></tr></thead><tbody>{checklist_rows}</tbody></table>
 </article>"""
 

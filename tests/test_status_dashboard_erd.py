@@ -53,6 +53,25 @@ class StatusDashboardErdTests(unittest.TestCase):
         self.assertIn("/api/db-erd", body)
         self.assertIn("대시보드 자동 갱신 때 같이 새로 읽습니다", body)
 
+    def test_status_dashboard_model_card_exposes_fallback_endpoint_and_next_safe_work(self):
+        model = status_dashboard.model_work_status()
+        body = status_dashboard.model_card_html(model)
+        raw = json.dumps(model, ensure_ascii=False)
+
+        self.assertEqual(model["scope"], "yolo_model_safe_cpu_fallback")
+        self.assertEqual(model["event_generation_endpoint"], "/api/detect-metadata")
+        self.assertTrue(model["fallback_event_generation_active"])
+        self.assertIn(model["next_safe_work"]["key"], {"model_path_config", "model_file_present", "cpu_dependency_ready", "real_inference_smoke", "camera_quality_gate"})
+        self.assertEqual(model["next_safe_work"]["route"], "/model" if model["next_safe_work"]["key"] != "camera_quality_gate" else "/cctv-live")
+        self.assertFalse(model["completion_claim_allowed"])
+        self.assertIn("fallback 이벤트 경로", body)
+        self.assertIn("<code>/api/detect-metadata</code>", body)
+        self.assertIn("다음 안전 작업", body)
+        self.assertIn("실제 YOLO/카메라 게이트 완료로 주장하지 않음", body)
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("local_storage", raw)
+
     def test_standalone_db_erd_page_is_browser_friendly(self):
         body = status_dashboard.render_db_erd_page(status_dashboard.db_erd_snapshot()).decode("utf-8")
         self.assertIn("브라우저에서 바로 보는 사람용 화면", body)
