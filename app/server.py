@@ -56,7 +56,8 @@ DEFAULT_DB_PATH = ROOT / "local_storage" / "abc_road_cctv.db"
 CAPTURE_DIR = ROOT / "local_storage" / "camera_frames"
 RUNTIME_DIR = ROOT / "runtime"
 SENDER_CONTROL_PATH = RUNTIME_DIR / "c920_sender_control.json"
-SENDER_STATUS_PATH = RUNTIME_DIR / "c920_frame_uploader_status.json"
+SENDER_STATUS_PATH = RUNTIME_DIR / "c920_stream_sender_status.json"
+LEGACY_SENDER_STATUS_PATH = RUNTIME_DIR / "c920_frame_uploader_status.json"
 YOLO_ASSIGNMENT_PATH = RUNTIME_DIR / "yolo_assignment.json"
 LIVE_STATUS_PATH = CAPTURE_DIR / "live_status.json"
 PROJECT_NAME = "ABC_ROAD_CCTV_PROJECT"
@@ -82,6 +83,7 @@ LIVE_DETECTION_CACHE: dict[str, Any] = {}
 LIVE_DETECTION_RUNNING = False
 LIVE_FRAME_TIMES: deque[tuple[float, int, str]] = deque(maxlen=300)
 LIVE_FRAME_IGNORED_TIMES: deque[tuple[float, int, int, str]] = deque(maxlen=300)
+LIVE_UPLOAD_FRAME_OFFSETS: dict[str, int] = {}
 EVENT_SLA_ATTENTION_SECONDS = 3600
 SENSITIVE_DB_COLUMNS = {
     "password_hash",
@@ -1164,6 +1166,18 @@ def public_detector_summary() -> dict[str, Any]:
             "route": "/cctv-live",
         },
     ]
+    operator_one_line_labels = {
+        "not_configured": "모델 경로 미설정",
+        "model_missing": "모델 파일 없음",
+        "dependency_missing": "CPU 의존성 누락",
+        "real_inference_disabled": "실제 YOLO 비활성",
+        "real_inference_active": "실제 YOLO 활성",
+    }
+    operator_one_line_ko = (
+        f"{operator_one_line_labels[public_state]} · "
+        f"fallback {'활성' if fallback_event_generation_active else '비활성'} · "
+        "카메라 게이트 미통과"
+    )
     return {
         "mode": status.get("mode") or "yolo11_optional_cpu_with_metadata_fallback",
         "current_mode": status.get("current_mode") or "yolo11_optional_cpu_with_metadata_fallback",
@@ -1184,6 +1198,7 @@ def public_detector_summary() -> dict[str, Any]:
         "readiness_warning": readiness["readiness_warning"],
         "next_step": readiness["next_step"],
         "operator_next_step_ko": operator_next_steps_ko.get(readiness["next_step"], "모델 상태를 확인하고 fallback detector로 MVP 이벤트 생성을 유지하세요."),
+        "operator_one_line_ko": operator_one_line_ko,
         "operator_status_ko": {
             "not_configured": "모델 경로 미설정",
             "model_missing": "설정된 모델 파일 없음",
@@ -10791,6 +10806,7 @@ refreshCurrentSession();
             if isinstance(item, dict)
         ) or '<tr><td colspan="4">ROI 설정 카메라 없음</td></tr>'
         content = f"""<section class="hero"><h1>모델/YOLO 상태</h1><p class="lead">유료 GPU나 대형 모델 다운로드 없이 현재 detector contract와 모델 준비 상태를 확인합니다.</p></section>
+<section class="card warning"><h2>운영자 한 줄 요약</h2><p class="metric">{html.escape(str(detector.get('operator_one_line_ko') or '모델 상태 확인 필요'))}</p><p class="small">실제 YOLO 추론과 카메라 게이트를 분리해서 표시합니다. 둘 다 통과하기 전에는 완료로 주장하지 않습니다.</p></section>
 <div class="grid"><section class="card"><div class="label">모델 상태</div><div class="metric">{html.escape(str(detector.get('operator_status_ko') or detector.get('model_status')))}</div><p class="small">공개 상태: {html.escape(str(detector.get('public_state') or 'unknown'))}</p></section><section class="card"><div class="label">backend</div><div class="metric">{html.escape(str(detector.get('backend_type')))}</div></section><section class="card"><div class="label">실제 추론</div><div class="metric">{str(detector.get('real_model_inference_active')).lower()}</div><p class="small">fallback 활성: {str(detector.get('fallback_detector_active')).lower()}</p></section><section class="card"><div class="label">다음 조치</div><p class="small">{html.escape(str(detector.get('operator_next_step_ko') or detector.get('next_step') or 'monitor'))}</p></section></div>
 <section class="card warning"><h2>운영자용 YOLO 공개 상태 요약</h2><p class="small">이 요약은 원문 JSON을 열지 않아도 모델 경로, 모델 파일, fallback, 실제 추론, 카메라 게이트 상태를 한눈에 확인하도록 둡니다. 모델 절대경로와 토큰/해시는 표시하지 않습니다.</p><table><thead><tr><th>확인 항목</th><th>화면 표시</th><th>운영자 판단</th></tr></thead><tbody>
 <tr><td>공개 상태</td><td><code>{html.escape(str(detector.get('public_state') or 'unknown'))}</code></td><td>{html.escape(str(detector.get('operator_status_ko') or '상태 확인'))}</td></tr>
