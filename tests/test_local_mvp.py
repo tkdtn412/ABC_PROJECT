@@ -969,6 +969,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("CPU 의존성", model_html)
         self.assertIn("유료 GPU/클라우드 생성과 대형 모델 자동 다운로드 금지", model_html)
         self.assertIn("YOLO 운영 게이트 체크리스트", model_html)
+        self.assertIn("YOLO 운영자 재확인 체크포인트", model_html)
         self.assertIn("YOLO 운영자 다음 조치 계획", model_html)
         self.assertIn("YOLO 안전 시작 체크리스트", model_html)
         self.assertIn("지금 가능한 작업", model_html)
@@ -986,6 +987,10 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>fallback 이벤트</td>", model_html)
         self.assertIn("<td>실제 YOLO 추론</td>", model_html)
         self.assertIn("<td>카메라 게이트</td>", model_html)
+        self.assertIn("<td>모델 경로 재확인</td>", model_html)
+        self.assertIn("<td>모델 파일 재확인</td>", model_html)
+        self.assertIn("<td>fallback 이벤트 재확인</td>", model_html)
+        self.assertIn("<td>완료 주장 재확인</td>", model_html)
         self.assertIn("실제 추론 완료로 주장하지 않음", model_html)
         self.assertIn("display FPS, frame_id 단조 증가, duplicate 0, latency 100ms 이하 실측 필요", model_html)
         self.assertIn("<code>not_configured</code>", model_html)
@@ -1009,6 +1014,14 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertTrue(fallback_readiness["privacy"]["metadata_only"])
         self.assertFalse(fallback_readiness["privacy"]["contains_frame_pixels"])
         self.assertFalse(fallback_readiness["privacy"]["contains_model_absolute_path"])
+        recheck_points = {item["key"]: item for item in model_status["operator_recheck_points"]}
+        self.assertEqual(
+            set(recheck_points),
+            {"model_path_recheck", "model_file_recheck", "fallback_pipeline_recheck", "completion_claim_recheck"},
+        )
+        self.assertEqual(recheck_points["completion_claim_recheck"]["state_ko"], "아직 불가")
+        self.assertIn("완료로 보고하지 않습니다", recheck_points["completion_claim_recheck"]["operator_action_ko"])
+        self.assertNotIn('href="/api/model/status"', model_html)
         self.assertEqual(operator_status_card["scope"], "model_operator_status_card")
         self.assertEqual(operator_status_card["normal_operator_page"], "/model")
         self.assertEqual(operator_status_card["raw_json_link_visible_only_on"], "/developer")

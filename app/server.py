@@ -1346,6 +1346,44 @@ def public_detector_summary() -> dict[str, Any]:
             "route": "/cctv-live",
         },
     ]
+    operator_recheck_points = [
+        {
+            "key": "model_path_recheck",
+            "label_ko": "모델 경로 재확인",
+            "state_ko": "설정됨" if model_path_configured else "미설정",
+            "operator_action_ko": (
+                "설정된 env 키만 확인하고 절대경로 값은 화면에 노출하지 않습니다."
+                if model_path_configured
+                else "ABC_DETECTOR_MODEL_PATH 또는 ABC_YOLO11_MODEL에 로컬 모델 파일 경로를 설정하기 전까지 not_configured로 유지합니다."
+            ),
+            "route": "/model",
+        },
+        {
+            "key": "model_file_recheck",
+            "label_ko": "모델 파일 재확인",
+            "state_ko": "있음" if model_file_present else "없음",
+            "operator_action_ko": (
+                "CPU 의존성과 smoke 추론을 확인하되 카메라 게이트는 별도로 유지합니다."
+                if model_file_present
+                else "유료 GPU/자동 다운로드 없이 로컬 파일이 배치될 때까지 model_missing 또는 not_configured로 표시합니다."
+            ),
+            "route": "/model",
+        },
+        {
+            "key": "fallback_pipeline_recheck",
+            "label_ko": "fallback 이벤트 재확인",
+            "state_ko": "활성" if fallback_event_generation_active else "비활성",
+            "operator_action_ko": "최신 camera metadata가 들어오면 ROI/중복 정책 후 이벤트 생성 경로를 확인합니다.",
+            "route": "/events?unresolved_only=1",
+        },
+        {
+            "key": "completion_claim_recheck",
+            "label_ko": "완료 주장 재확인",
+            "state_ko": "가능" if bool(status.get("real_model_inference_active")) and bool(status.get("camera_gate_passed")) else "아직 불가",
+            "operator_action_ko": "실제 YOLO 추론과 카메라 품질 게이트가 모두 통과하기 전까지 완료로 보고하지 않습니다.",
+            "route": "/cctv-live",
+        },
+    ]
     operator_one_line_labels = {
         "not_configured": "모델 경로 미설정",
         "model_missing": "모델 파일 없음",
@@ -1441,6 +1479,7 @@ def public_detector_summary() -> dict[str, Any]:
         "model_operator_gate": model_operator_gate,
         "operator_gate_checklist": operator_gate_checklist,
         "operator_status_badges": operator_status_badges,
+        "operator_recheck_points": operator_recheck_points,
         "contract": contract,
         "dependency_status": dependency_status,
         "config_source": status.get("config_source"),
@@ -11714,6 +11753,16 @@ refreshCurrentSession();
             for item in detector.get("operator_status_badges", [])
             if isinstance(item, dict)
         )
+        recheck_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
+            f"<td>{html.escape(str(item.get('state_ko') or '확인 필요'))}</td>"
+            f"<td>{html.escape(str(item.get('operator_action_ko') or '상태 확인'))}</td>"
+            f"<td><a class=\"button\" href=\"{html.escape(str(item.get('route') or '/model'))}\">확인</a></td>"
+            "</tr>"
+            for item in detector.get("operator_recheck_points", [])
+            if isinstance(item, dict)
+        )
         action_plan = public_model_operator_action_plan()
         preflight_runbook = public_model_preflight_runbook()
         operator_timeline = public_model_operator_timeline()
@@ -11866,6 +11915,7 @@ refreshCurrentSession();
 </tbody></table></section>
 <section class="card ok"><h2>모델 공개 상태 해석표</h2><p class="small">운영자가 <code>not_configured</code>, <code>model_missing</code>, <code>dependency_missing</code>, <code>real_inference_disabled</code>, <code>real_inference_active</code>를 같은 기준으로 해석하도록 고정합니다. 현재 상태는 <strong>{html.escape(str(state_guide.get('current_label_ko')))}</strong>이며, 최종 완료 주장은 실제 추론과 카메라 품질 게이트를 모두 통과해야 가능합니다.</p><table><thead><tr><th>공개 상태</th><th>한국어 상태</th><th>fallback 예상</th><th>실제 추론</th><th>운영자 조치</th></tr></thead><tbody>{state_guide_rows}</tbody></table></section>
 <section class="card ok"><h2>운영자 상태 배지</h2><p class="small">모델 설정, 파일 존재, fallback 이벤트, 실제 YOLO, 카메라 게이트를 한 줄씩 분리해 표시합니다. 실제 YOLO와 카메라 게이트가 모두 통과하기 전에는 완료로 주장하지 않습니다.</p><table><thead><tr><th>항목</th><th>현재 상태</th><th>심각도</th><th>확인 화면</th></tr></thead><tbody>{badge_rows}</tbody></table></section>
+<section class="card ok"><h2>YOLO 운영자 재확인 체크포인트</h2><p class="small">배경 프로세서가 YOLO 작업을 계속 진행해도 운영 화면은 경로 설정, 파일 존재, fallback 이벤트, 완료 주장 기준을 매번 분리해서 보여줍니다. 모델 절대경로와 raw JSON 링크는 이 표에 표시하지 않습니다.</p><table><thead><tr><th>체크포인트</th><th>현재 상태</th><th>운영자 조치</th><th>확인 화면</th></tr></thead><tbody>{recheck_rows}</tbody></table></section>
 <section class="card ok"><h2>YOLO 운영자 다음 조치 계획</h2><p class="small">{html.escape(str(action_plan.get('operator_summary_ko') or '모델과 카메라 게이트 상태를 순서대로 확인합니다.'))}</p><table><thead><tr><th>순서</th><th>항목</th><th>현재 상태</th><th>판정</th><th>조치</th><th>화면</th></tr></thead><tbody>{action_plan_rows}</tbody></table></section>
 <section class="card ok"><h2>모델 준비 runbook</h2><p class="small">{html.escape(str(preflight_runbook.get('operator_summary_ko') or 'fallback부터 카메라 게이트까지 순서대로 확인합니다.'))} {html.escape(str(preflight_runbook.get('safety_policy_ko') or ''))}</p><table><thead><tr><th>순서</th><th>항목</th><th>현재 상태</th><th>판정</th><th>운영자 조치</th><th>근거</th><th>화면</th></tr></thead><tbody>{preflight_runbook_rows}</tbody></table></section>
 <section class="card ok"><h2>YOLO 운영 타임라인</h2><p class="small">{html.escape(str(operator_timeline.get('operator_summary_ko') or '모델 적용 단계를 순서대로 확인합니다.'))} raw JSON은 고급/API 화면에만 둡니다.</p><table><thead><tr><th>순서</th><th>단계</th><th>상태</th><th>운영자 조치</th><th>화면</th></tr></thead><tbody>{operator_timeline_rows}</tbody></table></section>
