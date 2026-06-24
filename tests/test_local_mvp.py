@@ -901,6 +901,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("DB 확인 안내", db_guide)
         self.assertIn("SQLite 위치와 읽기 전용 조회 명령", db_guide)
         self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
+        self.assertIn("테이블별 건수 점검", db_guide)
+        self.assertIn("select &#x27;cameras&#x27; as table_name,count(*) as row_count", db_guide)
         self.assertNotIn('href="/api/dashboard-state"', db_guide)
         self.assertNotIn("token_hash", db_guide)
         self.assertNotIn("password_hash", db_guide)
@@ -909,6 +911,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("dashboardworker와 qaworker는 통합 작업/자동 검증에 포함될 수 있습니다.", work_status)
         self.assertIn("페이지 구분: 작업 현황", work_status)
         self.assertNotIn("현재 페이지: <code>/work-status</code> / 페이지 구분: 일반 운영 화면", work_status)
+        self.assertNotIn("테이블별 건수 점검", work_status)
 
     def test_admin_visible_route_matrix_proves_page_boundaries_without_html_bodies(self):
         matrix = self.get_json("/api/admin-visible-route-matrix")

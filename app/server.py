@@ -5729,6 +5729,7 @@ def public_db_guide() -> dict[str, Any]:
         "safe_read_only_commands": [
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".tables"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select name,type from sqlite_schema where type in (\'table\',\'index\') order by type,name;"',
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select \'cameras\' as table_name,count(*) as row_count from cameras union all select \'events\',count(*) from events union all select \'sessions\',count(*) from sessions union all select \'camera_heartbeats\',count(*) from camera_heartbeats union all select \'event_status_history\',count(*) from event_status_history;"',
             'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select count(*) as camera_count from cameras;"',
             'sqlite3 "file:local_storage/abc_road_cctv.db?mode=ro" "PRAGMA query_only=ON; select status,count(*) as count from events group by status;"',
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at from cameras limit 20;"',
@@ -12326,6 +12327,10 @@ def _db_guide_content(db_path: Path) -> str:
             'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select tbl_name,name,sql from sqlite_schema where type=\'index\' and sql is not null order by tbl_name,name;"',
         ),
         (
+            "테이블별 건수 점검",
+            'sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select \'cameras\' as table_name,count(*) as row_count from cameras union all select \'events\',count(*) from events union all select \'sessions\',count(*) from sessions union all select \'camera_heartbeats\',count(*) from camera_heartbeats union all select \'event_status_history\',count(*) from event_status_history;"',
+        ),
+        (
             "카메라 상태",
             'sqlite3 -readonly local_storage/abc_road_cctv.db "select camera_id,name,status,last_seen_at,heartbeat_interval_seconds from cameras order by camera_id limit 20;"',
         ),
@@ -12454,6 +12459,7 @@ sqlite3 -readonly local_storage/abc_road_cctv.db "select id,camera_id,label,risk
 sqlite3 -readonly local_storage/abc_road_cctv.db "select event_id,from_status,to_status,actor_user_id,created_at from event_status_history order by id desc limit 20;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select (select count(*) from users) as user_count, (select count(*) from sessions where revoked_at is null) as non_revoked_session_count;"
 sqlite3 -readonly local_storage/abc_road_cctv.db "select id,user_id,created_at,expires_at,revoked_at from sessions order by id desc limit 20;"</pre></section>
+<section class="card ok"><h2>테이블별 건수 점검</h2><p class="small">보고 전에 핵심 테이블의 행 수만 빠르게 확인합니다. 이 명령은 값 본문을 열지 않고 테이블별 건수만 출력하므로 공유 범위를 작게 유지합니다.</p><pre>sqlite3 -readonly local_storage/abc_road_cctv.db ".headers on" ".mode column" "select 'cameras' as table_name,count(*) as row_count from cameras union all select 'events',count(*) from events union all select 'sessions',count(*) from sessions union all select 'camera_heartbeats',count(*) from camera_heartbeats union all select 'event_status_history',count(*) from event_status_history;"</pre></section>
 <section class="card"><h2>테이블별 빠른 읽기 명령</h2><p class="small">아래 명령은 매니저가 자주 확인하는 운영 컬럼만 선택합니다. 비밀번호/토큰 검증값, 원본 stream 참조, 로컬 프레임 경로 컬럼은 조회하지 않습니다.</p><table><thead><tr><th>확인 목적</th><th>읽기 전용 명령</th></tr></thead><tbody>{quick_command_rows}</tbody></table></section>
 <section class="card ok"><h2>안전 조회 원칙</h2><p class="small">매니저 확인은 운영 컬럼 allowlist 방식으로만 진행합니다. <code>select *</code>처럼 전체 컬럼을 한 번에 출력하는 조회는 사용하지 않고, 위 예시처럼 필요한 컬럼명을 직접 지정합니다.</p><table><thead><tr><th>원칙</th><th>안전한 처리</th></tr></thead><tbody><tr><td>조회 범위</td><td>카메라 ID, 이벤트 상태, 위험도, 생성 시간, 세션 만료/폐기 시간 같은 운영 컬럼만 선택</td></tr><tr><td>공유 범위</td><td>화면 캡처나 보고에는 운영 상태와 행 수만 포함하고 인증/연결/파일 원문 값은 제외</td></tr><tr><td>실수 방지</td><td><code>-readonly</code>, <code>mode=ro</code>, <code>PRAGMA query_only=ON</code> 중 가능한 방식을 함께 사용</td></tr></tbody></table></section>
 <section class="card warning"><h2>금지 명령 체크</h2><p class="small">DB 확인 중에는 데이터 변경 명령을 실행하지 않습니다. 필요한 경우에도 먼저 별도 백업/승인 절차를 거치고, 이 관리자 화면에서는 읽기 전용 조회만 안내합니다.</p><table><thead><tr><th>금지</th><th>이유</th></tr></thead><tbody><tr><td><code>update</code>, <code>delete</code>, <code>insert</code></td><td>운영 이벤트/세션 상태가 임의로 바뀔 수 있음</td></tr><tr><td><code>drop</code>, <code>alter</code>, <code>vacuum</code></td><td>스키마와 파일 상태를 바꾸므로 승인 없는 점검에 부적합</td></tr><tr><td><code>select *</code></td><td>인증/연결/로컬 파일 관련 민감 컬럼까지 노출될 수 있음</td></tr></tbody></table></section>
