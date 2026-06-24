@@ -911,6 +911,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         dashboard_state = self.get_json("/api/dashboard-state")
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
+        step_groups = self.get_json("/api/model/operator-step-groups")["step_groups"]
         state_guide = self.get_json("/api/model/public-state-guide")["guide"]
         public_status = self.get_json("/api/status")
         model_html = self.html("/model")
@@ -921,6 +922,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "dashboard_state": dashboard_state,
                 "operator_gate": operator_gate,
                 "action_plan": action_plan,
+                "step_groups": step_groups,
                 "state_guide": state_guide,
                 "public_status": public_status,
             },
@@ -975,8 +977,16 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertGreaterEqual(action_plan["blocking_count"], 1)
         self.assertEqual(action_plan["actions"][0]["key"], "keep_fallback_pipeline")
         self.assertEqual(action_plan["actions"][-1]["key"], "verify_camera_quality_gate")
+        self.assertEqual(step_groups["scope"], "model_operator_step_groups")
+        self.assertEqual(step_groups["normal_operator_page"], "/model")
+        self.assertEqual(step_groups["raw_json_link_visible_only_on"], "/developer")
+        self.assertFalse(step_groups["completion_claim_allowed"])
+        self.assertEqual([group["key"] for group in step_groups["groups"]], ["safety_baseline", "local_model_preparation", "activation_proof"])
+        self.assertEqual(step_groups["next_group"]["key"], "local_model_preparation")
         self.assertIn("model_operator_action_plan", dashboard_state)
+        self.assertIn("model_operator_step_groups", dashboard_state)
         self.assertEqual(dashboard_state["model_operator_action_plan"]["blocking_count"], action_plan["blocking_count"])
+        self.assertEqual(dashboard_state["model_operator_step_groups"]["pending_count"], step_groups["pending_count"])
         yolo_step_groups = dashboard_state["yolo_assignment_status"]["operator_step_groups"]
         groups_by_key = {group["key"]: group for group in yolo_step_groups}
         self.assertEqual([group["key"] for group in yolo_step_groups], ["safety_baseline", "local_model_preparation", "activation_proof"])
@@ -985,7 +995,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(groups_by_key["activation_proof"]["done"])
         self.assertEqual(groups_by_key["activation_proof"]["route"], "/cctv-live")
         self.assertIn('href="/api/model/operator-action-plan"', developer_html)
+        self.assertIn('href="/api/model/operator-step-groups"', developer_html)
         self.assertNotIn('href="/api/model/operator-action-plan"', model_html)
+        self.assertNotIn('href="/api/model/operator-step-groups"', model_html)
         self.assertIn("yolo_assignment", model_status)
         self.assertTrue(model_status["yolo_assignment"]["camera_gate_honest"])
         self.assertFalse(model_status["yolo_assignment"]["real_inference_claim_allowed"])
