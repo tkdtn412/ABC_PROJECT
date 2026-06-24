@@ -10689,6 +10689,12 @@ def render_admin_page(
 <tr><td>계정/세션 확인</td><td><a class="button" href="/session">현재 세션</a></td><td>브라우저 세션 유효성, 활성 세션 수, 개별 폐기</td></tr>
 <tr><td>매니저 DB 확인</td><td><a class="button" href="/db-guide">DB 확인 안내</a></td><td>SQLite 위치와 읽기 전용 조회 명령</td></tr>
 </tbody></table></section>"""
+        content += """<section class="card ok"><h2>매니저 DB 확인 바로가기</h2>
+<p class="small">관리자 개요에서는 DB 위치와 안전 원칙만 알려줍니다. 실제 읽기 전용 조회 명령은 매니저용 <code>/db-guide</code> 화면에만 표시합니다.</p>
+<table><thead><tr><th>항목</th><th>내용</th><th>이동</th></tr></thead><tbody>
+<tr><td>SQLite DB 위치</td><td><code>local_storage/abc_road_cctv.db</code></td><td><a class="button" href="/db-guide">DB 확인 안내</a></td></tr>
+<tr><td>조회 원칙</td><td>읽기 전용 확인만 허용, 비밀번호/토큰 해시와 원본 영상/프레임은 화면에 표시하지 않음</td><td><a class="button" href="/developer">고급/API</a></td></tr>
+</tbody></table></section>"""
         content += f"""<section class="card ok"><h2>페이지별 운영 홈 요약</h2>
 <p class="small">관리자 개요에서 각 별도 페이지의 현재 상태와 다음 확인 작업을 바로 고릅니다. 이 표는 raw JSON 링크가 아니라 운영 페이지 이동만 제공합니다.</p>
 {_operator_home_summary_table(db_path)}</section>"""

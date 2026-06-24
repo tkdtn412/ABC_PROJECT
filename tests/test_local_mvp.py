@@ -1725,6 +1725,25 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("token_hash", body)
         self.assertNotIn("password_hash", body)
 
+    def test_dashboard_surfaces_manager_db_guide_without_read_only_commands(self):
+        dashboard = self.html("/dashboard")
+        db_guide = self.html("/db-guide")
+
+        self.assertIn("매니저 DB 확인 바로가기", dashboard)
+        self.assertIn("관리자 개요에서는 DB 위치와 안전 원칙만 알려줍니다.", dashboard)
+        self.assertIn("<td>SQLite DB 위치</td><td><code>local_storage/abc_road_cctv.db</code></td>", dashboard)
+        self.assertIn("<td>조회 원칙</td><td>읽기 전용 확인만 허용, 비밀번호/토큰 해시와 원본 영상/프레임은 화면에 표시하지 않음</td>", dashboard)
+        self.assertIn('href="/db-guide"', dashboard)
+        self.assertIn('href="/developer"', dashboard)
+        self.assertNotIn("sqlite3 -readonly local_storage/abc_road_cctv.db", dashboard)
+        self.assertNotIn('href="/api/db/inspection"', dashboard)
+        self.assertNotIn('href="/api/dashboard-state"', dashboard)
+        self.assertNotIn("token_hash", dashboard)
+        self.assertNotIn("password_hash", dashboard)
+
+        self.assertIn("sqlite3 -readonly local_storage/abc_road_cctv.db", db_guide)
+        self.assertIn("매니저 복사용 DB 확인 순서", db_guide)
+
     def test_db_guide_aliases_render_safe_read_only_page_without_api_buttons(self):
         for path in ("/db", "/database", "/database-guide", "/manager-db"):
             body = self.html(path)
