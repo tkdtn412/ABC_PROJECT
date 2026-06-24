@@ -7768,6 +7768,7 @@ def dashboard_state(db_path: Path, capture_dir: str | Path | None = None) -> dic
         "event_workflow": event_workflow_summary(db_path),
         "event_status_history": public_event_status_history(db_path, limit=10),
         "admin_ui": admin_operator_readiness(db_path, include_render_audit=False),
+        "admin_priority_zero": admin_priority_zero_acceptance(db_path),
         "admin_live_links": admin_live_links(),
         "admin_route_health": admin_route_health_summary(),
         "risk_counts": risk_counts,
