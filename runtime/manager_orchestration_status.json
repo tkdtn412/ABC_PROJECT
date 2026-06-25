@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-06-25T00:30:57.596206+00:00",
+  "updated_at": "2026-06-25T01:41:10.317835+00:00",
   "state": "camera_target_loop_waiting",
   "manager_role": "background_server_manager_controls_server_notebook_gpu_sender_progress",
   "source_of_truth_policy": "server_creates_edits_tests_and_github_handoff; edge_nodes_execute_only",
@@ -22,13 +22,13 @@
     "camera stale",
     "ingress_fps 0.0",
     "display_fps 0.2",
-    "latency_ms 57817953"
+    "latency_ms 62030687"
   ],
   "camera_summary": {
     "health": {
       "health_status": "stale",
       "is_stale": true,
-      "seconds_since_seen": 50358,
+      "seconds_since_seen": 54571,
       "stale_after_seconds": 4,
       "policy": "last_seen_at_gt_2x_heartbeat_interval_is_stale"
     },
@@ -79,7 +79,7 @@
   },
   "stream_measurement": {
     "ok": true,
-    "elapsed_seconds": 5.08,
+    "elapsed_seconds": 5.06,
     "bytes": 59232,
     "frames": 1,
     "unique_frames": 1,
@@ -87,8 +87,8 @@
     "display_count_fps": 0.2,
     "display_frame_id_delta_fps": 0.0,
     "duplicate_count": 0,
-    "avg_latency_ms": 57817953,
-    "max_latency_ms": 57817953,
+    "avg_latency_ms": 62030687,
+    "max_latency_ms": 62030687,
     "last_frame_ids": [
       0
     ]
@@ -98,8 +98,8 @@
     "command": "start_camera_loop",
     "sender_action": "switch_to_raw_or_binary_sender_for_min_29fps",
     "issued_by": "background-server-manager",
-    "issued_at": "2026-06-25T00:30:57.595745+00:00",
-    "reason": "camera stale; ingress_fps 0.0; display_fps 0.2; latency_ms 57817953",
+    "issued_at": "2026-06-25T01:40:35.245988+00:00",
+    "reason": "camera stale; ingress_fps 0.0; display_fps 0.2; latency_ms 61995615",
     "authority_policy": "server_edits_and_github_handoff_only; notebook_gpu_sender_nodes_execute_only",
     "width": 1920,
     "height": 1080,
@@ -152,7 +152,11 @@
       }
     },
     "ack_message_ko": "명령 수신 즉시 짧은 확인 메시지(command_ack: direct c920_stream_sender start requested)를 /api/cameras/heartbeat 로 보내고, 곧바로 scripts/c920_stream_sender.py를 실행하세요.",
-    "operator_instruction_ko": "대시보드에서 0~1초 단위 이전 프레임/미세 정지가 관측되었습니다. 원인은 병렬/순차 per-frame JSON/base64 POST가 서버에 지연 backlog를 만들고, 재시작 시 frame_id가 리셋되어 최신 캐시 반영을 방해하는 구조입니다. 기존 c920_frame_uploader.py는 중지하고 scripts/c920_stream_sender.py를 54.87.186.216:9620 대상으로 실행해 /api/cctv/mjpeg-upload 단일 raw MJPEG 연결로 전환하세요. raw stream이 실패할 때만 scripts/c920_binary_sender.py --workers 1 --max-inflight 1 fallback을 사용하고, c920_frame_uploader.py로 되돌아가지 마세요. 노트북은 코드 수정 없이 실행만 합니다. 최소 통과선은 1920x1080, 29fps 이상 유지, 중복 0, out_of_order 0, 지연 100ms 이하입니다."
+    "operator_instruction_ko": "대시보드에서 0~1초 단위 이전 프레임/미세 정지가 관측되었습니다. 원인은 병렬/순차 per-frame JSON/base64 POST가 서버에 지연 backlog를 만들고, 재시작 시 frame_id가 리셋되어 최신 캐시 반영을 방해하는 구조입니다. 기존 c920_frame_uploader.py는 중지하고 scripts/c920_stream_sender.py를 54.87.186.216:9620 대상으로 실행해 /api/cctv/mjpeg-upload 단일 raw MJPEG 연결로 전환하세요. raw stream이 실패할 때만 scripts/c920_binary_sender.py --workers 1 --max-inflight 1 fallback을 사용하고, c920_frame_uploader.py로 되돌아가지 마세요. 노트북은 코드 수정 없이 실행만 합니다. 최소 통과선은 1920x1080, 29fps 이상 유지, 중복 0, out_of_order 0, 지연 100ms 이하입니다.",
+    "last_observed_reason": "camera stale; ingress_fps 0.0; display_fps 0.2; latency_ms 62030687",
+    "refresh_suppressed": true,
+    "refresh_suppressed_reason": "same camera gate failure; avoid notebook sender restart storm",
+    "refresh_suppressed_age_seconds": 35.1
   },
   "next_action_ko": "노트북 sender/processor 재실행 지시 유지 및 서버/카메라 상태 재측정"
 }

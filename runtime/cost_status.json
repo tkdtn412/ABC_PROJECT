@@ -3,7 +3,7 @@
     "provider": "aws",
     "state": "running_verified_ssh",
     "estimated_cost": "약 $0.0241/시간, $0.58/일, $17.38/30일",
-    "last_checked": "2026-06-25T00:30:45.250519+00:00",
+    "last_checked": "2026-06-25T01:38:16.582623+00:00",
     "cost_breakdown": {
       "currency": "USD",
       "instance_type": "t3.medium",
@@ -16,8 +16,8 @@
       "total_usd_per_hour_estimate": 0.0241,
       "total_usd_per_day_estimate": 0.58,
       "total_usd_per_30day_month_estimate": 17.38,
-      "current_boot_uptime_hours": 41.26,
-      "current_boot_cost_estimate_usd": 1.0,
+      "current_boot_uptime_hours": 42.38,
+      "current_boot_cost_estimate_usd": 1.02,
       "accuracy": "estimate_from_public_price_not_billing_api"
     },
     "note": "현재 단일 EC2 서버 추정치입니다. AWS Billing API가 아니라 공개 단가 기반이며 세금/데이터전송/스냅샷은 제외합니다."
@@ -26,7 +26,7 @@
     "provider": "aws",
     "state": "not_started",
     "estimated_cost": "$0.00 - GPU 서버 미시작",
-    "last_checked": "2026-06-25T00:30:45.250519+00:00",
+    "last_checked": "2026-06-25T01:38:16.582623+00:00",
     "note": "GPU server not ready/created yet; do not start paid GPU work without approval."
   }
 }

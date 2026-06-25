@@ -1,33 +1,42 @@
 {
-  "codex_5h_remaining": "88% 남음 (12% 사용)",
-  "codex_weekly_remaining": "99% 남음 (1% 사용)",
+  "codex_5h_remaining": "82% 남음 (18% 사용)",
+  "codex_weekly_remaining": "98% 남음 (2% 사용)",
   "primary_5h": {
-    "used_percent": 12.0,
-    "used_percent_display": "12%",
-    "remaining_percent": 88.0,
-    "remaining_percent_display": "88%",
+    "used_percent": 18.0,
+    "used_percent_display": "18%",
+    "remaining_percent": 82.0,
+    "remaining_percent_display": "82%",
     "window_minutes": 300,
     "resets_at": 1782355947,
     "resets_at_iso": "2026-06-25T02:52:27+00:00"
   },
   "secondary_weekly": {
-    "used_percent": 1.0,
-    "used_percent_display": "1%",
-    "remaining_percent": 99.0,
-    "remaining_percent_display": "99%",
+    "used_percent": 2.0,
+    "used_percent_display": "2%",
+    "remaining_percent": 98.0,
+    "remaining_percent_display": "98%",
     "window_minutes": 10080,
     "resets_at": 1782949345,
     "resets_at_iso": "2026-07-01T23:42:25+00:00"
   },
   "hourly_usage": [
     {
+      "hour": "2026-06-25 01:00 UTC",
+      "turn_count": 97,
+      "total_tokens": 11384850,
+      "input_tokens": 11353054,
+      "cached_input_tokens": 10753920,
+      "output_tokens": 31796,
+      "reasoning_output_tokens": 3949
+    },
+    {
       "hour": "2026-06-25 00:00 UTC",
-      "turn_count": 90,
-      "total_tokens": 11006539,
-      "input_tokens": 10975827,
-      "cached_input_tokens": 10381056,
-      "output_tokens": 30712,
-      "reasoning_output_tokens": 2640
+      "turn_count": 171,
+      "total_tokens": 19798146,
+      "input_tokens": 19748276,
+      "cached_input_tokens": 18625664,
+      "output_tokens": 49870,
+      "reasoning_output_tokens": 4776
     },
     {
       "hour": "2026-06-24 23:00 UTC",
@@ -226,21 +235,12 @@
       "cached_input_tokens": 14981760,
       "output_tokens": 55113,
       "reasoning_output_tokens": 5637
-    },
-    {
-      "hour": "2026-06-24 01:00 UTC",
-      "turn_count": 182,
-      "total_tokens": 19399377,
-      "input_tokens": 19332349,
-      "cached_input_tokens": 18511104,
-      "output_tokens": 67028,
-      "reasoning_output_tokens": 5645
     }
   ],
   "hourly_usage_window_hours": 24,
-  "latest_observed_at": "2026-06-25T00:30:40.661000+00:00",
+  "latest_observed_at": "2026-06-25T01:38:00.562000+00:00",
   "plan_type": "pro",
-  "last_checked": "2026-06-25T00:30:45.676380+00:00",
+  "last_checked": "2026-06-25T01:38:17.013116+00:00",
   "source": "/home/ubuntu/.codex/sessions",
   "source_note": "Codex CLI JSONL token_count/rate_limits 이벤트에서 읽은 실제 관측값입니다. OpenAI 청구서가 아니라 CLI 제한창 기준입니다.",
   "note": "Codex CLI JSONL token_count/rate_limits 이벤트에서 읽은 실제 관측값입니다. OpenAI 청구서가 아니라 CLI 제한창 기준입니다."
