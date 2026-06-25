@@ -1,32 +1,78 @@
 {
-  "project": "ABC_ROAD_CCTV_PROJECT",
-  "phase": "background-started-cpu-local",
-  "overall_status": "blocked",
-  "progress_percent": 5,
-  "last_3h_achievements": [
-    "Hermes harness documentation created",
-    "백그라운드 프로세서 시작 및 heartbeat 기록",
-    "로컬 진행상황 대시보드 상태 확인"
-  ],
-  "next_actions": [
-    "로컬 진행상황 대시보드 검증",
-    "SQLite DB와 카메라 등록 API 설계/구현",
-    "노트북 1대 카메라 기준 Windows 송출 경로 설계",
-    "GPU 서버 준비 전까지 CPU/문서/API 작업 진행"
-  ],
+  "active_mode": "local_laptop_only_isolated",
+  "admin_dashboard_url_local": "http://127.0.0.1:9620",
   "blockers": [
+    "카메라 목표 게이트는 실제 /cctv-live 화면 기준 1920×1080 / 30fps / 중복 0 / 순서역전 0 / 지연 100ms 이하를 연속 통과해야 완료",
     "GPU 서버는 아직 생성/승인 대기 상태이므로 GPU 작업은 건너뜀",
     "현재 카메라는 노트북 1대 기준으로 계획하며 다중 카메라 실측은 나중에 진행",
-    "진행상황 대시보드 포트 9520이 아직 열려 있지 않음",
-    "카메라/영상 서버 포트 9510/9511은 현재 열려 있지 않음"
+    "현재 프로젝트에 배정된 카메라 포트가 아직 없음; 기존 ABC_PROJECT의 9510/9511 포트는 참조하지 않음"
   ],
-  "updated_at": "2026-06-20T17:56:57.999522+00:00",
+  "camera_gate": "not_passed_real_browser_metrics_required",
+  "camera_gate_passed": false,
+  "current_work_ko": "카메라 게이트 관제 유지 + YOLO CPU/fallback 검출 파이프라인 사전작업 할당",
+  "last_3h_achievements": [
+    "YOLO/카메라 게이트 브리핑 추가: /dashboard, /work-status, /api/dashboard-state, /api/status에서 실제 추론/카메라 게이트/완료 주장 가능 여부를 같은 표로 표시",
+    "YOLO 상태 계약 수정: 모델 파일/의존성/시도 가능/실제 활성 상태를 분리하고, 실제 로드 전에는 active로 표시하지 않도록 API와 테스트 갱신",
+    "fallback detector 이벤트 생성 provenance 추가: /api/detect-metadata 이벤트 상세에 detector mode/backend/fallback/real inference 상태 기록",
+    "백그라운드 프로세서 시작 및 heartbeat 기록",
+    "로컬 진행상황 대시보드 상태 확인",
+    "카메라 등록 POST API 및 이벤트 POST API 구현",
+    "Windows 카메라 sender skeleton 추가: metadata-only, 영상 저장 없음",
+    "카메라 heartbeat 이벤트를 관리자 API로 전송 검증"
+  ],
+  "last_feature_completed": "Wi-Fi route checklist endpoint and work-status summary",
+  "last_feature_completed_ko": "9620 Wi-Fi route 체크리스트 endpoint와 작업 현황 표 추가",
+  "last_iteration": {
+    "feature": "9620 Wi-Fi route 체크리스트 API 및 /work-status 표 추가",
+    "verification": "py_compile 통과, 전체 unittest 274개 통과, 9620 로컬 smoke 통과",
+    "live_server": "127.0.0.1:9620 PID 2970739",
+    "wifi_health": "timeout_5s",
+    "camera_gate": "not_passed_real_stream_metrics_required",
+    "real_yolo_inference": "not_claimed_until_model_file_dependencies_and_camera_gate_pass"
+  },
+  "last_iteration_summary_ko": "필수 9620 HTML/API 경로의 Wi-Fi URL과 점검 명령을 /api/admin-wifi-route-checklist 및 /work-status 표로 추가했습니다. raw JSON 링크는 /developer에만 유지합니다.",
+  "last_updated_by": "autonomous_coding_worker",
+  "last_verification": "py_compile passed; unittest discover 274 tests OK; 9620 restarted as PID 2970739; local API smoke OK including /api/admin-wifi-route-checklist; local HTML route smoke OK including /work-status and /cctv-live; 9520 rendered HTTP 200; camera gate remains not passed; Wi-Fi 9620 health timed out",
+  "last_verification_ko": "py_compile 통과, 전체 unittest 274개 통과, 9620 PID 2970739 재시작 후 /api/admin-wifi-route-checklist 포함 로컬 API smoke 통과, /work-status와 /cctv-live 포함 로컬 HTML route smoke 통과, 9520 HTTP 200 확인, 카메라 게이트는 미통과 유지, Wi-Fi 9620 health는 timeout",
+  "latest_iteration": {
+    "camera_gate": "not_passed; header sample gate_passed=false, browser_display_verified=false, display FPS/frame_id/duplicate/latency 실제 게이트 필요",
+    "completed_feature_ko": "9620 Wi-Fi route 체크리스트 endpoint와 작업 현황 표 반영",
+    "live_9620_pid": 2970739,
+    "verification_ko": "py_compile 통과, 전체 unittest 274개 통과, 9620 재시작 후 /, /login, /dashboard, /cameras, /events, /auth, /model, /settings, /developer, /api-tools, /db-guide, /work-status, /cctv-live와 /api/health, /api/summary, /api/dashboard-state, /api/status, /api/admin-wifi-route-checklist 로컬 smoke 통과, 9520 렌더 확인, Wi-Fi health 5초 timeout",
+    "wifi_health": "timeout_from_server_runtime_5s; local 9620/9520 OK로 네트워크 경로 이슈 분리",
+    "yolo_real_inference": "not claimed; fallback active, real inference false in public state, completion claim blocked until real inference and camera gate pass"
+  },
+  "legacy_project_policy": "ignore /home/jjy_laptop/hrd/ABC_PROJECT/project_file processes, ports, tunnels, and dashboard design",
+  "next_actions": [
+    "YOLO CPU/fallback 검출 파이프라인을 실제 이벤트 생성 경로에 연결하고 /model·/api/dashboard-state에 준비/실행 상태를 노출",
+    "모델 파일이 없으면 not_configured로 유지하되, 모델 경로 설정·파일 존재·의존성·실추론 활성 여부를 한국어 대시보드에 명확히 표시",
+    "노트북 sender가 scripts/c920_stream_sender.py / /api/cctv/mjpeg-upload로 실제 전환됐는지 endpoint 로그와 live-state로 확인",
+    "실제 /cctv-live 브라우저 화면에서 frame_id 순서, display FPS, latency, duplicate/out-of-order를 10초 이상 반복 검증",
+    "관리자 대시보드/작업 현황 대시보드는 코드 변경 후 실제 렌더 화면을 열어 문구와 상태가 맞는지 확인"
+  ],
   "observations": {
-    "dashboard_9520": "closed",
-    "camera_ports": {
-      "9510": "closed",
-      "9511": "closed"
-    },
-    "git_status": "## main...origin/main\n?? scripts/"
-  }
+    "dashboard_9520": "open",
+    "camera_ports_current_project_only": {},
+    "ignored_legacy_ports": [
+      "9510",
+      "9511"
+    ],
+    "git_status": "## auto/abc-road-cctv-feature-dev...origin/auto/abc-road-cctv-feature-dev\n M runtime/codex_usage_status.json\n M runtime/cost_status.json\n M runtime/project_status.json\n M runtime/worker_status.json\n?? runtime/abc_road_aws_feature_dev.deadline_epoch\n?? runtime/abc_road_aws_feature_dev.lock\n?? runtime/abc_road_aws_feature_dev_status.json\n?? runtime/abc_road_feature_dev.deadline_epoch\n?? runtime/abc_road_feature_dev.lock\n?? runtime/abc_road_feature_dev_status.json\n?? runtime/app_server_9620.out\n?? runtime/autonomous_feature_worker_prompt.md\n?? runtime/c920_dashboard_stream_watch_status.json\n?? runtime/c920_sender_control.json\n?? runtime/cctv_stream_events.jsonl\n?? runtime/local_mvp_server.pid\n?? runtime/manager_orchestration_status.json\n?? runtime/rebase_untracked_backup_20260623/\n?? runtime/status_dashboard_9520.out\n?? runtime/status_dashboard_9520.pid\n?? runtime/yolo_assignment.json"
+  },
+  "orchestration_policy": {
+    "camera_gate": "do not announce next work as started until real camera loop passes 1920x1080, 30fps, duplicate 0, latency <=100ms repeatedly",
+    "edge_nodes": "notebook processors, GPU servers, and camera sender notebooks execute only; they pull/use server-produced GitHub/control instructions",
+    "manager_source_of_truth": "background server manager creates/edits files, tests, runtime control files, and GitHub handoff",
+    "sender_control_file": "runtime/c920_sender_control.json",
+    "status_file": "runtime/manager_orchestration_status.json"
+  },
+  "overall_status": "working",
+  "phase": "camera-user-view-gate-verification",
+  "priority_zero_admin_ui": "implemented_render_checked_and_no_js_form_auth_flow_added",
+  "progress_percent": 73,
+  "project": "ABC_ROAD_CCTV_PROJECT",
+  "real_yolo_inference_claim_allowed": false,
+  "updated_at": "2026-06-25T00:30:45.250519+00:00",
+  "verification_policy": "모든 processor/worker 판단은 코드/API만이 아니라 실제 user-facing dashboard route와 브라우저 화면 기준 smoke/visual 검증을 포함해야 함",
+  "yolo_real_inference": "not_claimed_fallback_only_until_model_and_camera_gate_pass"
 }

@@ -1,0 +1,61 @@
+{
+  "action": "start_sender",
+  "command": "start_camera_loop",
+  "sender_action": "switch_to_raw_or_binary_sender_for_min_29fps",
+  "issued_by": "background-server-manager",
+  "issued_at": "2026-06-25T00:30:57.595745+00:00",
+  "reason": "camera stale; ingress_fps 0.0; display_fps 0.2; latency_ms 57817953",
+  "authority_policy": "server_edits_and_github_handoff_only; notebook_gpu_sender_nodes_execute_only",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "copy_camera_mjpeg": true,
+  "execute_sender_requested": true,
+  "receiver_execute_sender_required": true,
+  "receiver_required_mode": "run existing scripts/c920_stream_sender.py directly; single long-lived /api/cctv/mjpeg-upload connection; ACK-only mode is insufficient",
+  "supervision_required": true,
+  "supervision_interval_seconds": 30,
+  "restart_cooldown_seconds": 120.0,
+  "restart_policy": "do_not_restart_existing_sender_on_every_fps_miss; report status while cooldown is active",
+  "expected_sender_status_file": "runtime/c920_stream_sender_status.json",
+  "required_sender_ack_sources": [
+    "command_ack: direct c920_stream_sender start requested",
+    "sender_start_ack: c920_stream_sender process started",
+    "sender_status: c920_stream_sender running and streaming /api/cctv/mjpeg-upload"
+  ],
+  "execution_mode": "direct_raw_mjpeg_stream_sender_start",
+  "required_sender": "scripts/c920_stream_sender.py",
+  "fallback_sender": "scripts/c920_binary_sender.py",
+  "forbidden_sender": "scripts/c920_frame_uploader.py",
+  "required_ingest_path": "/api/cctv/mjpeg-upload",
+  "fallback_ingest_path": "/api/cctv/frame-binary",
+  "http_control_endpoint": "http://54.87.186.216:9620/api/cctv/sender-control",
+  "http_control_alias": "http://54.87.186.216:9620/api/c920/sender-control",
+  "control_transport_policy": "HTTP pull is primary when SSH 22 is blocked; SSH is optional only",
+  "sender_args": {
+    "server_host": "54.87.186.216",
+    "server_port": 9620,
+    "camera_id": "c920-laptop-usb",
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "windows_device_name": "HD Pro Webcam C920",
+    "copy_camera_mjpeg": true
+  },
+  "stop_old_sender": "stop c920_frame_uploader.py first; do not use per-frame JSON/base64 for the >=29fps gate. Start scripts/c920_stream_sender.py on /api/cctv/mjpeg-upload. If raw stream cannot run, start scripts/c920_binary_sender.py with --workers 1 --max-inflight 1 on /api/cctv/frame-binary.",
+  "ack_required": true,
+  "ack_when": "immediately_after_command_received_before_restart",
+  "ack_endpoint": "/api/cameras/heartbeat",
+  "ack_method": "POST",
+  "ack_payload_example": {
+    "camera_id": "c920-laptop-usb",
+    "status": "online",
+    "metadata": {
+      "source": "command_ack: direct c920_stream_sender start requested",
+      "available": true,
+      "privacy": "metadata_only_no_frame_storage"
+    }
+  },
+  "ack_message_ko": "명령 수신 즉시 짧은 확인 메시지(command_ack: direct c920_stream_sender start requested)를 /api/cameras/heartbeat 로 보내고, 곧바로 scripts/c920_stream_sender.py를 실행하세요.",
+  "operator_instruction_ko": "대시보드에서 0~1초 단위 이전 프레임/미세 정지가 관측되었습니다. 원인은 병렬/순차 per-frame JSON/base64 POST가 서버에 지연 backlog를 만들고, 재시작 시 frame_id가 리셋되어 최신 캐시 반영을 방해하는 구조입니다. 기존 c920_frame_uploader.py는 중지하고 scripts/c920_stream_sender.py를 54.87.186.216:9620 대상으로 실행해 /api/cctv/mjpeg-upload 단일 raw MJPEG 연결로 전환하세요. raw stream이 실패할 때만 scripts/c920_binary_sender.py --workers 1 --max-inflight 1 fallback을 사용하고, c920_frame_uploader.py로 되돌아가지 마세요. 노트북은 코드 수정 없이 실행만 합니다. 최소 통과선은 1920x1080, 29fps 이상 유지, 중복 0, out_of_order 0, 지연 100ms 이하입니다."
+}

@@ -1,6 +1,247 @@
 {
-  "codex_5h_remaining": "unknown",
-  "codex_weekly_remaining": "unknown",
-  "last_checked": "2026-06-20T17:56:57.999522+00:00",
-  "note": "No reliable CLI quota endpoint found here; keep unknown instead of inventing values."
+  "codex_5h_remaining": "88% 남음 (12% 사용)",
+  "codex_weekly_remaining": "99% 남음 (1% 사용)",
+  "primary_5h": {
+    "used_percent": 12.0,
+    "used_percent_display": "12%",
+    "remaining_percent": 88.0,
+    "remaining_percent_display": "88%",
+    "window_minutes": 300,
+    "resets_at": 1782355947,
+    "resets_at_iso": "2026-06-25T02:52:27+00:00"
+  },
+  "secondary_weekly": {
+    "used_percent": 1.0,
+    "used_percent_display": "1%",
+    "remaining_percent": 99.0,
+    "remaining_percent_display": "99%",
+    "window_minutes": 10080,
+    "resets_at": 1782949345,
+    "resets_at_iso": "2026-07-01T23:42:25+00:00"
+  },
+  "hourly_usage": [
+    {
+      "hour": "2026-06-25 00:00 UTC",
+      "turn_count": 90,
+      "total_tokens": 11006539,
+      "input_tokens": 10975827,
+      "cached_input_tokens": 10381056,
+      "output_tokens": 30712,
+      "reasoning_output_tokens": 2640
+    },
+    {
+      "hour": "2026-06-24 23:00 UTC",
+      "turn_count": 167,
+      "total_tokens": 19216598,
+      "input_tokens": 19161151,
+      "cached_input_tokens": 18307712,
+      "output_tokens": 55447,
+      "reasoning_output_tokens": 5269
+    },
+    {
+      "hour": "2026-06-24 22:00 UTC",
+      "turn_count": 165,
+      "total_tokens": 19167267,
+      "input_tokens": 19108637,
+      "cached_input_tokens": 18139520,
+      "output_tokens": 58630,
+      "reasoning_output_tokens": 5624
+    },
+    {
+      "hour": "2026-06-24 21:00 UTC",
+      "turn_count": 157,
+      "total_tokens": 17927044,
+      "input_tokens": 17871930,
+      "cached_input_tokens": 17118592,
+      "output_tokens": 55114,
+      "reasoning_output_tokens": 5024
+    },
+    {
+      "hour": "2026-06-24 20:00 UTC",
+      "turn_count": 170,
+      "total_tokens": 21379130,
+      "input_tokens": 21322827,
+      "cached_input_tokens": 20579584,
+      "output_tokens": 56303,
+      "reasoning_output_tokens": 4961
+    },
+    {
+      "hour": "2026-06-24 19:00 UTC",
+      "turn_count": 175,
+      "total_tokens": 21843237,
+      "input_tokens": 21785474,
+      "cached_input_tokens": 20958336,
+      "output_tokens": 57763,
+      "reasoning_output_tokens": 5524
+    },
+    {
+      "hour": "2026-06-24 18:00 UTC",
+      "turn_count": 178,
+      "total_tokens": 18459023,
+      "input_tokens": 18401688,
+      "cached_input_tokens": 17636608,
+      "output_tokens": 57335,
+      "reasoning_output_tokens": 5593
+    },
+    {
+      "hour": "2026-06-24 17:00 UTC",
+      "turn_count": 186,
+      "total_tokens": 21500579,
+      "input_tokens": 21438541,
+      "cached_input_tokens": 20548864,
+      "output_tokens": 62038,
+      "reasoning_output_tokens": 5685
+    },
+    {
+      "hour": "2026-06-24 16:00 UTC",
+      "turn_count": 177,
+      "total_tokens": 19137449,
+      "input_tokens": 19080338,
+      "cached_input_tokens": 18097024,
+      "output_tokens": 57111,
+      "reasoning_output_tokens": 6424
+    },
+    {
+      "hour": "2026-06-24 15:00 UTC",
+      "turn_count": 183,
+      "total_tokens": 19851114,
+      "input_tokens": 19785505,
+      "cached_input_tokens": 18885760,
+      "output_tokens": 65609,
+      "reasoning_output_tokens": 6346
+    },
+    {
+      "hour": "2026-06-24 14:00 UTC",
+      "turn_count": 199,
+      "total_tokens": 22120739,
+      "input_tokens": 22061935,
+      "cached_input_tokens": 21255808,
+      "output_tokens": 58804,
+      "reasoning_output_tokens": 5909
+    },
+    {
+      "hour": "2026-06-24 13:00 UTC",
+      "turn_count": 189,
+      "total_tokens": 20787098,
+      "input_tokens": 20719542,
+      "cached_input_tokens": 19671936,
+      "output_tokens": 67556,
+      "reasoning_output_tokens": 5691
+    },
+    {
+      "hour": "2026-06-24 12:00 UTC",
+      "turn_count": 203,
+      "total_tokens": 23118272,
+      "input_tokens": 23054980,
+      "cached_input_tokens": 22076544,
+      "output_tokens": 63292,
+      "reasoning_output_tokens": 6314
+    },
+    {
+      "hour": "2026-06-24 11:00 UTC",
+      "turn_count": 203,
+      "total_tokens": 22953646,
+      "input_tokens": 22885303,
+      "cached_input_tokens": 21969536,
+      "output_tokens": 68343,
+      "reasoning_output_tokens": 6578
+    },
+    {
+      "hour": "2026-06-24 10:00 UTC",
+      "turn_count": 196,
+      "total_tokens": 22710743,
+      "input_tokens": 22647561,
+      "cached_input_tokens": 21715456,
+      "output_tokens": 63182,
+      "reasoning_output_tokens": 5077
+    },
+    {
+      "hour": "2026-06-24 09:00 UTC",
+      "turn_count": 189,
+      "total_tokens": 19166617,
+      "input_tokens": 19108892,
+      "cached_input_tokens": 18299264,
+      "output_tokens": 57725,
+      "reasoning_output_tokens": 6347
+    },
+    {
+      "hour": "2026-06-24 08:00 UTC",
+      "turn_count": 165,
+      "total_tokens": 19055122,
+      "input_tokens": 18990495,
+      "cached_input_tokens": 18288000,
+      "output_tokens": 64627,
+      "reasoning_output_tokens": 6006
+    },
+    {
+      "hour": "2026-06-24 07:00 UTC",
+      "turn_count": 186,
+      "total_tokens": 21844682,
+      "input_tokens": 21783312,
+      "cached_input_tokens": 20658432,
+      "output_tokens": 61370,
+      "reasoning_output_tokens": 7868
+    },
+    {
+      "hour": "2026-06-24 06:00 UTC",
+      "turn_count": 180,
+      "total_tokens": 17376345,
+      "input_tokens": 17314114,
+      "cached_input_tokens": 16467968,
+      "output_tokens": 62231,
+      "reasoning_output_tokens": 8906
+    },
+    {
+      "hour": "2026-06-24 05:00 UTC",
+      "turn_count": 187,
+      "total_tokens": 20008924,
+      "input_tokens": 19950218,
+      "cached_input_tokens": 19201664,
+      "output_tokens": 58706,
+      "reasoning_output_tokens": 7295
+    },
+    {
+      "hour": "2026-06-24 04:00 UTC",
+      "turn_count": 186,
+      "total_tokens": 18778769,
+      "input_tokens": 18722400,
+      "cached_input_tokens": 17874688,
+      "output_tokens": 56369,
+      "reasoning_output_tokens": 5506
+    },
+    {
+      "hour": "2026-06-24 03:00 UTC",
+      "turn_count": 181,
+      "total_tokens": 18273972,
+      "input_tokens": 18216180,
+      "cached_input_tokens": 17267584,
+      "output_tokens": 57792,
+      "reasoning_output_tokens": 4675
+    },
+    {
+      "hour": "2026-06-24 02:00 UTC",
+      "turn_count": 179,
+      "total_tokens": 16187359,
+      "input_tokens": 16132246,
+      "cached_input_tokens": 14981760,
+      "output_tokens": 55113,
+      "reasoning_output_tokens": 5637
+    },
+    {
+      "hour": "2026-06-24 01:00 UTC",
+      "turn_count": 182,
+      "total_tokens": 19399377,
+      "input_tokens": 19332349,
+      "cached_input_tokens": 18511104,
+      "output_tokens": 67028,
+      "reasoning_output_tokens": 5645
+    }
+  ],
+  "hourly_usage_window_hours": 24,
+  "latest_observed_at": "2026-06-25T00:30:40.661000+00:00",
+  "plan_type": "pro",
+  "last_checked": "2026-06-25T00:30:45.676380+00:00",
+  "source": "/home/ubuntu/.codex/sessions",
+  "source_note": "Codex CLI JSONL token_count/rate_limits 이벤트에서 읽은 실제 관측값입니다. OpenAI 청구서가 아니라 CLI 제한창 기준입니다.",
+  "note": "Codex CLI JSONL token_count/rate_limits 이벤트에서 읽은 실제 관측값입니다. OpenAI 청구서가 아니라 CLI 제한창 기준입니다."
 }

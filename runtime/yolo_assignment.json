@@ -1,0 +1,32 @@
+{
+  "issued_by": "background-server-manager",
+  "issued_at": "2026-06-24T06:46:29.678693+00:00",
+  "action": "start_yolo_default_model_automation",
+  "state": "running_with_default_yolo11n_cpu_model",
+  "scope_ko": "기본 경량 YOLO11n 모델을 받아 CPU 안전 모드로 자동 추론 루프 시작; 영상 송출 우선, 탐지는 1fps 제한",
+  "constraints": [
+    "paid GPU/cloud resource creation forbidden",
+    "model artifact stays local and gitignored",
+    "video stream priority: YOLO must never block 1920x1080 30fps camera loop",
+    "API returns boxes/metadata only, no pixels or private paths"
+  ],
+  "next_steps": [
+    "지속 프레임에서 탐지 박스 품질 확인",
+    "탐지 이벤트 생성 기준/ROI 정책 조정",
+    "오탐/미탐 발생 시 threshold와 대상 label 조정",
+    "카메라 30fps 품질 게이트를 계속 우선 유지"
+  ],
+  "default_model": {
+    "name": "yolo11n.pt",
+    "path": "models/yolo11n.pt",
+    "size_bytes": 5613764
+  },
+  "verified": {
+    "model_downloaded": true,
+    "dependencies_present_in_runtime_venv": true,
+    "cpu_smoke_inference_passed": true,
+    "systemd_env_configured": true,
+    "live_state_real_model_inference_active": true,
+    "live_state_model_status": "present"
+  }
+}

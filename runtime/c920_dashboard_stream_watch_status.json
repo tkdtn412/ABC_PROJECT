@@ -1,0 +1,26 @@
+{
+  "updated_at": "2026-06-23T17:11:23.165539+00:00",
+  "state": "browser_watchdog_applied_but_camera_gate_waiting",
+  "fix_applied": [
+    "cctv-live page now restarts the MJPEG stream on image error, focus, pageshow, network online, visibility return, and periodic watchdog reconnect",
+    "server restarted on port 9620 with the new watchdog script loaded"
+  ],
+  "latest_browser_evidence": {
+    "stream_restart_reason": "periodic-stall-prevention",
+    "watchdog_url_contains": "watchdog=1",
+    "js_errors": 0
+  },
+  "latest_gate_evidence": {
+    "resolution": "1920x1080",
+    "ingress_fps": 10.08,
+    "display_fps": 10.08,
+    "duplicate_count": 0,
+    "latency_ms": 334,
+    "target": "1920x1080 / 30fps / duplicate 0 / latency <=100ms"
+  },
+  "remaining_blockers": [
+    "camera sender is still reporting source=frame_upload rather than required /api/cctv/mjpeg-upload stream sender",
+    "current FPS and latency do not pass the real user-view gate yet"
+  ],
+  "next_required_action": "edge camera notebook must execute scripts/c920_stream_sender.py as instructed by runtime/c920_sender_control.json; ACK-only or old per-frame uploader is insufficient"
+}

@@ -1,37 +1,27 @@
 {
   "manager": {
     "state": "working",
-    "task": "background processor / progress dashboard monitoring",
-    "last_heartbeat": "2026-06-20T17:56:57.999522+00:00"
+    "task": "실제 9620/9520 대시보드 화면 기준 카메라 게이트와 작업 현황을 관제",
+    "last_heartbeat": "2026-06-25T00:30:45.250519+00:00"
   },
   "backendworker": {
-    "state": "offline",
-    "task": null,
-    "last_heartbeat": null
+    "state": "covered_by_manager",
+    "task": "YOLO CPU/fallback 검출 파이프라인 연결을 manager/Codex 기능 개발 루프에 할당: 모델 경로/파일/의존성 상태 표시, 실제 이벤트 생성 경로 연결, 테스트 검증",
+    "last_heartbeat": "2026-06-25T00:30:45.250519+00:00"
   },
   "visionworker": {
-    "state": "offline",
-    "task": null,
-    "last_heartbeat": null
+    "state": "integrated_verification",
+    "task": "스크린샷/브라우저 실제 화면 기준 검증이 필요할 때 manager 검증 루프에 포함",
+    "last_heartbeat": "2026-06-25T00:30:45.250519+00:00"
   },
   "dashboardworker": {
-    "state": "offline",
-    "task": null,
-    "last_heartbeat": null
-  },
-  "devopsworker": {
-    "state": "offline",
-    "task": null,
-    "last_heartbeat": null
+    "state": "integrated_verification",
+    "task": "작업 현황/관리자 화면 변경은 실제 렌더된 dashboard route 기준으로 검증",
+    "last_heartbeat": "2026-06-25T00:30:45.250519+00:00"
   },
   "qaworker": {
-    "state": "offline",
-    "task": null,
-    "last_heartbeat": null
-  },
-  "docsworker": {
-    "state": "offline",
-    "task": null,
-    "last_heartbeat": null
+    "state": "integrated_verification",
+    "task": "py_compile·unittest·smoke와 실제 브라우저 화면 검증 기준을 manager 작업에 통합",
+    "last_heartbeat": "2026-06-25T00:30:45.250519+00:00"
   }
 }
