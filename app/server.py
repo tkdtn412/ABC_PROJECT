@@ -8,6 +8,7 @@ import json
 import os
 import socket
 import sqlite3
+import subprocess 
 import threading
 import time
 import urllib.error
@@ -14961,6 +14962,75 @@ def _short_text(value: Any, *, limit: int = 160) -> str:
     return f"{text[:limit - 3]}..."
 
 
+def _run_git_command(args: list[str], *, timeout: int = 20) -> dict[str, Any]:
+    """Run one non-interactive git command from the project root without shell expansion."""
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "returncode": None, "stdout": "", "stderr": "timeout", "timed_out": True}
+    except OSError as exc:
+        return {"ok": False, "returncode": None, "stdout": "", "stderr": f"{exc.__class__.__name__}: {exc}", "timed_out": False}
+    return {
+        "ok": completed.returncode == 0,
+        "returncode": completed.returncode,
+        "stdout": _short_text(completed.stdout, limit=600),
+        "stderr": _short_text(completed.stderr, limit=600),
+        "timed_out": False,
+    }
+
+
+def github_fetch_latest_summary() -> dict[str, Any]:
+    """Fetch GitHub refs only; never reset, merge, clean, commit, or delete files."""
+    branch_result = _run_git_command(["rev-parse", "--abbrev-ref", "HEAD"], timeout=5)
+    branch = str(branch_result.get("stdout") or "main").strip().splitlines()[0] if branch_result.get("ok") else "main"
+    if branch == "HEAD":
+        branch = "main"
+    before_status = _run_git_command(["status", "--short", "--branch"], timeout=5)
+    fetch_result = _run_git_command(["fetch", "origin", branch, "--prune"], timeout=30)
+    head = _run_git_command(["rev-parse", "--short", "HEAD"], timeout=5)
+    origin_ref = f"origin/{branch}"
+    remote = _run_git_command(["rev-parse", "--short", origin_ref], timeout=5)
+    ahead_behind = _run_git_command(["rev-list", "--left-right", "--count", f"HEAD...{origin_ref}"], timeout=5)
+    ahead = behind = None
+    if ahead_behind.get("ok"):
+        parts = str(ahead_behind.get("stdout") or "").split()
+        if len(parts) >= 2:
+            ahead, behind = parts[0], parts[1]
+    return {
+        "ok": bool(fetch_result.get("ok")),
+        "scope": "github_fetch_latest_refs_only",
+        "action": "git_fetch_origin_branch_prune_only",
+        "branch": branch,
+        "origin_ref": origin_ref,
+        "working_tree_changed": False,
+        "destructive_actions_performed": False,
+        "merge_or_reset_performed": False,
+        "before_status": before_status.get("stdout") or "",
+        "head": head.get("stdout") or "unknown",
+        "origin_head": remote.get("stdout") or "unknown",
+        "ahead": ahead,
+        "behind": behind,
+        "fetch": fetch_result,
+        "policy": {
+            "no_git_clean": True,
+            "no_git_reset": True,
+            "no_git_pull_or_merge": True,
+            "safe_for_existing_runtime_files": True,
+            "apply_latest_requires_manager_approval": True,
+        },
+    }
+
+
 def _runtime_work_status_summary() -> dict[str, Any]:
     project = _read_runtime_json("project_status.json")
     workers = _read_runtime_json("worker_status.json")
@@ -16839,6 +16909,7 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <section class="card"><h2>작업자 요약</h2><p class="small">runtime/worker_status.json의 허용 필드만 표시합니다. dashboardworker와 qaworker는 통합 작업/자동 검증에 포함될 수 있습니다.</p>{_runtime_worker_table(work_summary)}</section>
 <div class="grid"><section class="card"><h2>다음 작업</h2><ul>{_runtime_list_html(work_summary['next_actions'])}</ul></section><section class="card warning"><h2>Blocker/SKIP</h2><ul>{_runtime_list_html(work_summary['blockers'])}</ul></section></div>
 <section class="card"><h2>상태 출처</h2><p class="small">표시는 runtime JSON의 allowlist 필드만 사용합니다. 로그, DB 파일, 프레임/영상, 세션/토큰/해시는 이 화면에 렌더링하지 않습니다. 마지막 갱신: {html.escape(str(work_summary['updated_at']))}</p></section>
+<section class="card warning"><h2>GitHub 최신 refs 가져오기</h2><p class="small">이 버튼은 <code>git fetch origin 현재브랜치 --prune</code>만 실행합니다. 실행 중인 파일을 바꾸지 않고, reset/clean/pull/merge/delete는 하지 않습니다. 실제 적용은 매니저 승인 후 별도 배포 절차로 진행합니다.</p><p><button type="button" id="github-fetch-button">GitHub에서 가져오기(fetch만)</button> <span id="github-fetch-result" class="small">대기</span></p></section>
 <section class="card warning"><h2>YOLO/카메라 게이트 작업 판단</h2><p class="small">YOLO 작업은 배정되어도 모델 파일/의존성/실제 추론/카메라 게이트를 분리해서 표시합니다. fallback 이벤트 경로는 계속 유지하되, 카메라 게이트 미통과 상태를 완료로 해석하지 않습니다.</p>{_model_operator_brief_table(public_model_operator_brief(capture_dir))}</section>
 <div class="grid"><section class="card"><h2>9620 관리자 화면</h2><p class="small">제품 관리자 UI는 로그인/회원가입 첫 화면에서 시작합니다.</p><p><a class="button" href="http://127.0.0.1:9620/">로컬 9620 열기</a> <a class="button" href="http://32.192.196.129:9620/">Wi-Fi 9620 열기</a></p></section><section class="card"><h2>9620 health 확인</h2><p class="small">서버/API 생존 확인만 필요할 때 사용합니다. Wi-Fi health는 호스트 네트워크 상태에 따라 타임아웃될 수 있으므로 로컬 health와 함께 판정합니다.</p><p><a class="button" href="http://127.0.0.1:9620/api/health">로컬 health</a> <a class="button" href="http://32.192.196.129:9620/api/health">Wi-Fi health</a></p></section></div>
 <section class="card ok"><h2>9620 접속 점검 순서</h2><p class="small">로컬 health가 정상인데 Wi-Fi health만 실패하면 9620 앱 장애보다 방화벽/라우팅 경로 문제로 먼저 분리합니다. raw JSON 원문 확인은 고급/API 전용 화면에서만 합니다.</p><table><thead><tr><th>순서</th><th>확인</th><th>명령/화면</th><th>판정</th></tr></thead><tbody>
@@ -16874,7 +16945,27 @@ curl -s http://127.0.0.1:9620/api/auth/me -H "Authorization: Bearer $ABC_SESSION
 <tr><td>dashboardworker 역할</td><td>관리자 UI route, 한국어 화면, raw API 격리 테스트</td><td>backendworker가 UI를 구현해도 통합 작업에 포함</td></tr>
 <tr><td>qaworker 역할</td><td><code>python3 -m unittest discover -s tests -v</code>와 smoke 결과</td><td>자동 검증이 통과하면 단순 미작업으로 표시하지 않음</td></tr>
 </tbody></table></section>
-<section class="card ok"><h2>작업자 설명</h2><p class="small">dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다. backendworker가 UI 반영과 테스트를 함께 수행한 경우에도 이를 단순 미작업으로 해석하지 않습니다.</p></section>"""
+<section class="card ok"><h2>작업자 설명</h2><p class="small">dashboardworker와 qaworker는 별도 성과가 없어 보이는 상태라도 통합 작업에 포함/자동 검증 단계에 포함될 수 있습니다. backendworker가 UI 반영과 테스트를 함께 수행한 경우에도 이를 단순 미작업으로 해석하지 않습니다.</p></section>
+<script>
+const githubFetchButton = document.getElementById('github-fetch-button');
+const githubFetchResult = document.getElementById('github-fetch-result');
+if (githubFetchButton && githubFetchResult) {{
+  githubFetchButton.addEventListener('click', async () => {{
+    githubFetchButton.disabled = true;
+    githubFetchResult.textContent = 'GitHub refs 가져오는 중...';
+    try {{
+      const response = await fetch('/api/git/fetch-latest', {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: '{{}}'}});
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error((data.fetch && data.fetch.stderr) || data.error || 'fetch_failed');
+      githubFetchResult.textContent = `완료: ${{data.branch}} HEAD ${{data.head}} / ${{data.origin_ref}} ${{data.origin_head}} / behind ${{data.behind ?? 'unknown'}}`;
+    }} catch (error) {{
+      githubFetchResult.textContent = `실패: ${{error.message || error}}`;
+    }} finally {{
+      githubFetchButton.disabled = false;
+    }}
+  }});
+}}
+</script>"""
         return _admin_layout("작업 현황", "/work-status", content)
 
     if page == "/logout":
@@ -17603,6 +17694,8 @@ class LocalMvpHandler(BaseHTTPRequestHandler):
             if session_token:
                 revoke_session(self.db_path, session_token)
             self.send_redirect("/login", clear_session_cookie=True)
+        elif path == "/api/git/fetch-latest":
+            self.send_json(github_fetch_latest_summary())
         elif path == "/api/cameras":
             camera_id = str(payload.get("camera_id") or "").strip()
             if not camera_id:

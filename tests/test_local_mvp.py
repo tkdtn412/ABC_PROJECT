@@ -986,10 +986,46 @@ class LocalMvpHttpTests(unittest.TestCase):
 
         self.assertIn("작업 현황", work_status)
         self.assertIn("dashboardworker와 qaworker는 통합 작업/자동 검증에 포함될 수 있습니다.", work_status)
+        self.assertIn("GitHub 최신 refs 가져오기", work_status)
+        self.assertIn("GitHub에서 가져오기(fetch만)", work_status)
+        self.assertIn("reset/clean/pull/merge/delete는 하지 않습니다", work_status)
         self.assertIn("라이브 반영 체크리스트", work_status)
         self.assertIn("9620 라이브 반영 후 로컬 API 4개와 필수 HTML route를 확인하세요.", work_status)
         self.assertIn("<td>로그인/회원가입 첫 화면</td><td><code>/</code></td>", work_status)
         self.assertIn("<td><code>/api/dashboard-state</code></td><td><code>curl -fsS http://127.0.0.1:9620/api/dashboard-state</code></td>", work_status)
+
+    def test_github_fetch_button_endpoint_fetches_refs_only_without_destructive_sync(self):
+        def fake_git(args, *, timeout=20):
+            if args == ["rev-parse", "--abbrev-ref", "HEAD"]:
+                return {"ok": True, "stdout": "main\n", "stderr": "", "returncode": 0, "timed_out": False}
+            if args == ["status", "--short", "--branch"]:
+                return {"ok": True, "stdout": "## main...origin/main [behind 2]\n", "stderr": "", "returncode": 0, "timed_out": False}
+            if args == ["fetch", "origin", "main", "--prune"]:
+                return {"ok": True, "stdout": "", "stderr": "", "returncode": 0, "timed_out": False}
+            if args == ["rev-parse", "--short", "HEAD"]:
+                return {"ok": True, "stdout": "local12\n", "stderr": "", "returncode": 0, "timed_out": False}
+            if args == ["rev-parse", "--short", "origin/main"]:
+                return {"ok": True, "stdout": "remote34\n", "stderr": "", "returncode": 0, "timed_out": False}
+            if args == ["rev-list", "--left-right", "--count", "HEAD...origin/main"]:
+                return {"ok": True, "stdout": "0\t2\n", "stderr": "", "returncode": 0, "timed_out": False}
+            return {"ok": False, "stdout": "", "stderr": "unexpected", "returncode": 1, "timed_out": False}
+
+        with patch("app.server._run_git_command", side_effect=fake_git):
+            result = self.post_json("/api/git/fetch-latest", {})
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["scope"], "github_fetch_latest_refs_only")
+        self.assertEqual(result["action"], "git_fetch_origin_branch_prune_only")
+        self.assertEqual(result["branch"], "main")
+        self.assertEqual(result["head"], "local12\n")
+        self.assertEqual(result["origin_head"], "remote34\n")
+        self.assertEqual(result["ahead"], "0")
+        self.assertEqual(result["behind"], "2")
+        self.assertFalse(result["destructive_actions_performed"])
+        self.assertFalse(result["merge_or_reset_performed"])
+        self.assertTrue(result["policy"]["no_git_clean"])
+        self.assertTrue(result["policy"]["no_git_reset"])
+        self.assertTrue(result["policy"]["no_git_pull_or_merge"])
 
     def test_admin_page_map_contract_is_developer_only_and_matches_visible_map(self):
         page_map = self.get_json("/api/admin-page-map")
