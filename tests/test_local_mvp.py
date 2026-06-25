@@ -5451,6 +5451,51 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertNotIn("stream_url", raw)
         self.assertNotIn("/home/jjy_laptop", raw)
 
+    def test_admin_wifi_route_checklist_is_visible_on_work_status_and_raw_only_on_developer(self):
+        checklist = self.get_json("/api/admin-wifi-route-checklist")
+        developer_html = self.html("/developer")
+        work_status_html = self.html("/work-status")
+        dashboard_html = self.html("/dashboard")
+        raw = json.dumps(checklist, ensure_ascii=False)
+        html_by_path = {route["path"]: route for route in checklist["html_routes"]}
+        api_by_path = {route["path"]: route for route in checklist["api_routes"]}
+
+        self.assertEqual(checklist["scope"], "admin_wifi_route_checklist")
+        self.assertEqual(checklist["wifi_base_url"], "http://32.192.196.129:9620/")
+        self.assertTrue(checklist["policy"]["does_not_probe_network"])
+        self.assertTrue(checklist["policy"]["wifi_urls_are_targets_not_probe_results"])
+        self.assertEqual(checklist["policy"]["developer_raw_json_page"], "/developer")
+        self.assertTrue(checklist["policy"]["work_status_summary_visible"])
+        self.assertFalse(checklist["policy"]["normal_operator_pages_show_raw_json_links"])
+        self.assertEqual(checklist["required_visible_outcomes"]["first_screen"], "/")
+        self.assertEqual(checklist["required_visible_outcomes"]["post_login_home"], "/dashboard")
+        self.assertEqual(checklist["required_visible_outcomes"]["raw_json_links_visible_only_on"], "/developer")
+        self.assertEqual(checklist["required_visible_outcomes"]["db_read_only_commands_visible_only_on"], "/db-guide")
+
+        for path in ("/", "/login", "/dashboard", "/cameras", "/events", "/auth", "/model", "/settings", "/developer", "/db-guide", "/work-status", "/cctv-live"):
+            self.assertIn(path, html_by_path)
+            self.assertTrue(html_by_path[path]["wifi_url"].startswith("http://32.192.196.129:9620"))
+            self.assertTrue(html_by_path[path]["wifi_command"].startswith("curl -fsS --max-time 5 http://32.192.196.129:9620"))
+        for path in ("/api/health", "/api/summary", "/api/dashboard-state", "/api/status"):
+            self.assertIn(path, api_by_path)
+            self.assertEqual(api_by_path[path]["expected_ko"], "HTTP 200과 공개 JSON 응답")
+
+        self.assertIn('href="/api/admin-wifi-route-checklist"', developer_html)
+        self.assertNotIn('href="/api/admin-wifi-route-checklist"', dashboard_html)
+        self.assertNotIn('href="/api/admin-wifi-route-checklist"', work_status_html)
+        self.assertIn("Wi-Fi route 체크리스트", work_status_html)
+        self.assertIn("<td>로그인/회원가입 첫 화면</td><td><code>http://32.192.196.129:9620/</code></td>", work_status_html)
+        self.assertIn("<td>관리자 개요</td><td><code>http://32.192.196.129:9620/dashboard</code></td>", work_status_html)
+        self.assertIn("<td>CCTV 실시간 관제</td><td><code>http://32.192.196.129:9620/cctv-live</code></td>", work_status_html)
+        self.assertIn("<td><code>/api/dashboard-state</code></td><td><code>curl -fsS --max-time 5 http://32.192.196.129:9620/api/dashboard-state</code></td>", work_status_html)
+        self.assertIn("네트워크 경로/방화벽 문제", work_status_html)
+        self.assertFalse(checklist["privacy"]["contains_auth_hashes"])
+        self.assertNotIn("password_hash", raw)
+        self.assertNotIn("token_hash", raw)
+        self.assertNotIn("session_token", raw)
+        self.assertNotIn("stream_url", raw)
+        self.assertNotIn("/home/jjy_laptop", raw)
+
     def test_admin_completion_status_summarizes_priority_zero_without_secret_data(self):
         completion = self.get_json("/api/admin-completion-status")
         readiness = self.get_json("/api/admin-operator-readiness")
