@@ -13734,7 +13734,20 @@ def _admin_route_quick_switch_html(active_path: str) -> str:
     canonical_path = canonical_admin_page(active_path)
     route_groups = [
         ("시작", [("/", "로그인/회원가입"), ("/dashboard", "관리자 개요")]),
-        ("운영", [("/cameras", "카메라 관리"), ("/cctv-live", "CCTV 실시간"), ("/events", "이벤트/처리"), ("/auth", "인증/세션"), ("/model", "모델/YOLO"), ("/settings", "운영 설정")]),
+        (
+            "운영",
+            [
+                ("/cameras", "카메라 관리"),
+                ("/cctv-register", "CCTV 등록"),
+                ("/cctv-live", "CCTV 실시간"),
+                ("/events", "이벤트/처리"),
+                ("/operator-checklist", "체크리스트"),
+                ("/auth", "인증/세션"),
+                ("/session", "현재 세션"),
+                ("/model", "모델/YOLO"),
+                ("/settings", "운영 설정"),
+            ],
+        ),
         ("매니저", [("/db-guide", "DB 확인"), ("/work-status", "작업 현황")]),
         ("고급", [("/developer", "고급/API")]),
     ]
