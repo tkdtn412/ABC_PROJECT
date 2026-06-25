@@ -1459,6 +1459,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("YOLO 로컬 적용 preflight", model_html)
         self.assertIn("안전 실행 명령", model_html)
         self.assertIn("명령은 서버 로컬 검증과 읽기 전용 상태 확인만 수행", model_html)
+        self.assertIn("서버/노트북 실행 guard", model_html)
+        self.assertIn("제품 반영은 서버 9620이 기본이며, 노트북 routine loop는 명시 허용 전까지 시작하지 않습니다.", model_html)
+        self.assertIn("<td>기본 실행 대상</td><td>always-on 서버</td><td>정상</td>", model_html)
+        self.assertIn("<td>노트북 routine loop</td><td>차단</td><td>정상</td>", model_html)
+        self.assertIn("<td>모델 artifact 정책</td><td>커밋 금지</td><td>정상</td>", model_html)
         self.assertIn("모델 공개 상태 해석표", model_html)
         self.assertIn("운영자용 YOLO 공개 상태 요약", model_html)
         self.assertIn("모델 운영 상태 카드", model_html)
@@ -1707,6 +1712,13 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(dependency_runbook["scope"], "model_dependency_runbook")
         self.assertEqual(dependency_runbook["normal_operator_page"], "/model")
         self.assertEqual(dependency_runbook["raw_json_link_visible_only_on"], "/developer")
+        self.assertEqual(environment_safety["runtime_guard_policy_ko"], "제품 반영은 서버 9620이 기본이며, 노트북 routine loop는 명시 허용 전까지 시작하지 않습니다.")
+        self.assertEqual(environment_safety["runtime_guard_count"], 4)
+        runtime_guards = {item["key"]: item for item in environment_safety["runtime_guards"]}
+        self.assertEqual(runtime_guards["default_execution_target"]["state_ko"], "always-on 서버")
+        self.assertEqual(runtime_guards["laptop_runtime_loops"]["state_ko"], "차단")
+        self.assertTrue(runtime_guards["camera_test_exception"]["ok"])
+        self.assertEqual(runtime_guards["model_artifact_policy"]["state_ko"], "커밋 금지")
         self.assertFalse(dependency_runbook["completion_claim_allowed"])
         self.assertEqual(
             [row["key"] for row in dependency_runbook["rows"]],

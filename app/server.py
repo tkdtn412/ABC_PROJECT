@@ -3219,6 +3219,39 @@ def public_model_environment_safety_check() -> dict[str, Any]:
             "reason_ko": "실제 추론 활성과 카메라 품질 게이트가 모두 필요합니다.",
         },
     ]
+    laptop_runtime_allowed = str(os.getenv("ABC_ALLOW_LAPTOP_RUNTIME") or "").strip() == "1"
+    runtime_guards = [
+        {
+            "key": "default_execution_target",
+            "label_ko": "기본 실행 대상",
+            "state_ko": "always-on 서버",
+            "ok": True,
+            "operator_action_ko": "관리자 UI/API/검증은 서버 9620 기준으로 반영합니다.",
+        },
+        {
+            "key": "laptop_runtime_loops",
+            "label_ko": "노트북 routine loop",
+            "state_ko": "허용" if laptop_runtime_allowed else "차단",
+            "ok": not laptop_runtime_allowed,
+            "operator_action_ko": (
+                "사용자 예외 또는 ABC_ALLOW_LAPTOP_RUNTIME=1일 때만 노트북 gateway/cron/dashboard loop를 시작합니다."
+            ),
+        },
+        {
+            "key": "camera_test_exception",
+            "label_ko": "카메라 테스트 예외",
+            "state_ko": "로컬 캡처 허용",
+            "ok": True,
+            "operator_action_ko": "연결된 카메라 1대의 개발용 frame/video는 ignored local storage에만 저장합니다.",
+        },
+        {
+            "key": "model_artifact_policy",
+            "label_ko": "모델 artifact 정책",
+            "state_ko": "커밋 금지",
+            "ok": True,
+            "operator_action_ko": "모델 가중치, 프레임, DB, 로그, local_storage 산출물은 git에 포함하지 않습니다.",
+        },
+    ]
     ready_for_safe_cpu_smoke = bool(detector.get("model_path_configured")) and bool(detector.get("model_file_present")) and bool(dependency.get("all_present"))
     next_step_ko = (
         "CPU smoke 추론은 가능하지만 /cctv-live 카메라 게이트 실측 전까지 완료로 주장하지 마세요."
@@ -3244,6 +3277,9 @@ def public_model_environment_safety_check() -> dict[str, Any]:
         "completion_claim_allowed": bool(detector.get("real_model_inference_active")) and bool(detector.get("camera_gate_passed")),
         "blocked_actions": blocked_actions,
         "blocked_action_count": sum(1 for item in blocked_actions if item["blocked"]),
+        "runtime_guards": runtime_guards,
+        "runtime_guard_count": len(runtime_guards),
+        "runtime_guard_policy_ko": "제품 반영은 서버 9620이 기본이며, 노트북 routine loop는 명시 허용 전까지 시작하지 않습니다.",
         "operator_status_ko": "환경 안전 점검 통과" if ready_for_safe_cpu_smoke else "환경 준비 전/fallback 유지",
         "operator_next_step_ko": next_step_ko,
         "policy_ko": "값은 노출하지 않고 설정 여부만 표시합니다. 유료 GPU, 자동 다운로드, 비밀/경로 출력은 차단합니다.",
@@ -15635,6 +15671,16 @@ refreshCurrentSession();
             for item in environment_safety_check.get("blocked_actions", [])
             if isinstance(item, dict)
         ) or '<tr><td colspan="3">차단 정책 없음</td></tr>'
+        environment_safety_runtime_rows = "".join(
+            "<tr>"
+            f"<td>{html.escape(str(item.get('label_ko') or item.get('key') or ''))}</td>"
+            f"<td>{html.escape(str(item.get('state_ko') or '확인 필요'))}</td>"
+            f"<td>{'정상' if item.get('ok') else '확인 필요'}</td>"
+            f"<td>{html.escape(str(item.get('operator_action_ko') or '정책 확인'))}</td>"
+            "</tr>"
+            for item in environment_safety_check.get("runtime_guards", [])
+            if isinstance(item, dict)
+        ) or '<tr><td colspan="4">런타임 guard 없음</td></tr>'
         dependency_runbook_rows = "".join(
             "<tr>"
             f"<td><code>{html.escape(str(item.get('key') or ''))}</code></td>"
@@ -16219,7 +16265,7 @@ refreshCurrentSession();
 </tbody></table></section>
 <section class="card ok"><h2>YOLO 로컬 설정 템플릿</h2><p class="small">실제 모델 절대경로는 표시하지 않고 placeholder만 제공합니다. 서버에 모델 파일을 직접 내려받지 않으며, 유료 GPU/클라우드 생성 없이 로컬 파일만 지정합니다.</p><pre>{html.escape(safe_config_examples)}</pre><p class="small">{html.escape(str(safe_config_template['operator_next_step_ko']))}</p></section>
 <section class="card ok"><h2>YOLO 로컬 적용 preflight</h2><p class="small">{html.escape(str(local_preflight_packet.get('operator_summary_ko') or '로컬 YOLO 적용 전 점검 순서를 확인합니다.'))} {html.escape(str(local_preflight_packet.get('safety_policy_ko') or ''))}</p><table><thead><tr><th>키</th><th>항목</th><th>상태</th><th>판정</th><th>운영자 조치</th></tr></thead><tbody>{local_preflight_rows}</tbody></table><p class="small">다음 조치: {html.escape(str((local_preflight_packet.get('next_step') or {}).get('operator_action_ko') or '상태 확인'))}</p><h3>안전 실행 명령</h3><p class="small">{html.escape(str(local_preflight_packet.get('command_policy_ko') or '서버 로컬 검증 명령만 제공합니다.'))}</p><table><thead><tr><th>키</th><th>목적</th><th>명령</th><th>성공 기준</th></tr></thead><tbody>{local_preflight_command_rows}</tbody></table><pre>{html.escape(local_preflight_commands)}</pre></section>
-<section class="card ok"><h2>모델 환경 안전 점검</h2><p class="small">{html.escape(str(environment_safety_check.get('policy_ko') or '환경 값은 노출하지 않고 설정 여부만 확인합니다.'))} raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>env 키</th><th>상태</th><th>용도</th><th>값 노출</th></tr></thead><tbody>{environment_safety_env_rows}</tbody></table><h3>차단 정책</h3><table><thead><tr><th>항목</th><th>상태</th><th>이유</th></tr></thead><tbody>{environment_safety_block_rows}</tbody></table><p class="small">{html.escape(str(environment_safety_check.get('operator_status_ko') or '환경 상태 확인'))} · 다음 조치: {html.escape(str(environment_safety_check.get('operator_next_step_ko') or 'fallback 경로 유지'))}</p></section>
+<section class="card ok"><h2>모델 환경 안전 점검</h2><p class="small">{html.escape(str(environment_safety_check.get('policy_ko') or '환경 값은 노출하지 않고 설정 여부만 확인합니다.'))} raw JSON 링크는 고급/API 화면에만 둡니다.</p><table><thead><tr><th>env 키</th><th>상태</th><th>용도</th><th>값 노출</th></tr></thead><tbody>{environment_safety_env_rows}</tbody></table><h3>서버/노트북 실행 guard</h3><p class="small">{html.escape(str(environment_safety_check.get('runtime_guard_policy_ko') or '서버 9620 기준으로 반영합니다.'))}</p><table><thead><tr><th>항목</th><th>상태</th><th>판정</th><th>운영자 조치</th></tr></thead><tbody>{environment_safety_runtime_rows}</tbody></table><h3>차단 정책</h3><table><thead><tr><th>항목</th><th>상태</th><th>이유</th></tr></thead><tbody>{environment_safety_block_rows}</tbody></table><p class="small">{html.escape(str(environment_safety_check.get('operator_status_ko') or '환경 상태 확인'))} · 다음 조치: {html.escape(str(environment_safety_check.get('operator_next_step_ko') or 'fallback 경로 유지'))}</p></section>
 <section class="card warning"><h2>카메라 품질 게이트 실측 근거</h2><p class="small">서버 수신 지표가 있어도 브라우저의 <code>/cctv-live</code> 실제 표시 화면을 확인하기 전에는 게이트를 통과로 표시하지 않습니다.</p><table><thead><tr><th>지표</th><th>현재 값</th><th>판정</th></tr></thead><tbody>
 <tr><td>서버 수신 FPS</td><td>{html.escape(str(gate_metrics.get('server_ingress_fps')))}</td><td>{'기준 근접' if gate_metrics.get('server_ingress_fps', 0) >= 29.5 else '실측 대기/미달'}</td></tr>
 <tr><td>샘플 수</td><td>{html.escape(str(gate_metrics.get('sample_count')))}</td><td>{'충분' if gate_metrics.get('sample_count', 0) >= 2 else '실측 대기'}</td></tr>
