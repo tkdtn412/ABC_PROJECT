@@ -1294,9 +1294,22 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(contract["db_commands_visible_only_on"], "/db-guide")
         self.assertFalse(contract["normal_operator_pages_show_raw_json_links"])
         self.assertEqual(contract["wifi_health_url"], "http://32.192.196.129:9620/api/health")
-        self.assertGreaterEqual(contract["required_html_count"], 10)
+        self.assertGreaterEqual(contract["required_html_count"], 12)
         self.assertEqual(api_paths, {"/api/health", "/api/summary", "/api/dashboard-state", "/api/status"})
-        for path in {"/", "/login", "/dashboard", "/cameras", "/events", "/auth", "/model", "/developer", "/db-guide", "/work-status"}:
+        for path in {
+            "/",
+            "/login",
+            "/dashboard",
+            "/cameras",
+            "/events",
+            "/auth",
+            "/model",
+            "/settings",
+            "/developer",
+            "/api-tools",
+            "/db-guide",
+            "/work-status",
+        }:
             self.assertIn(path, html_paths)
         self.assertIn('href="/api/admin-live-route-smoke-contract"', developer)
         self.assertNotIn('href="/api/admin-live-route-smoke-contract"', dashboard)
@@ -8250,6 +8263,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         reflection_routes = {route["path"]: route for route in state["admin_live_reflection_checklist"]["html_routes"]}
         self.assertEqual(reflection_routes["/"]["title_ko"], "로그인/회원가입 첫 화면")
         self.assertEqual(reflection_routes["/model"]["expected_ko"], "모델 경로, 파일, fallback, 게이트 상태")
+        self.assertEqual(reflection_routes["/settings"]["title_ko"], "운영 설정")
+        self.assertEqual(reflection_routes["/api-tools"]["title_ko"], "고급/API 별칭")
         self.assertFalse(state["admin_live_reflection_checklist"]["privacy"]["contains_auth_hashes"])
         self.assertFalse(state["admin_live_reflection_checklist"]["privacy"]["contains_private_paths"])
         self.assertNotIn("session_token", json.dumps(state["admin_live_links"], ensure_ascii=False))

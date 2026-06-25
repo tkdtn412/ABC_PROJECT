@@ -8914,7 +8914,9 @@ def admin_live_route_smoke_contract() -> dict[str, Any]:
         {"path": "/events", "expected_text_ko": "이벤트/처리 workflow", "group": "operator"},
         {"path": "/auth", "expected_text_ko": "인증/세션 관리", "group": "operator"},
         {"path": "/model", "expected_text_ko": "모델/YOLO 상태", "group": "operator"},
+        {"path": "/settings", "expected_text_ko": "운영 설정", "group": "operator"},
         {"path": "/developer", "expected_text_ko": "고급/API/테스트", "group": "developer_advanced"},
+        {"path": "/api-tools", "expected_text_ko": "고급/API/테스트", "group": "developer_advanced"},
         {"path": "/db-guide", "expected_text_ko": "DB 확인 안내", "group": "manager"},
         {"path": "/work-status", "expected_text_ko": "작업 현황", "group": "manager"},
     ]
@@ -9791,7 +9793,9 @@ def admin_live_reflection_checklist() -> dict[str, Any]:
         ("/events", "이벤트/처리 workflow", "미해결 이벤트 처리"),
         ("/auth", "인증/세션 관리", "로컬 mock 인증/세션 집계"),
         ("/model", "모델/YOLO 상태", "모델 경로, 파일, fallback, 게이트 상태"),
+        ("/settings", "운영 설정", "하드코딩 금지와 설정 출처 경계"),
         ("/developer", "고급/API/테스트", "raw JSON/curl smoke 전용"),
+        ("/api-tools", "고급/API 별칭", "고급/API/테스트와 같은 화면"),
         ("/db-guide", "DB 확인 안내", "SQLite 읽기 전용 확인 안내"),
         ("/work-status", "작업 현황", "9520 링크와 통합 검증 상태"),
     ]
