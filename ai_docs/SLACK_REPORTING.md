@@ -1,5 +1,18 @@
 # Slack / Hermes Reporting Protocol
 
+## Communication processor rule
+
+Exactly one server-side Slack gateway/control processor should handle project communication. Do not run a second laptop Slack gateway with the same Slack bot/token for machine-to-machine control.
+
+Slack is for:
+
+- user reports
+- approval requests
+- blocker/cost alerts
+- control summaries
+
+Machine-to-machine execution commands should use GitHub `main`, server control APIs, and runtime files.
+
 ## Regular report
 
 Send every 3 hours during active project work.
@@ -11,6 +24,11 @@ Send every 3 hours during active project work.
 
 상태: 진행 / 완료 / 확인필요 / 주의 / 긴급 / 비용
 전체 진행률: 약 __%
+
+현재 운영 구조:
+- 개발: 현재 노트북 체크아웃 -> origin/main 직접 반영
+- CPU 서버: 대시보드/API/SQLite/ERD/단일 Slack 제어 프로세서
+- GPU 서버: closed/stopped/running/unknown
 
 Codex 남은 사용량:
 - 5시간 기준: __ 남음
@@ -34,11 +52,16 @@ Codex 남은 사용량:
 - 있으면: AWS 비용, GPU 실행, 실제 영상 저장, 토큰 주의 적기
 
 서버별 비용/상태:
-- abc-hermes-server: running/stopped/unknown, 예상 비용 __
-- abc-yolo-gpu-worker: running/stopped/unknown, 예상 비용 __
+- CPU dashboard server: running/stopped/unknown, 예상 비용 __
+- GPU media worker: closed/stopped/running/unknown, 예상 비용 __
 
 작업별/프로세스별 상태:
-- 작업: __ / 상태: 진행중·완료·오류 / 프로세스: __
+- Slack control processor: running/stopped/unknown
+- deploy watcher: running/stopped/unknown
+- 9620 product app: running/stopped/unknown
+- 9520 work-status/ERD: running/stopped/unknown
+- camera sender(s): running/stopped/stale/unknown
+- GPU YOLO/overlay: closed/stopped/running/unknown
 ```
 
 ## Immediate reports
@@ -50,12 +73,13 @@ Report immediately, not waiting 3 hours, when:
 - server health check fails
 - repeated tests fail
 - Codex 5-hour or weekly usage is low
-- AWS/GPU server is running or starts/stops
+- AWS/GPU server is running, starts, stops, or unexpectedly costs money
 - budget/cost alert appears
 - login/2FA/firewall/user click is required
 - real video storage/external sharing is needed
-- GitHub push/deploy is needed
 - user must choose between options
+- duplicate Slack gateway/control processor is detected
+- CPU server cannot sync `origin/main`
 
 ## User-choice message
 

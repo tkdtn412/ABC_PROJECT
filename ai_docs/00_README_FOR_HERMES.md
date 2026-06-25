@@ -2,34 +2,46 @@
 
 Purpose: make Hermes understand the ABC Road CCTV project quickly with minimal tokens.
 
+## Current decision snapshot
+
+```text
+SOURCE_OF_TRUTH: GitHub origin/main, updated directly from this laptop/current checkout
+CPU_DASHBOARD_SERVER: always-on dashboard/API/SQLite/Slack-control server
+SLACK_GATEWAY_PROCESSOR: exactly one server-side communication/control processor
+NOTEBOOK_CAMERA_NODES: execution-only; poll server control/API and send ACK/heartbeat/frames
+GPU_SERVER: provisioned but kept closed/stopped for cost until user opens it and provides access info
+GPU_READY_TARGET: once opened, start 2+ camera YOLO/overlay at 1920x1080 and 25-30fps target without redesign
+DB: SQLite metadata DB for MVP; never store raw 1080p frame streams/video blobs in SQLite
+```
+
 ## Read order by task type
 
 | Task type | Read these first |
 |---|---|
 | Any task | `AGENTS.md`, this file, `PROJECT_BRIEF.md` |
-| Automation / manager / Slack | `HERMES_HARNESS.md`, `SLACK_REPORTING.md`, `STATUS_SCHEMA.md` |
-| Dashboard | `DASHBOARD_REQUIREMENTS.md`, `STATUS_SCHEMA.md`, `PROJECT_BRIEF.md` |
-| Current local-only work | `LOCAL_LAPTOP_MODE.md`, `PROJECT_BRIEF.md`, `NEXT_ACTIONS.md` |
-| Camera / YOLO / ROI | `PROJECT_BRIEF.md`, `WORKER_ROLES.md`, then `하네스계획.MD` sections 6-10 |
-| AWS / GPU / cost | `PROJECT_BRIEF.md`, `HERMES_HARNESS.md`, `SLACK_REPORTING.md` |
+| Architecture / GPU media split | `GPU_MEDIA_DASHBOARD_RESTRUCTURE_PLAN.md`, `ORCHESTRATION_POLICY.md`, `HERMES_HARNESS.md` |
+| Automation / Slack control | `HERMES_HARNESS.md`, `SLACK_REPORTING.md`, `STATUS_SCHEMA.md` |
+| Dashboard / ERD / DB | `DASHBOARD_REQUIREMENTS.md`, `DB_VIEWING_GUIDE.md`, `STATUS_SCHEMA.md` |
+| Camera / YOLO / ROI | `PROJECT_BRIEF.md`, `GPU_MEDIA_DASHBOARD_RESTRUCTURE_PLAN.md`, `WORKER_ROLES.md` |
+| AWS / GPU / cost | `PROJECT_BRIEF.md`, `LOCAL_LAPTOP_MODE.md`, `SLACK_REPORTING.md` |
 | User-facing explanation | `사용자용_하네스_요약본.md`, `하네스_요약.md` |
 
 ## One-screen project summary
 
 ```text
-Build a CCTV/webcam road-risk MVP:
-Camera video -> server -> YOLO detection -> road ROI filter -> event DB -> dashboard -> Slack/Hermes reports.
+Camera/notebook nodes -> GPU/media worker when opened -> YOLO/overlay/metadata -> CPU dashboard/API/SQLite -> browser dashboard + Slack/Hermes reports.
 ```
 
 ## MVP success
 
-- 2 camera feeds appear in dashboard.
-- Camera online/offline status is visible.
-- YOLO overlays appear on current frames.
-- Road-risk events are saved.
-- Off-road detections are filtered by ROI.
-- Event list shows time/camera/object/risk.
-- Hermes/Slack reports progress, blockers, cost, Codex usage.
+- At least 2 registered camera feeds can be handled by the system design.
+- Target quality is 1920x1080 with 25-30fps ingress/display where feasible.
+- Camera online/offline and stream-health status are visible.
+- YOLO overlay/metadata path is ready for GPU server startup.
+- GPU offline state does not break the CPU dashboard; it shows AI/GPU offline.
+- Road-risk events are saved as metadata, not raw video blobs.
+- SQLite ERD/table state can be viewed read-only from the server dashboard.
+- The single Slack gateway/control processor reports progress, blockers, cost, and user approvals.
 
 ## Expansion-aware but not first MVP
 
@@ -40,11 +52,10 @@ Camera video -> server -> YOLO detection -> road ROI filter -> event DB -> dashb
 ## Current implementation status
 
 ```text
-Docs/harness: created
-Runnable CCTV app: not found in this root yet
-Public all-Wi-Fi dashboard: not implemented yet
-Manager profile: exists, gateway running, Slack configured
-Worker profiles: exist, stopped
-Paid GPU/AWS automation: paused; current work is local laptop only
-Current camera assumption: 1 laptop camera
+Docs/harness: active and being aligned to CPU-dashboard + GPU-media split
+Runnable app/dashboard code: present in app/ and scripts/; 9620 product app and 9520 work-status dashboard are the intended ports
+Manager Slack gateway: one server-side gateway/control processor only
+Worker profiles: may exist, but routine worker fan-out is not the communication model
+Paid GPU/AWS automation: GPU server remains closed/stopped until user explicitly opens it
+Current camera assumption: laptop C920 path is a sender node; design must support adding cameras continuously
 ```

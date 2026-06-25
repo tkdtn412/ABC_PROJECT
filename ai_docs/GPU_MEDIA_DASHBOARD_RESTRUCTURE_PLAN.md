@@ -1,5 +1,22 @@
 # GPU 영상 처리 + CPU 대시보드 구조 전환 계획
 
+
+## 0. 현재 확정 운영 결정
+
+```text
+개발 위치: 현재 노트북/체크아웃
+코드 반영: origin/main 직접 push
+CPU 서버: 대시보드/API/SQLite/ERD/단일 Slack 제어 프로세서
+Slack gateway: 서버 측 소통/제어 용도 프로세서 하나만 사용
+GPU 서버: 비용 때문에 만들어두되 closed/stopped, 사용자가 열고 정보를 주면 즉시 시작
+목표: 최소 2대 카메라, 1920x1080, 25-30fps, YOLO 분석/오버레이/metadata 경로 준비
+DB: SQLite metadata DB 유지, raw frame/video 저장 금지
+```
+
+이 문서가 `ai_docs` 안의 GPU/CPU/대시보드 구조 기준 문서다. 다른 문서가 local-only, no-dashboard, feature-branch/PR 기본, 다중 Slack gateway, SQLite 영상 저장을 암시하면 이 섹션 기준으로 정정한다.
+
+---
+
 ## 1. 목표
 
 현재 프로젝트의 목표는 단순 테스트용 CCTV 송출 구조에서 실제 관제 시스템에 가까운 구조로 전환하는 것이다.

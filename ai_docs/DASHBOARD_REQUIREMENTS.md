@@ -1,58 +1,77 @@
 # Dashboard Requirements
 
-## Current implementation status
+## Current target implementation
 
-At harness setup time, no runnable web dashboard code was found in this root and common ports were closed:
+The dashboard is split by role:
 
 ```text
-9510 closed
-9511 closed
-8000 closed
-8080 closed
-3000 closed
-5000 closed
+9620 product/admin dashboard = CCTV operator UI, camera/event/model/settings pages
+9520 work-status dashboard = Hermes/process/cost/ERD/status view
+CPU server = normal runtime location for both dashboards
 ```
 
-So the all-device progress dashboard is a requirement/design, not a working artifact yet.
+The GPU server may be provisioned but is kept closed/stopped for cost until the user opens it. The dashboard must remain useful while GPU is offline.
 
 ## CCTV product dashboard must show
 
-- camera list
-- camera online/offline
-- live video feed
-- YOLO overlay
-- road ROI polygon
+- camera list with continuous registration support
+- camera online/offline/stale state
+- live video feed or honest no-frame/offline state
+- YOLO overlay when GPU/model path is active
+- GPU/AI offline/stopped/closed state when not active
+- road ROI polygon/config state
+- stream health: width, height, ingress FPS, display FPS, latency, duplicate/out-of-order count
 - hazard event list
-- event detail image/clip
-- AI status
-- server status
+- event detail metadata and optional approved media reference
+- operator action buttons for event workflow
+- server/API status
+
+## Target camera/media quality
+
+```text
+minimum simultaneous cameras: 2
+resolution target: 1920x1080
+fps target: 25-30fps ingress/display where feasible
+GPU role: decode, YOLO, overlay, metadata/event forwarding
+CPU role: dashboard, API, SQLite metadata DB, auth/session, ERD/status
+```
 
 ## Hermes operations dashboard must show
 
 - whole project progress %
-- latest 3-hour achievements
-- next work
+- latest achievements and next work
 - blockers/user action needed
 - user-choice items with buttons or numbered choices
 - Codex remaining usage: 5-hour and weekly
-- `abc-hermes-server` status and estimated cost
-- `abc-yolo-gpu-worker` status and estimated cost
-- process status: dashboard, camera sender, YOLO analysis, worker, watchdog
+- CPU dashboard server status and estimated cost
+- GPU server state: stopped/closed/running/unknown and estimated cost
+- process status: deploy watcher, Slack control processor, dashboard/API, camera sender, GPU/YOLO, watchdog
 - recent Slack/Hermes reports
+- read-only SQLite ERD/table overview link
+
+## DB/ERD requirements
+
+- SQLite is sufficient for MVP metadata.
+- ERD must be read-only and generated from the live server SQLite schema on demand.
+- Show tables, columns, foreign keys, indexes, and row counts.
+- Hide sensitive columns and never expose password/session hashes or tokens.
+- Do not support raw SQL writes from the dashboard.
+- Operational edits should go through safe app API/UI flows.
 
 ## Access modes
 
 | Mode | Meaning |
 |---|---|
-| local | only this machine/WSL can see it |
-| private remote | user devices can see it over Tailscale/VPN |
-| public controlled | any Wi-Fi/device can access via AWS HTTPS URL + login |
+| local | only the server/localhost can see it |
+| private remote | user devices can see it over VPN/Tailscale/security-group controlled network |
+| public controlled | any Wi-Fi/device can access via HTTPS URL + login |
 
-For “any Wi-Fi or device,” use AWS HTTPS URL + login. Do not expose live video/status publicly without access control.
+For “any Wi-Fi or device,” use HTTPS URL + login. Do not expose live video/status publicly without access control.
 
 ## Security
 
 - Login required for all external access.
 - No secrets displayed.
 - Real video/position/cost info visible only to authorized user.
-- Do not show `.env`, `.pem`, token, password, 2FA.
+- Do not show `.env`, `.pem`, token, password, 2FA, hash values, model absolute paths, or local frame paths.
+- Runtime/log/local_storage/model/media cleanup requires explicit approval.
