@@ -1,4 +1,4 @@
-# ABC Road CCTV Hermes Harness
+# ABC Road CCTV Operating Context
 
 This file is the first context file for Hermes/worker agents in this workspace.
 Keep it short. For details, read `ai_docs/00_README_FOR_HERMES.md` first.
@@ -12,7 +12,7 @@ Keep it short. For details, read `ai_docs/00_README_FOR_HERMES.md` first.
 ## Current phase
 
 ```text
-PHASE: harness-setup / planning-to-implementation bridge
+PHASE: CCTV/webcam MVP implementation
 PRIMARY_GOAL: CCTV/webcam road-hazard MVP first
 DO_NOT_START_WITHOUT_USER_APPROVAL: paid AWS/GPU, real video storage, GitHub push/deploy, deleting data, credential work
 ```
@@ -22,16 +22,12 @@ DO_NOT_START_WITHOUT_USER_APPROVAL: paid AWS/GPU, real video storage, GitHub pus
 1. `AGENTS.md` — mandatory operating rules for Hermes in this folder.
 2. `ai_docs/00_README_FOR_HERMES.md` — fast index and reading order.
 3. `ai_docs/PROJECT_BRIEF.md` — compact project objective and MVP criteria.
-4. `ai_docs/HERMES_HARNESS.md` — actual manager/worker/cron/dashboard harness design.
-5. `ai_docs/ORCHESTRATION_POLICY.md` — server-manager orchestration, laptop/GPU execution-only policy, GitHub handoff structure.
-6. `ai_docs/SLACK_REPORTING.md` — 3-hour report, user-choice, cost/Codex usage templates.
-7. `ai_docs/DASHBOARD_REQUIREMENTS.md` — information the dashboard must show.
-8. `ai_docs/LOCAL_LAPTOP_MODE.md` — current local-only mode: do not use cloud/GPU servers for now.
-9. `ai_docs/WORKER_ROLES.md` — role boundaries.
-10. `ai_docs/NEXT_ACTIONS.md` — safe next tasks.
-11. `하네스계획.MD` — full Korean plan, long form.
-12. `하네스_요약.md` — Korean project summary.
-13. `사용자용_하네스_요약본.md` — plain Korean user summary.
+4. `ai_docs/ORCHESTRATION_POLICY.md` — server-manager orchestration, laptop/GPU execution-only policy, GitHub handoff structure.
+5. `ai_docs/SLACK_REPORTING.md` — 3-hour report, user-choice, cost/Codex usage templates.
+6. `ai_docs/DASHBOARD_REQUIREMENTS.md` — information the dashboard must show.
+7. `ai_docs/LOCAL_LAPTOP_MODE.md` — current local-only mode: do not use cloud/GPU servers for now.
+8. `ai_docs/WORKER_ROLES.md` — role boundaries.
+9. `ai_docs/NEXT_ACTIONS.md` — safe next tasks.
 
 ## Non-negotiable rules
 

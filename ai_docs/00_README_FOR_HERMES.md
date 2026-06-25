@@ -7,12 +7,12 @@ Purpose: make Hermes understand the ABC Road CCTV project quickly with minimal t
 | Task type | Read these first |
 |---|---|
 | Any task | `AGENTS.md`, this file, `PROJECT_BRIEF.md` |
-| Automation / manager / Slack | `HERMES_HARNESS.md`, `SLACK_REPORTING.md`, `STATUS_SCHEMA.md` |
+| Automation / manager / Slack | `ORCHESTRATION_POLICY.md`, `SLACK_REPORTING.md`, `STATUS_SCHEMA.md` |
 | Dashboard | `DASHBOARD_REQUIREMENTS.md`, `STATUS_SCHEMA.md`, `PROJECT_BRIEF.md` |
 | Current local-only work | `LOCAL_LAPTOP_MODE.md`, `PROJECT_BRIEF.md`, `NEXT_ACTIONS.md` |
-| Camera / YOLO / ROI | `PROJECT_BRIEF.md`, `WORKER_ROLES.md`, then `하네스계획.MD` sections 6-10 |
-| AWS / GPU / cost | `PROJECT_BRIEF.md`, `HERMES_HARNESS.md`, `SLACK_REPORTING.md` |
-| User-facing explanation | `사용자용_하네스_요약본.md`, `하네스_요약.md` |
+| Camera / YOLO / ROI | `PROJECT_BRIEF.md`, `WORKER_ROLES.md`, `LOCAL_LAPTOP_MODE.md`, `NEXT_ACTIONS.md` |
+| AWS / GPU / cost | `PROJECT_BRIEF.md`, `ORCHESTRATION_POLICY.md`, `SLACK_REPORTING.md` |
+| User-facing explanation | `PROJECT_BRIEF.md`, `DASHBOARD_REQUIREMENTS.md`, `SLACK_REPORTING.md` |
 
 ## One-screen project summary
 
@@ -40,7 +40,7 @@ Camera video -> server -> YOLO detection -> road ROI filter -> event DB -> dashb
 ## Current implementation status
 
 ```text
-Docs/harness: created
+Docs/operations context: active
 Runnable CCTV app: not found in this root yet
 Public all-Wi-Fi dashboard: not implemented yet
 Manager profile: exists, gateway running, Slack configured

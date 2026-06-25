@@ -68,6 +68,7 @@ STATUS_LABELS = {
     "failed": "실패",
     "completed": "완료",
     "success": "성공",
+    "removed": "제거됨",
 }
 
 TONE_BY_STATUS = {
@@ -91,6 +92,7 @@ TONE_BY_STATUS = {
     "idle": "neutral",
     "standby": "neutral",
     "closed": "neutral",
+    "removed": "neutral",
 }
 
 
@@ -645,7 +647,10 @@ def status_snapshot() -> dict[str, Any]:
     workers = read_json(RUNTIME / "worker_status.json", {})
     cost = read_json(RUNTIME / "cost_status.json", {})
     codex = read_json(RUNTIME / "codex_usage_status.json", {})
-    feature_worker = read_json(RUNTIME / "abc_road_feature_dev_status.json", {})
+    feature_worker = {
+        "state": "removed",
+        "message": "기존 markdown prompt 기반 자율 기능 워커/하네스는 제거됨",
+    }
     gate = camera_gate_status()
     model = model_work_status()
     db_erd = db_erd_snapshot()
@@ -1092,13 +1097,9 @@ def background_summary(project: dict[str, Any], feature_worker: dict[str, Any], 
             + yolo_note
             + (" · 막힘: " + ", ".join(str(item) for item in reasons[:3]) if reasons else "")
         )
-    active = project.get("active_autonomous_worker") if isinstance(project.get("active_autonomous_worker"), dict) else {}
-    priority = active.get("priority") if isinstance(active.get("priority"), list) else []
     feature_message = ko_text(feature_worker.get("message") or "")
     latest = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}
-    if priority:
-        core = " / ".join(ko_text(str(item)) for item in priority[:3])
-    elif latest.get("feature"):
+    if latest.get("feature"):
         core = ko_text(latest.get("feature"))
     elif feature_message:
         core = feature_message
@@ -1115,10 +1116,6 @@ def current_work_title(project: dict[str, Any], feature_worker: dict[str, Any], 
     gate = camera_gate or {}
     if gate:
         return "실제 대시보드 화면 기준 카메라 프레임/FPS/지연 게이트 검증"
-    active = project.get("active_autonomous_worker") if isinstance(project.get("active_autonomous_worker"), dict) else {}
-    priority = active.get("priority") if isinstance(active.get("priority"), list) and active.get("priority") else []
-    if priority:
-        return ko_text(str(priority[0]))
     if project.get("current_work_ko"):
         return ko_text(project.get("current_work_ko"))
     latest = project.get("latest_iteration") if isinstance(project.get("latest_iteration"), dict) else {}

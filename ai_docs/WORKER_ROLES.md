@@ -3,7 +3,7 @@
 ## manager
 
 Owns: project routing, Slack reports, user approval, cost gates, worker review.
-Must read: `AGENTS.md`, `00_README_FOR_HERMES.md`, `HERMES_HARNESS.md`, `SLACK_REPORTING.md`.
+Must read: `AGENTS.md`, `00_README_FOR_HERMES.md`, `ORCHESTRATION_POLICY.md`, `SLACK_REPORTING.md`.
 Also owns: server-side file edits/creation, runtime control files, GitHub handoff, and background 관제 of server/notebook/GPU/camera-sender progress.
 Do not: silently start paid resources or push/deploy; do not let notebook/GPU/sender nodes become source-of-truth development machines.
 
