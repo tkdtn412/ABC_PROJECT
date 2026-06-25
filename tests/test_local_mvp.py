@@ -6504,9 +6504,12 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertEqual(checklist["raw_json_link_visible_only_on"], "/developer")
         self.assertIn("앱 상태 확인", by_title)
         self.assertIn("DB 파일/테이블 확인", by_title)
+        self.assertIn("스키마/인덱스 확인", by_title)
         self.assertIn("카메라 운영 상태 확인", by_title)
         self.assertIn("이벤트 처리 상태 확인", by_title)
         self.assertIn("세션 안전 요약 확인", by_title)
+        self.assertIn("sqlite_schema where type in", by_title["스키마/인덱스 확인"]["command"])
+        self.assertIn("테이블명, 인덱스명, 객체 type", by_title["스키마/인덱스 확인"]["allowed_to_share"])
         self.assertTrue(
             all(
                 "curl -fsS http://127.0.0.1:9620/api/health" in step["command"]
@@ -6516,8 +6519,11 @@ class LocalMvpHttpTests(unittest.TestCase):
         )
         self.assertIn("매니저 복사용 DB 확인 순서", db_guide)
         self.assertIn("DB 파일/테이블 확인", db_guide)
+        self.assertIn("스키마/인덱스 확인", db_guide)
+        self.assertIn("sqlite_schema where type in", db_guide)
         self.assertIn("이벤트 처리 상태 확인", db_guide)
         self.assertNotIn("매니저 복사용 DB 확인 순서", dashboard)
+        self.assertNotIn("스키마/인덱스 확인", dashboard)
         self.assertNotIn("admin@example.local", raw)
         self.assertNotIn("local-test-password", raw)
         self.assertNotIn("password_hash", raw)
