@@ -14,7 +14,7 @@ camera/notebook sender -> GPU/media server -> YOLO/overlay/metadata -> CPU dashb
 - Code is committed/pushed directly to `origin/main`.
 - CPU dashboard server auto-syncs `origin/main` and restarts dashboard/API services.
 - Exactly one Slack gateway/control processor runs on the CPU server for user communication, approvals, reports, and control coordination.
-- Notebook/camera nodes and GPU server are execution-only nodes; they poll server control/API or use GitHub main, then send ACK/heartbeat/status back.
+- Notebook/camera nodes and GPU server are execution-only nodes; this notebook does not run a normal background processor. Edge nodes poll server control/API or use GitHub main, then send ACK/heartbeat/status back.
 - GPU server exists/provisioning may be ready, but it must remain closed/stopped for cost until the user opens it and provides access details.
 
 ## First target

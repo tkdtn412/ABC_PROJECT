@@ -11,7 +11,7 @@ CPU 대시보드 서버의 단일 Slack gateway/control 프로세서가 사용�
 | 현재 노트북/개발 체크아웃 | 코드 작성, 테스트, `origin/main` 직접 push |
 | GitHub `main` | 코드 source of truth |
 | CPU 대시보드 서버 | main 자동 반영, 9620/9520 서비스, SQLite metadata DB, read-only ERD, 단일 Slack gateway/control 프로세서 |
-| 노트북 processor / 카메라 sender | 카메라 캡처/송출, 서버 control/API polling, ACK/heartbeat/status 전송 |
+| 노트북 / 카메라 sender | 노트북 내부 백그라운드 프로세서 없음. 카메라 캡처/송출, 서버 control/API polling, ACK/heartbeat/status 전송만 수행 |
 | GPU 서버 | 비용 문제로 closed/stopped 상태 유지; 사용자가 열고 정보를 주면 YOLO/overlay/metadata 처리 시작 |
 
 ## 파일 수정 원칙
@@ -19,7 +19,7 @@ CPU 대시보드 서버의 단일 Slack gateway/control 프로세서가 사용�
 - 일반 개발 변경은 현재 노트북 체크아웃에서 수행하고 바로 `origin/main`에 반영한다.
 - CPU 서버는 `origin/main`을 자동 pull/reset 후 서비스 재시작한다.
 - CPU 서버 runtime 파일, SQLite DB, 로그, 모델, 영상/프레임 파일은 GitHub에 올리지 않는다.
-- 노트북/GPU/카메라 송출 장비는 로컬에서 임의 수정하지 않고, GitHub main 또는 서버 control/API 지시를 받아 실행한다.
+- 노트북/GPU/카메라 송출 장비는 로컬에서 임의 수정하지 않고, GitHub main 또는 서버 control/API 지시를 받아 실행한다. 이 노트북 안에 상시 백그라운드 제어 프로세서를 두지 않는다.
 - 비밀키, 토큰, 실제 영상 원본은 GitHub에 올리지 않는다.
 
 ## 소통/제어 루프
@@ -28,7 +28,7 @@ CPU 대시보드 서버의 단일 Slack gateway/control 프로세서가 사용�
 2. 코드 변경은 노트북에서 `origin/main`으로 push한다.
 3. CPU 서버 deploy watcher가 `origin/main`을 감지해 코드 반영 및 서비스 재시작을 수행한다.
 4. CPU 서버 control loop가 카메라/GPU 지시를 API 또는 runtime 파일로 갱신한다.
-5. 노트북/GPU 노드는 서버 control을 polling하고 ACK/heartbeat/status를 보낸다.
+5. 노트북/GPU 노드는 별도 서버 control을 polling하고 ACK/heartbeat/status를 보낸다. 노트북 내부 상시 백그라운드 프로세서는 사용하지 않는다.
 6. Slack은 인간 소통용이며, 서버↔노트북 기계 간 명령 버스로 사용하지 않는다.
 
 ## 카메라/GPU 품질 목표

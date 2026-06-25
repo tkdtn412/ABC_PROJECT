@@ -2,7 +2,7 @@
 
 ## Communication processor rule
 
-Exactly one server-side Slack gateway/control processor should handle project communication. Do not run a second laptop Slack gateway with the same Slack bot/token for machine-to-machine control.
+Exactly one server-side Slack gateway/control processor should handle project communication when a server-side processor is used. Do not run a laptop-internal background processor or a second laptop Slack gateway with the same Slack bot/token for machine-to-machine control.
 
 Slack is for:
 
@@ -26,7 +26,7 @@ Send every 3 hours during active project work.
 전체 진행률: 약 __%
 
 현재 운영 구조:
-- 개발: 현재 노트북 체크아웃 -> origin/main 직접 반영
+- 개발: 현재 노트북 체크아웃 -> origin/main 직접 반영, 노트북 내부 상시 background processor 없음
 - CPU 서버: 대시보드/API/SQLite/ERD/단일 Slack 제어 프로세서
 - GPU 서버: closed/stopped/running/unknown
 

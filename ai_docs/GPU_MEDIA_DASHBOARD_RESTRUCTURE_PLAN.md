@@ -4,7 +4,7 @@
 ## 0. 현재 확정 운영 결정
 
 ```text
-개발 위치: 현재 노트북/체크아웃
+개발 위치: 현재 노트북/체크아웃, 단 노트북 내부 상시 백그라운드 프로세서는 사용하지 않음
 코드 반영: origin/main 직접 push
 CPU 서버: 대시보드/API/SQLite/ERD/단일 Slack 제어 프로세서
 Slack gateway: 서버 측 소통/제어 용도 프로세서 하나만 사용
@@ -301,7 +301,7 @@ JPEG frame-upload 직접 수신: 안정적으로 1대, 많아야 2대
 
 ```text
 1. GitHub main 기준으로 로컬/서버 코드 상태 확인
-2. 불필요한 과거 background processor 제어 md 파일 제거 상태 확인
+2. 불필요한 과거 background processor 제어 md 파일 제거 상태 확인: 이 노트북 내부에서는 상시 background processor를 사용하지 않고, 필요 시 다른 CPU 서버에서만 사용
 3. 현재 실행 중인 노트북/서버 프로세스 확인
 4. CPU 서버 9620/9520 상태 확인
 5. GPU 서버 인스턴스 상태와 접속 가능 여부 확인
