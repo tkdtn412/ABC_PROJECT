@@ -1342,6 +1342,7 @@ class LocalMvpHttpTests(unittest.TestCase):
         operator_gate = self.get_json("/api/model/operator-gate")["gate"]
         operator_status_card = self.get_json("/api/model/operator-status-card")["status_card"]
         operator_decision_summary = self.get_json("/api/model/operator-decision-summary")["summary"]
+        safe_progress_receipt = self.get_json("/api/model/safe-progress-receipt")["receipt"]
         fallback_contract = self.get_json("/api/model/fallback-contract")["contract"]
         action_plan = self.get_json("/api/model/operator-action-plan")["action_plan"]
         preflight_runbook = self.get_json("/api/model/preflight-runbook")["runbook"]
@@ -1372,6 +1373,7 @@ class LocalMvpHttpTests(unittest.TestCase):
                 "next_safe_work": next_safe_work,
                 "operator_next_queue": operator_next_queue,
                 "operator_decision_summary": operator_decision_summary,
+                "safe_progress_receipt": safe_progress_receipt,
                 "dependency_runbook": dependency_runbook,
                 "field_acceptance": field_acceptance,
                 "local_preflight": local_preflight,
@@ -1449,6 +1451,9 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>완료 주장</td><td>아직 불가</td>", model_html)
         self.assertIn("완료 전 남은 조건", model_html)
         self.assertIn("운영자 한 줄 요약", model_html)
+        self.assertIn("YOLO 안전 진행 영수증", model_html)
+        self.assertIn("fallback 이벤트 파이프라인", model_html)
+        self.assertIn("유료 GPU/클라우드 생성, 대형 모델 자동 다운로드, 모델 절대경로 노출 없이 진행 상태만 표시합니다.", model_html)
         self.assertIn(model_status["operator_one_line_ko"], model_html)
         self.assertIn("<td>공개 상태</td>", model_html)
         self.assertIn(f"<code>{model_status['public_state']}</code>", model_html)
@@ -1459,6 +1464,8 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertIn("<td>카메라 게이트</td>", model_html)
         self.assertIn("<td>다음 확인 화면</td>", model_html)
         self.assertIn('href="/model">모델/YOLO 상태</a>', model_html)
+        self.assertNotIn('href="/api/model/safe-progress-receipt"', model_html)
+        self.assertIn('href="/api/model/safe-progress-receipt"', developer_html)
         self.assertIn("<td>모델 경로 재확인</td>", model_html)
         self.assertIn("<td>모델 파일 재확인</td>", model_html)
         self.assertIn("<td>fallback 이벤트 재확인</td>", model_html)
@@ -1528,6 +1535,22 @@ class LocalMvpHttpTests(unittest.TestCase):
         self.assertFalse(decision_by_key["camera_quality_gate"]["ok"])
         self.assertFalse(operator_decision_summary["privacy"]["contains_model_absolute_path"])
         self.assertFalse(operator_decision_summary["privacy"]["contains_frame_pixels"])
+        self.assertEqual(safe_progress_receipt["scope"], "model_safe_progress_receipt")
+        self.assertEqual(safe_progress_receipt["normal_operator_page"], "/model")
+        self.assertEqual(safe_progress_receipt["raw_json_link_visible_only_on"], "/developer")
+        self.assertTrue(safe_progress_receipt["fallback_event_generation_active"])
+        self.assertFalse(safe_progress_receipt["real_model_inference_active"])
+        self.assertFalse(safe_progress_receipt["camera_gate_passed"])
+        self.assertFalse(safe_progress_receipt["completion_claim_allowed"])
+        self.assertIn("실제 YOLO 추론", safe_progress_receipt["blocked_completion_labels_ko"])
+        self.assertIn("카메라 품질 게이트", safe_progress_receipt["blocked_completion_labels_ko"])
+        receipt_rows = {row["key"]: row for row in safe_progress_receipt["rows"]}
+        self.assertEqual(set(receipt_rows), {"fallback_pipeline", "model_path", "model_file", "real_inference", "camera_quality_gate"})
+        self.assertTrue(receipt_rows["fallback_pipeline"]["ok"])
+        self.assertFalse(receipt_rows["real_inference"]["ok"])
+        self.assertFalse(receipt_rows["camera_quality_gate"]["ok"])
+        self.assertFalse(safe_progress_receipt["privacy"]["contains_model_absolute_path"])
+        self.assertFalse(safe_progress_receipt["privacy"]["contains_frame_pixels"])
         self.assertIn("model_operator_status_card", dashboard_state)
         self.assertEqual(dashboard_state["model_operator_status_card"]["public_state"], operator_status_card["public_state"])
         self.assertIn("model_operator_decision_summary", dashboard_state)
