@@ -4,9 +4,9 @@
 ## 0. 현재 확정 운영 결정
 
 ```text
-개발 위치: 현재 노트북/체크아웃, 단 노트북 내부 상시 백그라운드 프로세서는 사용하지 않음
-코드 반영: origin/main 직접 push
-CPU 서버: 대시보드/API/SQLite/ERD/단일 Slack 제어 프로세서
+개발 위치: CPU 서버 체크아웃
+코드 반영: CPU 서버에서 origin/main 직접 push
+CPU 서버: 개발/런타임 기준점, 대시보드/API/SQLite/ERD/프로세서 구성/단일 Slack 제어 프로세서
 Slack gateway: 서버 측 소통/제어 용도 프로세서 하나만 사용
 GPU 서버: 비용 때문에 만들어두되 closed/stopped, 사용자가 열고 정보를 주면 즉시 시작
 목표: 최소 2대 카메라, 1920x1080, 25-30fps, YOLO 분석/오버레이/metadata 경로 준비

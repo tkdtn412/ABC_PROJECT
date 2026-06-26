@@ -10,11 +10,11 @@ camera/notebook sender -> GPU/media server -> YOLO/overlay/metadata -> CPU dashb
 
 ## Current operating decision
 
-- Programming happens in this laptop/current checkout.
-- Code is committed/pushed directly to `origin/main`.
-- CPU dashboard server auto-syncs `origin/main` and restarts dashboard/API services.
+- Programming happens in the CPU server checkout.
+- Code is committed/pushed directly to `origin/main` from the CPU server.
+- CPU dashboard server is both the development and runtime control point for dashboard/API/SQLite/ERD/processors.
 - Exactly one Slack gateway/control processor runs on the CPU server for user communication, approvals, reports, and control coordination.
-- Notebook/camera nodes and GPU server are execution-only nodes; this notebook does not run a normal background processor. Edge nodes poll server control/API or use GitHub main, then send ACK/heartbeat/status back.
+- Notebook/camera nodes and GPU server are execution-only nodes. Edge nodes poll CPU server control/API or use GitHub main, then send ACK/heartbeat/status back.
 - GPU server exists/provisioning may be ready, but it must remain closed/stopped for cost until the user opens it and provides access details.
 
 ## First target
@@ -88,7 +88,7 @@ Future expansion:
 
 | Server / node | Current plan | Purpose |
 |---|---|---|
-| CPU dashboard server | always-on, low-cost CPU | dashboard/API, SQLite DB, read-only ERD, Slack gateway/control processor, deploy watcher |
+| CPU dashboard server | always-on, low-cost CPU | development checkout, dashboard/API, SQLite DB, read-only ERD, processor set, Slack gateway/control processor |
 | GPU media worker | provisioned but closed/stopped until user opens it | video ingest, decode, YOLO analysis, overlay stream, metadata forwarding |
 | notebook/camera sender | execution-only | camera capture/sender, ACK/heartbeat, no source-of-truth edits |
 

@@ -26,8 +26,8 @@ Send every 3 hours during active project work.
 전체 진행률: 약 __%
 
 현재 운영 구조:
-- 개발: 현재 노트북 체크아웃 -> origin/main 직접 반영, 노트북 내부 상시 background processor 없음
-- CPU 서버: 대시보드/API/SQLite/ERD/단일 Slack 제어 프로세서
+- 개발: CPU 서버 체크아웃 -> origin/main 직접 반영
+- CPU 서버: 대시보드/API/SQLite/ERD/프로세서 구성/단일 Slack 제어 프로세서
 - GPU 서버: closed/stopped/running/unknown
 
 Codex 남은 사용량:

@@ -5,10 +5,10 @@ Purpose: make Hermes understand the ABC Road CCTV project quickly with minimal t
 ## Current decision snapshot
 
 ```text
-SOURCE_OF_TRUTH: GitHub origin/main, updated directly from this laptop/current checkout
-CPU_DASHBOARD_SERVER: always-on dashboard/API/SQLite/Slack-control server
-SLACK_GATEWAY_PROCESSOR: exactly one server-side communication/control processor
-NOTEBOOK_CAMERA_NODES: execution-only; no laptop-internal background processor; poll server control/API and send ACK/heartbeat/frames
+SOURCE_OF_TRUTH: GitHub origin/main, updated directly from the CPU server development checkout
+CPU_DASHBOARD_SERVER: development + runtime server for dashboard/API/SQLite/processors/Slack-control
+SLACK_GATEWAY_PROCESSOR: exactly one CPU-server communication/control processor
+NOTEBOOK_CAMERA_NODES: execution-only; no laptop-internal project processor; poll CPU server control/API and send ACK/heartbeat/frames
 GPU_SERVER: provisioned but kept closed/stopped for cost until user opens it and provides access info
 GPU_READY_TARGET: once opened, start 2+ camera YOLO/overlay at 1920x1080 and 25-30fps target without redesign
 DB: SQLite metadata DB for MVP; never store raw 1080p frame streams/video blobs in SQLite
@@ -28,7 +28,7 @@ DB: SQLite metadata DB for MVP; never store raw 1080p frame streams/video blobs 
 ## One-screen project summary
 
 ```text
-Camera/notebook nodes -> GPU/media worker when opened -> YOLO/overlay/metadata -> CPU dashboard/API/SQLite -> browser dashboard + Slack/Hermes reports.
+CPU server development/runtime -> camera/notebook senders + GPU/media worker when opened -> YOLO/overlay/metadata -> CPU dashboard/API/SQLite/processors -> browser dashboard + Slack/Hermes reports.
 ```
 
 ## MVP success
@@ -53,8 +53,8 @@ Camera/notebook nodes -> GPU/media worker when opened -> YOLO/overlay/metadata -
 ```text
 Docs/harness: active and being aligned to CPU-dashboard + GPU-media split
 Runnable app/dashboard code: present in app/ and scripts/; 9620 product app and 9520 work-status dashboard are the intended ports
-Manager Slack gateway: one server-side gateway/control processor only
-Worker profiles: optional only; no laptop-internal background processor is used in normal operation
+Manager Slack gateway: one CPU-server gateway/control processor only
+Processor set: run/reconfigure on CPU server; no laptop-internal main project processor loop
 Paid GPU/AWS automation: GPU server remains closed/stopped until user explicitly opens it
 Current camera assumption: laptop C920 path is a sender node; design must support adding cameras continuously
 ```

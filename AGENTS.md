@@ -14,7 +14,7 @@ Keep it short. For details, read `ai_docs/00_README_FOR_HERMES.md` first.
 ```text
 PHASE: CPU-dashboard + GPU-media readiness
 PRIMARY_GOAL: CCTV/webcam road-hazard MVP first
-APPROVED_CODE_FLOW: laptop/current checkout -> direct push to origin/main
+APPROVED_CODE_FLOW: CPU server development checkout -> direct push to origin/main
 DO_NOT_START_WITHOUT_USER_APPROVAL: paid AWS/GPU start, real video storage, public deploy/exposure, deleting data, credential work
 ```
 
@@ -38,10 +38,10 @@ DO_NOT_START_WITHOUT_USER_APPROVAL: paid AWS/GPU start, real video storage, publ
 - Never ask for or print passwords, 2FA codes, `.env` contents, `.pem` contents, Slack tokens, GitHub tokens, or AWS access-key secrets.
 - Actual camera/C920 final verification must use real Windows camera streaming when feasible; virtual tests alone are not the final goal.
 - Keep the first MVP focused on CCTV/webcam road-risk detection; blackbox-data rewards and IoT are expansion-aware design only.
-- No laptop-internal background processor is part of the normal design. This notebook is for development, manual verification, and camera/sender execution only.
-- Background processors/watchers/gateways may run on a separate CPU server when approved/configured.
-- Use exactly one server-side Slack gateway/control processor for user communication and control summaries; do not run a duplicate laptop Slack gateway with the same bot/token.
-- Notebook/camera/GPU nodes are execution-only: they poll server control/API or use GitHub `main`, then send ACK/heartbeat/status back.
+- Development now happens on the CPU server checkout. This notebook is for VS Code Remote/SSH access, manual verification, and camera/sender execution only.
+- Background processors/watchers/gateways should run on the CPU server when configured; this notebook should not run the main project processor loop.
+- Use exactly one CPU-server Slack gateway/control processor for user communication and control summaries; do not run a duplicate laptop Slack gateway with the same bot/token.
+- Notebook/camera/GPU nodes are execution-only: they poll CPU server control/API or use GitHub `main`, then send ACK/heartbeat/status back.
 - GPU server remains closed/stopped for cost until the user opens it and provides access details.
 - Keep this harness isolated from the older `/home/jjy_laptop/hrd/ABC_PROJECT/project_file` project. Do not reuse its ports, processes, dashboard design, browser servers, Cloudflare tunnels, logs, or runtime state as evidence for this repo.
 - Avoid hardcoding: server URLs, camera IDs, model paths, confidence, FPS, ROI, event policy, reward policy, IoT policy, and secrets must be config/DB/env driven.
@@ -53,8 +53,8 @@ Always include: progress %, completed work, verified evidence, next work, blocke
 
 ## Current-state facts
 
-- Code/docs are updated from this laptop checkout and pushed directly to `origin/main`.
-- CPU server, if used, should auto-sync `origin/main` and run dashboard/API/SQLite/ERD plus the single Slack control processor.
+- Code/docs are updated from the CPU server checkout and pushed directly to `origin/main`.
+- CPU server is the development/runtime control point: dashboard/API/SQLite/ERD plus the processor set and single Slack control processor run there.
 - GPU server may exist but is considered closed/stopped until the user opens it.
 - Runtime/log/status files under `runtime/` are operational state, not source-of-truth code.
 
