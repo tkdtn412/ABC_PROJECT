@@ -224,13 +224,10 @@ def minutes_between(start: datetime, end: datetime | None = None) -> int:
     return max(0, int((end - start).total_seconds() // 60))
 
 
-def iso_minutes_ago(minutes: int) -> str:
-    return (datetime.now(timezone.utc).replace(second=0, microsecond=0)).isoformat()
-
-
 def current_ops_summary() -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     server_minutes = minutes_between(APP_STARTED_AT, now)
+    server_seconds = max(0, int((now - APP_STARTED_AT).total_seconds()))
     detail_checked_at = now.replace(second=0, microsecond=0).isoformat()
     worker_elapsed = max(1, server_minutes)
     processors = [
@@ -243,6 +240,7 @@ def current_ops_summary() -> dict[str, Any]:
             "detail": "프로세서별 역할, 현재 위치, 경과 시간, 마지막 분 단위 확인 시각을 한 화면에서 보이도록 지시/검증",
             "started_at": APP_STARTED_AT.isoformat(),
             "elapsed_minutes": server_minutes,
+            "elapsed_seconds": server_seconds,
             "last_checked_at": detail_checked_at,
             "evidence": "CPU API 서버와 운영 상태판 응답 기준",
         },
@@ -255,6 +253,7 @@ def current_ops_summary() -> dict[str, Any]:
             "detail": "단순히 ‘로그인 화면 작업’이 아니라 ‘운영 상태판의 worker 카드에서 현재 세부 작업 위치/경과/마지막 확인’을 보여주는 UI와 API를 구현",
             "started_at": APP_STARTED_AT.isoformat(),
             "elapsed_minutes": worker_elapsed,
+            "elapsed_seconds": max(60, server_seconds),
             "last_checked_at": detail_checked_at,
             "evidence": "분 단위 API 갱신: /api/ops/summary processors.worker",
         },
@@ -262,13 +261,14 @@ def current_ops_summary() -> dict[str, Any]:
             "id": "watcher",
             "name": "Watcher / 감시자",
             "state": "실시간 감시 준비",
-            "focus": "상태판이 60초마다 API를 다시 읽고 마지막 갱신 시각을 표시하는지 확인",
+            "focus": "상태판이 5초마다 API를 다시 읽고, 경과 시간은 화면에서 1초마다 자동 증가하는지 확인",
             "screen_area": "/ops 브라우저 실시간 갱신 스크립트",
-            "detail": "전체 페이지 새로고침 없이 프로세서 카드만 갱신; 실패 시 오류 문구 표시",
+            "detail": "전체 페이지 새로고침 없이 프로세서 카드만 갱신; 경과 시간은 로컬 타이머로 초 단위 변경; 실패 시 오류 문구 표시",
             "started_at": APP_STARTED_AT.isoformat(),
             "elapsed_minutes": server_minutes,
+            "elapsed_seconds": server_seconds,
             "last_checked_at": detail_checked_at,
-            "evidence": "브라우저 fetch('/api/ops/summary', cache:'no-store')",
+            "evidence": "브라우저 setInterval: 1초 경과 타이머 + 5초 API fetch",
         },
         {
             "id": "auditor",
@@ -279,6 +279,7 @@ def current_ops_summary() -> dict[str, Any]:
             "detail": "worker 세부 작업 문구, 분 단위 갱신 표기, 체크표시 오용 여부를 검증 대상으로 둠",
             "started_at": APP_STARTED_AT.isoformat(),
             "elapsed_minutes": server_minutes,
+            "elapsed_seconds": server_seconds,
             "last_checked_at": detail_checked_at,
             "evidence": "pytest + HTTP smoke test 예정",
         },
@@ -288,7 +289,7 @@ def current_ops_summary() -> dict[str, Any]:
         "status": "진행 중",
         "user_action_required": "없음",
         "last_checked_at": detail_checked_at,
-        "live_refresh_seconds": 60,
+        "live_refresh_seconds": 5,
         "gpu": {"status": "꺼짐", "remaining_minutes": 0},
         "camera_gate": {"status": "대기", "target": "1920x1080 30fps"},
         "audit": {"status": "worker 상세 표시 검증 대기"},
@@ -306,7 +307,7 @@ def processor_card_html(processor: dict[str, Any]) -> str:
         <div class='work-focus'><b>지금 하는 일</b><br>{processor['focus']}</div>
         <div class='detail-row'><b>화면/구역</b><br>{processor['screen_area']}</div>
         <div class='detail-row'><b>세부 작업</b><br>{processor['detail']}</div>
-        <div class='detail-row'><b>경과</b> {processor['elapsed_minutes']}분 · <b>마지막 확인</b> <span class='minute-stamp'>{processor['last_checked_at']}</span></div>
+        <div class='detail-row'><b>경과</b> <span class='elapsed-label' data-started-at='{processor['started_at']}' data-elapsed-seconds='{processor['elapsed_seconds']}'>{processor['elapsed_minutes']}분</span> · <b>마지막 확인</b> <span class='minute-stamp'>{processor['last_checked_at']}</span></div>
         <div class='detail-row'><b>근거</b><br>{processor['evidence']}</div>
       </article>"""
 
@@ -326,7 +327,7 @@ def ops_page(user: dict[str, Any]) -> str:
     <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ worker 세부 작업 표시 구현 진행 · {summary['last_checked_at']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
     <div class='panel'><h2>상세 검증판 요약</h2><p>worker가 어느 화면의 어느 구역을 얼마 동안 작업 중인지 분 단위로 표시합니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다.</p></div>
     <div class='panel wide'>
-      <h2>프로세서별 실시간 작업 <span class='live-pill' id='live-pill'>60초마다 API 확인</span></h2>
+      <h2>프로세서별 실시간 작업 <span class='live-pill' id='live-pill'>화면 새로고침 없이 5초마다 확인 · 경과는 1초마다 변경</span></h2>
       <p class='label'>worker는 “로그인 화면 작업” 같은 큰 제목이 아니라 실제 작업 화면/구역/세부 변경/경과 시간을 표시합니다.</p>
       <div class='processor-grid' id='processor-grid'>{processor_cards}</div>
     </div>
@@ -344,9 +345,27 @@ function renderProcessor(p) {{
     <div class='work-focus'><b>지금 하는 일</b><br>${{escapeHtml(p.focus)}}</div>
     <div class='detail-row'><b>화면/구역</b><br>${{escapeHtml(p.screen_area)}}</div>
     <div class='detail-row'><b>세부 작업</b><br>${{escapeHtml(p.detail)}}</div>
-    <div class='detail-row'><b>경과</b> ${{escapeHtml(p.elapsed_minutes)}}분 · <b>마지막 확인</b> <span class='minute-stamp'>${{escapeHtml(p.last_checked_at)}}</span></div>
+    <div class='detail-row'><b>경과</b> <span class='elapsed-label' data-started-at='${{escapeHtml(p.started_at)}}' data-elapsed-seconds='${{escapeHtml(p.elapsed_seconds)}}'>${{formatElapsed(p.elapsed_seconds)}}</span> · <b>마지막 확인</b> <span class='minute-stamp'>${{escapeHtml(p.last_checked_at)}}</span></div>
     <div class='detail-row'><b>근거</b><br>${{escapeHtml(p.evidence)}}</div>
   </article>`;
+}}
+function formatElapsed(totalSeconds) {{
+  const seconds = Math.max(0, Number(totalSeconds) || 0);
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return `${{minutes}}분 ${{String(rest).padStart(2, '0')}}초`;
+}}
+function tickElapsedLabels() {{
+  document.querySelectorAll('.elapsed-label').forEach(function(el) {{
+    const startedAt = Date.parse(el.dataset.startedAt);
+    if (!Number.isNaN(startedAt)) {{
+      el.textContent = formatElapsed(Math.floor((Date.now() - startedAt) / 1000));
+      return;
+    }}
+    const base = Number(el.dataset.elapsedSeconds) || 0;
+    el.dataset.elapsedSeconds = String(base + 1);
+    el.textContent = formatElapsed(base + 1);
+  }});
 }}
 async function refreshOpsSummary() {{
   const pill = document.getElementById('live-pill');
@@ -363,7 +382,9 @@ async function refreshOpsSummary() {{
     pill.style.color = '#fca5a5';
   }}
 }}
-setInterval(refreshOpsSummary, 60000);
+tickElapsedLabels();
+setInterval(tickElapsedLabels, 1000);
+setInterval(refreshOpsSummary, 5000);
 </script>"""
     return page_shell("운영 핵심 상태판", body)
 

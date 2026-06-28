@@ -28,7 +28,7 @@ def test_ops_summary_reports_processor_level_realtime_work(tmp_path):
     assert data["gpu"]["status"] == "꺼짐"
     assert data["camera_gate"]["status"] == "대기"
     assert data["audit"]["status"] == "worker 상세 표시 검증 대기"
-    assert data["live_refresh_seconds"] == 60
+    assert data["live_refresh_seconds"] == 5
     assert data["last_checked_at"]
 
     processors = {item["id"]: item for item in data["processors"]}
@@ -55,5 +55,7 @@ def test_ops_page_renders_processor_cards_and_live_polling(tmp_path):
     assert "Worker / 구현자" in ops.text
     assert "화면/구역" in ops.text
     assert "세부 작업" in ops.text
-    assert "60초마다 API 확인" in ops.text
+    assert "화면 새로고침 없이 5초마다 확인" in ops.text
+    assert "setInterval(tickElapsedLabels, 1000)" in ops.text
+    assert "setInterval(refreshOpsSummary, 5000)" in ops.text
     assert "fetch('/api/ops/summary'" in ops.text
