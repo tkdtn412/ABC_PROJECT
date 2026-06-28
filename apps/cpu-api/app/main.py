@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -15,6 +16,7 @@ from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DB_PATH = ROOT / "runtime" / "abc_road_03.sqlite3"
+PROCESSOR_STATUS_PATH = ROOT / "runtime" / "processor_status.json"
 DEFAULT_PASSWORD = "RoadCCTV03!"
 APP_STARTED_AT = datetime.now(timezone.utc)
 
@@ -224,78 +226,103 @@ def minutes_between(start: datetime, end: datetime | None = None) -> int:
     return max(0, int((end - start).total_seconds() // 60))
 
 
-def current_ops_summary() -> dict[str, Any]:
+def load_processor_status() -> dict[str, Any] | None:
+    if not PROCESSOR_STATUS_PATH.exists():
+        return None
+    try:
+        data = json.loads(PROCESSOR_STATUS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    processors = data.get("processors")
+    if not isinstance(processors, list) or not processors:
+        return None
+    return data
+
+
+def fallback_ops_summary() -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     server_minutes = minutes_between(APP_STARTED_AT, now)
     server_seconds = max(0, int((now - APP_STARTED_AT).total_seconds()))
     detail_checked_at = now.replace(second=0, microsecond=0).isoformat()
-    worker_elapsed = max(1, server_minutes)
     processors = [
         {
             "id": "manager",
             "name": "Manager / 지휘자",
-            "state": "직접 작업 중",
-            "focus": "사용자 요청을 운영 상태판 구현 작업으로 확정하고 우선순위를 worker 상세 가시화로 고정",
-            "screen_area": "/ops 상단 현재 작업 카드와 프로세서별 실시간 작업 섹션",
-            "detail": "프로세서별 역할, 현재 위치, 경과 시간, 마지막 분 단위 확인 시각을 한 화면에서 보이도록 지시/검증",
+            "state": "주의: 자동 작업 루프 미확인",
+            "focus": "background_processor 상태 파일이 아직 없어서 서버 자체 상태만 표시",
+            "screen_area": "/ops, runtime/processor_status.json",
+            "detail": "실제 Worker/Auditor 상태를 과장하지 않기 위해 자동 작업 루프 확인 전에는 대기/미확인으로 표시",
             "started_at": APP_STARTED_AT.isoformat(),
             "elapsed_minutes": server_minutes,
             "elapsed_seconds": server_seconds,
             "last_checked_at": detail_checked_at,
-            "evidence": "CPU API 서버와 운영 상태판 응답 기준",
+            "evidence": "processor_status.json 없음",
         },
         {
             "id": "worker",
             "name": "Worker / 구현자",
-            "state": "직접 작업 중",
-            "focus": "작업 현황 대시보드에 worker가 지금 만지는 정확한 화면·구역·목표를 표시",
-            "screen_area": "/ops > 프로세서별 실시간 작업 > Worker 카드 및 상세 행",
-            "detail": "단순히 ‘로그인 화면 작업’이 아니라 ‘운영 상태판의 worker 카드에서 현재 세부 작업 위치/경과/마지막 확인’을 보여주는 UI와 API를 구현",
+            "state": "작업 루프 미확인",
+            "focus": "상시 작업 프로세서 시작 대기 또는 상태 파일 미수신",
+            "screen_area": "scripts/background_processor.py",
+            "detail": "실제 실행 중인 Worker 근거가 없으면 ‘직접 작업 중’이라고 표시하지 않음",
             "started_at": APP_STARTED_AT.isoformat(),
-            "elapsed_minutes": worker_elapsed,
-            "elapsed_seconds": max(60, server_seconds),
+            "elapsed_minutes": server_minutes,
+            "elapsed_seconds": server_seconds,
             "last_checked_at": detail_checked_at,
-            "evidence": "분 단위 API 갱신: /api/ops/summary processors.worker",
+            "evidence": "runtime/processor_status.json 필요",
         },
         {
             "id": "watcher",
             "name": "Watcher / 감시자",
-            "state": "실시간 감시 준비",
-            "focus": "상태판이 5초마다 API를 다시 읽고, 경과 시간은 화면에서 1초마다 자동 증가하는지 확인",
+            "state": "서버 화면 갱신 중",
+            "focus": "브라우저가 5초마다 API를 다시 읽음",
             "screen_area": "/ops 브라우저 실시간 갱신 스크립트",
-            "detail": "전체 페이지 새로고침 없이 프로세서 카드만 갱신; 경과 시간은 로컬 타이머로 초 단위 변경; 실패 시 오류 문구 표시",
+            "detail": "화면 자동 갱신은 Worker가 계속 눌러주는 것이 아니라 브라우저 fetch가 수행",
             "started_at": APP_STARTED_AT.isoformat(),
             "elapsed_minutes": server_minutes,
             "elapsed_seconds": server_seconds,
             "last_checked_at": detail_checked_at,
-            "evidence": "브라우저 setInterval: 1초 경과 타이머 + 5초 API fetch",
+            "evidence": "setInterval(refreshOpsSummary, 5000)",
         },
         {
             "id": "auditor",
             "name": "Auditor / 검증자",
-            "state": "검증 대기",
-            "focus": "사용자에게 보이는 /ops 화면과 JSON API가 같은 세부 작업을 말하는지 확인",
-            "screen_area": "테스트: tests/api/test_ops_summary.py, /ops HTML",
-            "detail": "worker 세부 작업 문구, 분 단위 갱신 표기, 체크표시 오용 여부를 검증 대상으로 둠",
+            "state": "자동 검증 루프 미확인",
+            "focus": "상태 파일 생성 후 테스트/API/화면 응답으로 검증 결과 표시",
+            "screen_area": "tests/api/test_ops_summary.py, /api/ops/summary, /ops",
+            "detail": "검증 결과가 없으면 통과로 표시하지 않음",
             "started_at": APP_STARTED_AT.isoformat(),
             "elapsed_minutes": server_minutes,
             "elapsed_seconds": server_seconds,
             "last_checked_at": detail_checked_at,
-            "evidence": "pytest + HTTP smoke test 예정",
+            "evidence": "background processor audit 결과 대기",
         },
     ]
     return {
-        "current_work": "작업 현황 대시보드: worker 세부 작업 실시간 표시 구현",
-        "status": "진행 중",
+        "source": "fallback",
+        "current_work": "상시 Worker/Auditor 상태 확인 대기",
+        "status": "주의: 자동 작업 루프 미확인",
         "user_action_required": "없음",
         "last_checked_at": detail_checked_at,
         "live_refresh_seconds": 5,
         "gpu": {"status": "꺼짐", "remaining_minutes": 0},
         "camera_gate": {"status": "대기", "target": "1920x1080 30fps"},
-        "audit": {"status": "worker 상세 표시 검증 대기"},
+        "audit": {"status": "자동 검증 루프 미확인"},
         "processors": processors,
         "links": {"operator": "/operator", "ops": "/ops", "api": "/api/ops/summary"},
     }
+
+
+def current_ops_summary() -> dict[str, Any]:
+    status = load_processor_status()
+    if status is None:
+        return fallback_ops_summary()
+    status.setdefault("last_checked_at", status.get("updated_at") or utc_now())
+    status.setdefault("live_refresh_seconds", 5)
+    status.setdefault("links", {"operator": "/operator", "ops": "/ops", "api": "/api/ops/summary"})
+    return status
 
 
 def processor_card_html(processor: dict[str, Any]) -> str:
@@ -324,11 +351,11 @@ def ops_page(user: dict[str, Any]) -> str:
     <div class='card'><div class='label'>마지막 분 단위 확인</div><div class='value' id='last-checked'>{summary['last_checked_at']}</div></div>
   </section>
   <section class='grid'>
-    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ worker 세부 작업 표시 구현 진행 · {summary['last_checked_at']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
-    <div class='panel'><h2>상세 검증판 요약</h2><p>worker가 어느 화면의 어느 구역을 얼마 동안 작업 중인지 분 단위로 표시합니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다.</p></div>
+    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ {summary['current_work']} · {summary['last_checked_at']}</li><li>▶ Auditor: {summary['audit']['status']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
+    <div class='panel'><h2>상세 검증판 요약</h2><p>Worker 상태는 background processor 상태 파일과 API/테스트 검증 결과에 근거해 표시합니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다. 근거가 없으면 작업 중으로 표시하지 않습니다.</p></div>
     <div class='panel wide'>
       <h2>프로세서별 실시간 작업 <span class='live-pill' id='live-pill'>화면 새로고침 없이 5초마다 확인 · 경과는 1초마다 변경</span></h2>
-      <p class='label'>worker는 “로그인 화면 작업” 같은 큰 제목이 아니라 실제 작업 화면/구역/세부 변경/경과 시간을 표시합니다.</p>
+      <p class='label'>대시보드는 상태 파일/API/검증 결과에 근거한 실시간 사실만 표시하며, 근거 없는 “작업 중” 표시는 하지 않습니다.</p>
       <div class='processor-grid' id='processor-grid'>{processor_cards}</div>
     </div>
   </section>
