@@ -6,7 +6,7 @@ import json
 import os
 import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from pydantic import BaseModel
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DB_PATH = ROOT / "runtime" / "abc_road_03.sqlite3"
 PROCESSOR_STATUS_PATH = ROOT / "runtime" / "processor_status.json"
+KST = timezone(timedelta(hours=9))
 DEFAULT_PASSWORD = "RoadCCTV03!"
 APP_STARTED_AT = datetime.now(timezone.utc)
 
@@ -37,6 +38,22 @@ class LoginPayload(BaseModel):
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def format_kst(value: Any) -> str:
+    if not value:
+        return "시간 정보 없음"
+    text = str(value)
+    if text.startswith("자동 작업") or text.startswith("상시 작업"):
+        return text
+    try:
+        normalized = text.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S KST")
+    except ValueError:
+        return text
 
 
 def password_hash(password: str, salt: str | None = None) -> tuple[str, str]:
@@ -342,24 +359,26 @@ def processor_card_html(processor: dict[str, Any]) -> str:
         <div class='work-focus'><b>지금 하는 일</b><br>{processor['focus']}</div>
         <div class='detail-row'><b>화면/구역</b><br>{processor['screen_area']}</div>
         <div class='detail-row'><b>세부 작업</b><br>{processor['detail']}</div>
-        <div class='detail-row'><b>경과</b> <span class='elapsed-label' data-started-at='{processor['started_at']}' data-elapsed-seconds='{processor['elapsed_seconds']}'>{processor['elapsed_minutes']}분</span> · <b>마지막 확인</b> <span class='minute-stamp'>{processor['last_checked_at']}</span></div>
+        <div class='detail-row'><b>경과</b> <span class='elapsed-label' data-started-at='{processor['started_at']}' data-elapsed-seconds='{processor['elapsed_seconds']}'>{processor['elapsed_minutes']}분</span> · <b>마지막 확인</b> <span class='minute-stamp'>{format_kst(processor['last_checked_at'])}</span></div>
         <div class='detail-row'><b>근거</b><br>{processor['evidence']}</div>
       </article>"""
 
 def ops_page(user: dict[str, Any]) -> str:
     summary = current_ops_summary()
+    last_checked_display = format_kst(summary["last_checked_at"])
+    task_end_display = format_kst(summary["task_estimated_end_at"])
     processor_cards = "\n".join(processor_card_html(p) for p in summary["processors"])
     body = f"""
 <header><strong>운영 핵심 상태판</strong><span>{user['display_name']} · <a href='/operator'>관제 화면</a> · <a href='/api/ops/summary'>상태 API</a> · <a href='/logout'>로그아웃</a></span></header>
 <main>
   <section class='cards'>
     <div class='card'><div class='label'>지금 실제로 하는 일</div><div class='value' id='current-work'>{summary['current_work']}</div></div>
-    <div class='card'><div class='label'>전환 예정 시각</div><div class='value' id='task-end'>{summary['task_estimated_end_at']}</div></div>
+    <div class='card'><div class='label'>전환 예정 시각</div><div class='value' id='task-end'>{task_end_display}</div></div>
     <div class='card'><div class='label'>다음 작업</div><div class='value' id='next-work'>{summary['next_work']}</div></div>
-    <div class='card'><div class='label'>마지막 분 단위 확인</div><div class='value' id='last-checked'>{summary['last_checked_at']}</div></div>
+    <div class='card'><div class='label'>마지막 분 단위 확인</div><div class='value' id='last-checked'>{last_checked_display}</div></div>
   </section>
   <section class='grid'>
-    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ {summary['current_work']} · {summary['last_checked_at']}</li><li>▶ 전환 예정: {summary['task_estimated_end_at']}</li><li>○ 다음 작업: {summary['next_work']}</li><li>▶ Auditor: {summary['audit']['status']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
+    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ {summary['current_work']} · {last_checked_display}</li><li>▶ 전환 예정: {task_end_display}</li><li>○ 다음 작업: {summary['next_work']}</li><li>▶ Auditor: {summary['audit']['status']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
     <div class='panel'><h2>상세 검증판 요약</h2><p>Worker 상태는 background processor 상태 파일과 API/테스트 검증 결과에 근거해 표시합니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다. 근거가 없으면 작업 중으로 표시하지 않습니다.</p></div>
     <div class='panel wide'>
       <h2>프로세서별 실시간 작업 <span class='live-pill' id='live-pill'>화면 새로고침 없이 5초마다 확인 · 경과는 1초마다 변경</span></h2>
@@ -372,6 +391,18 @@ def ops_page(user: dict[str, Any]) -> str:
 function escapeHtml(value) {{
   return String(value).replace(/[&<>"']/g, function(ch) {{ return {{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]; }});
 }}
+function formatKst(value) {{
+  if (!value) return '시간 정보 없음';
+  const text = String(value);
+  if (text.startsWith('자동 작업') || text.startsWith('상시 작업')) return text;
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) return text;
+  const parts = new Intl.DateTimeFormat('sv-SE', {{
+    timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+  }}).format(date);
+  return parts + ' KST';
+}}
 function renderProcessor(p) {{
   const badgeClass = (p.state.includes('작업') || p.state.includes('감시')) ? 'live' : 'wait';
   return `<article class='processor-card' data-processor='${{escapeHtml(p.id)}}'>
@@ -380,7 +411,7 @@ function renderProcessor(p) {{
     <div class='work-focus'><b>지금 하는 일</b><br>${{escapeHtml(p.focus)}}</div>
     <div class='detail-row'><b>화면/구역</b><br>${{escapeHtml(p.screen_area)}}</div>
     <div class='detail-row'><b>세부 작업</b><br>${{escapeHtml(p.detail)}}</div>
-    <div class='detail-row'><b>경과</b> <span class='elapsed-label' data-started-at='${{escapeHtml(p.started_at)}}' data-elapsed-seconds='${{escapeHtml(p.elapsed_seconds)}}'>${{formatElapsed(p.elapsed_seconds)}}</span> · <b>마지막 확인</b> <span class='minute-stamp'>${{escapeHtml(p.last_checked_at)}}</span></div>
+    <div class='detail-row'><b>경과</b> <span class='elapsed-label' data-started-at='${{escapeHtml(p.started_at)}}' data-elapsed-seconds='${{escapeHtml(p.elapsed_seconds)}}'>${{formatElapsed(p.elapsed_seconds)}}</span> · <b>마지막 확인</b> <span class='minute-stamp'>${{escapeHtml(formatKst(p.last_checked_at))}}</span></div>
     <div class='detail-row'><b>근거</b><br>${{escapeHtml(p.evidence)}}</div>
   </article>`;
 }}
@@ -409,11 +440,11 @@ async function refreshOpsSummary() {{
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     document.getElementById('current-work').textContent = data.current_work;
-    document.getElementById('task-end').textContent = data.task_estimated_end_at;
+    document.getElementById('task-end').textContent = formatKst(data.task_estimated_end_at);
     document.getElementById('next-work').textContent = data.next_work;
-    document.getElementById('last-checked').textContent = data.last_checked_at;
+    document.getElementById('last-checked').textContent = formatKst(data.last_checked_at);
     document.getElementById('processor-grid').innerHTML = data.processors.map(renderProcessor).join('');
-    pill.textContent = '실시간 갱신 완료 · ' + data.last_checked_at;
+    pill.textContent = '실시간 갱신 완료 · ' + formatKst(data.last_checked_at);
     pill.style.color = '#86efac';
   }} catch (err) {{
     pill.textContent = '실시간 갱신 오류 · 네트워크/API 확인 필요';

@@ -55,6 +55,10 @@ def now_dt() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def kst_display(value: datetime) -> str:
+    return value.astimezone(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S KST")
+
+
 def now_iso() -> str:
     return now_dt().isoformat()
 
@@ -166,7 +170,7 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
                 "state": "상시 지휘 중",
                 "focus": "사용자 요청이 없어도 backlog에서 다음 성과 작업을 선택하고 Worker에게 연결",
                 "screen_area": "/ops 상단 현재 작업 카드와 프로세서별 실시간 작업 섹션",
-                "detail": f"현재 슬롯 {cycle_in_slot}/{TASK_SLOT_CYCLES}; 현재={current_task}; 다음={next_task}; 전환 예정={estimated_end.isoformat()}",
+                "detail": f"현재 슬롯 {cycle_in_slot}/{TASK_SLOT_CYCLES}; 현재={current_task}; 다음={next_task}; 전환 예정={kst_display(estimated_end)}",
                 "started_at": task_started.isoformat(),
                 "elapsed_minutes": max(0, int((checked_dt - task_started).total_seconds() // 60)),
                 "elapsed_seconds": max(0, int((checked_dt - task_started).total_seconds())),

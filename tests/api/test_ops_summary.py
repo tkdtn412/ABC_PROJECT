@@ -111,6 +111,8 @@ def test_ops_page_renders_processor_cards_and_live_polling(tmp_path):
     assert "화면 새로고침 없이 5초마다 확인" in ops.text
     assert "전환 예정 시각" in ops.text
     assert "다음 작업" in ops.text
+    assert "KST" in ops.text
+    assert "T18:00:00+00:00" not in ops.text
     assert "setInterval(tickElapsedLabels, 1000)" in ops.text
     assert "setInterval(refreshOpsSummary, 5000)" in ops.text
     assert "fetch('/api/ops/summary'" in ops.text
