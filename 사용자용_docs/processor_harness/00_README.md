@@ -29,3 +29,9 @@
 ## 문서충돌 방지
 
 `plan_0_3.md` is the single planning source. `processor_harness/` is the only processor execution layer. If another document conflicts, processors must stop and report instead of merging silently.
+
+<!-- HARNESS-AUTO-REFRESHED -->
+
+## 자동 갱신 기준
+
+Manager Loop는 이 디렉터리의 autonomous_backlog.json을 우선 읽고, 모든 작업은 plan_0_3.md의 결정 로그와 충돌하지 않아야 한다.
