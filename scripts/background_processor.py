@@ -333,9 +333,10 @@ def update_once() -> dict[str, Any]:
             achievements.append(item)
 
     blockers = [
-        "카메라 목표 게이트는 실제 /cctv-live 화면 기준 1920×1080 / 30fps / 중복 0 / 순서역전 0 / 지연 100ms 이하를 연속 통과해야 완료",
-        "GPU 서버는 아직 생성/승인 대기 상태이므로 GPU 작업은 건너뜀",
-        "현재 카메라는 노트북 1대 기준으로 계획하며 다중 카메라 실측은 나중에 진행",
+        "최종 기준 문서는 사용자용_docs/0.2ver_계획서.md와 사용자용_docs/사용자용_0.2ver_계획서.md 두 개만 사용",
+        "새 하네스/프로세서 구성은 사용자의 다음 승인 전까지 문서 기준 동기화와 상태 표시까지만 수행",
+        "GPU 서버는 사용자 결정 전 시작하지 않으며 1회 최대 1시간 정책을 유지",
+        "카메라 목표 게이트는 실제 사용자 화면 기준 1920×1080 / 30fps / 중복 0 / 순서역전 0 / 지연 100ms 이하를 연속 통과해야 완료",
     ]
     if not dashboard_running:
         blockers.append("진행상황 대시보드 포트 9520이 아직 열려 있지 않음")
@@ -347,21 +348,25 @@ def update_once() -> dict[str, Any]:
     project.update(
         {
             "project": PROJECT_NAME,
-            "phase": "camera-user-view-gate-verification",
-            "active_mode": "local_laptop_only_isolated",
+            "phase": "0.2-document-baseline-and-safe-harness-standby",
+            "active_mode": "cpu_always_open_gpu_user_controlled",
             "admin_dashboard_url_local": "http://127.0.0.1:9620",
-            "legacy_project_policy": "ignore /home/jjy_laptop/hrd/ABC_PROJECT/project_file processes, ports, tunnels, and dashboard design",
+            "source_of_truth_docs": [
+                "사용자용_docs/0.2ver_계획서.md",
+                "사용자용_docs/사용자용_0.2ver_계획서.md",
+            ],
+            "legacy_project_policy": "ignore removed/deprecated ai_docs, old wireframe/processor docs, old local-only assumptions, and older ABC_PROJECT ports/tunnels",
             "overall_status": "working" if dashboard_running else "blocked",
-            "current_work_ko": "카메라 게이트 관제 유지 + YOLO CPU/fallback 검출 파이프라인 사전작업 할당",
-            "verification_policy": "모든 processor/worker 판단은 코드/API만이 아니라 실제 user-facing dashboard route와 브라우저 화면 기준 smoke/visual 검증을 포함해야 함",
+            "current_work_ko": "최종 문서 기준 동기화 + 안전한 CPU 대시보드/작업현황 상태 표시",
+            "verification_policy": "새 기준은 지도 먼저·지도 옆 영상/이벤트/AI 추천 관할·관제사 최종 선택 기록이며 완료 주장은 실제 사용자 화면과 지표 검증 후만 가능",
             "progress_percent": max(int(project.get("progress_percent") or 0), 25),
             "last_3h_achievements": achievements[-8:],
             "next_actions": [
-                "YOLO CPU/fallback 검출 파이프라인을 실제 이벤트 생성 경로에 연결하고 /model·/api/dashboard-state에 준비/실행 상태를 노출",
-                "모델 파일이 없으면 not_configured로 유지하되, 모델 경로 설정·파일 존재·의존성·실추론 활성 여부를 한국어 대시보드에 명확히 표시",
-                "노트북 sender가 scripts/c920_stream_sender.py / /api/cctv/mjpeg-upload로 실제 전환됐는지 endpoint 로그와 live-state로 확인",
-                "실제 /cctv-live 브라우저 화면에서 frame_id 순서, display FPS, latency, duplicate/out-of-order를 10초 이상 반복 검증",
-                "관리자 대시보드/작업 현황 대시보드는 코드 변경 후 실제 렌더 화면을 열어 문구와 상태가 맞는지 확인",
+                "사용자 승인 시 새 하네스 구성안을 두 최종 문서 기준으로 설계",
+                "지도 우선 관제 UI와 지도 옆 선택 패널 구현 범위를 확정",
+                "직원 DB 계정 seed, 이벤트 처리 이력, 오탐/미탐 feedback schema를 실제 DB/API로 연결",
+                "GPU 사용 요청이 있을 때만 1시간 제한과 비용 표시를 포함해 GPU/media worker를 시작",
+                "실제 사용자 화면에서 카메라 gate 지표를 반복 검증하기 전까지 카메라 완료로 보고하지 않음",
             ],
             "blockers": blockers,
             "updated_at": ts,
@@ -378,29 +383,29 @@ def update_once() -> dict[str, Any]:
     manager.update(
         {
             "state": "working",
-            "task": "실제 9620/9520 대시보드 화면 기준 카메라 게이트와 작업 현황을 관제",
+            "task": "최종 두 문서 기준으로 CPU 대시보드/작업현황을 안전하게 유지하고, 새 하네스 시작은 사용자 결정 전 대기",
             "last_heartbeat": ts,
         }
     )
     role_defaults = {
         "backendworker": {
-            "state": "covered_by_manager",
-            "task": "YOLO CPU/fallback 검출 파이프라인 연결을 manager/Codex 기능 개발 루프에 할당: 모델 경로/파일/의존성 상태 표시, 실제 이벤트 생성 경로 연결, 테스트 검증",
+            "state": "standby_pending_user_decision",
+            "task": "사용자 승인 후 직원 계정/이벤트/관할/오탐·미탐 feedback DB/API를 두 최종 문서 기준으로 구현",
             "last_heartbeat": ts,
         },
         "visionworker": {
-            "state": "integrated_verification",
-            "task": "스크린샷/브라우저 실제 화면 기준 검증이 필요할 때 manager 검증 루프에 포함",
+            "state": "standby_pending_camera_gpu_decision",
+            "task": "GPU/카메라 작업은 사용자 승인 전 대기; 기존 이벤트 검토와 feedback 기록은 CPU에서 가능하도록 설계",
             "last_heartbeat": ts,
         },
         "dashboardworker": {
-            "state": "integrated_verification",
-            "task": "작업 현황/관리자 화면 변경은 실제 렌더된 dashboard route 기준으로 검증",
+            "state": "standby_pending_user_decision",
+            "task": "지도 먼저·지도 옆 영상/이벤트/AI 추천 관할 패널 구현은 사용자 승인 후 진행",
             "last_heartbeat": ts,
         },
         "qaworker": {
-            "state": "integrated_verification",
-            "task": "py_compile·unittest·smoke와 실제 브라우저 화면 검증 기준을 manager 작업에 통합",
+            "state": "standby_pending_user_decision",
+            "task": "새 작업 시작 후 실제 사용자 화면/API/프로세스/카메라 gate 기준으로 검증",
             "last_heartbeat": ts,
         },
     }
