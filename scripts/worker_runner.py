@@ -148,6 +148,29 @@ def safe_patch(task: dict[str, Any]) -> dict[str, Any]:
     return {"modified_files": sorted(set(modified)), "message": "safe_patch 적용 완료"}
 
 
+def append_text_once(task: dict[str, Any]) -> dict[str, Any]:
+    path = assert_allowed_project_path(str(task["path"]))
+    marker = str(task["marker"])
+    text_to_append = str(task["text"])
+    before = path.read_text(encoding="utf-8") if path.exists() else ""
+    if marker in before:
+        return {"modified_files": [], "message": "이미 반영됨"}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    separator = "" if before.endswith("\n") or not before else "\n"
+    path.write_text(before + separator + text_to_append, encoding="utf-8")
+    return {"modified_files": [rel(path)], "message": "append_text_once 적용 완료"}
+
+
+def write_file_task(task: dict[str, Any]) -> dict[str, Any]:
+    path = assert_allowed_project_path(str(task["path"]))
+    overwrite = bool(task.get("overwrite", False))
+    if path.exists() and not overwrite:
+        return {"modified_files": [], "message": "파일 존재: overwrite=False로 건너뜀"}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(str(task["content"]), encoding="utf-8")
+    return {"modified_files": [rel(path)], "message": "write_file 적용 완료"}
+
+
 def verify_task(task: dict[str, Any]) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     if task.get("run_pytest", True):
@@ -209,9 +232,10 @@ def write_status(state: str, task: dict[str, Any] | None, result: dict[str, Any]
             "패치는 고유 문자열 1개에만 적용",
             "기본 검증은 pytest -q",
             "auto_commit 작업만 git push 허용",
+            "지원 작업 타입: safe_patch, append_text_once, write_file",
             "GPU/비용/외부 배포/대량 변경은 승인 없이는 수행하지 않음",
         ],
-        "note": "현재는 제한적 자동 개발자: 큐에 명시된 안전 패치/검증/커밋 작업을 수행. 범용 자율 설계·대규모 구현은 아직 아님.",
+        "note": "현재는 제한적 자동 개발자: 큐에 명시된 안전 패치/문서 추가/파일 생성/검증/커밋 작업을 수행. 범용 자율 설계·대규모 구현은 아직 아님.",
     }
     atomic_write_json(STATUS_PATH, status)
 
@@ -222,6 +246,10 @@ def execute_task(task: dict[str, Any]) -> dict[str, Any]:
         action = append_autonomous_log(task)
     elif task_type == "safe_patch":
         action = safe_patch(task)
+    elif task_type == "append_text_once":
+        action = append_text_once(task)
+    elif task_type == "write_file":
+        action = write_file_task(task)
     else:
         raise ValueError(f"지원하지 않는 작업 유형: {task_type}")
     verification = verify_task(task)

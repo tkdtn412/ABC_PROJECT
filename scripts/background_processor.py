@@ -251,7 +251,7 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
                 "elapsed_minutes": 0,
                 "elapsed_seconds": 0,
                 "last_checked_at": str(worker_runner.get("updated_at") or checked),
-                "evidence": "유일한 자동 파일 수정 프로세스. 현재 안전 범위는 문서 산출물과 runtime 상태 파일로 제한",
+                "evidence": "유일한 자동 파일 수정 프로세스. 현재 안전 범위는 문서 산출물, 테스트, CPU API, scripts, runtime 상태 파일로 제한",
             },
             {
                 "id": "watcher",

@@ -1,0 +1,73 @@
+import importlib.util
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+MANAGER_PATH = ROOT / "scripts" / "manager_loop.py"
+WORKER_PATH = ROOT / "scripts" / "worker_runner.py"
+
+
+def load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_manager_seeds_real_automation_backlog_when_no_pending_items(tmp_path):
+    manager = load_module(MANAGER_PATH, "manager_loop_under_test")
+    completed_queue = [
+        {"id": item["id"], "status": "done"}
+        for item in manager.AUTOMATION_SEED_BACKLOG[:1]
+    ]
+
+    seeded = manager.ensure_automation_backlog([], completed_queue)
+
+    assert seeded, "Manager must create new implementation backlog instead of idling forever"
+    assert seeded[0]["status"] == "pending"
+    assert seeded[0]["type"] in {"append_text_once", "safe_patch", "write_file"}
+    assert "automation" in seeded[0]["id"]
+    assert seeded[0]["run_pytest"] is True
+    assert seeded[0]["auto_commit"] is True
+
+
+def test_worker_runner_supports_append_text_once_and_write_file(tmp_path, monkeypatch):
+    worker = load_module(WORKER_PATH, "worker_runner_under_test")
+    monkeypatch.setattr(worker, "ROOT", tmp_path)
+    monkeypatch.setattr(worker, "AUTONOMOUS_LOG_PATH", tmp_path / "사용자용_docs" / "worker_runner_autonomous_log.md")
+
+    target = tmp_path / "사용자용_docs" / "automation.md"
+    append_task = {
+        "id": "automation-doc-append",
+        "title": "append once",
+        "type": "append_text_once",
+        "path": "사용자용_docs/automation.md",
+        "marker": "<!-- AUTO-AUTONOMY-SECTION -->",
+        "text": "\n<!-- AUTO-AUTONOMY-SECTION -->\n자동화 구조 문서\n",
+        "run_pytest": False,
+        "auto_commit": False,
+    }
+
+    first = worker.execute_task(append_task)
+    second = worker.execute_task(append_task)
+
+    text = target.read_text(encoding="utf-8")
+    assert text.count("AUTO-AUTONOMY-SECTION") == 1
+    assert first["message"] == "append_text_once 적용 완료"
+    assert second["message"] == "이미 반영됨"
+
+    write_task = {
+        "id": "automation-file-write",
+        "title": "write file",
+        "type": "write_file",
+        "path": "사용자용_docs/generated_backlog.md",
+        "content": "# 자동 생성 backlog\n",
+        "overwrite": False,
+        "run_pytest": False,
+        "auto_commit": False,
+    }
+    result = worker.execute_task(write_task)
+    assert result["modified_files"] == ["사용자용_docs/generated_backlog.md"]
+    assert (tmp_path / "사용자용_docs" / "generated_backlog.md").read_text(encoding="utf-8") == "# 자동 생성 backlog\n"
