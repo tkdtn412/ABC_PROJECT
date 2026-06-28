@@ -305,6 +305,10 @@ def fallback_ops_summary() -> dict[str, Any]:
         "current_work": "상시 Worker/Auditor 상태 확인 대기",
         "status": "주의: 자동 작업 루프 미확인",
         "user_action_required": "없음",
+        "task_started_at": detail_checked_at,
+        "task_estimated_end_at": "자동 작업 루프 시작 후 산정",
+        "next_work": "background_processor 시작 후 backlog에서 자동 선택",
+        "current_goal": "상시 Worker/Auditor 상태 파일 수신",
         "last_checked_at": detail_checked_at,
         "live_refresh_seconds": 5,
         "gpu": {"status": "꺼짐", "remaining_minutes": 0},
@@ -320,6 +324,10 @@ def current_ops_summary() -> dict[str, Any]:
     if status is None:
         return fallback_ops_summary()
     status.setdefault("last_checked_at", status.get("updated_at") or utc_now())
+    status.setdefault("task_started_at", status.get("updated_at") or utc_now())
+    status.setdefault("task_estimated_end_at", "상시 작업 - 전환 예정 미확인")
+    status.setdefault("next_work", "다음 작업 미확인")
+    status.setdefault("current_goal", status.get("current_work", "상태 확인"))
     status.setdefault("live_refresh_seconds", 5)
     status.setdefault("links", {"operator": "/operator", "ops": "/ops", "api": "/api/ops/summary"})
     return status
@@ -345,13 +353,13 @@ def ops_page(user: dict[str, Any]) -> str:
 <header><strong>운영 핵심 상태판</strong><span>{user['display_name']} · <a href='/operator'>관제 화면</a> · <a href='/api/ops/summary'>상태 API</a> · <a href='/logout'>로그아웃</a></span></header>
 <main>
   <section class='cards'>
-    <div class='card'><div class='label'>지금 실제로 하는 일</div><div class='value'>{summary['current_work']}</div></div>
-    <div class='card'><div class='label'>GPU</div><div class='value status-warn'>{summary['gpu']['status']}</div></div>
-    <div class='card'><div class='label'>카메라 Gate</div><div class='value'>{summary['camera_gate']['status']}</div></div>
+    <div class='card'><div class='label'>지금 실제로 하는 일</div><div class='value' id='current-work'>{summary['current_work']}</div></div>
+    <div class='card'><div class='label'>전환 예정 시각</div><div class='value' id='task-end'>{summary['task_estimated_end_at']}</div></div>
+    <div class='card'><div class='label'>다음 작업</div><div class='value' id='next-work'>{summary['next_work']}</div></div>
     <div class='card'><div class='label'>마지막 분 단위 확인</div><div class='value' id='last-checked'>{summary['last_checked_at']}</div></div>
   </section>
   <section class='grid'>
-    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ {summary['current_work']} · {summary['last_checked_at']}</li><li>▶ Auditor: {summary['audit']['status']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
+    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ {summary['current_work']} · {summary['last_checked_at']}</li><li>▶ 전환 예정: {summary['task_estimated_end_at']}</li><li>○ 다음 작업: {summary['next_work']}</li><li>▶ Auditor: {summary['audit']['status']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
     <div class='panel'><h2>상세 검증판 요약</h2><p>Worker 상태는 background processor 상태 파일과 API/테스트 검증 결과에 근거해 표시합니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다. 근거가 없으면 작업 중으로 표시하지 않습니다.</p></div>
     <div class='panel wide'>
       <h2>프로세서별 실시간 작업 <span class='live-pill' id='live-pill'>화면 새로고침 없이 5초마다 확인 · 경과는 1초마다 변경</span></h2>
@@ -400,6 +408,9 @@ async function refreshOpsSummary() {{
     const res = await fetch('/api/ops/summary', {{cache:'no-store'}});
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
+    document.getElementById('current-work').textContent = data.current_work;
+    document.getElementById('task-end').textContent = data.task_estimated_end_at;
+    document.getElementById('next-work').textContent = data.next_work;
     document.getElementById('last-checked').textContent = data.last_checked_at;
     document.getElementById('processor-grid').innerHTML = data.processors.map(renderProcessor).join('');
     pill.textContent = '실시간 갱신 완료 · ' + data.last_checked_at;

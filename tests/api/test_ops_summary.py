@@ -48,8 +48,12 @@ def test_ops_summary_uses_real_background_processor_status_file(tmp_path):
         json.dumps(
             {
                 "current_work": "운영 상태판 사실성 보정 및 자동 검증 루프 유지",
+                "current_goal": "대시보드 사실성 유지",
                 "status": "상시 자동 작업 중",
                 "updated_at": "2026-06-28T18:00:00+00:00",
+                "task_started_at": "2026-06-28T18:00:00+00:00",
+                "task_estimated_end_at": "2026-06-28T18:05:00+00:00",
+                "next_work": "다음 성과 작업",
                 "user_action_required": "없음",
                 "live_refresh_seconds": 5,
                 "gpu": {"status": "꺼짐", "remaining_minutes": 0},
@@ -85,6 +89,8 @@ def test_ops_summary_uses_real_background_processor_status_file(tmp_path):
     assert data["audit"]["status"] == "검증 통과"
     assert data["processors"][0]["state"] == "성과 작업 진행 중"
     assert data["last_checked_at"] == "2026-06-28T18:00:00+00:00"
+    assert data["task_estimated_end_at"] == "2026-06-28T18:05:00+00:00"
+    assert data["next_work"] == "다음 성과 작업"
 
 
 def test_ops_page_renders_processor_cards_and_live_polling(tmp_path):
@@ -103,6 +109,8 @@ def test_ops_page_renders_processor_cards_and_live_polling(tmp_path):
     assert "화면/구역" in ops.text
     assert "세부 작업" in ops.text
     assert "화면 새로고침 없이 5초마다 확인" in ops.text
+    assert "전환 예정 시각" in ops.text
+    assert "다음 작업" in ops.text
     assert "setInterval(tickElapsedLabels, 1000)" in ops.text
     assert "setInterval(refreshOpsSummary, 5000)" in ops.text
     assert "fetch('/api/ops/summary'" in ops.text

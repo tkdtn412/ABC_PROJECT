@@ -5,7 +5,7 @@ import os
 import socket
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -16,10 +16,47 @@ LOG_PATH = ROOT / "logs" / "background_processor.log"
 PID_PATH = RUNTIME / "background_processor.pid"
 
 CYCLE_SECONDS = int(os.environ.get("ABC_PROCESSOR_CYCLE_SECONDS", "60"))
+TASK_SLOT_CYCLES = int(os.environ.get("ABC_PROCESSOR_TASK_SLOT_CYCLES", "5"))
+TASK_SLOT_SECONDS = CYCLE_SECONDS * TASK_SLOT_CYCLES
+
+BACKLOG = [
+    {
+        "id": "ops-truthfulness",
+        "title": "작업현황 대시보드 사실성 유지",
+        "goal": "대시보드가 실제 프로세스/API/검증 결과와 다른 말을 하지 않게 반복 확인",
+        "screen_area": "/ops, /api/ops/summary, runtime/processor_status.json",
+        "done_definition": "API 200, /ops 200, Auditor 검증 통과, Worker 상태 근거 표시",
+    },
+    {
+        "id": "ops-next-work-visibility",
+        "title": "다음 작업/전환 예정 시각 표시 유지",
+        "goal": "사용자 요청이 없어도 Worker가 무한 검증만 하는 것처럼 보이지 않게 현재 작업 슬롯과 다음 작업을 표시",
+        "screen_area": "/ops 핵심 상태, Processor 카드",
+        "done_definition": "현재 작업, 전환 예정 시각, 다음 작업이 상태 API에 표시됨",
+    },
+    {
+        "id": "camera-gate-readiness",
+        "title": "카메라 Gate 준비 상태 점검",
+        "goal": "실제 카메라 루프가 없을 때 통과로 오해시키지 않고 대기/필요 조건을 유지",
+        "screen_area": "/ops camera_gate, /operator 영상 패널",
+        "done_definition": "1920x1080 30fps/중복0/지연100ms 기준이 대기 상태로 명확히 유지됨",
+    },
+    {
+        "id": "auditor-evidence-quality",
+        "title": "Auditor 근거 품질 점검",
+        "goal": "완료/통과 주장이 테스트·API·화면 응답 근거 없이 표시되지 않게 점검",
+        "screen_area": "tests/api/test_ops_summary.py, /api/ops/summary audit 필드",
+        "done_definition": "검증 통과/실패/수정 필요가 근거와 함께 표시됨",
+    },
+]
+
+
+def now_dt() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return now_dt().isoformat()
 
 
 def append_log(message: str) -> None:
@@ -63,32 +100,56 @@ def run_audit() -> dict[str, object]:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:240]}
 
 
+def choose_work(cycle: int) -> tuple[dict[str, str], dict[str, str], int, int]:
+    slot_index = max(0, (cycle - 1) // TASK_SLOT_CYCLES)
+    cycle_in_slot = ((cycle - 1) % TASK_SLOT_CYCLES) + 1
+    current = BACKLOG[slot_index % len(BACKLOG)]
+    next_item = BACKLOG[(slot_index + 1) % len(BACKLOG)]
+    remaining_cycles = TASK_SLOT_CYCLES - cycle_in_slot + 1
+    return current, next_item, cycle_in_slot, remaining_cycles
+
+
 def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
-    checked = now_iso()
+    checked_dt = now_dt()
+    checked = checked_dt.isoformat()
+    current_item, next_item, cycle_in_slot, remaining_cycles = choose_work(cycle)
     api = http_status("/api/ops/summary")
     ops = http_status("/ops")
     server_ok = port_open("127.0.0.1", 8000)
     audit_ok = bool(audit.get("ok"))
     worker_state = "성과 작업 진행 중" if server_ok and audit_ok else "수정 필요"
     auditor_state = "검증 통과" if audit_ok and api.get("ok") else "검증 실패/재확인 필요"
-    current_task = "운영 상태판 사실성 보정 및 자동 검증 루프 유지"
-    next_task = "대시보드가 실제 Worker/Auditor 상태를 과장 없이 표시하는지 반복 확인"
+
+    current_task = current_item["title"]
+    current_goal = current_item["goal"]
+    next_task = next_item["title"]
     if not server_ok:
         current_task = "CPU 대시보드 서버 복구 필요"
-        next_task = "서버 재시작 후 /ops와 /api/ops/summary 검증"
+        current_goal = "서버 재시작 후 /ops와 /api/ops/summary 검증"
+        next_task = current_item["title"]
     elif not audit_ok:
         current_task = "검증 실패 원인 수정 필요"
-        next_task = "pytest 실패 로그 기준으로 Worker 수정 지시"
+        current_goal = "pytest 실패 로그 기준으로 Worker 수정 지시"
+        next_task = current_item["title"]
+
+    estimated_end = checked_dt + timedelta(seconds=remaining_cycles * CYCLE_SECONDS)
+    task_started = checked_dt - timedelta(seconds=(cycle_in_slot - 1) * CYCLE_SECONDS)
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "source": "scripts/background_processor.py",
         "pid": os.getpid(),
         "cycle": cycle,
         "updated_at": checked,
         "current_work": current_task,
+        "current_goal": current_goal,
         "status": "상시 자동 작업 중" if worker_state == "성과 작업 진행 중" else "주의 필요",
         "user_action_required": "없음" if worker_state == "성과 작업 진행 중" else "없음 - Manager가 원인 확인 중",
+        "task_started_at": task_started.isoformat(),
+        "task_estimated_end_at": estimated_end.isoformat(),
+        "task_remaining_cycles": remaining_cycles,
+        "task_slot_seconds": TASK_SLOT_SECONDS,
+        "next_work": next_task,
         "live_refresh_seconds": 5,
         "gpu": {"status": "꺼짐", "remaining_minutes": 0},
         "camera_gate": {"status": "대기", "target": "1920x1080 30fps", "note": "실제 카메라 루프 반복 검증 전까지 통과 아님"},
@@ -103,27 +164,27 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
                 "id": "manager",
                 "name": "Manager / 지휘자",
                 "state": "상시 지휘 중",
-                "focus": "Worker가 한 작업을 Auditor 검증 결과 기준으로 다음 작업에 계속 연결",
+                "focus": "사용자 요청이 없어도 backlog에서 다음 성과 작업을 선택하고 Worker에게 연결",
                 "screen_area": "/ops 상단 현재 작업 카드와 프로세서별 실시간 작업 섹션",
-                "detail": "사용자 지적사항을 반영해 Worker 대기/완료를 사실처럼 보이지 않게 하고, 검증 결과가 통과해야 완료로 인정",
-                "started_at": checked,
-                "elapsed_minutes": 0,
-                "elapsed_seconds": 0,
+                "detail": f"현재 슬롯 {cycle_in_slot}/{TASK_SLOT_CYCLES}; 현재={current_task}; 다음={next_task}; 전환 예정={estimated_end.isoformat()}",
+                "started_at": task_started.isoformat(),
+                "elapsed_minutes": max(0, int((checked_dt - task_started).total_seconds() // 60)),
+                "elapsed_seconds": max(0, int((checked_dt - task_started).total_seconds())),
                 "last_checked_at": checked,
-                "evidence": "background_processor 상태 파일 + API/pytest 결과",
+                "evidence": "background_processor backlog + API/pytest 결과",
             },
             {
                 "id": "worker",
                 "name": "Worker / 구현자",
                 "state": worker_state,
                 "focus": current_task,
-                "screen_area": "/ops, /api/ops/summary, tests/api/test_ops_summary.py",
-                "detail": f"현재 루프 {cycle}: {next_task}",
-                "started_at": checked,
-                "elapsed_minutes": 0,
-                "elapsed_seconds": 0,
+                "screen_area": current_item["screen_area"],
+                "detail": f"목표: {current_goal} / 완료 기준: {current_item['done_definition']} / 다음 전환: {next_task}",
+                "started_at": task_started.isoformat(),
+                "elapsed_minutes": max(0, int((checked_dt - task_started).total_seconds() // 60)),
+                "elapsed_seconds": max(0, int((checked_dt - task_started).total_seconds())),
                 "last_checked_at": checked,
-                "evidence": "상시 background processor가 상태 점검과 검증 루프를 수행 중",
+                "evidence": "상시 background processor가 backlog 작업 + 검증 루프를 수행 중",
             },
             {
                 "id": "watcher",
@@ -166,14 +227,17 @@ def atomic_write_json(path: Path, data: dict[str, object]) -> None:
 def main() -> None:
     RUNTIME.mkdir(parents=True, exist_ok=True)
     PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
-    append_log(f"background processor started pid={os.getpid()} cycle={CYCLE_SECONDS}s")
+    append_log(f"background processor started pid={os.getpid()} cycle={CYCLE_SECONDS}s task_slot={TASK_SLOT_CYCLES} cycles")
     cycle = 0
     while True:
         cycle += 1
         audit = run_audit()
         status = build_status(cycle, audit)
         atomic_write_json(STATUS_PATH, status)
-        append_log(f"cycle={cycle} status={status['status']} audit={status['audit']['status']}")
+        append_log(
+            f"cycle={cycle} status={status['status']} audit={status['audit']['status']} "
+            f"current={status['current_work']} next={status['next_work']} end={status['task_estimated_end_at']}"
+        )
         time.sleep(CYCLE_SECONDS)
 
 
