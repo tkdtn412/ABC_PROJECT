@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
 STATUS_PATH = RUNTIME / "processor_status.json"
 WORKER_RUNNER_STATUS_PATH = RUNTIME / "worker_runner_status.json"
+MANAGER_LOOP_STATUS_PATH = RUNTIME / "manager_loop_status.json"
 LOG_PATH = ROOT / "logs" / "background_processor.log"
 PID_PATH = RUNTIME / "background_processor.pid"
 
@@ -131,6 +132,18 @@ def load_worker_runner_status() -> dict[str, object]:
     }
 
 
+def load_manager_loop_status() -> dict[str, object]:
+    if not MANAGER_LOOP_STATUS_PATH.exists():
+        return {"state": "미가동", "role": "Manager Loop / 자동 작업 선택자", "updated_at": None, "selected_task": None}
+    try:
+        data = json.loads(MANAGER_LOOP_STATUS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except json.JSONDecodeError:
+        pass
+    return {"state": "상태 파일 오류", "role": "Manager Loop / 자동 작업 선택자", "updated_at": None, "selected_task": None}
+
+
 def choose_work(cycle: int) -> tuple[dict[str, str], dict[str, str], int, int]:
     slot_index = max(0, (cycle - 1) // TASK_SLOT_CYCLES)
     cycle_in_slot = ((cycle - 1) % TASK_SLOT_CYCLES) + 1
@@ -147,6 +160,9 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
     api = http_status("/api/ops/summary")
     ops = http_status("/ops")
     worker_runner = load_worker_runner_status()
+    manager_loop = load_manager_loop_status()
+    manager_loop_task = manager_loop.get("selected_task") if isinstance(manager_loop.get("selected_task"), dict) else None
+    manager_loop_focus = str(manager_loop_task.get("title") if manager_loop_task else manager_loop.get("state", "상태 미확인"))
     worker_runner_task = worker_runner.get("current_task") if isinstance(worker_runner.get("current_task"), dict) else None
     worker_runner_result = worker_runner.get("last_result") if isinstance(worker_runner.get("last_result"), dict) else None
     worker_runner_focus = str(worker_runner_task.get("title") if worker_runner_task else worker_runner.get("state", "상태 미확인"))
@@ -201,10 +217,10 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
             {
                 "id": "manager",
                 "name": "Manager / 지휘자",
-                "state": "상시 지휘 중",
-                "focus": "사용자 요청이 없어도 backlog에서 다음 성과 작업을 선택하고 Worker에게 연결",
-                "screen_area": "/ops 상단 현재 작업 카드와 프로세서별 실시간 작업 섹션",
-                "detail": f"현재 슬롯 {cycle_in_slot}/{TASK_SLOT_CYCLES}; 현재={current_task}; 다음={next_task}; 전환 예정={kst_display(estimated_end)}",
+                "state": str(manager_loop.get("state", "상시 지휘 중")),
+                "focus": manager_loop_focus,
+                "screen_area": "runtime/auto_dev_backlog.json, runtime/worker_runner_queue.json, /ops 상단 현재 작업 카드",
+                "detail": f"Manager Loop가 backlog에서 실제 구현 작업을 선택하고 Worker Runner 큐에 넣음. 현재 슬롯 {cycle_in_slot}/{TASK_SLOT_CYCLES}; 점검 현재={current_task}; 점검 다음={next_task}",
                 "started_at": task_started.isoformat(),
                 "elapsed_minutes": max(0, int((checked_dt - task_started).total_seconds() // 60)),
                 "elapsed_seconds": max(0, int((checked_dt - task_started).total_seconds())),
