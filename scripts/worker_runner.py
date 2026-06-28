@@ -157,13 +157,18 @@ def verify_task(task: dict[str, Any]) -> dict[str, Any]:
 
 
 def git_changed_files() -> list[str]:
-    result = run_cmd(["git", "status", "--short"], timeout=30)
+    proc = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z"],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
     files: list[str] = []
-    for line in result["output"].splitlines():
-        if not line.strip():
+    for entry in proc.stdout.decode("utf-8", errors="replace").split("\0"):
+        if not entry:
             continue
-        path = line[3:].strip().strip('"')
-        files.append(path)
+        files.append(entry[3:])
     return files
 
 
