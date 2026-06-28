@@ -379,7 +379,7 @@ def ops_page(user: dict[str, Any]) -> str:
   </section>
   <section class='grid'>
     <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ {summary['current_work']} · {last_checked_display}</li><li>▶ 전환 예정: {task_end_display}</li><li>○ 다음 작업: {summary['next_work']}</li><li>▶ Auditor: {summary['audit']['status']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
-    <div class='panel'><h2>상세 검증판 요약</h2><p>Worker 상태는 background processor 상태 파일과 API/테스트 검증 결과에 근거해 표시합니다.</p><p><b>자동개발 수준:</b> Check Worker는 점검 담당, Worker Runner는 제한적 자동 개발자입니다. 현재는 큐에 명시된 안전 패치/검증/커밋 작업까지 자동 수행합니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다. 근거가 없으면 작업 중으로 표시하지 않습니다.</p></div>
+    <div class='panel'><h2>상세 검증판 요약</h2><p>Worker 상태는 background processor 상태 파일과 API/테스트 검증 결과에 근거해 표시합니다.</p><p><b>자동개발 수준:</b> Check Worker는 점검 담당, Worker Runner는 제한적 자동 개발자입니다. 현재는 큐에 명시된 안전 패치/검증/커밋 작업까지 자동 수행합니다.</p><p><b>자동 작업 큐:</b> Manager Loop가 안전 backlog에서 실제 구현 작업을 선택하고 Worker Runner 큐에 넣습니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다. 근거가 없으면 작업 중으로 표시하지 않습니다.</p></div>
     <div class='panel wide'>
       <h2>프로세서별 실시간 작업 <span class='live-pill' id='live-pill'>화면 새로고침 없이 5초마다 확인 · 경과는 1초마다 변경</span></h2>
       <p class='label'>대시보드는 상태 파일/API/검증 결과에 근거한 실시간 사실만 표시하며, 근거 없는 “작업 중” 표시는 하지 않습니다.</p>
