@@ -123,6 +123,8 @@ def test_ops_page_renders_processor_cards_and_live_polling(tmp_path):
     assert "작업 루프 미확인" in ops.text
     assert "화면/구역" in ops.text
     assert "세부 작업" in ops.text
+    assert "자동개발 수준" in ops.text
+    assert "제한적 자동 개발자" in ops.text
     assert "화면 새로고침 없이 5초마다 확인" in ops.text
     assert "전환 예정 시각" in ops.text
     assert "다음 작업" in ops.text
