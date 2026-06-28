@@ -71,3 +71,17 @@ def test_worker_runner_supports_append_text_once_and_write_file(tmp_path, monkey
     result = worker.execute_task(write_task)
     assert result["modified_files"] == ["사용자용_docs/generated_backlog.md"]
     assert (tmp_path / "사용자용_docs" / "generated_backlog.md").read_text(encoding="utf-8") == "# 자동 생성 backlog\n"
+
+
+def test_worker_idle_status_keeps_last_result_evidence(tmp_path, monkeypatch):
+    worker = load_module(WORKER_PATH, "worker_runner_idle_status_under_test")
+    monkeypatch.setattr(worker, "ROOT", tmp_path)
+    monkeypatch.setattr(worker, "STATUS_PATH", tmp_path / "runtime" / "worker_runner_status.json")
+
+    last_result = {"modified_files": ["사용자용_docs/auto_implementation_backlog.md"], "message": "write_file 적용 완료"}
+    worker.write_status("구현 작업 완료", {"id": "automation-file-write", "title": "write file"}, last_result)
+    worker.write_status("대기: pending 실제 구현 작업 없음", None)
+
+    status = json.loads((tmp_path / "runtime" / "worker_runner_status.json").read_text(encoding="utf-8"))
+    assert status["last_result"] == last_result
+    assert status["last_completed_task"]["id"] == "automation-file-write"

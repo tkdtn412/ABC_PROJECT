@@ -213,7 +213,17 @@ def maybe_commit(task: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]
 
 
 def write_status(state: str, task: dict[str, Any] | None, result: dict[str, Any] | None = None) -> None:
+    previous: dict[str, Any] = {}
+    if STATUS_PATH.exists():
+        try:
+            loaded = json.loads(STATUS_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                previous = loaded
+        except json.JSONDecodeError:
+            previous = {}
     now = now_dt()
+    last_completed_task = task if result else previous.get("last_completed_task")
+    last_result = result if result else previous.get("last_result")
     status = {
         "schema_version": 2,
         "source": "scripts/worker_runner.py",
@@ -225,7 +235,8 @@ def write_status(state: str, task: dict[str, Any] | None, result: dict[str, Any]
         "exclusive_modifier": True,
         "capability_level": "limited_auto_developer",
         "current_task": task or None,
-        "last_result": result or None,
+        "last_completed_task": last_completed_task,
+        "last_result": last_result,
         "allowed_modification_scope": list(ALLOWED_SOURCE_PREFIXES),
         "guardrails": [
             "프로젝트 밖 경로 수정 금지",
