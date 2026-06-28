@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "source_of_truth": "사용자용_docs/plan_0_3.md",
+  "execution_layer": "사용자용_docs/processor_harness/",
+  "runtime_layer": "runtime/",
+  "log_layer": "logs/",
+  "language_policy": {
+    "machine_keys": "english_snake_case",
+    "human_reports": "ko-KR",
+    "task_titles": "ko-KR",
+    "paths": "repo_relative_utf8"
+  },
+  "conflict_policy": {
+    "supersedes_old_ai_docs": true,
+    "single_source_plan": "사용자용_docs/plan_0_3.md",
+    "execution_docs_only_under": "사용자용_docs/processor_harness/",
+    "no_legacy_docs_as_source": ["ai_docs/", "old_docs/", "사용자용_docs/old/"],
+    "runtime_and_logs_not_committed": true
+  },
+  "allowed_doc_paths": [
+    "사용자용_docs/plan_0_3.md",
+    "사용자용_docs/processor_harness/",
+    "사용자용_docs/auto_implementation_backlog.md",
+    "사용자용_docs/worker_runner_autonomous_log.md"
+  ],
+  "processor_entrypoints": {
+    "manager": "scripts/manager_loop.py",
+    "worker_runner": "scripts/worker_runner.py",
+    "background_processor": "scripts/background_processor.py",
+    "cpu_api": "scripts/run_cpu_api.py"
+  },
+  "verification_commands": [
+    ". .venv/bin/activate && pytest -q",
+    "curl -fsS http://127.0.0.1:8000/api/ops/summary >/dev/null",
+    "curl -fsS http://127.0.0.1:8000/ops >/dev/null"
+  ]
+}

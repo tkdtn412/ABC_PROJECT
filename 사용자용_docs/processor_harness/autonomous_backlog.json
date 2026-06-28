@@ -1,0 +1,28 @@
+[
+  {
+    "id": "harness-doc-index-refresh",
+    "title": "프로세서 하네스 색인 최신화",
+    "type": "append_text_once",
+    "goal": "하네스 실행 문서가 plan_0_3.md 기준에서 파생되며 기존 문서와 충돌하지 않는다는 사실을 색인에 고정",
+    "status": "pending",
+    "path": "사용자용_docs/processor_harness/00_README.md",
+    "marker": "<!-- HARNESS-AUTO-REFRESHED -->",
+    "text": "\n<!-- HARNESS-AUTO-REFRESHED -->\n\n## 자동 갱신 기준\n\nManager Loop는 이 디렉터리의 autonomous_backlog.json을 우선 읽고, 모든 작업은 plan_0_3.md의 결정 로그와 충돌하지 않아야 한다.\n",
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Refresh processor harness index"
+  },
+  {
+    "id": "harness-conflict-policy-note",
+    "title": "문서충돌 방지 기준 고정",
+    "type": "append_text_once",
+    "goal": "프로세서가 과거 문서를 기준으로 삼지 않도록 충돌 방지 문서에 실행 기준을 추가",
+    "status": "pending",
+    "path": "사용자용_docs/processor_harness/03_conflict_prevention.md",
+    "marker": "<!-- CONFLICT-POLICY-AUTO-NOTE -->",
+    "text": "\n<!-- CONFLICT-POLICY-AUTO-NOTE -->\n\n## 자동 실행 시 충돌 차단\n\n자동 프로세서는 plan_0_3.md와 processor_harness/ 문서를 제외한 과거 설계 문서를 구현 기준으로 사용하지 않는다. 충돌이 감지되면 작업을 중단하고 사용자에게 한국어로 보고한다.\n",
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Lock processor harness conflict policy"
+  }
+]

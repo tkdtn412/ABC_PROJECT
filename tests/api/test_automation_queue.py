@@ -28,7 +28,7 @@ def test_manager_seeds_real_automation_backlog_when_no_pending_items(tmp_path):
     assert seeded, "Manager must create new implementation backlog instead of idling forever"
     assert seeded[0]["status"] == "pending"
     assert seeded[0]["type"] in {"append_text_once", "safe_patch", "write_file"}
-    assert "automation" in seeded[0]["id"]
+    assert seeded[0]["id"].startswith(("automation-", "harness-"))
     assert seeded[0]["run_pytest"] is True
     assert seeded[0]["auto_commit"] is True
 

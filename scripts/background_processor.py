@@ -14,6 +14,7 @@ RUNTIME = ROOT / "runtime"
 STATUS_PATH = RUNTIME / "processor_status.json"
 WORKER_RUNNER_STATUS_PATH = RUNTIME / "worker_runner_status.json"
 MANAGER_LOOP_STATUS_PATH = RUNTIME / "manager_loop_status.json"
+HARNESS_CONFIG_PATH = ROOT / "사용자용_docs" / "processor_harness" / "harness_config.json"
 LOG_PATH = ROOT / "logs" / "background_processor.log"
 PID_PATH = RUNTIME / "background_processor.pid"
 
@@ -144,6 +145,25 @@ def load_manager_loop_status() -> dict[str, object]:
     return {"state": "상태 파일 오류", "role": "Manager Loop / 자동 작업 선택자", "updated_at": None, "selected_task": None}
 
 
+def load_harness_config() -> dict[str, object]:
+    fallback: dict[str, object] = {
+        "schema_version": 0,
+        "source_of_truth": "사용자용_docs/plan_0_3.md",
+        "execution_layer": "사용자용_docs/processor_harness/",
+        "conflict_policy": {"supersedes_old_ai_docs": True},
+        "status": "harness_config_missing_or_invalid",
+    }
+    if not HARNESS_CONFIG_PATH.exists():
+        return fallback
+    try:
+        data = json.loads(HARNESS_CONFIG_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except json.JSONDecodeError as exc:
+        fallback["error"] = str(exc)[:240]
+    return fallback
+
+
 def choose_work(cycle: int) -> tuple[dict[str, str], dict[str, str], int, int]:
     slot_index = max(0, (cycle - 1) // TASK_SLOT_CYCLES)
     cycle_in_slot = ((cycle - 1) % TASK_SLOT_CYCLES) + 1
@@ -161,6 +181,7 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
     ops = http_status("/ops")
     worker_runner = load_worker_runner_status()
     manager_loop = load_manager_loop_status()
+    harness = load_harness_config()
     manager_loop_task = manager_loop.get("selected_task") if isinstance(manager_loop.get("selected_task"), dict) else None
     manager_loop_focus = str(manager_loop_task.get("title") if manager_loop_task else manager_loop.get("state", "상태 미확인"))
     worker_runner_task = worker_runner.get("current_task") if isinstance(worker_runner.get("current_task"), dict) else None
@@ -207,6 +228,7 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
         "live_refresh_seconds": 5,
         "gpu": {"status": "꺼짐", "remaining_minutes": 0},
         "camera_gate": {"status": "대기", "target": "1920x1080 30fps", "note": "실제 카메라 루프 반복 검증 전까지 통과 아님"},
+        "harness": harness,
         "audit": {
             "status": auditor_state,
             "last_test": audit,

@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
 BACKLOG_PATH = RUNTIME / "auto_dev_backlog.json"
 WORKER_QUEUE_PATH = RUNTIME / "worker_runner_queue.json"
+HARNESS_BACKLOG_PATH = ROOT / "사용자용_docs" / "processor_harness" / "autonomous_backlog.json"
 STATUS_PATH = RUNTIME / "manager_loop_status.json"
 PID_PATH = RUNTIME / "manager_loop.pid"
 LOG_PATH = ROOT / "logs" / "manager_loop.log"
@@ -149,11 +150,23 @@ def known_task_ids(backlog: list[dict[str, Any]], queue: list[dict[str, Any]]) -
     return {str(item.get("id")) for item in [*backlog, *queue] if item.get("id")}
 
 
+def load_harness_seed_backlog() -> list[dict[str, Any]]:
+    if not HARNESS_BACKLOG_PATH.exists():
+        return [dict(item) for item in AUTOMATION_SEED_BACKLOG]
+    try:
+        data = json.loads(HARNESS_BACKLOG_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)]
+    except json.JSONDecodeError as exc:
+        append_log(f"invalid harness backlog json: {exc}")
+    return [dict(item) for item in AUTOMATION_SEED_BACKLOG]
+
+
 def ensure_automation_backlog(backlog: list[dict[str, Any]], queue: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if next_backlog(backlog) is not None:
         return backlog
     known = known_task_ids(backlog, queue)
-    for seed in AUTOMATION_SEED_BACKLOG:
+    for seed in load_harness_seed_backlog():
         if str(seed.get("id")) not in known:
             backlog.append(dict(seed))
             append_log(f"seeded automation backlog task={seed.get('id')} title={seed.get('title')}")
