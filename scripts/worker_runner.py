@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
@@ -14,24 +16,25 @@ PID_PATH = RUNTIME / "worker_runner.pid"
 LOG_PATH = ROOT / "logs" / "worker_runner.log"
 AUTONOMOUS_LOG_PATH = ROOT / "사용자용_docs" / "worker_runner_autonomous_log.md"
 
-CYCLE_SECONDS = int(os.environ.get("ABC_WORKER_RUNNER_CYCLE_SECONDS", "120"))
+CYCLE_SECONDS = int(os.environ.get("ABC_WORKER_RUNNER_CYCLE_SECONDS", "60"))
 KST = timezone(timedelta(hours=9))
 
-DEFAULT_QUEUE = [
+ALLOWED_SOURCE_PREFIXES = (
+    "apps/cpu-api/app/",
+    "scripts/",
+    "tests/",
+    "사용자용_docs/",
+)
+RUNTIME_PREFIXES = ("runtime/", "logs/")
+DEFAULT_QUEUE: list[dict[str, Any]] = [
     {
-        "id": "wr-doc-separation",
-        "title": "Worker와 Worker Runner 역할 분리 기록",
+        "id": "wr-idle-marker",
+        "title": "Worker Runner 대기 기준 기록",
         "type": "append_autonomous_log",
-        "goal": "기존 Worker는 점검자이고 Worker Runner가 유일한 수정 프로세스라는 사실을 프로젝트 문서에 기록",
+        "goal": "pending 작업이 없으면 구현 Worker가 대기한다고 명확히 기록",
         "status": "pending",
-    },
-    {
-        "id": "wr-doc-next-safe-backlog",
-        "title": "다음 자동 구현 후보 기록",
-        "type": "append_autonomous_log",
-        "goal": "다음 실제 개발 과제는 사용자 승인/안전 기준에 따라 선택되어야 함을 기록",
-        "status": "pending",
-    },
+        "auto_commit": False,
+    }
 ]
 
 
@@ -60,7 +63,23 @@ def atomic_write_json(path: Path, data: object) -> None:
     tmp.replace(path)
 
 
-def load_queue() -> list[dict[str, object]]:
+def rel(path: Path) -> str:
+    return str(path.resolve().relative_to(ROOT))
+
+
+def assert_allowed_project_path(path_text: str) -> Path:
+    path = (ROOT / path_text).resolve()
+    relative = rel(path)
+    if relative.startswith("..") or Path(relative).is_absolute():
+        raise ValueError(f"프로젝트 밖 경로 수정 거부: {path_text}")
+    if relative.startswith(RUNTIME_PREFIXES):
+        return path
+    if not relative.startswith(ALLOWED_SOURCE_PREFIXES):
+        raise ValueError(f"허용되지 않은 수정 범위: {relative}")
+    return path
+
+
+def load_queue() -> list[dict[str, Any]]:
     if not QUEUE_PATH.exists():
         atomic_write_json(QUEUE_PATH, DEFAULT_QUEUE)
         return [dict(item) for item in DEFAULT_QUEUE]
@@ -77,18 +96,29 @@ def load_queue() -> list[dict[str, object]]:
     return [dict(item) for item in DEFAULT_QUEUE]
 
 
-def save_queue(queue: list[dict[str, object]]) -> None:
+def save_queue(queue: list[dict[str, Any]]) -> None:
     atomic_write_json(QUEUE_PATH, queue)
 
 
-def next_pending(queue: list[dict[str, object]]) -> dict[str, object] | None:
+def next_pending(queue: list[dict[str, Any]]) -> dict[str, Any] | None:
     for item in queue:
         if item.get("status") == "pending":
             return item
     return None
 
 
-def append_autonomous_log(task: dict[str, object]) -> dict[str, object]:
+def run_cmd(cmd: list[str], timeout: int = 120) -> dict[str, Any]:
+    started = time.time()
+    proc = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, timeout=timeout)
+    return {
+        "cmd": cmd,
+        "exit_code": proc.returncode,
+        "seconds": round(time.time() - started, 1),
+        "output": (proc.stdout + proc.stderr).strip()[-4000:],
+    }
+
+
+def append_autonomous_log(task: dict[str, Any]) -> dict[str, Any]:
     AUTONOMOUS_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     before = AUTONOMOUS_LOG_PATH.read_text(encoding="utf-8") if AUTONOMOUS_LOG_PATH.exists() else "# Worker Runner 자동 작업 기록\n\n"
     section = (
@@ -97,16 +127,67 @@ def append_autonomous_log(task: dict[str, object]) -> dict[str, object]:
         f"- 목표: {task['goal']}\n"
         "- 수행자: Worker Runner / 구현 프로세서\n"
         "- 수정 파일: `사용자용_docs/worker_runner_autonomous_log.md`\n"
-        "- 비고: 현재 단계에서는 안전한 문서 산출물만 자동 수정한다. 코드/DB/비용/GPU 작업은 별도 승인/작업 큐 기준 필요.\n\n"
+        "- 비고: Worker Runner가 직접 파일을 수정하고 상태/결과를 기록함.\n\n"
     )
     AUTONOMOUS_LOG_PATH.write_text(before + section, encoding="utf-8")
-    return {"modified_files": [str(AUTONOMOUS_LOG_PATH.relative_to(ROOT))], "message": "문서 산출물 갱신 완료"}
+    return {"modified_files": [rel(AUTONOMOUS_LOG_PATH)], "message": "문서 산출물 갱신 완료"}
 
 
-def write_status(state: str, task: dict[str, object] | None, result: dict[str, object] | None = None) -> None:
+def safe_patch(task: dict[str, Any]) -> dict[str, Any]:
+    modified: list[str] = []
+    for item in task.get("patches", []):
+        path = assert_allowed_project_path(str(item["path"]))
+        old = str(item["old"])
+        new = str(item["new"])
+        text = path.read_text(encoding="utf-8")
+        count = text.count(old)
+        if count != 1:
+            raise ValueError(f"패치 대상이 고유하지 않음: {item['path']} count={count}")
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        modified.append(rel(path))
+    return {"modified_files": sorted(set(modified)), "message": "safe_patch 적용 완료"}
+
+
+def verify_task(task: dict[str, Any]) -> dict[str, Any]:
+    checks: list[dict[str, Any]] = []
+    if task.get("run_pytest", True):
+        checks.append(run_cmd([str(ROOT / ".venv" / "bin" / "python"), "-m", "pytest", "-q"], timeout=180))
+    ok = all(check["exit_code"] == 0 for check in checks)
+    return {"ok": ok, "checks": checks}
+
+
+def git_changed_files() -> list[str]:
+    result = run_cmd(["git", "status", "--short"], timeout=30)
+    files: list[str] = []
+    for line in result["output"].splitlines():
+        if not line.strip():
+            continue
+        path = line[3:].strip().strip('"')
+        files.append(path)
+    return files
+
+
+def maybe_commit(task: dict[str, Any], result: dict[str, Any]) -> dict[str, Any] | None:
+    if not task.get("auto_commit"):
+        return None
+    modified = [p for p in result.get("modified_files", []) if not p.startswith(RUNTIME_PREFIXES)]
+    if not modified:
+        return {"skipped": "커밋할 프로젝트 파일 없음"}
+    add = run_cmd(["git", "add", *modified], timeout=30)
+    if add["exit_code"] != 0:
+        return {"ok": False, "stage": "git add", "output": add}
+    msg = str(task.get("commit_message") or f"Worker Runner: {task.get('title')}")
+    commit = run_cmd(["git", "commit", "-m", msg], timeout=60)
+    if commit["exit_code"] != 0:
+        return {"ok": False, "stage": "git commit", "output": commit}
+    push = run_cmd(["git", "push", "origin", "main"], timeout=120)
+    return {"ok": push["exit_code"] == 0, "stage": "git push", "commit": commit, "push": push}
+
+
+def write_status(state: str, task: dict[str, Any] | None, result: dict[str, Any] | None = None) -> None:
     now = now_dt()
     status = {
-        "schema_version": 1,
+        "schema_version": 2,
         "source": "scripts/worker_runner.py",
         "pid": os.getpid(),
         "updated_at": now.isoformat(),
@@ -114,29 +195,42 @@ def write_status(state: str, task: dict[str, object] | None, result: dict[str, o
         "state": state,
         "role": "Worker Runner / 구현 Worker",
         "exclusive_modifier": True,
+        "capability_level": "limited_auto_developer",
         "current_task": task or None,
         "last_result": result or None,
-        "allowed_modification_scope": [
-            "사용자용_docs/worker_runner_autonomous_log.md",
-            "runtime/worker_runner_status.json",
-            "runtime/worker_runner_queue.json",
+        "allowed_modification_scope": list(ALLOWED_SOURCE_PREFIXES),
+        "guardrails": [
+            "프로젝트 밖 경로 수정 금지",
+            "패치는 고유 문자열 1개에만 적용",
+            "기본 검증은 pytest -q",
+            "auto_commit 작업만 git push 허용",
+            "GPU/비용/외부 배포/대량 변경은 승인 없이는 수행하지 않음",
         ],
-        "note": "코드/DB/GPU/비용/파괴적 작업은 사용자 승인 또는 명시 work_queue 없이는 수행하지 않음",
+        "note": "현재는 제한적 자동 개발자: 큐에 명시된 안전 패치/검증/커밋 작업을 수행. 범용 자율 설계·대규모 구현은 아직 아님.",
     }
     atomic_write_json(STATUS_PATH, status)
 
 
-def execute_task(task: dict[str, object]) -> dict[str, object]:
+def execute_task(task: dict[str, Any]) -> dict[str, Any]:
     task_type = task.get("type")
     if task_type == "append_autonomous_log":
-        return append_autonomous_log(task)
-    return {"modified_files": [], "message": f"지원하지 않는 작업 유형: {task_type}"}
+        action = append_autonomous_log(task)
+    elif task_type == "safe_patch":
+        action = safe_patch(task)
+    else:
+        raise ValueError(f"지원하지 않는 작업 유형: {task_type}")
+    verification = verify_task(task)
+    result: dict[str, Any] = {**action, "verification": verification, "git_changed_files": git_changed_files()}
+    if not verification["ok"]:
+        raise RuntimeError(f"검증 실패: {verification}")
+    result["commit"] = maybe_commit(task, result)
+    return result
 
 
 def main() -> None:
     RUNTIME.mkdir(parents=True, exist_ok=True)
     PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
-    append_log(f"worker runner started pid={os.getpid()} cycle={CYCLE_SECONDS}s")
+    append_log(f"worker runner started pid={os.getpid()} cycle={CYCLE_SECONDS}s capability=limited_auto_developer")
     write_status("시작", None)
     while True:
         queue = load_queue()
@@ -146,12 +240,11 @@ def main() -> None:
             append_log("idle no pending tasks")
             time.sleep(CYCLE_SECONDS)
             continue
-        started = now_iso()
         task["status"] = "running"
-        task["started_at"] = started
+        task["started_at"] = now_iso()
         save_queue(queue)
         write_status("구현 작업 중", task)
-        append_log(f"running task={task.get('id')} title={task.get('title')}")
+        append_log(f"running task={task.get('id')} title={task.get('title')} type={task.get('type')}")
         try:
             result = execute_task(task)
             task["status"] = "done"
@@ -161,7 +254,7 @@ def main() -> None:
             write_status("구현 작업 완료", task, result)
             append_log(f"done task={task.get('id')} result={result}")
         except Exception as exc:  # noqa: BLE001
-            result = {"modified_files": [], "error": f"{type(exc).__name__}: {exc}"[:240]}
+            result = {"modified_files": [], "error": f"{type(exc).__name__}: {exc}"[:2000], "git_changed_files": git_changed_files()}
             task["status"] = "failed"
             task["completed_at"] = now_iso()
             task["result"] = result
