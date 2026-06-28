@@ -1,68 +1,32 @@
-# ABC Road CCTV Operating Context
+# ABC Road CCTV — Active Agent Context
 
-This file is the first context file for Hermes/worker agents in this workspace.
-Keep it short. For details, read `ai_docs/00_README_FOR_HERMES.md` first.
+This file is intentionally minimal so Hermes/worker agents do not load stale project assumptions.
 
-## Project root
+## Current source of truth
 
-```text
-/home/jjy_laptop/hrd/ABC_ROAD_CCTV_PROJECT
-```
-
-## Current phase
+Read only these two planning documents before doing project work:
 
 ```text
-PHASE: CCTV/webcam MVP implementation
-PRIMARY_GOAL: CCTV/webcam road-hazard MVP first
-DO_NOT_START_WITHOUT_USER_APPROVAL: paid AWS/GPU, real video storage, GitHub push/deploy, deleting data, credential work
+사용자용_docs/0.2ver_계획서.md
+사용자용_docs/사용자용_0.2ver_계획서.md
 ```
 
-## Source of truth order
+All older markdown docs in `ai_docs/`, `docs/`, `scripts/`, and `사용자용_docs/사용자용_프로세서별_docs/` are deprecated/removed from active context. Do not use old local-only, old dashboard, old processor, or old reporting assumptions.
 
-1. `AGENTS.md` — mandatory operating rules for Hermes in this folder.
-2. `ai_docs/00_README_FOR_HERMES.md` — fast index and reading order.
-3. `ai_docs/PROJECT_BRIEF.md` — compact project objective and MVP criteria.
-4. `ai_docs/ORCHESTRATION_POLICY.md` — server-manager orchestration, laptop/GPU execution-only policy, GitHub handoff structure.
-5. `ai_docs/SLACK_REPORTING.md` — 3-hour report, user-choice, cost/Codex usage templates.
-6. `ai_docs/DASHBOARD_REQUIREMENTS.md` — information the dashboard must show.
-7. `ai_docs/LOCAL_LAPTOP_MODE.md` — current local-only mode: do not use cloud/GPU servers for now.
-8. `ai_docs/WORKER_ROLES.md` — role boundaries.
-9. `ai_docs/NEXT_ACTIONS.md` — safe next tasks.
+## Active final principles
 
-## Non-negotiable rules
+- Korean-first user reports.
+- Final UI priority / 최종 UI 우선순위: 지도 먼저(map first) -> CCTV/event 선택 -> 지도 옆 패널(side panel)에서 live video, recent events, AI jurisdiction recommendation, and operator decision recording.
+- Operator pages must not expose raw API/DB/developer route explanations.
+- Sign-up is disabled for 0.2 / 회원가입 제거; login uses DB-seeded staff accounts only / DB 직원 계정으로만 로그인.
+- CPU server is always open by current policy.
+- GPU server use is user-controlled / GPU는 사용자 결정, max 1 hour per session / 1회 최대 1시간, and must close/open immediately on user request.
+- AI inference/retraining runs on GPU; CPU can store/review detections, confidence/ROI, false-positive/false-negative feedback / 오탐·미탐, stats, and quality screens.
+- Raw video storage is not implemented now / 원본 영상 저장 안 함; metadata/event/feedback only.
+- Automatic recovery / 자동 복구 is max 2 attempts / 최대 2회 for the same fault before reporting.
+- Slack 3-hour reports / Slack 3시간 보고 and work-status dashboard must show completed/in-progress/waiting task duration / 소요·경과 시간 in hours/minutes. User-facing time is KST.
+- Do not start new processors, GPU/cloud, deploy, push, delete data, or store video without explicit user approval.
 
-- Respond to the user in Korean unless asked otherwise.
-- Keep code/docs in this workspace unless explicitly told otherwise.
-- Do not commit, push, deploy, start paid GPU/cloud work, or store real video without user approval.
-- Never ask for or print passwords, 2FA codes, `.env` contents, `.pem` contents, Slack tokens, GitHub tokens, or AWS access-key secrets.
-- Actual camera/C920 final verification must use real Windows camera streaming when feasible; virtual tests alone are not the final goal.
-- Keep the first MVP focused on CCTV/webcam road-risk detection; blackbox-data rewards and IoT are expansion-aware design only.
-- Current active mode is local laptop only: do not use AWS/GPU/cloud servers until the user explicitly re-approves that mode.
-- Server manager is the only authority that edits/creates code, docs, tests, config, runtime instruction files, and GitHub changes. Notebook processors, GPU servers, and camera sender notebooks are execution/sender nodes only: they pull/use server-produced GitHub or control instructions and must not independently modify project files.
-- The server manager background processor must observe and direct both server-side and notebook-side background progress. For camera work, it must keep issuing/refreshing sender instructions until `1920×1080 / 30fps / duplicate 0 / latency <= 100ms` passes in the real user-view loop; only after that loop is satisfied should the next work segment be announced as started.
-- Keep this harness isolated from the older `/home/jjy_laptop/hrd/ABC_PROJECT/project_file` project. Do not reuse its ports, processes, dashboard design, browser servers, Cloudflare tunnels, logs, or runtime state as evidence for this repo.
-- Avoid hardcoding: server URLs, camera IDs, model paths, confidence, FPS, ROI, event policy, reward policy, IoT policy, and secrets must be config/DB/env driven.
+## Current cleanup state
 
-## Report format
-
-For long work, report every 3 hours or at major completion/blocker points using `ai_docs/SLACK_REPORTING.md`.
-Always include: progress %, completed work, verified evidence, next work, blockers, Codex remaining usage, server cost/status, and process status.
-
-## Quick current-state facts verified during harness setup
-
-- Hermes profiles exist: `manager`, `backendworker`, `visionworker`, `dashboardworker`, `devopsworker`, `qaworker`, `docsworker`.
-- `manager` profile gateway is running and Slack is configured.
-- OpenAI Codex auth is configured for `manager`.
-- No runnable CCTV/dashboard source code was found in this root at setup time; current files are mainly docs/data/model/log folders.
-- Ports checked at setup time were closed: 9510, 9511, 8000, 8080, 3000, 5000.
-
-## Completion report style
-
-```text
-[ABC_PROJECT 완료]
-작업:
-변경 파일:
-검증 결과:
-남은 결정:
-비용/보안 영향:
-```
+Document cleanup is the current phase. Keep Slack/Hermes gateway running, but stop old ABC Road CCTV app/status/background processors before starting any new harness. 새 프로세서/하네스는 사용자 결정 전 시작하지 않는다.
