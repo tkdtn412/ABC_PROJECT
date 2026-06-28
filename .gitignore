@@ -1,0 +1,73 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*secret*
+*credentials*
+
+# runtime / logs / temporary state
+runtime/
+logs/
+*.log
+*.pid
+*.sock
+*.tmp
+*.cache
+
+# local databases and dumps
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+
+# video / frames / large media
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.h264
+*.hevc
+*.jpg
+*.jpeg
+*.png
+!사용자용_docs/assets/mockups/*.png
+frames/
+captures/
+raw_video/
+
+# models / weights
+models/
+*.pt
+*.onnx
+*.engine
+*.trt
+*.weights
+*.safetensors
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+
+# OS/editor
+.DS_Store
+.vscode/
+.idea/
