@@ -19,6 +19,14 @@
 └── autonomous_backlog.json      # Manager Loop seed backlog
 ```
 
+Additional generated backlog:
+
+```text
+사용자용_docs/processor_harness/generated_plan_backlog.json
+```
+
+`generated_plan_backlog.json` is created by `scripts/harness_task_generator.py` from the next-step section of `plan_0_3.md`. Manager Loop reads both `autonomous_backlog.json` and `generated_plan_backlog.json`.
+
 ## Language/structure policy
 
 - Machine keys: English `snake_case` JSON keys.

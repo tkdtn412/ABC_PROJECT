@@ -33,5 +33,11 @@
     ". .venv/bin/activate && pytest -q",
     "curl -fsS http://127.0.0.1:8000/api/ops/summary >/dev/null",
     "curl -fsS http://127.0.0.1:8000/ops >/dev/null"
-  ]
+  ],
+  "plan_task_generator": {
+    "script": "scripts/harness_task_generator.py",
+    "input": "사용자용_docs/plan_0_3.md",
+    "output": "사용자용_docs/processor_harness/generated_plan_backlog.json",
+    "mode": "deterministic_next_steps_to_safe_worker_tasks"
+  }
 }

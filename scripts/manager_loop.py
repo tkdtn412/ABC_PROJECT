@@ -12,6 +12,7 @@ RUNTIME = ROOT / "runtime"
 BACKLOG_PATH = RUNTIME / "auto_dev_backlog.json"
 WORKER_QUEUE_PATH = RUNTIME / "worker_runner_queue.json"
 HARNESS_BACKLOG_PATH = ROOT / "사용자용_docs" / "processor_harness" / "autonomous_backlog.json"
+GENERATED_PLAN_BACKLOG_PATH = ROOT / "사용자용_docs" / "processor_harness" / "generated_plan_backlog.json"
 STATUS_PATH = RUNTIME / "manager_loop_status.json"
 PID_PATH = RUNTIME / "manager_loop.pid"
 LOG_PATH = ROOT / "logs" / "manager_loop.log"
@@ -151,14 +152,18 @@ def known_task_ids(backlog: list[dict[str, Any]], queue: list[dict[str, Any]]) -
 
 
 def load_harness_seed_backlog() -> list[dict[str, Any]]:
-    if not HARNESS_BACKLOG_PATH.exists():
-        return [dict(item) for item in AUTOMATION_SEED_BACKLOG]
-    try:
-        data = json.loads(HARNESS_BACKLOG_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            return [item for item in data if isinstance(item, dict)]
-    except json.JSONDecodeError as exc:
-        append_log(f"invalid harness backlog json: {exc}")
+    tasks: list[dict[str, Any]] = []
+    for path in (HARNESS_BACKLOG_PATH, GENERATED_PLAN_BACKLOG_PATH):
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                tasks.extend(item for item in data if isinstance(item, dict))
+        except json.JSONDecodeError as exc:
+            append_log(f"invalid harness backlog json path={path}: {exc}")
+    if tasks:
+        return tasks
     return [dict(item) for item in AUTOMATION_SEED_BACKLOG]
 
 

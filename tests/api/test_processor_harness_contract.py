@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MANAGER_PATH = ROOT / "scripts" / "manager_loop.py"
 BACKGROUND_PATH = ROOT / "scripts" / "background_processor.py"
+GENERATOR_PATH = ROOT / "scripts" / "harness_task_generator.py"
 HARNESS_DIR = ROOT / "사용자용_docs" / "processor_harness"
 
 
@@ -26,6 +27,7 @@ def test_processor_harness_has_machine_first_contract_files():
         HARNESS_DIR / "04_restart_and_verification.md",
         HARNESS_DIR / "harness_config.json",
         HARNESS_DIR / "autonomous_backlog.json",
+        HARNESS_DIR / "generated_plan_backlog.json",
     ]
     for path in required:
         assert path.exists(), f"missing processor harness file: {path}"
@@ -45,6 +47,8 @@ def test_processor_harness_has_machine_first_contract_files():
     assert config["language_policy"]["human_reports"] == "ko-KR"
     assert config["conflict_policy"]["supersedes_old_ai_docs"] is True
     assert "사용자용_docs/processor_harness/" in config["allowed_doc_paths"]
+    assert config["plan_task_generator"]["script"] == "scripts/harness_task_generator.py"
+    assert config["plan_task_generator"]["output"] == "사용자용_docs/processor_harness/generated_plan_backlog.json"
 
 
 def test_manager_loads_autonomous_backlog_from_processor_harness(monkeypatch, tmp_path):
@@ -111,3 +115,71 @@ def test_background_processor_exposes_harness_contract_in_status(tmp_path, monke
     assert status["harness"]["source_of_truth"] == "사용자용_docs/plan_0_3.md"
     assert status["harness"]["execution_layer"] == "사용자용_docs/processor_harness/"
     assert status["harness"]["conflict_policy"]["supersedes_old_ai_docs"] is True
+
+
+def test_plan_task_generator_extracts_next_steps_into_safe_worker_tasks(tmp_path, monkeypatch):
+    generator = load_module(GENERATOR_PATH, "harness_task_generator_under_test")
+    plan = tmp_path / "사용자용_docs" / "plan_0_3.md"
+    output = tmp_path / "사용자용_docs" / "processor_harness" / "generated_plan_backlog.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        """
+# plan
+## 18. 다음 단계 제안
+추천 다음 작업:
+```text
+1. 구현용 디렉터리/파일 구조 생성
+2. .gitignore / .env.example / README 초안 작성
+3. PostgreSQL schema 초안 작성
+4. API contract 초안 작성
+5. 첫 React/Vite 관제 화면 scaffold 작성
+```
+""".strip(),
+        encoding="utf-8",
+    )
+
+    tasks = generator.generate_plan_backlog(plan, output)
+
+    assert output.exists()
+    assert len(tasks) >= 5
+    assert tasks[0]["id"] == "plan-next-implementation-structure"
+    assert tasks[0]["type"] == "write_file"
+    assert tasks[0]["path"].startswith("사용자용_docs/processor_harness/generated/")
+    assert all(task["run_pytest"] is True for task in tasks)
+    assert all(task["auto_commit"] is True for task in tasks)
+
+
+def test_manager_uses_generated_plan_backlog_after_static_backlog_done(monkeypatch, tmp_path):
+    manager = load_module(MANAGER_PATH, "manager_loop_generated_plan_contract")
+    harness_dir = tmp_path / "사용자용_docs" / "processor_harness"
+    harness_dir.mkdir(parents=True)
+    static_path = harness_dir / "autonomous_backlog.json"
+    generated_path = harness_dir / "generated_plan_backlog.json"
+    static_path.write_text("[]", encoding="utf-8")
+    generated_path.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "plan-next-api-contract",
+                    "title": "API contract 초안 작성",
+                    "type": "write_file",
+                    "goal": "계획서 다음 단계에서 API contract를 실행 문서로 분리",
+                    "status": "pending",
+                    "path": "사용자용_docs/processor_harness/generated/api_contract.md",
+                    "content": "# API contract\n",
+                    "overwrite": False,
+                    "run_pytest": True,
+                    "auto_commit": True,
+                    "commit_message": "Generate API contract task doc",
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(manager, "HARNESS_BACKLOG_PATH", static_path)
+    monkeypatch.setattr(manager, "GENERATED_PLAN_BACKLOG_PATH", generated_path)
+
+    seeded = manager.ensure_automation_backlog([], [])
+
+    assert seeded[0]["id"] == "plan-next-api-contract"

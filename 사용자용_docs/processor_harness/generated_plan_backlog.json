@@ -1,0 +1,67 @@
+[
+  {
+    "id": "plan-next-implementation-structure",
+    "title": "구현용 디렉터리/파일 구조 실행 문서 생성",
+    "type": "write_file",
+    "goal": "plan_0_3.md 다음 단계 '구현용 디렉터리/파일 구조 생성'를 프로세서 실행 문서로 분리",
+    "status": "pending",
+    "path": "사용자용_docs/processor_harness/generated/implementation_structure.md",
+    "content": "# 구현용 디렉터리/파일 구조\n\n## 출처\n\n- source_of_truth: `사용자용_docs/plan_0_3.md`\n- plan_step: 구현용 디렉터리/파일 구조 생성\n- execution_layer: `사용자용_docs/processor_harness/`\n\n## 실행 원칙\n\n- 이 파일은 계획서 다음 단계를 Worker Runner가 안전하게 쪼개기 위한 중간 실행 문서다.\n- 실제 코드/DB/GPU/배포 변경은 별도 task JSON과 검증을 거쳐 수행한다.\n- 기존 문서와 충돌하면 `plan_0_3.md`를 우선하고 중단/보고한다.\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Generate implementation structure task doc"
+  },
+  {
+    "id": "plan-next-env-readme-draft",
+    "title": ".gitignore/.env.example/README 실행 점검 문서 생성",
+    "type": "write_file",
+    "goal": "plan_0_3.md 다음 단계 '.gitignore / .env.example / README 초안 작성'를 프로세서 실행 문서로 분리",
+    "status": "pending",
+    "path": "사용자용_docs/processor_harness/generated/env_readme_draft.md",
+    "content": "# 환경/README 초안 작업\n\n## 출처\n\n- source_of_truth: `사용자용_docs/plan_0_3.md`\n- plan_step: .gitignore / .env.example / README 초안 작성\n- execution_layer: `사용자용_docs/processor_harness/`\n\n## 실행 원칙\n\n- 이 파일은 계획서 다음 단계를 Worker Runner가 안전하게 쪼개기 위한 중간 실행 문서다.\n- 실제 코드/DB/GPU/배포 변경은 별도 task JSON과 검증을 거쳐 수행한다.\n- 기존 문서와 충돌하면 `plan_0_3.md`를 우선하고 중단/보고한다.\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Generate env and README task doc"
+  },
+  {
+    "id": "plan-next-postgresql-schema",
+    "title": "PostgreSQL schema 초안 실행 문서 생성",
+    "type": "write_file",
+    "goal": "plan_0_3.md 다음 단계 'PostgreSQL schema 초안 작성'를 프로세서 실행 문서로 분리",
+    "status": "pending",
+    "path": "사용자용_docs/processor_harness/generated/postgresql_schema.md",
+    "content": "# PostgreSQL schema 초안\n\n## 출처\n\n- source_of_truth: `사용자용_docs/plan_0_3.md`\n- plan_step: PostgreSQL schema 초안 작성\n- execution_layer: `사용자용_docs/processor_harness/`\n\n## 실행 원칙\n\n- 이 파일은 계획서 다음 단계를 Worker Runner가 안전하게 쪼개기 위한 중간 실행 문서다.\n- 실제 코드/DB/GPU/배포 변경은 별도 task JSON과 검증을 거쳐 수행한다.\n- 기존 문서와 충돌하면 `plan_0_3.md`를 우선하고 중단/보고한다.\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Generate PostgreSQL schema task doc"
+  },
+  {
+    "id": "plan-next-api-contract",
+    "title": "API contract 초안 실행 문서 생성",
+    "type": "write_file",
+    "goal": "plan_0_3.md 다음 단계 'API contract 초안 작성'를 프로세서 실행 문서로 분리",
+    "status": "pending",
+    "path": "사용자용_docs/processor_harness/generated/api_contract.md",
+    "content": "# API contract 초안\n\n## 출처\n\n- source_of_truth: `사용자용_docs/plan_0_3.md`\n- plan_step: API contract 초안 작성\n- execution_layer: `사용자용_docs/processor_harness/`\n\n## 실행 원칙\n\n- 이 파일은 계획서 다음 단계를 Worker Runner가 안전하게 쪼개기 위한 중간 실행 문서다.\n- 실제 코드/DB/GPU/배포 변경은 별도 task JSON과 검증을 거쳐 수행한다.\n- 기존 문서와 충돌하면 `plan_0_3.md`를 우선하고 중단/보고한다.\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Generate API contract task doc"
+  },
+  {
+    "id": "plan-next-operator-web-scaffold",
+    "title": "첫 React/Vite 관제 화면 scaffold 실행 문서 생성",
+    "type": "write_file",
+    "goal": "plan_0_3.md 다음 단계 '첫 React/Vite 관제 화면 scaffold 작성'를 프로세서 실행 문서로 분리",
+    "status": "pending",
+    "path": "사용자용_docs/processor_harness/generated/operator_web_scaffold.md",
+    "content": "# React/Vite 관제 화면 scaffold\n\n## 출처\n\n- source_of_truth: `사용자용_docs/plan_0_3.md`\n- plan_step: 첫 React/Vite 관제 화면 scaffold 작성\n- execution_layer: `사용자용_docs/processor_harness/`\n\n## 실행 원칙\n\n- 이 파일은 계획서 다음 단계를 Worker Runner가 안전하게 쪼개기 위한 중간 실행 문서다.\n- 실제 코드/DB/GPU/배포 변경은 별도 task JSON과 검증을 거쳐 수행한다.\n- 기존 문서와 충돌하면 `plan_0_3.md`를 우선하고 중단/보고한다.\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Generate operator web scaffold task doc"
+  }
+]
