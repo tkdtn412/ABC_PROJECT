@@ -2623,3 +2623,44 @@ GitHub 금지:
 4. API contract 초안 작성
 5. 첫 React/Vite 관제 화면 scaffold 작성
 ```
+
+
+<!-- AUTO-AUTONOMY-STRUCTURE -->
+
+## 28. 자동 개발 구조 운영 기준
+
+### 28-1. 현재 구조의 목표
+
+0.3 하네스는 더 이상 상태 점검만 반복하지 않는다. Manager Loop가 안전한 자동 구현 backlog를 계속 보충하고, Worker Runner가 큐에 들어온 작업을 실제 파일 수정·검증·커밋·푸시까지 처리한다.
+
+### 28-2. 역할별 책임
+
+- Manager Loop: pending backlog가 없으면 자동화 seed backlog에서 다음 안전 구현 작업을 생성한다.
+- Worker Runner: 프로젝트 파일을 수정할 수 있는 유일한 구현 프로세스이며 `safe_patch`, `append_text_once`, `write_file` 작업을 수행한다.
+- Check Worker/background processor: API·화면·pytest 상태를 계속 확인하되, 이것을 실제 구현으로 과장하지 않는다.
+- Auditor: pytest/API/화면 응답 근거가 있을 때만 통과로 표시한다.
+
+### 28-3. 자동 작업 범위
+
+자동 처리 가능:
+
+- 문서 보강
+- 테스트 추가
+- CPU API/운영 대시보드의 안전한 문자열 패치
+- 신규 사용자용 문서 파일 생성
+- pytest 통과 후 GitHub main push
+
+승인 필요:
+
+- GPU 가동
+- 외부 배포 변경
+- 대량 리팩터링
+- 카메라 실기기 작업
+- 비용이 발생할 수 있는 작업
+
+### 28-4. 냉정한 상태 표현 기준
+
+- `상시 자동 작업 중`은 실제 구현 작업이 있거나 상태 검증 루프가 수행 중임을 구분해서 표시한다.
+- Worker Runner가 대기 중이면 “대기”라고 표시한다.
+- backlog가 비어 있으면 Manager가 자동 seed backlog를 생성해야 하며, 그마저 모두 완료되었으면 “자동 seed 모두 완료”라고 표시한다.
+- 카메라 gate는 실제 1920x1080/30fps/중복0/지연100ms 반복 검증 전까지 통과로 표시하지 않는다.
