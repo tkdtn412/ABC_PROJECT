@@ -16,7 +16,7 @@ def load_main_module():
     return module
 
 
-def test_ops_summary_reports_clean_03_start_state(tmp_path):
+def test_ops_summary_reports_processor_level_realtime_work(tmp_path):
     module = load_main_module()
     app = module.create_app(db_path=str(tmp_path / "staff.db"))
     client = TestClient(app)
@@ -24,7 +24,36 @@ def test_ops_summary_reports_clean_03_start_state(tmp_path):
     response = client.get("/api/ops/summary")
     assert response.status_code == 200
     data = response.json()
-    assert data["current_work"] == "0.3 신규 하네스 시작"
+    assert data["current_work"] == "작업 현황 대시보드: worker 세부 작업 실시간 표시 구현"
     assert data["gpu"]["status"] == "꺼짐"
     assert data["camera_gate"]["status"] == "대기"
-    assert data["audit"]["status"] == "초기 검증 대기"
+    assert data["audit"]["status"] == "worker 상세 표시 검증 대기"
+    assert data["live_refresh_seconds"] == 60
+    assert data["last_checked_at"]
+
+    processors = {item["id"]: item for item in data["processors"]}
+    assert {"manager", "worker", "watcher", "auditor"}.issubset(processors)
+    worker = processors["worker"]
+    assert worker["state"] == "직접 작업 중"
+    assert "/ops > 프로세서별 실시간 작업 > Worker 카드" in worker["screen_area"]
+    assert "로그인 화면 작업" in worker["detail"]
+    assert "세부 작업 위치" in worker["focus"] or "정확한 화면" in worker["focus"]
+    assert isinstance(worker["elapsed_minutes"], int)
+    assert worker["last_checked_at"] == data["last_checked_at"]
+
+
+def test_ops_page_renders_processor_cards_and_live_polling(tmp_path):
+    module = load_main_module()
+    app = module.create_app(db_path=str(tmp_path / "staff.db"))
+    client = TestClient(app)
+    login = client.post("/api/login", json={"username": "staff001", "password": "RoadCCTV03!"})
+    assert login.status_code == 200
+
+    ops = client.get("/ops")
+    assert ops.status_code == 200
+    assert "프로세서별 실시간 작업" in ops.text
+    assert "Worker / 구현자" in ops.text
+    assert "화면/구역" in ops.text
+    assert "세부 작업" in ops.text
+    assert "60초마다 API 확인" in ops.text
+    assert "fetch('/api/ops/summary'" in ops.text

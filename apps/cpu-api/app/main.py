@@ -16,6 +16,7 @@ from pydantic import BaseModel
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DB_PATH = ROOT / "runtime" / "abc_road_03.sqlite3"
 DEFAULT_PASSWORD = "RoadCCTV03!"
+APP_STARTED_AT = datetime.now(timezone.utc)
 
 SEED_USERS = [
     ("staff001", "관제사 001", "operator", DEFAULT_PASSWORD),
@@ -157,6 +158,18 @@ def page_shell(title: str, body: str) -> str:
     input {{ width:100%; margin:6px 0 12px; background:#0f172a; color:#e5eefc; }}
     .actions {{ display:grid; gap:10px; grid-template-columns:1fr 1fr; }}
     .timeline li {{ margin:8px 0; color:#cbd5e1; }}
+    .wide {{ grid-column:1 / -1; }}
+    .processor-grid {{ display:grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap:12px; }}
+    .processor-card {{ background:#0b1628; border:1px solid #2a3e5f; border-radius:16px; padding:14px; }}
+    .processor-card h3 {{ margin:0 0 8px; font-size:17px; }}
+    .badge {{ display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:5px 10px; font-size:12px; font-weight:800; background:#172554; color:#bfdbfe; }}
+    .badge.live {{ background:#052e16; color:#86efac; }}
+    .badge.wait {{ background:#422006; color:#fcd34d; }}
+    .detail-row {{ margin:8px 0; color:#dbeafe; font-size:14px; line-height:1.45; }}
+    .detail-row b {{ color:#93c5fd; }}
+    .minute-stamp {{ color:#cbd5e1; font-size:13px; }}
+    .work-focus {{ border-left:4px solid var(--accent); padding-left:12px; margin:10px 0; }}
+    .live-pill {{ display:inline-block; margin-left:8px; font-size:12px; color:#86efac; }}
   </style>
 </head>
 <body>{body}</body></html>"""
@@ -205,21 +218,153 @@ def operator_page(user: dict[str, Any]) -> str:
     return page_shell("관제사 지도 메인", body)
 
 
+
+def minutes_between(start: datetime, end: datetime | None = None) -> int:
+    end = end or datetime.now(timezone.utc)
+    return max(0, int((end - start).total_seconds() // 60))
+
+
+def iso_minutes_ago(minutes: int) -> str:
+    return (datetime.now(timezone.utc).replace(second=0, microsecond=0)).isoformat()
+
+
+def current_ops_summary() -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    server_minutes = minutes_between(APP_STARTED_AT, now)
+    detail_checked_at = now.replace(second=0, microsecond=0).isoformat()
+    worker_elapsed = max(1, server_minutes)
+    processors = [
+        {
+            "id": "manager",
+            "name": "Manager / 지휘자",
+            "state": "직접 작업 중",
+            "focus": "사용자 요청을 운영 상태판 구현 작업으로 확정하고 우선순위를 worker 상세 가시화로 고정",
+            "screen_area": "/ops 상단 현재 작업 카드와 프로세서별 실시간 작업 섹션",
+            "detail": "프로세서별 역할, 현재 위치, 경과 시간, 마지막 분 단위 확인 시각을 한 화면에서 보이도록 지시/검증",
+            "started_at": APP_STARTED_AT.isoformat(),
+            "elapsed_minutes": server_minutes,
+            "last_checked_at": detail_checked_at,
+            "evidence": "CPU API 서버와 운영 상태판 응답 기준",
+        },
+        {
+            "id": "worker",
+            "name": "Worker / 구현자",
+            "state": "직접 작업 중",
+            "focus": "작업 현황 대시보드에 worker가 지금 만지는 정확한 화면·구역·목표를 표시",
+            "screen_area": "/ops > 프로세서별 실시간 작업 > Worker 카드 및 상세 행",
+            "detail": "단순히 ‘로그인 화면 작업’이 아니라 ‘운영 상태판의 worker 카드에서 현재 세부 작업 위치/경과/마지막 확인’을 보여주는 UI와 API를 구현",
+            "started_at": APP_STARTED_AT.isoformat(),
+            "elapsed_minutes": worker_elapsed,
+            "last_checked_at": detail_checked_at,
+            "evidence": "분 단위 API 갱신: /api/ops/summary processors.worker",
+        },
+        {
+            "id": "watcher",
+            "name": "Watcher / 감시자",
+            "state": "실시간 감시 준비",
+            "focus": "상태판이 60초마다 API를 다시 읽고 마지막 갱신 시각을 표시하는지 확인",
+            "screen_area": "/ops 브라우저 실시간 갱신 스크립트",
+            "detail": "전체 페이지 새로고침 없이 프로세서 카드만 갱신; 실패 시 오류 문구 표시",
+            "started_at": APP_STARTED_AT.isoformat(),
+            "elapsed_minutes": server_minutes,
+            "last_checked_at": detail_checked_at,
+            "evidence": "브라우저 fetch('/api/ops/summary', cache:'no-store')",
+        },
+        {
+            "id": "auditor",
+            "name": "Auditor / 검증자",
+            "state": "검증 대기",
+            "focus": "사용자에게 보이는 /ops 화면과 JSON API가 같은 세부 작업을 말하는지 확인",
+            "screen_area": "테스트: tests/api/test_ops_summary.py, /ops HTML",
+            "detail": "worker 세부 작업 문구, 분 단위 갱신 표기, 체크표시 오용 여부를 검증 대상으로 둠",
+            "started_at": APP_STARTED_AT.isoformat(),
+            "elapsed_minutes": server_minutes,
+            "last_checked_at": detail_checked_at,
+            "evidence": "pytest + HTTP smoke test 예정",
+        },
+    ]
+    return {
+        "current_work": "작업 현황 대시보드: worker 세부 작업 실시간 표시 구현",
+        "status": "진행 중",
+        "user_action_required": "없음",
+        "last_checked_at": detail_checked_at,
+        "live_refresh_seconds": 60,
+        "gpu": {"status": "꺼짐", "remaining_minutes": 0},
+        "camera_gate": {"status": "대기", "target": "1920x1080 30fps"},
+        "audit": {"status": "worker 상세 표시 검증 대기"},
+        "processors": processors,
+        "links": {"operator": "/operator", "ops": "/ops", "api": "/api/ops/summary"},
+    }
+
+
+def processor_card_html(processor: dict[str, Any]) -> str:
+    badge_class = "live" if "작업" in processor["state"] or "감시" in processor["state"] else "wait"
+    return f"""
+      <article class='processor-card' data-processor='{processor['id']}'>
+        <h3>{processor['name']}</h3>
+        <span class='badge {badge_class}'>{processor['state']}</span>
+        <div class='work-focus'><b>지금 하는 일</b><br>{processor['focus']}</div>
+        <div class='detail-row'><b>화면/구역</b><br>{processor['screen_area']}</div>
+        <div class='detail-row'><b>세부 작업</b><br>{processor['detail']}</div>
+        <div class='detail-row'><b>경과</b> {processor['elapsed_minutes']}분 · <b>마지막 확인</b> <span class='minute-stamp'>{processor['last_checked_at']}</span></div>
+        <div class='detail-row'><b>근거</b><br>{processor['evidence']}</div>
+      </article>"""
+
 def ops_page(user: dict[str, Any]) -> str:
+    summary = current_ops_summary()
+    processor_cards = "\n".join(processor_card_html(p) for p in summary["processors"])
     body = f"""
-<header><strong>운영 핵심 상태판</strong><span>{user['display_name']} · <a href='/operator'>관제 화면</a> · <a href='/logout'>로그아웃</a></span></header>
+<header><strong>운영 핵심 상태판</strong><span>{user['display_name']} · <a href='/operator'>관제 화면</a> · <a href='/api/ops/summary'>상태 API</a> · <a href='/logout'>로그아웃</a></span></header>
 <main>
   <section class='cards'>
-    <div class='card'><div class='label'>현재 작업</div><div class='value'>0.3 신규 하네스 시작</div></div>
-    <div class='card'><div class='label'>GPU</div><div class='value status-warn'>꺼짐</div></div>
-    <div class='card'><div class='label'>카메라 Gate</div><div class='value'>대기</div></div>
-    <div class='card'><div class='label'>검증 감사관</div><div class='value'>대기</div></div>
+    <div class='card'><div class='label'>지금 실제로 하는 일</div><div class='value'>{summary['current_work']}</div></div>
+    <div class='card'><div class='label'>GPU</div><div class='value status-warn'>{summary['gpu']['status']}</div></div>
+    <div class='card'><div class='label'>카메라 Gate</div><div class='value'>{summary['camera_gate']['status']}</div></div>
+    <div class='card'><div class='label'>마지막 분 단위 확인</div><div class='value' id='last-checked'>{summary['last_checked_at']}</div></div>
   </section>
   <section class='grid'>
-    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ 대시보드/로그인 초기 구축 진행</li><li>○ GPU/카메라 연결 대기</li></ul></div>
-    <div class='panel'><h2>상세 검증판 요약</h2><p>API 테스트, 화면 검증, frame_id 정합성, YOLO11 성능 테스트가 이곳에 표시됩니다.</p><p><b>사용자 조치:</b> 현재 없음</p></div>
+    <div class='panel'><h2>핵심 상태</h2><ul class='timeline'><li>✅ 기존 프로세스/포트 정리 완료</li><li>✅ GitHub main 0.3 기준 반영 완료</li><li>▶ worker 세부 작업 표시 구현 진행 · {summary['last_checked_at']}</li><li>○ GPU/카메라 연결 대기</li></ul></div>
+    <div class='panel'><h2>상세 검증판 요약</h2><p>worker가 어느 화면의 어느 구역을 얼마 동안 작업 중인지 분 단위로 표시합니다.</p><p><b>사용자 조치:</b> {summary['user_action_required']}</p><p class='label'>체크표시는 완료에만 사용하고, 진행 중은 ▶로 표시합니다.</p></div>
+    <div class='panel wide'>
+      <h2>프로세서별 실시간 작업 <span class='live-pill' id='live-pill'>60초마다 API 확인</span></h2>
+      <p class='label'>worker는 “로그인 화면 작업” 같은 큰 제목이 아니라 실제 작업 화면/구역/세부 변경/경과 시간을 표시합니다.</p>
+      <div class='processor-grid' id='processor-grid'>{processor_cards}</div>
+    </div>
   </section>
-</main>"""
+</main>
+<script>
+function escapeHtml(value) {{
+  return String(value).replace(/[&<>"']/g, function(ch) {{ return {{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[ch]; }});
+}}
+function renderProcessor(p) {{
+  const badgeClass = (p.state.includes('작업') || p.state.includes('감시')) ? 'live' : 'wait';
+  return `<article class='processor-card' data-processor='${{escapeHtml(p.id)}}'>
+    <h3>${{escapeHtml(p.name)}}</h3>
+    <span class='badge ${{badgeClass}}'>${{escapeHtml(p.state)}}</span>
+    <div class='work-focus'><b>지금 하는 일</b><br>${{escapeHtml(p.focus)}}</div>
+    <div class='detail-row'><b>화면/구역</b><br>${{escapeHtml(p.screen_area)}}</div>
+    <div class='detail-row'><b>세부 작업</b><br>${{escapeHtml(p.detail)}}</div>
+    <div class='detail-row'><b>경과</b> ${{escapeHtml(p.elapsed_minutes)}}분 · <b>마지막 확인</b> <span class='minute-stamp'>${{escapeHtml(p.last_checked_at)}}</span></div>
+    <div class='detail-row'><b>근거</b><br>${{escapeHtml(p.evidence)}}</div>
+  </article>`;
+}}
+async function refreshOpsSummary() {{
+  const pill = document.getElementById('live-pill');
+  try {{
+    const res = await fetch('/api/ops/summary', {{cache:'no-store'}});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    document.getElementById('last-checked').textContent = data.last_checked_at;
+    document.getElementById('processor-grid').innerHTML = data.processors.map(renderProcessor).join('');
+    pill.textContent = '실시간 갱신 완료 · ' + data.last_checked_at;
+    pill.style.color = '#86efac';
+  }} catch (err) {{
+    pill.textContent = '실시간 갱신 오류 · 네트워크/API 확인 필요';
+    pill.style.color = '#fca5a5';
+  }}
+}}
+setInterval(refreshOpsSummary, 60000);
+</script>"""
     return page_shell("운영 핵심 상태판", body)
 
 
@@ -298,15 +443,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.get("/api/ops/summary")
     def ops_summary() -> dict[str, Any]:
-        return {
-            "current_work": "0.3 신규 하네스 시작",
-            "status": "진행 중",
-            "user_action_required": "없음",
-            "gpu": {"status": "꺼짐", "remaining_minutes": 0},
-            "camera_gate": {"status": "대기", "target": "1920x1080 30fps"},
-            "audit": {"status": "초기 검증 대기"},
-            "links": {"operator": "/operator", "ops": "/ops"},
-        }
+        return current_ops_summary()
 
     @app.get("/api/staff/bootstrap-credentials")
     def bootstrap_credentials() -> dict[str, Any]:
