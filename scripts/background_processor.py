@@ -12,6 +12,7 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
 STATUS_PATH = RUNTIME / "processor_status.json"
+WORKER_RUNNER_STATUS_PATH = RUNTIME / "worker_runner_status.json"
 LOG_PATH = ROOT / "logs" / "background_processor.log"
 PID_PATH = RUNTIME / "background_processor.pid"
 
@@ -104,6 +105,32 @@ def run_audit() -> dict[str, object]:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:240]}
 
 
+def load_worker_runner_status() -> dict[str, object]:
+    if not WORKER_RUNNER_STATUS_PATH.exists():
+        return {
+            "state": "미가동",
+            "role": "Worker Runner / 구현 Worker",
+            "updated_at": None,
+            "current_task": None,
+            "last_result": None,
+            "exclusive_modifier": True,
+        }
+    try:
+        data = json.loads(WORKER_RUNNER_STATUS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except json.JSONDecodeError:
+        pass
+    return {
+        "state": "상태 파일 오류",
+        "role": "Worker Runner / 구현 Worker",
+        "updated_at": None,
+        "current_task": None,
+        "last_result": None,
+        "exclusive_modifier": True,
+    }
+
+
 def choose_work(cycle: int) -> tuple[dict[str, str], dict[str, str], int, int]:
     slot_index = max(0, (cycle - 1) // TASK_SLOT_CYCLES)
     cycle_in_slot = ((cycle - 1) % TASK_SLOT_CYCLES) + 1
@@ -119,6 +146,13 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
     current_item, next_item, cycle_in_slot, remaining_cycles = choose_work(cycle)
     api = http_status("/api/ops/summary")
     ops = http_status("/ops")
+    worker_runner = load_worker_runner_status()
+    worker_runner_task = worker_runner.get("current_task") if isinstance(worker_runner.get("current_task"), dict) else None
+    worker_runner_result = worker_runner.get("last_result") if isinstance(worker_runner.get("last_result"), dict) else None
+    worker_runner_focus = str(worker_runner_task.get("title") if worker_runner_task else worker_runner.get("state", "상태 미확인"))
+    worker_runner_detail = str(worker_runner_task.get("goal") if worker_runner_task else worker_runner.get("note", "대기"))
+    if worker_runner_result and worker_runner_result.get("modified_files"):
+        worker_runner_detail += f" / 수정 파일: {worker_runner_result.get('modified_files')}"
     server_ok = port_open("127.0.0.1", 8000)
     audit_ok = bool(audit.get("ok"))
     worker_state = "성과 작업 진행 중" if server_ok and audit_ok else "수정 필요"
@@ -178,17 +212,30 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
                 "evidence": "background_processor backlog + API/pytest 결과",
             },
             {
-                "id": "worker",
-                "name": "Worker / 구현자",
+                "id": "check_worker",
+                "name": "Check Worker / 점검 Worker",
                 "state": worker_state,
                 "focus": current_task,
                 "screen_area": current_item["screen_area"],
-                "detail": f"목표: {current_goal} / 완료 기준: {current_item['done_definition']} / 다음 전환: {next_task}",
+                "detail": f"테스트/상태 점검 담당. 목표: {current_goal} / 완료 기준: {current_item['done_definition']} / 실제 파일 수정은 Worker Runner만 수행",
                 "started_at": task_started.isoformat(),
                 "elapsed_minutes": max(0, int((checked_dt - task_started).total_seconds() // 60)),
                 "elapsed_seconds": max(0, int((checked_dt - task_started).total_seconds())),
                 "last_checked_at": checked,
                 "evidence": "상시 background processor가 backlog 작업 + 검증 루프를 수행 중",
+            },
+            {
+                "id": "worker_runner",
+                "name": "Worker Runner / 구현 Worker",
+                "state": str(worker_runner.get("state", "상태 미확인")),
+                "focus": worker_runner_focus,
+                "screen_area": "사용자용_docs/worker_runner_autonomous_log.md, runtime/worker_runner_status.json, runtime/worker_runner_queue.json",
+                "detail": worker_runner_detail,
+                "started_at": str(worker_runner.get("updated_at") or checked),
+                "elapsed_minutes": 0,
+                "elapsed_seconds": 0,
+                "last_checked_at": str(worker_runner.get("updated_at") or checked),
+                "evidence": "유일한 자동 파일 수정 프로세스. 현재 안전 범위는 문서 산출물과 runtime 상태 파일로 제한",
             },
             {
                 "id": "watcher",

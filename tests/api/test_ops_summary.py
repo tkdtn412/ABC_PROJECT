@@ -61,17 +61,30 @@ def test_ops_summary_uses_real_background_processor_status_file(tmp_path):
                 "audit": {"status": "검증 통과"},
                 "processors": [
                     {
-                        "id": "worker",
-                        "name": "Worker / 구현자",
+                        "id": "check_worker",
+                        "name": "Check Worker / 점검 Worker",
                         "state": "성과 작업 진행 중",
                         "focus": "운영 상태판 사실성 보정",
                         "screen_area": "/ops",
-                        "detail": "다음 성과 작업 진행",
+                        "detail": "테스트/상태 점검 담당",
                         "started_at": "2026-06-28T18:00:00+00:00",
                         "elapsed_minutes": 0,
                         "elapsed_seconds": 0,
                         "last_checked_at": "2026-06-28T18:00:00+00:00",
                         "evidence": "processor_status.json",
+                    },
+                    {
+                        "id": "worker_runner",
+                        "name": "Worker Runner / 구현 Worker",
+                        "state": "구현 작업 중",
+                        "focus": "실제 파일 수정 작업",
+                        "screen_area": "사용자용_docs/worker_runner_autonomous_log.md",
+                        "detail": "유일한 자동 파일 수정 프로세스",
+                        "started_at": "2026-06-28T18:00:00+00:00",
+                        "elapsed_minutes": 0,
+                        "elapsed_seconds": 0,
+                        "last_checked_at": "2026-06-28T18:00:00+00:00",
+                        "evidence": "worker_runner_status.json",
                     }
                 ],
             },
@@ -87,7 +100,9 @@ def test_ops_summary_uses_real_background_processor_status_file(tmp_path):
     data = response.json()
     assert data["status"] == "상시 자동 작업 중"
     assert data["audit"]["status"] == "검증 통과"
-    assert data["processors"][0]["state"] == "성과 작업 진행 중"
+    processors = {item["id"]: item for item in data["processors"]}
+    assert processors["check_worker"]["state"] == "성과 작업 진행 중"
+    assert processors["worker_runner"]["state"] == "구현 작업 중"
     assert data["last_checked_at"] == "2026-06-28T18:00:00+00:00"
     assert data["task_estimated_end_at"] == "2026-06-28T18:05:00+00:00"
     assert data["next_work"] == "다음 성과 작업"
