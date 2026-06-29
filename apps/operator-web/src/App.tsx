@@ -15,12 +15,31 @@ type OpsSummary = {
   camera_gate?: { status?: string; frame_id?: string; note?: string; metrics?: { fps?: number; latency_ms?: number; duplicate_count?: number; width?: number; height?: number } };
 };
 
+type CameraReadiness = {
+  actual_camera_connection?: string;
+  server_receive_endpoint?: string;
+  dashboard_status_endpoint?: string;
+  gate_target?: string;
+};
+
+type GpuReadiness = {
+  instance_id?: string;
+  instance_type?: string;
+  state?: string;
+  expected_gpu?: string;
+  yolo_analysis?: string;
+  max_session_minutes?: number;
+  next_allowed_step?: string;
+};
+
 export function App() {
   const [summary, setSummary] = useState<OpsSummary | null>(null);
   const [apiEvents, setApiEvents] = useState(roadEvents);
   const [apiCameras, setApiCameras] = useState(cameraRegistry);
   const [apiSettings, setApiSettings] = useState(jurisdictionSettings);
   const [apiWorkflow, setApiWorkflow] = useState(operatorWorkflow);
+  const [cameraReadiness, setCameraReadiness] = useState<CameraReadiness | null>(null);
+  const [gpuReadiness, setGpuReadiness] = useState<GpuReadiness | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -69,6 +88,22 @@ export function App() {
         .catch(() => {
           if (alive) setApiWorkflow(operatorWorkflow);
         });
+      fetch("/api/camera/readiness")
+        .then((response) => response.json())
+        .then((data: CameraReadiness) => {
+          if (alive) setCameraReadiness(data);
+        })
+        .catch(() => {
+          if (alive) setCameraReadiness({ actual_camera_connection: "API 확인 필요" });
+        });
+      fetch("/api/gpu/readiness")
+        .then((response) => response.json())
+        .then((data: GpuReadiness) => {
+          if (alive) setGpuReadiness(data);
+        })
+        .catch(() => {
+          if (alive) setGpuReadiness({ yolo_analysis: "API 확인 필요" });
+        });
     };
     load();
     const timer = window.setInterval(load, 5000);
@@ -106,6 +141,14 @@ export function App() {
           <span>{summary?.camera_gate?.frame_id ?? "sender 프레임 대기"}</span>
           <small>{summary?.camera_gate?.note ?? "실제 카메라 루프 반복 검증 전까지 통과 아님"}</small>
           <small>FPS {summary?.camera_gate?.metrics?.fps ?? "-"} · 지연 {summary?.camera_gate?.metrics?.latency_ms ?? "-"}ms · 중복 {summary?.camera_gate?.metrics?.duplicate_count ?? "-"}</small>
+        </div>
+        <div className="readiness-panel" aria-label="GPU와 카메라 준비 상태">
+          <h2>연결 전 준비 상태</h2>
+          <p><strong>GPU YOLO 분석</strong> · {gpuReadiness?.yolo_analysis ?? "보류 상태 확인 중"}</p>
+          <p>{gpuReadiness?.instance_type ?? "g5.2xlarge"} · {gpuReadiness?.expected_gpu ?? "A10G 24GB급"} · {gpuReadiness?.state ?? "stopped"}</p>
+          <p><strong>카메라 연결</strong> · {cameraReadiness?.actual_camera_connection ?? "실제 노트북 sender 연결 전"}</p>
+          <p>수신 {cameraReadiness?.server_receive_endpoint ?? "/api/camera/frame"} · 상태 {cameraReadiness?.dashboard_status_endpoint ?? "/api/camera/status"}</p>
+          <small>실제 연결/YOLO 실행 성공으로 표시하려면 별도 승인과 반복 Gate 검증이 필요합니다.</small>
         </div>
         <nav className="planned-menu" aria-label="계획된 관제 메뉴">
           {plannedMenus.map((menu) => (

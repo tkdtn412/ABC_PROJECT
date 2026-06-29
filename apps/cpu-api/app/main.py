@@ -49,6 +49,14 @@ class CameraFramePayload(BaseModel):
     captured_at: str | None = None
 
 
+class CameraRegistrationPayload(BaseModel):
+    camera_id: str
+    name: str
+    location: str = "위치 미지정"
+    owner: str = "운영자 미지정"
+    target: str = "1920x1080 30fps"
+
+
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -109,6 +117,59 @@ def init_db(db_path: str) -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS camera_registry (
+                camera_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                location TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                target TEXT NOT NULL,
+                connection_status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS road_events (
+                id TEXT PRIMARY KEY,
+                risk TEXT NOT NULL,
+                camera_id TEXT NOT NULL,
+                camera TEXT NOT NULL,
+                location TEXT NOT NULL,
+                recommended_action TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS operator_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL,
+                operator TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                note TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS jurisdiction_settings (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                contact TEXT NOT NULL,
+                priority TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
         now = utc_now()
         for username, display_name, role, password in SEED_USERS:
             exists = conn.execute(
@@ -126,7 +187,188 @@ def init_db(db_path: str) -> None:
                 """,
                 (username, salt, digest, display_name, role, now, now),
             )
+        seed_reference_data(conn, now)
         conn.commit()
+
+
+def seed_reference_data(conn: sqlite3.Connection, now: str) -> None:
+    seed_cameras = [
+        ("CAM-001", "기본 CCTV", "현장 미지정", "server-manager", "1920x1080 30fps", "등록됨 · 실제 연결 전"),
+    ]
+    for row in seed_cameras:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO camera_registry
+            (camera_id, name, location, owner, target, connection_status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (*row, now, now),
+        )
+    seed_events = [
+        ("EVT-001", "높음", "CAM-001", "강남대로 CCTV-01", "강남대로 북단", "추천 관할 신고", "신규"),
+        ("EVT-002", "중간", "CAM-001", "올림픽대로 CCTV-03", "올림픽대로 진입부", "관제사 확인", "확인 중"),
+    ]
+    for row in seed_events:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO road_events
+            (id, risk, camera_id, camera, location, recommended_action, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (*row, now, now),
+        )
+    seed_jurisdictions = [
+        ("JUR-001", "강남 관할", "112", "높음"),
+        ("JUR-002", "올림픽대로 관할", "120", "중간"),
+    ]
+    for row in seed_jurisdictions:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO jurisdiction_settings
+            (id, name, contact, priority, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (*row, now, now),
+        )
+
+
+def row_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return dict(row)
+
+
+def camera_sender_status_for(camera_id: str) -> dict[str, Any]:
+    status = load_camera_status()
+    if status and status.get("gate", {}).get("camera_id") == camera_id:
+        return status
+    return {"gate": {"status": "대기", "note": "sender 프레임 수신 전"}}
+
+
+def camera_readiness_status() -> dict[str, Any]:
+    return {
+        "actual_camera_connection": "보류: 실제 노트북 sender 연결 전",
+        "server_receive_endpoint": "/api/camera/frame",
+        "dashboard_status_endpoint": "/api/camera/status",
+        "gate_target": "1920x1080 30fps duplicate 0 latency <=100ms",
+        "safe_to_implement_without_camera": True,
+        "implemented_without_claiming_success": [
+            "카메라 메타데이터 등록",
+            "프레임 메트릭 수신 계약",
+            "Gate 상태 API",
+            "관제 대시보드 표시 준비",
+        ],
+        "blocked_until": "실제 노트북 sender 실행과 반복 Gate 검증",
+    }
+
+
+def gpu_readiness_status() -> dict[str, Any]:
+    return {
+        "region": "us-east-1",
+        "instance_id": "i-0c3f2f455c206e6ae",
+        "instance_type": "g5.2xlarge",
+        "state": "stopped",
+        "expected_gpu": "NVIDIA A10G 24GB급 1장",
+        "yolo_analysis": "보류: 사용자 승인 전 실제 GPU/YOLO 실행 안 함",
+        "max_session_minutes": 60,
+        "cost_control": "사용자 승인 전 시작 금지",
+        "next_allowed_step": "사용자 승인 후 GPU 시작 및 nvidia-smi 확인",
+    }
+
+
+def list_cameras(db_path: str) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        rows = conn.execute("SELECT * FROM camera_registry ORDER BY camera_id").fetchall()
+    cameras: list[dict[str, Any]] = []
+    for row in rows:
+        item = row_dict(row)
+        item["sender"] = camera_sender_status_for(item["camera_id"])
+        cameras.append(item)
+    return cameras
+
+
+def register_camera(db_path: str, payload: CameraRegistrationPayload) -> dict[str, Any]:
+    now = utc_now()
+    connection_status = "등록됨 · 실제 연결 전"
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO camera_registry
+            (camera_id, name, location, owner, target, connection_status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(camera_id) DO UPDATE SET
+                name=excluded.name,
+                location=excluded.location,
+                owner=excluded.owner,
+                target=excluded.target,
+                connection_status=excluded.connection_status,
+                updated_at=excluded.updated_at
+            """,
+            (payload.camera_id, payload.name, payload.location, payload.owner, payload.target, connection_status, now, now),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM camera_registry WHERE camera_id = ?", (payload.camera_id,)).fetchone()
+    assert row is not None
+    item = row_dict(row)
+    item["sender"] = camera_sender_status_for(item["camera_id"])
+    return item
+
+
+def list_events(db_path: str) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        return [row_dict(row) for row in conn.execute("SELECT * FROM road_events ORDER BY id").fetchall()]
+
+
+def list_jurisdictions(db_path: str) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        return [row_dict(row) for row in conn.execute("SELECT id, name, contact, priority FROM jurisdiction_settings ORDER BY id").fetchall()]
+
+
+def save_operator_action(db_path: str, event_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    now = utc_now()
+    operator = str(payload.get("operator") or "미지정")
+    decision = str(payload.get("decision") or "hold")
+    note = str(payload.get("note") or "")
+    with connect(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO operator_actions (event_id, operator, decision, note, created_at) VALUES (?, ?, ?, ?, ?)",
+            (event_id, operator, decision, note, now),
+        )
+        conn.commit()
+        action_id = cur.lastrowid
+    return {"id": action_id, "event_id": event_id, "operator": operator, "decision": decision, "note": note, "created_at": now}
+
+
+def list_operator_actions(db_path: str, event_id: str) -> list[dict[str, Any]]:
+    with connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, event_id, operator, decision, note, created_at FROM operator_actions WHERE event_id = ? ORDER BY id DESC",
+            (event_id,),
+        ).fetchall()
+    return [row_dict(row) for row in rows]
+
+
+def upsert_jurisdiction(db_path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    now = utc_now()
+    item = {
+        "id": str(payload.get("id") or f"JUR-{int(datetime.now(timezone.utc).timestamp())}"),
+        "name": str(payload.get("name") or "이름 미지정"),
+        "contact": str(payload.get("contact") or "연락처 미지정"),
+        "priority": str(payload.get("priority") or "중간"),
+    }
+    with connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO jurisdiction_settings (id, name, contact, priority, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                name=excluded.name,
+                contact=excluded.contact,
+                priority=excluded.priority,
+                updated_at=excluded.updated_at
+            """,
+            (item["id"], item["name"], item["contact"], item["priority"], now, now),
+        )
+        conn.commit()
+    return item
 
 
 def get_user_by_username(db_path: str, username: str) -> sqlite3.Row | None:
@@ -226,14 +468,16 @@ def login_page() -> str:
 
 
 def operator_page(user: dict[str, Any]) -> str:
+    gpu = gpu_readiness_status()
+    camera = camera_readiness_status()
     body = f"""
 <header><strong>관제사 지도 메인</strong><span>{user['display_name']} · <a href='/ops'>운영 상태판</a> · <a href='/logout'>로그아웃</a></span></header>
 <main>
   <section class='cards'>
-    <div class='card'><div class='label'>전체 상태</div><div class='value status-warn'>초기 구축</div></div>
+    <div class='card'><div class='label'>전체 상태</div><div class='value status-warn'>준비 완료 · 실제 연결 전</div></div>
     <div class='card'><div class='label'>영상 수신</div><div class='value'>대기</div></div>
     <div class='card'><div class='label'>분석 FPS</div><div class='value'>목표 30</div></div>
-    <div class='card'><div class='label'>사용자 조치</div><div class='value status-ok'>없음</div></div>
+    <div class='card'><div class='label'>사용자 조치</div><div class='value status-warn'>GPU/카메라 승인 대기</div></div>
   </section>
   <section class='grid'>
     <div class='panel'><h2>지도 / CCTV 이벤트</h2><div class='map'><div class='road'></div><div class='marker m1'></div><div class='marker m2'></div><div class='marker m3'></div></div></div>
@@ -244,6 +488,18 @@ def operator_page(user: dict[str, Any]) -> str:
       <h3>AI 위험 판단 + 추천 관할</h3>
       <p class='label'>YOLO11 분석 목표 30fps, 최저 15~20fps 조건부 허용</p>
       <div class='actions'><button>추천 관할 신고</button><button>다른 관할 선택</button><button>보류</button><button>오탐</button></div>
+    </div>
+    <div class='panel wide'>
+      <h2>GPU YOLO 분석</h2>
+      <p><b>상태:</b> {gpu['yolo_analysis']}</p>
+      <p><b>서버:</b> {gpu['instance_type']} · {gpu['expected_gpu']} · {gpu['state']}</p>
+      <p class='label'>다음 허용 단계: {gpu['next_allowed_step']} · 최대 {gpu['max_session_minutes']}분</p>
+    </div>
+    <div class='panel wide'>
+      <h2>카메라 연결</h2>
+      <p><b>상태:</b> {camera['actual_camera_connection']}</p>
+      <p><b>서버 수신:</b> {camera['server_receive_endpoint']} · <b>상태 확인:</b> {camera['dashboard_status_endpoint']}</p>
+      <p class='label'>Gate 기준: {camera['gate_target']} · 실제 반복 검증 전까지 성공으로 표시하지 않음</p>
     </div>
   </section>
 </main>"""
@@ -615,36 +871,42 @@ def create_app(db_path: str | None = None) -> FastAPI:
             return {"gate": {"status": "대기", "target": "1920x1080 30fps duplicate 0 latency <=100ms", "note": "sender 프레임 수신 전"}}
         return status
 
+    @app.get("/api/camera/readiness")
+    def camera_readiness() -> dict[str, Any]:
+        return camera_readiness_status()
+
+    @app.get("/api/gpu/readiness")
+    def gpu_readiness() -> dict[str, Any]:
+        return gpu_readiness_status()
+
     @app.get("/api/events")
     def events() -> dict[str, Any]:
-        return {
-            "events": [
-                {"id": "EVT-001", "risk": "높음", "camera": "강남대로 CCTV-01", "location": "강남대로 북단", "recommended_action": "추천 관할 신고", "status": "신규"},
-                {"id": "EVT-002", "risk": "중간", "camera": "올림픽대로 CCTV-03", "location": "올림픽대로 진입부", "recommended_action": "관제사 확인", "status": "확인 중"},
-            ]
-        }
+        return {"events": list_events(db_path)}
 
     @app.post("/api/events/{event_id}/actions")
     def event_action(event_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": True, "event_id": event_id, "recorded_action": payload, "recorded_at": utc_now()}
+        action = save_operator_action(db_path, event_id, payload)
+        return {"ok": True, "event_id": event_id, "recorded_action": action, "recorded_at": action["created_at"]}
+
+    @app.get("/api/events/{event_id}/actions")
+    def event_actions(event_id: str) -> dict[str, Any]:
+        return {"event_id": event_id, "actions": list_operator_actions(db_path, event_id)}
 
     @app.get("/api/cameras")
     def cameras() -> dict[str, Any]:
-        status = load_camera_status() or {"gate": {"status": "대기", "note": "sender 프레임 수신 전"}}
-        return {"cameras": [{"camera_id": "CAM-001", "name": "기본 CCTV", "sender": status}]}
+        return {"cameras": list_cameras(db_path), "readiness": camera_readiness_status()}
+
+    @app.post("/api/cameras")
+    def create_camera(payload: CameraRegistrationPayload) -> dict[str, Any]:
+        return {"ok": True, "camera": register_camera(db_path, payload)}
 
     @app.get("/api/settings/jurisdictions")
     def settings_jurisdictions() -> dict[str, Any]:
-        return {
-            "jurisdictions": [
-                {"id": "JUR-001", "name": "강남 관할", "contact": "112", "priority": "높음"},
-                {"id": "JUR-002", "name": "올림픽대로 관할", "contact": "120", "priority": "중간"},
-            ]
-        }
+        return {"jurisdictions": list_jurisdictions(db_path)}
 
     @app.post("/api/settings/jurisdictions")
     def create_settings_jurisdiction(payload: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": True, "jurisdiction": payload, "created_at": utc_now()}
+        return {"ok": True, "jurisdiction": upsert_jurisdiction(db_path, payload), "created_at": utc_now()}
 
     @app.get("/api/workflow")
     def workflow() -> dict[str, Any]:

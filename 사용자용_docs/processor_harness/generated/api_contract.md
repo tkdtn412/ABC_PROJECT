@@ -18,9 +18,13 @@
 
 - `GET /api/events`: 이벤트 목록 조회
 - `POST /api/events/{event_id}/actions`: 관제사 조치 기록
+- `GET /api/events/{event_id}/actions`: 관제사 조치 이력 조회
 - `GET /api/cameras`: 카메라/sender 상태 조회
+- `POST /api/cameras`: 실제 연결 전 카메라 메타데이터 등록
+- `GET /api/camera/readiness`: 노트북 sender 연결 전 서버 수신 준비 상태 조회
+- `GET /api/gpu/readiness`: AWS GPU/YOLO 실행 전 승인·비용·상태 준비 정보 조회
 
-이 endpoint들은 GPU/실제 카메라 승인 없이 계속 구현 가능한 CPU API 안전 작업이다.
+이 endpoint들은 GPU/실제 카메라 승인 없이 계속 구현 가능한 CPU API 안전 작업이다. 단, readiness endpoint는 “준비/보류”를 명확히 표시하고 실제 연결 또는 YOLO 실행 성공으로 표시하지 않는다.
 
 <!-- SETTINGS-API-CONTRACT -->
 

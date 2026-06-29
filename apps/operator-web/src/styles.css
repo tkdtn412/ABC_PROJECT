@@ -26,6 +26,13 @@ body { margin: 0; }
 .camera-gate-card span { color: #e5f0ff; font-weight: 700; }
 .camera-gate-card small { color: #bbf7d0; }
 
+/* AUTO-READINESS-PANEL */
+.readiness-panel { display: grid; gap: 6px; margin: 14px 0; padding: 14px; border-radius: 14px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(251, 191, 36, 0.4); }
+.readiness-panel h2 { margin: 0 0 4px; font-size: 16px; color: #fcd34d; }
+.readiness-panel p { margin: 0; color: #fde68a; }
+.readiness-panel strong { color: #fff7ed; }
+.readiness-panel small { color: #fef3c7; }
+
 /* AUTO-ACTION-HISTORY */
 .history-panel { margin-top: 16px; padding: 14px; border-radius: 14px; background: #08172a; border: 1px solid #334155; }
 .history-panel h2 { margin: 0 0 10px; font-size: 16px; }
