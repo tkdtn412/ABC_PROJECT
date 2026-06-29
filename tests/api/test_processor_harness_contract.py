@@ -115,6 +115,33 @@ def test_background_processor_idle_worker_separates_current_state_from_last_comp
     assert "수정 파일" not in worker["detail"]
 
 
+def test_background_audit_runs_api_tests_and_operator_web_build(monkeypatch, tmp_path):
+    background = load_module(BACKGROUND_PATH, "background_processor_audit_build_contract")
+    package = tmp_path / "apps" / "operator-web" / "package.json"
+    package.parent.mkdir(parents=True)
+    package.write_text("{}", encoding="utf-8")
+    calls = []
+
+    class Proc:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def fake_run(cmd, cwd, text, capture_output, timeout):
+        calls.append(cmd)
+        return Proc()
+
+    monkeypatch.setattr(background, "ROOT", tmp_path)
+    monkeypatch.setattr(background.subprocess, "run", fake_run)
+
+    audit = background.run_audit()
+
+    assert audit["ok"] is True
+    assert any("pytest" in cmd for cmd in calls)
+    assert ["npm", "--prefix", "apps/operator-web", "run", "build"] in calls
+    assert audit["operator_web_build"]["ok"] is True
+
+
 def test_background_processor_exposes_harness_contract_in_status(tmp_path, monkeypatch):
     background = load_module(BACKGROUND_PATH, "background_processor_harness_contract")
     harness_dir = tmp_path / "사용자용_docs" / "processor_harness"

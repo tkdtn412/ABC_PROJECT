@@ -86,6 +86,23 @@ def test_worker_runner_supports_append_text_once_and_write_file(tmp_path, monkey
     assert app_result["modified_files"] == ["apps/operator-web/package.json"]
 
 
+def test_worker_verify_task_runs_operator_web_build_when_requested(monkeypatch):
+    worker = load_module(WORKER_PATH, "worker_runner_build_verify_under_test")
+    calls = []
+
+    def fake_run_cmd(cmd, timeout=120):
+        calls.append((cmd, timeout))
+        return {"cmd": cmd, "exit_code": 0, "seconds": 0.1, "output": "ok"}
+
+    monkeypatch.setattr(worker, "run_cmd", fake_run_cmd)
+
+    result = worker.verify_task({"run_pytest": True, "run_operator_web_build": True})
+
+    assert result["ok"] is True
+    assert any(cmd[:3] == [str(worker.ROOT / ".venv" / "bin" / "python"), "-m", "pytest"] for cmd, _ in calls)
+    assert any(cmd == ["npm", "--prefix", "apps/operator-web", "run", "build"] for cmd, _ in calls)
+
+
 def test_worker_idle_status_keeps_last_result_evidence(tmp_path, monkeypatch):
     worker = load_module(WORKER_PATH, "worker_runner_idle_status_under_test")
     monkeypatch.setattr(worker, "ROOT", tmp_path)

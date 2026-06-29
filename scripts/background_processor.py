@@ -92,19 +92,30 @@ def port_open(host: str, port: int) -> bool:
 
 
 def run_audit() -> dict[str, object]:
-    cmd = [str(ROOT / ".venv" / "bin" / "python"), "-m", "pytest", "-q", "tests/api/test_ops_summary.py"]
-    started = time.time()
-    try:
-        proc = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, timeout=90)
-        output = (proc.stdout + proc.stderr).strip()[-1200:]
-        return {
-            "ok": proc.returncode == 0,
-            "exit_code": proc.returncode,
-            "seconds": round(time.time() - started, 1),
-            "output": output,
-        }
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:240]}
+    checks: list[dict[str, object]] = []
+    commands: list[tuple[str, list[str], int]] = [
+        ("api_tests", [str(ROOT / ".venv" / "bin" / "python"), "-m", "pytest", "-q", "tests/api/test_ops_summary.py"], 90),
+    ]
+    if (ROOT / "apps" / "operator-web" / "package.json").exists():
+        commands.append(("operator_web_build", ["npm", "--prefix", "apps/operator-web", "run", "build"], 180))
+    for name, cmd, timeout in commands:
+        started = time.time()
+        try:
+            proc = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, timeout=timeout)
+            output = (proc.stdout + proc.stderr).strip()[-1200:]
+            checks.append({"name": name, "ok": proc.returncode == 0, "exit_code": proc.returncode, "seconds": round(time.time() - started, 1), "output": output})
+        except Exception as exc:  # noqa: BLE001
+            checks.append({"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}"[:240]})
+    ok = all(bool(check.get("ok")) for check in checks)
+    result: dict[str, object] = {"ok": ok, "checks": checks}
+    for check in checks:
+        result[str(check["name"])] = check
+    # Backward-compatible top-level fields for existing dashboard/tests.
+    first = checks[0] if checks else {"ok": False, "error": "no checks"}
+    result.setdefault("exit_code", first.get("exit_code"))
+    result.setdefault("seconds", first.get("seconds"))
+    result.setdefault("output", first.get("output") or first.get("error"))
+    return result
 
 
 def load_worker_runner_status() -> dict[str, object]:

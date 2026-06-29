@@ -176,6 +176,8 @@ def verify_task(task: dict[str, Any]) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     if task.get("run_pytest", True):
         checks.append(run_cmd([str(ROOT / ".venv" / "bin" / "python"), "-m", "pytest", "-q"], timeout=180))
+    if task.get("run_operator_web_build"):
+        checks.append(run_cmd(["npm", "--prefix", "apps/operator-web", "run", "build"], timeout=240))
     ok = all(check["exit_code"] == 0 for check in checks)
     return {"ok": ok, "checks": checks}
 

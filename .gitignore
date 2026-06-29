@@ -65,6 +65,7 @@ node_modules/
 dist/
 build/
 .vite/
+*.tsbuildinfo
 coverage/
 
 # OS/editor
