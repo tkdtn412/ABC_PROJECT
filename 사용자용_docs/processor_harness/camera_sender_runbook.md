@@ -30,7 +30,7 @@ python scripts/camera_sender.py \
 
 ## 사전 smoke test
 
-카메라 없이 endpoint만 확인:
+카메라 없이 endpoint만 확인한다. 이 결과는 `모의통과`로 표시되며 실제 카메라 gate 통과가 아니다.
 
 ```bash
 python scripts/camera_sender.py \

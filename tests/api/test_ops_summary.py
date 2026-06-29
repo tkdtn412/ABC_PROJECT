@@ -20,6 +20,7 @@ def load_main_module():
 def test_ops_summary_does_not_claim_worker_active_without_status_file(tmp_path):
     module = load_main_module()
     setattr(module, "PROCESSOR_STATUS_PATH", tmp_path / "missing_processor_status.json")
+    setattr(module, "CAMERA_STATUS_PATH", tmp_path / "missing_camera_status.json")
     app = module.create_app(db_path=str(tmp_path / "staff.db"))
     client = TestClient(app)
 

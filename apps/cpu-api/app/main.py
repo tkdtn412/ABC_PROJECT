@@ -376,8 +376,13 @@ def camera_gate_from_payload(payload: CameraFramePayload) -> dict[str, Any]:
         failed.append("latency")
     if payload.duplicate_count != 0:
         failed.append("duplicate")
+    status = "통과" if not failed else "미통과"
+    note = "실제 sender 프레임 수신 기준 판정"
+    if payload.source.startswith("synthetic"):
+        status = "모의통과" if not failed else "모의미통과"
+        note = "synthetic smoke test 기준 판정 — 실제 카메라 gate 통과 아님"
     return {
-        "status": "통과" if not failed else "미통과",
+        "status": status,
         "camera_id": payload.camera_id,
         "frame_id": payload.frame_id,
         "target": "1920x1080 30fps duplicate 0 latency <=100ms",
@@ -392,7 +397,7 @@ def camera_gate_from_payload(payload: CameraFramePayload) -> dict[str, Any]:
             "captured_at": payload.captured_at,
             "received_at": utc_now(),
         },
-        "note": "실제 sender 프레임 수신 기준 판정",
+        "note": note,
     }
 
 
