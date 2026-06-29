@@ -292,6 +292,16 @@ def test_kakao_geocode_preview_validation_never_calls_external_service_or_writes
     assert valid['external_call_attempted'] is False
 
 
+def test_operator_product_page_includes_address_lookup_preview_button_and_status():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['주소 변환 확인', '주소 확인 상태', '주소를 입력하면 저장 전 위치 확인을 준비합니다.', '실제 위치 후보 없음']:
+        assert required in body
+    assert 'external_call_attempted' not in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_env_example_declares_product_db_runtime_names_without_values():
     body = (ROOT / '.env.example').read_text()
     for required in ['PRODUCT_DB_DSN=', 'PRODUCT_DB_SSLMODE=', 'PRODUCT_DB_SCHEMA=public']:
