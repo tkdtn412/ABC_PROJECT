@@ -60,6 +60,8 @@
 - 품질 기준 응답은 `video_pass_fps: 25`, `video_target_fps: 30`, `camera_attempted: false`, `gpu_attempted: false`, `raw_video_storage_enabled: false`이며 실제 카메라/GPU를 실행하지 않는다.
 - `/api/product/live-view-quality-evidence-preview`는 실시간 영상 품질 확인 결과 preview API 계약이며 확인 수치 입력 형태만 검증한다.
 - 결과 preview도 `real_gate_passed: false`, `camera_attempted: false`, `gpu_attempted: false`, `raw_video_storage_enabled: false`이며 실제 통과 판정, 카메라 실행, 제품 DB 쓰기를 하지 않는다.
+- `/api/product/live-view-gate-approval-checklist`는 실제 카메라 확인 전 필요 조건 API 계약이며 실제 CCTV 등록, 카메라 장치 승인, 송신 설정 준비, 반복 확인 증거가 필요함을 표시한다.
+- 필요 조건 응답은 `camera_attempted: false`, `sender_started: false`, `gpu_attempted: false`, `raw_video_storage_enabled: false`이며 실제 카메라 품질 통과 판정을 하지 않는다.
 - `/api/product/camera-connection-preview` 계약은 연결 대상 CCTV, 연결 참조, 방식, 표시명만 검증한다.
 - 연결 확인 preview도 `external_call_attempted: false`, `raw_video_storage_enabled: false`이며 실제 sender 호출이나 제품 DB 쓰기를 하지 않는다.
 - 실제 영상 보기는 실제 CCTV 등록, 승인된 카메라 sender, 관제사 확인 후 별도 범위에서 켠다.

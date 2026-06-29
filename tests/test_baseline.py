@@ -2197,3 +2197,49 @@ def test_product_schema_api_and_docs_expose_live_view_quality_evidence_preview_c
     for doc in [schema_doc, readme]:
         for required in ['/api/product/live-view-quality-evidence-preview', '실시간 영상 품질 확인 결과 preview API 계약', 'real_gate_passed: false', 'camera_attempted: false', 'gpu_attempted: false', 'raw_video_storage_enabled: false']:
             assert required in doc
+
+
+def test_live_view_gate_approval_checklist_contract_blocks_real_camera_actions():
+    server = load_server_module()
+    payload = server.product_api_payload('live-view-gate-approval-checklist')
+    contract = payload['approval_checklist_contract']
+    assert payload['resource'] == 'live-view-gate-approval-checklist'
+    assert payload['items'] == []
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['network_attempted'] is False
+    assert payload['camera_attempted'] is False
+    assert payload['sender_started'] is False
+    assert payload['gpu_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['real_gate_passed'] is False
+    assert contract['required_operator_inputs'] == ['registered_real_cctv', 'approved_camera_device', 'runtime_sender_configured', 'operator_confirmed_live_view', 'repeated_real_camera_evidence']
+    assert contract['approval_required_for'] == ['real_camera_access', 'camera_sender_start', 'private_live_view_connection']
+    assert contract['allowed_current_behavior'] == 'checklist_only_no_camera_no_network_no_gpu_no_storage'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_and_operator_page_expose_live_view_gate_checklist_without_internal_terms():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    contract = schema['live_view_gate_approval_checklist_contract']
+    assert contract['camera_attempted'] is False
+    assert contract['sender_started'] is False
+    assert contract['gpu_attempted'] is False
+    assert contract['raw_video_storage_enabled'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['실제 카메라 확인 전 필요 조건', '사용자 승인과 실제 CCTV 등록이 필요합니다.', '현재는 확인 목록만 표시하며 카메라, 중계, GPU, 원본 저장은 실행하지 않습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_docs_mention_live_view_gate_approval_checklist_contract():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/live-view-gate-approval-checklist', '실제 카메라 확인 전 필요 조건 API 계약', 'camera_attempted: false', 'sender_started: false', 'gpu_attempted: false', 'raw_video_storage_enabled: false', '실제 카메라 품질 통과 판정을 하지 않는다']:
+            assert required in doc
