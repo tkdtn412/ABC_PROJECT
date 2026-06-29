@@ -1918,3 +1918,59 @@ def test_product_db_docs_mention_migration_safety_validator():
     for body in [schema_doc, readme]:
         for required in ['scripts/validate_product_migration.py', '제품 DB seed 없음', 'status 계약 일치']:
             assert required in body
+
+
+def test_camera_sender_readiness_contract_reports_names_only_without_camera_or_network():
+    server = load_server_module()
+    payload = server.camera_sender_readiness_payload()
+    assert payload['resource'] == 'camera-sender-readiness'
+    assert payload['camera_attempted'] is False
+    assert payload['sender_started'] is False
+    assert payload['network_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['required_runtime_env'] == [
+        {'name': 'CAMERA_SENDER_NODE_ID', 'present': False},
+        {'name': 'CAMERA_SENDER_SOURCE_REF', 'present': False},
+        {'name': 'CAMERA_SENDER_TRANSPORT', 'present': False},
+    ]
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_payload_includes_camera_sender_readiness_contract():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    contract = payload['camera_sender_readiness_contract']
+    assert contract['allowed_current_behavior'] == 'presence_check_only_no_camera_open_no_sender_start_no_network'
+    assert contract['requires_user_supplied_values'] is True
+    assert contract['raw_video_storage_enabled'] is False
+
+
+def test_product_api_exposes_camera_sender_readiness_empty_contract():
+    server = load_server_module()
+    payload = server.product_api_payload('camera-sender-readiness')
+    assert payload['resource'] == 'camera-sender-readiness'
+    assert payload['camera_attempted'] is False
+    assert payload['sender_started'] is False
+    assert payload['network_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+
+
+def test_operator_product_page_includes_camera_sender_readiness_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['카메라 송신 준비', '실제 카메라 연결은 아직 실행하지 않았습니다.', '장치 식별자와 연결 참조가 준비되면 확인합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_docs_mention_camera_sender_readiness_contract():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for body in [schema_doc, readme]:
+        for required in ['/api/product/camera-sender-readiness', '카메라 sender 준비상태 API 계약', 'camera_attempted: false', 'sender_started: false', 'raw_video_storage_enabled: false', '실제 카메라를 열지 않는다']:
+            assert required in body
