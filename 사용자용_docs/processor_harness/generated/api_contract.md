@@ -21,3 +21,11 @@
 - `GET /api/cameras`: 카메라/sender 상태 조회
 
 이 endpoint들은 GPU/실제 카메라 승인 없이 계속 구현 가능한 CPU API 안전 작업이다.
+
+<!-- SETTINGS-API-CONTRACT -->
+
+## 설정 API contract
+
+- `GET /api/settings/jurisdictions`: 관할 설정 조회
+- `POST /api/settings/jurisdictions`: 관할 설정 추가
+- `GET /api/workflow`: 관제 처리 흐름 조회
