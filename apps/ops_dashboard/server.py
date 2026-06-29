@@ -33,7 +33,7 @@ def login_page(error=''):
 def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
-PRODUCT_RESOURCES={'operator-menus','operational-summary','cctv','cctv-detail','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','camera-connections','camera-connection-preview','events','events-detail','events-status-update','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdictions-detail','jurisdictions-registration-save','reports','reports-detail','reports-request-save','settings','settings-detail','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'operator-menus','operational-summary','cctv','cctv-detail','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','webrtc-session-preview','camera-connections','camera-connection-preview','events','events-detail','events-status-update','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdictions-detail','jurisdictions-registration-save','reports','reports-detail','reports-request-save','settings','settings-detail','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 OPERATOR_MENU_CONTRACT={
     'writes_enabled':False,
     'creates_product_row':False,
@@ -227,6 +227,22 @@ WEBRTC_SIGNALING_READINESS_CONTRACT={
     'requires_user_supplied_values':True,
     'requires_before_enable':['approved_webrtc_signaling_endpoint','runtime_signaling_configured','operator_confirmed_private_access'],
     'allowed_current_behavior':'presence_check_only_no_network_no_camera_no_sender',
+    'data_policy':'real_user_entered_data_only',
+}
+WEBRTC_SESSION_PREVIEW_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'updates_product_row':False,
+    'network_attempted':False,
+    'camera_attempted':False,
+    'sender_started':False,
+    'raw_video_storage_enabled':False,
+    'purpose':'validate_webrtc_view_session_inputs_before_private_signaling_and_real_camera_approval',
+    'required_fields':['camera_id','signaling_room_id','connection_mode'],
+    'allowed_connection_modes':['viewer','operator_review'],
+    'requires_before_enable':['registered_real_cctv','approved_webrtc_signaling_endpoint','runtime_signaling_configured','operator_confirmed_private_access'],
+    'disabled_reason':'private_signaling_and_real_camera_not_approved',
+    'allowed_current_behavior':'validate_input_only_no_network_no_camera_no_sender_no_product_db_write',
     'data_policy':'real_user_entered_data_only',
 }
 CAMERA_CONNECTION_PREVIEW_CONTRACT={
@@ -846,6 +862,40 @@ def validate_camera_connection_preview(form):
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
+def validate_webrtc_session_preview(form):
+    normalized={}
+    errors=[]
+    text_limits={'camera_id':120,'signaling_room_id':120}
+    labels={'camera_id':'연결 대상 CCTV','signaling_room_id':'중계 방 식별자','connection_mode':'확인 방식'}
+    for field,limit in text_limits.items():
+        value=str(form.get(field,'')).strip()
+        normalized[field]=value
+        if not value:
+            errors.append({'field':field,'message':f'{labels[field]} 입력이 필요합니다.'})
+        elif len(value)>limit:
+            errors.append({'field':field,'message':f'{labels[field]}은 {limit}자 이하여야 합니다.'})
+    connection_mode=str(form.get('connection_mode','')).strip()
+    normalized['connection_mode']=connection_mode
+    if connection_mode not in WEBRTC_SESSION_PREVIEW_CONTRACT['allowed_connection_modes']:
+        errors.append({'field':'connection_mode','message':'확인 방식 값을 확인하세요.'})
+    return {
+        'resource':'webrtc-session-preview',
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'network_attempted':False,
+        'camera_attempted':False,
+        'sender_started':False,
+        'raw_video_storage_enabled':False,
+        'valid':not errors,
+        'errors':errors,
+        'normalized':normalized,
+        'preview_status':'blocked_until_private_signaling_and_real_camera_approved' if not errors else 'blocked_until_required_inputs',
+        'requires_before_enable':WEBRTC_SESSION_PREVIEW_CONTRACT['requires_before_enable'],
+        'disabled_reason':WEBRTC_SESSION_PREVIEW_CONTRACT['disabled_reason'],
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
 def validate_events_filter(query):
     normalized={}
     errors=[]
@@ -1326,6 +1376,7 @@ def product_schema_payload():
         'camera_node_registration_save_contract':CAMERA_NODE_REGISTRATION_SAVE_CONTRACT,
         'camera_sender_readiness_contract':CAMERA_SENDER_READINESS_CONTRACT,
         'webrtc_signaling_readiness_contract':WEBRTC_SIGNALING_READINESS_CONTRACT,
+        'webrtc_session_preview_contract':WEBRTC_SESSION_PREVIEW_CONTRACT,
         'camera_connection_preview_contract':CAMERA_CONNECTION_PREVIEW_CONTRACT,
         'ai_recommendations_contract':AI_RECOMMENDATIONS_CONTRACT,
         'report_detail_contract':REPORTS_DETAIL_CONTRACT,
@@ -1359,6 +1410,8 @@ def product_api_payload(resource, query=None):
         return camera_sender_readiness_payload()
     if resource=='webrtc-signaling-readiness':
         return webrtc_signaling_readiness_payload()
+    if resource=='webrtc-session-preview':
+        return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','preview_contract':WEBRTC_SESSION_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='camera-connections':
         return {'resource':resource,'items':[],'total_count':0,'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'external_call_attempted':False,'raw_video_storage_enabled':False,'data_policy':'real_user_entered_data_only','connection_contract':CAMERA_CONNECTION_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='camera-connection-preview':
@@ -1449,6 +1502,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_page(self.get_user())); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
+        if self.path=='/api/product/webrtc-session-preview':
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            if self.headers.get('Content-Type','').startswith('application/json'):
+                try: params=json.loads(raw or '{}')
+                except json.JSONDecodeError: self.send_json({'error':'invalid json','writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'network_attempted':False,'camera_attempted':False,'sender_started':False,'raw_video_storage_enabled':False},400); return
+            else:
+                parsed=parse_qs(raw)
+                params={key:values[0] if values else '' for key,values in parsed.items()}
+            self.send_json(validate_webrtc_session_preview(params)); return
         if self.path=='/api/product/camera-node-registration-save':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

@@ -2024,3 +2024,51 @@ def test_product_db_docs_mention_webrtc_signaling_readiness_contract():
     for body in [schema_doc, readme]:
         for required in ['/api/product/webrtc-signaling-readiness', '실시간 연결 중계 준비상태 API 계약', 'network_attempted: false', 'camera_attempted: false', 'raw_video_storage_enabled: false', '외부 중계 서버에 연결하지 않는다']:
             assert required in body
+
+
+def test_webrtc_session_preview_contract_validates_inputs_without_network_or_camera():
+    server = load_server_module()
+    payload = server.validate_webrtc_session_preview({
+        'camera_id': 'real-camera-after-registration',
+        'signaling_room_id': 'operator-room-01',
+        'connection_mode': 'viewer',
+    })
+    assert payload['resource'] == 'webrtc-session-preview'
+    assert payload['valid'] is True
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['network_attempted'] is False
+    assert payload['camera_attempted'] is False
+    assert payload['sender_started'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['preview_status'] == 'blocked_until_private_signaling_and_real_camera_approved'
+    assert payload['requires_before_enable'] == [
+        'registered_real_cctv',
+        'approved_webrtc_signaling_endpoint',
+        'runtime_signaling_configured',
+        'operator_confirmed_private_access',
+    ]
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_and_api_expose_webrtc_session_preview_contract():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    contract = schema['webrtc_session_preview_contract']
+    assert contract['allowed_current_behavior'] == 'validate_input_only_no_network_no_camera_no_sender_no_product_db_write'
+    assert contract['network_attempted'] is False
+    assert contract['raw_video_storage_enabled'] is False
+    payload = server.product_api_payload('webrtc-session-preview')
+    assert payload['resource'] == 'webrtc-session-preview'
+    assert payload['preview_contract'] == contract
+
+
+def test_product_db_docs_mention_webrtc_session_preview_contract():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for body in [schema_doc, readme]:
+        for required in ['/api/product/webrtc-session-preview', '실시간 연결 세션 preview API 계약', 'network_attempted: false', 'sender_started: false', 'raw_video_storage_enabled: false', '제품 DB에 연결 세션을 만들지 않는다']:
+            assert required in body
