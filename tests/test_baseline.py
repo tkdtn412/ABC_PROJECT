@@ -53,6 +53,37 @@ def test_release_manifest_readme_keeps_nodes_execute_only_and_secret_free():
         assert forbidden not in lowered
 
 
+def test_node_pull_agent_dry_run_contract_exists_and_is_secret_free():
+    script = ROOT / 'scripts' / 'node_pull_agent.py'
+    assert script.exists()
+    body = script.read_text().lower()
+    for required in ['dry_run', 'no_network', 'no_gpu', 'raw_video_storage_enabled']:
+        assert required in body
+    for forbidden in ['password=', 'actual-secret-value', 'private_key=', 'insert into', 'sample', 'fake']:
+        assert forbidden not in body
+
+
+def test_node_pull_agent_blocks_inactive_template_without_network_or_gpu():
+    spec = importlib.util.spec_from_file_location('node_pull_agent', ROOT / 'scripts' / 'node_pull_agent.py')
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    manifest = json.loads((ROOT / 'releases' / 'current.template.json').read_text())
+    result = module.evaluate_manifest_for_node(manifest, 'camera_laptop', dry_run=True)
+    assert result['dry_run'] is True
+    assert result['network_attempted'] is False
+    assert result['gpu_attempted'] is False
+    assert result['raw_video_storage_enabled'] is False
+    assert result['may_pull'] is False
+    assert result['blocked_reason'] == 'manifest_not_active'
+
+
+def test_release_readme_mentions_node_pull_agent_dry_run_only():
+    body = (ROOT / 'releases' / 'README.md').read_text()
+    for required in ['node_pull_agent.py', 'dry-run', '네트워크 pull 실행 없음', '원본 영상 저장 없음']:
+        assert required in body
+
+
 def test_runtime_files_are_ignored():
     gi = (ROOT / '.gitignore').read_text()
     assert 'harness/state.json' in gi

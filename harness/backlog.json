@@ -210,6 +210,12 @@
       "title": "노드 pull용 release manifest 안전 템플릿/검증 추가 - 실제 배포 실행 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "release-node-pull-agent-dry-run-001",
+      "title": "노드 pull agent dry-run 안전 평가기 추가 - 실제 pull/GPU/카메라 실행 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

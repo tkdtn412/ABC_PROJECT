@@ -15,6 +15,16 @@
 - `current.template.json`: 실제 배포 전 manifest 형태와 안전 기본값을 검증하기 위한 템플릿
 - `current.json`: 향후 검증 완료 commit을 가리키는 활성 manifest. 생성 시 secret 없이 commit hash와 허용 runner만 기록
 - `history/`: 과거 manifest 보관 위치
+- `scripts/node_pull_agent.py`: 노트북/GPU 실행 노드가 manifest를 해석하기 전 안전 조건을 dry-run으로 점검하는 로컬 평가기
+
+`node_pull_agent.py` 현재 범위:
+
+- dry-run 평가만 수행
+- 네트워크 pull 실행 없음
+- GPU 실행 없음
+- 카메라 sender 실행 없음
+- 원본 영상 저장 없음
+- 제품 DB seed 또는 제품 행 생성 없음
 
 활성 manifest 생성 전 요구 조건:
 
