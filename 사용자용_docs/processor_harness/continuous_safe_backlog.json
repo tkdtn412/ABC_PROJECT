@@ -154,5 +154,56 @@
     "run_pytest": true,
     "auto_commit": true,
     "commit_message": "Document continuous API DB backlog"
+  },
+  {
+    "id": "operator-web-action-history-model",
+    "title": "처리 이력 모델 추가",
+    "type": "write_file",
+    "goal": "계획 메뉴의 처리 이력 화면 구현을 이어가기 위한 조치 이력 모델 생성",
+    "status": "pending",
+    "path": "apps/operator-web/src/actionHistory.ts",
+    "content": "export const actionHistory = [\n  { id: \"ACT-001\", eventId: \"EVT-001\", operator: \"관제사 001\", decision: \"추천 관할 신고\", result: \"전송 대기\", time: \"실시간 연동 예정\" },\n  { id: \"ACT-002\", eventId: \"EVT-002\", operator: \"관제사 001\", decision: \"보류\", result: \"추가 확인\", time: \"실시간 연동 예정\" },\n];\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "run_operator_web_build": true,
+    "auto_commit": true,
+    "commit_message": "Add operator action history model"
+  },
+  {
+    "id": "operator-web-render-action-history",
+    "title": "처리 이력 패널 표시",
+    "type": "safe_patch",
+    "goal": "관제 화면에 처리 이력 패널을 추가해 계획 메뉴 구현을 계속 진행",
+    "status": "pending",
+    "run_pytest": true,
+    "run_operator_web_build": true,
+    "auto_commit": true,
+    "commit_message": "Render operator action history",
+    "patches": [
+      {
+        "path": "apps/operator-web/src/App.tsx",
+        "old": "import { roadEvents } from \"./eventModel\";\n",
+        "new": "import { roadEvents } from \"./eventModel\";\nimport { actionHistory } from \"./actionHistory\";\n"
+      },
+      {
+        "path": "apps/operator-web/src/App.tsx",
+        "old": "        <ul>\n          {roadEvents.map((event) => (\n            <li key={event.id}>\n              <strong>{event.risk}</strong> · {event.camera} · {event.location} · {event.recommendedAction} · {event.status}\n            </li>\n          ))}\n        </ul>",
+        "new": "        <ul>\n          {roadEvents.map((event) => (\n            <li key={event.id}>\n              <strong>{event.risk}</strong> · {event.camera} · {event.location} · {event.recommendedAction} · {event.status}\n            </li>\n          ))}\n        </ul>\n        <section className=\"history-panel\" aria-label=\"처리 이력\">\n          <h2>처리 이력</h2>\n          {actionHistory.map((item) => (\n            <p key={item.id}>\n              <strong>{item.eventId}</strong> · {item.operator} · {item.decision} · {item.result}\n            </p>\n          ))}\n        </section>"
+      }
+    ]
+  },
+  {
+    "id": "operator-web-action-history-styles",
+    "title": "처리 이력 패널 스타일 추가",
+    "type": "append_text_once",
+    "goal": "처리 이력 메뉴가 operator-web에서 명확히 보이도록 스타일 추가",
+    "status": "pending",
+    "path": "apps/operator-web/src/styles.css",
+    "marker": "/* AUTO-ACTION-HISTORY */",
+    "text": "\n/* AUTO-ACTION-HISTORY */\n.history-panel { margin-top: 16px; padding: 14px; border-radius: 14px; background: #08172a; border: 1px solid #334155; }\n.history-panel h2 { margin: 0 0 10px; font-size: 16px; }\n.history-panel p { margin: 8px 0; color: #dbeafe; }\n",
+    "run_pytest": true,
+    "run_operator_web_build": true,
+    "auto_commit": true,
+    "commit_message": "Style operator action history panel"
   }
 ]
