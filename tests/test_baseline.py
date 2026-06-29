@@ -1428,3 +1428,50 @@ def test_login_default_dashboard_remains_work_status_page():
     assert '현재 작업 현황' in body
     assert '관제사 제품 화면이 아닙니다.' in body
     assert '/operator/product' in body
+
+
+def test_ai_recommendations_contract_returns_empty_without_gpu_or_fake_data():
+    server = load_server_module()
+    payload = server.product_api_payload('ai-recommendations', {'event_id': 'real-event-id-after-pipeline'})
+    contract = payload['recommendation_contract']
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['gpu_attempted'] is False
+    assert payload['valid_query'] is True
+    assert payload['normalized_query']['event_id'] == 'real-event-id-after-pipeline'
+    assert contract['required_query_fields'] == ['event_id']
+    assert contract['allowed_recommendation_types'] == ['report', 'alternate_jurisdiction', 'dismissed', 'hold', 'resolved']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_ai_recommendations_validation_rejects_missing_or_long_event_without_gpu():
+    server = load_server_module()
+    missing = server.validate_ai_recommendations({})
+    assert missing['valid_query'] is False
+    assert missing['gpu_attempted'] is False
+    assert missing['items'] == []
+    assert {err['field'] for err in missing['errors']} == {'event_id'}
+    too_long = server.validate_ai_recommendations({'event_id': 'x' * 121})
+    assert too_long['valid_query'] is False
+    assert too_long['gpu_attempted'] is False
+    assert too_long['errors'][0]['field'] == 'event_id'
+
+
+def test_operator_product_page_includes_ai_recommendations_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['AI 추천 준비', '추천에 필요한 실제 이벤트가 없습니다.', '관제사가 최종 선택합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_schema_doc_mentions_ai_recommendations_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['/api/product/ai-recommendations', 'AI 추천 API 계약', 'gpu_attempted: false', 'items: []', '추천에 필요한 데이터가 아직 없습니다']:
+        assert required in body

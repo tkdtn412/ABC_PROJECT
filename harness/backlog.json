@@ -216,6 +216,12 @@
       "title": "노드 pull agent dry-run 안전 평가기 추가 - 실제 pull/GPU/카메라 실행 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-ai-recommendations-empty-contract-001",
+      "title": "AI 추천 API/화면 빈 상태 계약 골격 추가 - GPU 실행/가상 추천 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
