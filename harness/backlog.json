@@ -53,6 +53,12 @@
       "id": "product-db-runtime-config-001",
       "title": "실제 DB 연결 전용 설정 이름과 런타임 분리 계약 추가",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-db-readiness-api-001",
+      "title": "실제 DB 연결 전 준비상태 API 계약을 값 노출 없이 추가",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

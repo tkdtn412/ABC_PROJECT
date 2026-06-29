@@ -178,6 +178,41 @@ def test_cctv_registration_save_validation_reuses_preview_and_never_writes_now()
     assert valid['creates_product_row'] is False
 
 
+def test_product_db_runtime_config_contract_names_only_and_secret_free():
+    server = load_server_module()
+    contract = server.product_db_runtime_config_contract()
+    assert contract['writes_enabled'] is False
+    assert contract['connection_status'] == 'not_configured_in_git'
+    assert contract['required_runtime_env'] == ['PRODUCT_DB_DSN', 'PRODUCT_DB_SSLMODE', 'PRODUCT_DB_SCHEMA']
+    assert contract['local_only_files'] == ['.env.local', 'harness/runtime_nodes.json']
+    encoded = json.dumps(contract, ensure_ascii=False).lower()
+    for forbidden_value_hint in ['postgres://user:', 'password=', 'actual-secret-value', 'insert into', 'sample', 'fake']:
+        assert forbidden_value_hint not in encoded
+
+
+def test_product_schema_api_includes_runtime_config_contract():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    runtime_config = payload['runtime_config']
+    assert runtime_config['env_prefix'] == 'PRODUCT_DB_'
+    assert runtime_config['allowed_current_behavior'] == 'declare_names_only_no_connection_attempt'
+    assert runtime_config['requires_user_supplied_values'] is True
+
+
+def test_env_example_declares_product_db_runtime_names_without_values():
+    body = (ROOT / '.env.example').read_text()
+    for required in ['PRODUCT_DB_DSN=', 'PRODUCT_DB_SSLMODE=', 'PRODUCT_DB_SCHEMA=public']:
+        assert required in body
+    for forbidden in ['postgres://user:', 'password=real-value', 'actual-secret-value']:
+        assert forbidden not in body.lower()
+
+
+def test_product_db_schema_doc_mentions_runtime_config_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['실제 DB 연결 전용 런타임 설정 계약', 'PRODUCT_DB_DSN', 'PRODUCT_DB_SSLMODE', 'PRODUCT_DB_SCHEMA', '값은 git/문서에 저장하지 않는다']:
+        assert required in body
+
+
 def test_product_db_schema_doc_mentions_cctv_registration_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'CCTV 등록 저장 API 계약', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:

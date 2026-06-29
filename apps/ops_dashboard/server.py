@@ -79,6 +79,20 @@ CCTV_SAVE_CONTRACT={
     'disabled_reason':'real_infrastructure_and_operator_confirmation_required',
     'allowed_current_behavior':'validate_input_only_no_product_db_write',
 }
+PRODUCT_DB_RUNTIME_CONFIG_CONTRACT={
+    'env_prefix':'PRODUCT_DB_',
+    'required_runtime_env':['PRODUCT_DB_DSN','PRODUCT_DB_SSLMODE','PRODUCT_DB_SCHEMA'],
+    'optional_runtime_env':['PRODUCT_DB_CONNECT_TIMEOUT_SECONDS'],
+    'local_only_files':['.env.local','harness/runtime_nodes.json'],
+    'connection_status':'not_configured_in_git',
+    'writes_enabled':False,
+    'requires_user_supplied_values':True,
+    'allowed_current_behavior':'declare_names_only_no_connection_attempt',
+    'approval_required_before_connection':['postgresql_postgis_connection','operator_confirmed_real_data_policy'],
+    'data_policy':'real_user_entered_data_only',
+}
+def product_db_runtime_config_contract():
+    return dict(PRODUCT_DB_RUNTIME_CONFIG_CONTRACT)
 def validate_cctv_registration_preview(form):
     normalized={}
     errors=[]
@@ -136,6 +150,7 @@ def product_schema_payload():
         'initial_state':'empty_database',
         'infrastructure_required':True,
         'approval_required_for':['kakao_keys','postgis_connection'],
+        'runtime_config':product_db_runtime_config_contract(),
         'tables':PRODUCT_TABLES,
         'updated_at_kst':kst_now(),
     }

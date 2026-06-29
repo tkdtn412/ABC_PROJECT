@@ -14,6 +14,17 @@
 - 저장 API도 비활성 상태로 두며 조건 충족 전에는 요청이 와도 제품 DB 행을 만들지 않는다.
 - 관제사 입력 전까지 행 생성 없음이 정상 상태다.
 
+## 실제 DB 런타임 설정 이름
+
+실제 PostgreSQL/PostGIS 값은 git에 넣지 않고 서버 런타임에만 둔다.
+
+- `PRODUCT_DB_DSN`: 실제 접속 문자열 이름만 정의, 값은 `.env.local` 또는 서버 secret에 저장
+- `PRODUCT_DB_SSLMODE`: SSL 동작 모드
+- `PRODUCT_DB_SCHEMA`: 기본 `public`
+- `PRODUCT_DB_CONNECT_TIMEOUT_SECONDS`: 선택 연결 대기 시간
+
+현재 코드는 이 이름들을 계약으로만 노출하며 실제 DB 연결이나 제품 DB 쓰기는 하지 않는다.
+
 ## 운영 원칙
 
 - 제품 DB는 처음에 빈 DB 상태로 시작한다.
