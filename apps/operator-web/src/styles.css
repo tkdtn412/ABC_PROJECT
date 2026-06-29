@@ -1,0 +1,7 @@
+:root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #08111f; color: #e5f0ff; }
+body { margin: 0; }
+.operator-shell { min-height: 100vh; display: grid; grid-template-columns: 65fr 35fr; gap: 16px; padding: 16px; box-sizing: border-box; }
+.map-panel, .decision-panel { border: 1px solid #1d4ed8; border-radius: 20px; background: #0f1f36; padding: 20px; }
+.map-placeholder { height: 100%; display: grid; place-items: center; border-radius: 16px; background: linear-gradient(135deg, #12315a, #0b1728); color: #93c5fd; font-size: 24px; }
+.decision-panel h1 { margin-top: 0; }
+.decision-panel li { margin: 12px 0; padding: 12px; border-radius: 12px; background: #132846; }
