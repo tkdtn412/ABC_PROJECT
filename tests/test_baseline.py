@@ -810,6 +810,48 @@ def test_cctv_edit_validation_never_writes_and_requires_real_camera_id():
     assert valid['deactivates_product_row'] is False
 
 
+def test_cctv_detail_contract_returns_empty_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('cctv-detail', {'camera_id': 'cctv-real-id-after-db'})
+    contract = payload['detail_contract']
+    assert payload['item'] is None
+    assert payload['items'] == []
+    assert payload['found'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['valid_query'] is True
+    assert payload['normalized_query']['camera_id'] == 'cctv-real-id-after-db'
+    assert contract['required_query_fields'] == ['camera_id']
+    assert contract['empty_state'] == 'selected_real_cctv_not_found'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_cctv_detail_validation_rejects_missing_or_long_id_without_db_read():
+    server = load_server_module()
+    missing = server.validate_cctv_detail({})
+    assert missing['valid_query'] is False
+    assert missing['reads_product_row'] is False
+    assert missing['found'] is False
+    assert {err['field'] for err in missing['errors']} == {'camera_id'}
+    too_long = server.validate_cctv_detail({'camera_id': 'x' * 121})
+    assert too_long['valid_query'] is False
+    assert too_long['reads_product_row'] is False
+    assert too_long['errors'][0]['field'] == 'camera_id'
+
+
+def test_operator_product_page_includes_cctv_detail_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['CCTV 상세 확인 준비', '선택한 실제 CCTV가 없습니다.', '상세 내용은 실제 CCTV 등록 후 표시합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_operator_product_page_includes_cctv_edit_deactivate_skeleton_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
@@ -975,6 +1017,12 @@ def test_product_db_schema_doc_mentions_kakao_runtime_config_contract():
 def test_product_db_schema_doc_mentions_cctv_registration_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'CCTV 등록 저장 API 계약', 'CCTV 수정/비활성화 API 계약', '/api/product/cctv-edit', 'updates_product_row: false', 'deactivates_product_row: false', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_cctv_detail_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['CCTV 상세 조회 API 계약', '/api/product/cctv-detail', 'item: null', 'found: false', 'reads_product_row: false', 'camera_id', '상세 CCTV 행을 읽지 않는다']:
         assert required in body
 
 

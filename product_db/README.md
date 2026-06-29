@@ -21,6 +21,13 @@
 - `/api/product/cctv-edit` 계약은 입력 검증만 수행하고 제품 DB 행을 수정하거나 비활성화하지 않는다.
 - 실제 PostgreSQL/PostGIS 연결과 기존 실제 CCTV 선택 전까지 수정 저장과 비활성화는 비활성 상태다.
 
+## CCTV 상세 조회 현재 범위
+
+- 관제 화면에는 CCTV 상세 확인 준비 영역을 표시한다.
+- `/api/product/cctv-detail` 계약은 `camera_id` 조회값만 검증하고 `item: null`, `found: false`를 반환한다.
+- 상세 확인은 `reads_product_row: false`이며 실제 CCTV 행을 조회하거나 만들지 않는다.
+- 실제 CCTV 상세 조회는 제품 DB 연결과 관제사가 등록한 실제 CCTV가 준비된 뒤 별도 범위에서 켠다.
+
 ## 이벤트 목록/상태 필터 현재 범위
 
 - 관제 화면에는 실제 이벤트가 없을 때 빈 목록과 상태/유형별 보기 준비 문구를 표시한다.
