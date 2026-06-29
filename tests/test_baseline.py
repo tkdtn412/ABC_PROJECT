@@ -1475,3 +1475,44 @@ def test_product_db_schema_doc_mentions_ai_recommendations_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['/api/product/ai-recommendations', 'AI 추천 API 계약', 'gpu_attempted: false', 'items: []', '추천에 필요한 데이터가 아직 없습니다']:
         assert required in body
+
+
+def test_auth_policy_contract_is_login_only_and_secret_free():
+    server = load_server_module()
+    payload = server.auth_policy_payload()
+    assert payload['login_required'] is True
+    assert payload['signup_enabled'] is False
+    assert payload['external_login_enabled'] is False
+    assert payload['allowed_account_source'] == 'pre_registered_employee_accounts'
+    assert payload['password_storage'] == 'hash_only'
+    assert payload['plaintext_password_storage_enabled'] is False
+    assert payload['login_attempt_log_storage_enabled'] is False
+    assert payload['account_lockout_enabled'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['returns_secret_values'] is False
+    assert payload['roles'] == ['viewer', 'operator', 'cctv_manager', 'supervisor']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'private_key=', 'insert into', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_operator_product_page_includes_auth_policy_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['로그인/권한 안내', '등록된 사원 계정으로만 접속합니다.', '회원가입과 외부 로그인은 사용하지 않습니다.', '비밀번호 원문은 저장하지 않고 권한에 따라 메뉴를 사용합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_schema_doc_mentions_auth_policy_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['/api/auth/policy', '로그인/권한 정책 API 계약', 'login_required: true', 'signup_enabled: false', 'external_login_enabled: false', 'password_storage: hash_only', 'secret 값을 반환하지 않는다']:
+        assert required in body
+
+
+def test_product_db_readme_mentions_auth_policy_without_product_rows():
+    body = (ROOT / 'product_db' / 'README.md').read_text()
+    for required in ['로그인/권한 정책 현재 범위', '/api/auth/policy', '회원가입과 외부 로그인은 비활성', '제품 DB 행을 만들거나 수정하지 않는다', 'secret 값을 반환하지 않는다']:
+        assert required in body

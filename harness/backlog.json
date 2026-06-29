@@ -222,6 +222,12 @@
       "title": "AI 추천 API/화면 빈 상태 계약 골격 추가 - GPU 실행/가상 추천 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-auth-policy-contract-001",
+      "title": "로그인/권한 정책 API/화면 안내 골격 추가 - secret/제품 DB 쓰기 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
