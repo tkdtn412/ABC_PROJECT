@@ -379,6 +379,48 @@ def test_jurisdictions_registration_save_validation_never_writes_now():
     assert valid['updates_product_row'] is False
 
 
+def test_jurisdiction_detail_contract_returns_empty_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('jurisdictions-detail', {'jurisdiction_id': 'real-jurisdiction-id-after-operator-registration'})
+    contract = payload['detail_contract']
+    assert payload['item'] is None
+    assert payload['items'] == []
+    assert payload['found'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['valid_query'] is True
+    assert payload['normalized_query']['jurisdiction_id'] == 'real-jurisdiction-id-after-operator-registration'
+    assert contract['required_query_fields'] == ['jurisdiction_id']
+    assert contract['empty_state'] == 'selected_real_jurisdiction_not_found'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_jurisdiction_detail_validation_rejects_missing_or_long_id_without_db_read():
+    server = load_server_module()
+    missing = server.validate_jurisdiction_detail({})
+    assert missing['valid_query'] is False
+    assert missing['reads_product_row'] is False
+    assert missing['found'] is False
+    assert {err['field'] for err in missing['errors']} == {'jurisdiction_id'}
+    too_long = server.validate_jurisdiction_detail({'jurisdiction_id': 'x' * 121})
+    assert too_long['valid_query'] is False
+    assert too_long['reads_product_row'] is False
+    assert too_long['errors'][0]['field'] == 'jurisdiction_id'
+
+
+def test_operator_product_page_includes_jurisdiction_detail_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['관할 상세 확인 준비', '선택한 실제 관할 정보가 없습니다.', '상세 내용은 실제 관할 등록 후 표시합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_reports_filter_contract_returns_empty_items_and_zero_summary_never_writes():
     server = load_server_module()
     payload = server.product_api_payload('reports', {'report_type': 'daily', 'period_start': '2026-06-30', 'period_end': '2026-06-30'})
@@ -891,6 +933,12 @@ def test_product_db_schema_doc_mentions_jurisdictions_filter_contract():
 def test_product_db_schema_doc_mentions_jurisdictions_registration_save_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['관할/연락처 등록 저장 API 계약', '/api/product/jurisdictions-registration-save', 'name', 'jurisdiction_type', 'contact_label', 'phone_ref', 'writes_enabled: false', 'creates_product_row: false', '관할 정보를 만들지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_jurisdiction_detail_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['관할/연락처 상세 조회 API 계약', '/api/product/jurisdictions-detail', 'item: null', 'found: false', 'reads_product_row: false', 'jurisdiction_id', '상세 관할/연락처 행을 읽지 않는다']:
         assert required in body
 
 

@@ -161,6 +161,12 @@
       "id": "product-jurisdiction-detail-empty-contract-001",
       "title": "관할/연락처 상세 조회 API 빈 상태 계약 골격 추가 - 실제 관할/연락처 행 조회/생성 없음",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-reports-detail-empty-contract-001",
+      "title": "보고서 상세 조회 API 빈 상태 계약 골격 추가 - 실제 보고서 행 조회/생성 없음",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]
