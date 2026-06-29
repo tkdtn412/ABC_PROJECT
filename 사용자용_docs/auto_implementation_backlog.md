@@ -31,3 +31,15 @@
 5. 관리자 설정 화면 초안 구현
 
 위 항목은 GPU/실제 카메라/외부 배포 승인 없이도 계속 진행 가능한 안전 작업이다.
+
+<!-- CONTINUOUS-API-DB-BACKLOG -->
+
+## 다음 CPU/API/DB 안전 구현 후보
+
+1. `/api/events` mock 조회 endpoint
+2. `/api/events/{id}/actions` 관제사 조치 기록 endpoint
+3. `/api/cameras` camera/sender 상태 조회 endpoint
+4. `/api/settings/jurisdictions` 관할 설정 mock endpoint
+5. SQLite/PostgreSQL 호환 schema 파일 추가
+
+이 항목들은 실제 카메라/GPU 승인 없이도 계속 진행 가능한 서버 측 안전 구현이다.
