@@ -7,6 +7,7 @@ type OpsSummary = {
   next_work?: string;
   user_action_required?: string;
   audit?: { status?: string };
+  camera_gate?: { status?: string; frame_id?: string; note?: string; metrics?: { fps?: number; latency_ms?: number; duplicate_count?: number; width?: number; height?: number } };
 };
 
 const events = [
@@ -57,6 +58,14 @@ export function App() {
           <span>{summary?.user_action_required ?? "확인 중"}</span>
           <b>검증</b>
           <span>{summary?.audit?.status ?? "확인 중"}</span>
+          <b>카메라 Gate</b>
+          <span>{summary?.camera_gate?.status ?? "대기"}</span>
+        </div>
+        <div className="camera-gate-card">
+          <strong>카메라 수신</strong>
+          <span>{summary?.camera_gate?.frame_id ?? "sender 프레임 대기"}</span>
+          <small>{summary?.camera_gate?.note ?? "실제 카메라 루프 반복 검증 전까지 통과 아님"}</small>
+          <small>FPS {summary?.camera_gate?.metrics?.fps ?? "-"} · 지연 {summary?.camera_gate?.metrics?.latency_ms ?? "-"}ms · 중복 {summary?.camera_gate?.metrics?.duplicate_count ?? "-"}</small>
         </div>
         <nav className="planned-menu" aria-label="계획된 관제 메뉴">
           {plannedMenus.map((menu) => (
