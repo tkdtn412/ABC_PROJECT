@@ -47,6 +47,12 @@
       "id": "product-cctv-save-api-001",
       "title": "CCTV 등록 저장 API 골격을 writes_enabled=false 상태로 승인 조건과 분리",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-db-runtime-config-001",
+      "title": "실제 DB 연결 전용 설정 이름과 런타임 분리 계약 추가",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

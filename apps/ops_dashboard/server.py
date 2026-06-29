@@ -28,7 +28,7 @@ def login_page(error=''):
 def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
-PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings','cctv-registration-preview'}
+PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings','cctv-registration-preview','cctv-registration-save'}
 PRODUCT_TABLES={
     'cctv_cameras':['id','operator_label','status','address_text','lat','lng','geom','created_at','updated_at'],
     'cctv_stream_endpoints':['id','camera_id','transport','endpoint_ref','is_active','last_checked_at'],
@@ -71,6 +71,14 @@ CCTV_PREVIEW_CONTRACT={
     },
     'approval_required_before_save':['postgresql_postgis_connection','kakao_local_key','operator_confirmed_real_cctv'],
 }
+CCTV_SAVE_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'purpose':'disabled_save_contract_until_real_infrastructure_ready',
+    'requires_before_enable':['postgresql_postgis_connection','kakao_local_key','operator_confirmed_real_cctv'],
+    'disabled_reason':'real_infrastructure_and_operator_confirmation_required',
+    'allowed_current_behavior':'validate_input_only_no_product_db_write',
+}
 def validate_cctv_registration_preview(form):
     normalized={}
     errors=[]
@@ -104,6 +112,21 @@ def validate_cctv_registration_preview(form):
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
+def validate_cctv_registration_save(form):
+    preview=validate_cctv_registration_preview(form)
+    return {
+        'resource':'cctv-registration-save',
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'valid':preview['valid'],
+        'errors':preview['errors'],
+        'normalized':preview['normalized'],
+        'save_status':'blocked_until_real_infrastructure_ready',
+        'requires_before_enable':CCTV_SAVE_CONTRACT['requires_before_enable'],
+        'disabled_reason':CCTV_SAVE_CONTRACT['disabled_reason'],
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
 def product_schema_payload():
     return {
         'schema_version':'0.4.0',
@@ -121,6 +144,8 @@ def product_api_payload(resource):
         return {'error':'unknown resource','items':[],'data_policy':'real_user_entered_data_only'}
     if resource=='cctv-registration-preview':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','preview_contract':CCTV_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
+    if resource=='cctv-registration-save':
+        return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':CCTV_SAVE_CONTRACT,'updated_at_kst':kst_now()}
     payload={'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
     if resource=='cctv':
         payload['registration_contract']=CCTV_REGISTRATION_CONTRACT
@@ -161,6 +186,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_page(self.get_user())); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
+        if self.path=='/api/product/cctv-registration-save':
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            if self.headers.get('Content-Type','').startswith('application/json'):
+                try: params=json.loads(raw or '{}')
+                except json.JSONDecodeError: self.send_json({'error':'invalid json','writes_enabled':False,'creates_product_row':False},400); return
+            else:
+                parsed=parse_qs(raw)
+                params={key:values[0] if values else '' for key,values in parsed.items()}
+            self.send_json(validate_cctv_registration_save(params)); return
         if self.path=='/api/product/cctv-registration-preview':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

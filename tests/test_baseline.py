@@ -143,15 +143,50 @@ def test_cctv_registration_preview_validation_has_no_product_write_side_effect()
     assert valid['creates_product_row'] is False
 
 
+def test_cctv_registration_save_contract_is_disabled_until_real_infra_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('cctv-registration-save')
+    contract = payload['save_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['requires_before_enable'] == ['postgresql_postgis_connection', 'kakao_local_key', 'operator_confirmed_real_cctv']
+    assert contract['disabled_reason'] == 'real_infrastructure_and_operator_confirmation_required'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_cctv_registration_save_validation_reuses_preview_and_never_writes_now():
+    server = load_server_module()
+    blocked = server.validate_cctv_registration_save({})
+    assert blocked['valid'] is False
+    assert blocked['writes_enabled'] is False
+    assert blocked['creates_product_row'] is False
+    assert blocked['save_status'] == 'blocked_until_real_infrastructure_ready'
+    assert {err['field'] for err in blocked['errors']} >= {'operator_label', 'address_text', 'location_note', 'lat', 'lng', 'source_ref'}
+    valid = server.validate_cctv_registration_save({
+        'operator_label': '정문 CCTV',
+        'address_text': '충청 지역 실제 주소 입력 예정',
+        'location_note': '교차로 북측',
+        'lat': '36.5',
+        'lng': '127.3',
+        'source_ref': 'runtime-camera-ref',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_infrastructure_ready'
+    assert valid['creates_product_row'] is False
+
+
 def test_product_db_schema_doc_mentions_cctv_registration_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
-    for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
+    for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'CCTV 등록 저장 API 계약', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
         assert required in body
 
 
 def test_product_db_readme_mentions_cctv_form_skeleton_without_seed_data():
     body = (ROOT / 'product_db' / 'README.md').read_text()
-    for required in ['CCTV 등록 폼', '저장 비활성', '관제사 입력 전까지 행 생성 없음']:
+    for required in ['CCTV 등록 폼', '저장 비활성', '저장 API도 비활성', '관제사 입력 전까지 행 생성 없음']:
         assert required in body
 
 
