@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { plannedMenus } from "./plannedMenus";
 import { roadEvents } from "./eventModel";
 import { actionHistory } from "./actionHistory";
+import { cameraRegistry } from "./camera_model";
+import { jurisdictionSettings } from "./settings_model";
+import { operatorWorkflow } from "./workflow_model";
 
 type OpsSummary = {
   status?: string;
@@ -87,6 +90,24 @@ export function App() {
               <strong>{item.eventId}</strong> · {item.operator} · {item.decision} · {item.result}
             </p>
           ))}
+        </section>
+        <section className="ops-grid" aria-label="카메라 설정 관제 흐름">
+          <div>
+            <h2>카메라</h2>
+            {cameraRegistry.map((camera) => (
+              <p key={camera.id}><strong>{camera.name}</strong> · {camera.status} · {camera.target}</p>
+            ))}
+          </div>
+          <div>
+            <h2>관할 설정</h2>
+            {jurisdictionSettings.map((item) => (
+              <p key={item.id}><strong>{item.name}</strong> · {item.contact} · {item.priority}</p>
+            ))}
+          </div>
+          <div>
+            <h2>관제 흐름</h2>
+            <ol>{operatorWorkflow.map((step) => <li key={step}>{step}</li>)}</ol>
+          </div>
         </section>
       </aside>
     </main>
