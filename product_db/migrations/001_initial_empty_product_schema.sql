@@ -7,7 +7,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS cctv_cameras (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     operator_label text NOT NULL,
-    status text NOT NULL DEFAULT 'pending_check',
+    status text NOT NULL DEFAULT 'pending_review',
     address_text text NOT NULL,
     location_note text NOT NULL,
     lat double precision NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS cctv_cameras (
     operator_note text,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT cctv_cameras_status_check CHECK (status IN ('pending_check','active','offline','inactive'))
+    CONSTRAINT cctv_cameras_status_check CHECK (status IN ('active','offline','inactive','pending_review'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_cctv_cameras_geom ON cctv_cameras USING gist (geom);

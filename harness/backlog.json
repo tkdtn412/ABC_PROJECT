@@ -252,6 +252,12 @@
       "title": "비밀번호/hash/salt 노출 없는 로그인 계정 상태 조회 명령 추가",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-migration-safety-validator-001",
+      "title": "제품 DB migration 정적 안전 검사와 CCTV status 계약 일치 검증 추가",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

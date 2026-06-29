@@ -1714,3 +1714,30 @@ def test_show_login_accounts_text_includes_url_and_no_secret_values():
     assert '비밀번호/해시/salt 출력: 없음' in body
     for forbidden in ['actual-secret-value', 'api_key', 'private_key']:
         assert forbidden not in body.lower()
+
+
+def test_product_migration_validator_rejects_seed_or_secret_sql_and_matches_runtime_status_contract():
+    spec = importlib.util.spec_from_file_location('validate_product_migration', ROOT / 'scripts/validate_product_migration.py')
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    payload = module.validate_migration(ROOT / 'product_db/migrations/001_initial_empty_product_schema.sql')
+    assert payload['valid'] is True
+    assert payload['creates_product_row'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['secret_values_detected'] is False
+    assert payload['status_contract_aligned'] is True
+    assert payload['allowed_cctv_status_values'] == ['active', 'offline', 'inactive', 'pending_review']
+    assert payload['insert_statements_found'] == []
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_db_docs_mention_migration_safety_validator():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for body in [schema_doc, readme]:
+        for required in ['scripts/validate_product_migration.py', '제품 DB seed 없음', 'status 계약 일치']:
+            assert required in body

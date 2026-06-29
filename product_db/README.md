@@ -5,6 +5,13 @@
 ## 현재 파일
 
 - `migrations/001_initial_empty_product_schema.sql`: PostgreSQL + PostGIS용 초기 빈 DB 스키마
+- `scripts/validate_product_migration.py`: DB 접속 없이 migration 정적 안전 검사를 수행한다.
+
+## Migration 안전 검사 현재 범위
+
+- `python3 scripts/validate_product_migration.py --json`으로 제품 DB migration을 검사한다.
+- 검사 항목은 제품 DB seed 없음, secret 값 힌트 없음, 원본 영상 저장 컬럼 힌트 없음, CCTV status 계약 일치다.
+- 이 검사는 PostgreSQL/PostGIS에 연결하지 않고 제품 DB 행을 만들거나 수정하지 않는다.
 
 ## CCTV 등록 폼 현재 범위
 
