@@ -146,6 +146,51 @@ def test_action_logs_filter_validation_rejects_unknown_action_type_without_produ
     assert {err['field'] for err in payload['errors']} == {'action_type'}
 
 
+def test_action_log_save_contract_is_disabled_until_real_operator_action_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('action-log-save')
+    contract = payload['save_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['required_fields'] == ['event_id', 'operator_id', 'action_type', 'action_note']
+    assert contract['requires_before_enable'] == ['postgresql_postgis_connection', 'authenticated_operator_context', 'operator_selected_real_event']
+    assert contract['disabled_reason'] == 'real_operator_action_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_action_log_save_validation_never_writes_now():
+    server = load_server_module()
+    missing = server.validate_action_log_save({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'event_id', 'operator_id', 'action_type', 'action_note'}
+    valid = server.validate_action_log_save({
+        'event_id': 'real-event-id-after-registration',
+        'operator_id': 'real-operator-id',
+        'action_type': 'report',
+        'action_note': '실제 조치 내용 입력 예정',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_operator_action_storage_ready'
+    assert valid['creates_product_row'] is False
+    assert valid['updates_product_row'] is False
+
+
+def test_operator_product_page_includes_action_log_save_disabled_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['조치 작성 준비', '조치 대상 이벤트', '조치 내용', '현재는 작성 전 확인만 준비되어 있습니다.', '조치 저장은 아직 연결하지 않았습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_jurisdictions_filter_contract_returns_empty_items_and_never_writes():
     server = load_server_module()
     payload = server.product_api_payload('jurisdictions', {'jurisdiction_type': 'police', 'region': 'chungcheong', 'is_active': 'true'})
@@ -682,6 +727,12 @@ def test_product_db_schema_doc_mentions_cctv_registration_contract():
 def test_product_db_schema_doc_mentions_action_logs_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['조치 로그 목록/유형 필터 API 계약', '/api/product/action-logs', 'action_type', 'event_id', 'operator_id', 'created_from', 'created_to', '실제 운영자 조치가 생기기 전까지 빈 목록', '제품 DB에서 조치 로그를 읽거나 만들지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_action_log_save_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['조치 로그 작성 저장 API 계약', '/api/product/action-log-save', 'action_note', 'writes_enabled: false', 'creates_product_row: false', '조치 로그 행을 만들지 않는다']:
         assert required in body
 
 
