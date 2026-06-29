@@ -43,3 +43,12 @@ body { margin: 0; }
 .ops-grid > div { padding: 14px; border-radius: 14px; background: #0b1d33; border: 1px solid #1d4ed8; }
 .ops-grid h2 { margin: 0 0 8px; font-size: 16px; color: #93c5fd; }
 .ops-grid p, .ops-grid li { color: #dbeafe; margin: 6px 0; }
+
+/* AUTO-CAMERA-REGISTER-STATS */
+.operator-answer-panel, .stats-panel, .camera-register-panel { display: grid; gap: 8px; margin: 14px 0; padding: 14px; border-radius: 14px; background: #071a2f; border: 1px solid #2563eb; }
+.operator-answer-panel h2, .stats-panel h2, .camera-register-panel h2 { margin: 0; font-size: 16px; color: #bfdbfe; }
+.operator-answer-panel p, .stats-panel p { margin: 4px 0; color: #dbeafe; }
+.camera-register-panel form { display: grid; gap: 8px; }
+.camera-register-panel input { border-radius: 10px; border: 1px solid #334155; padding: 10px 12px; background: #0f172a; color: #e5f0ff; }
+.camera-register-panel button { border: 0; border-radius: 10px; padding: 11px 12px; background: #0284c7; color: #fff; font-weight: 800; }
+.camera-register-panel small { color: #93c5fd; }

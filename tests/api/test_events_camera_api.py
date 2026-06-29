@@ -24,6 +24,12 @@ def test_events_and_camera_menu_api(tmp_path):
     assert events.status_code == 200
     assert events.json()["events"][0]["id"] == "EVT-001"
 
+    stats = client.get("/api/events/stats")
+    assert stats.status_code == 200
+    assert stats.json()["total"] == 2
+    assert stats.json()["by_risk"]["높음"] == 1
+    assert stats.json()["viewer_url"] == "/operator"
+
     action = client.post("/api/events/EVT-001/actions", json={"decision": "hold"})
     assert action.status_code == 200
     assert action.json()["ok"] is True

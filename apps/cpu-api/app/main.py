@@ -317,6 +317,25 @@ def list_events(db_path: str) -> list[dict[str, Any]]:
         return [row_dict(row) for row in conn.execute("SELECT * FROM road_events ORDER BY id").fetchall()]
 
 
+def event_stats(db_path: str) -> dict[str, Any]:
+    events = list_events(db_path)
+    by_risk: dict[str, int] = {}
+    by_status: dict[str, int] = {}
+    by_camera: dict[str, int] = {}
+    for event in events:
+        by_risk[str(event["risk"])] = by_risk.get(str(event["risk"]), 0) + 1
+        by_status[str(event["status"])] = by_status.get(str(event["status"]), 0) + 1
+        by_camera[str(event["camera_id"])] = by_camera.get(str(event["camera_id"]), 0) + 1
+    return {
+        "total": len(events),
+        "by_risk": by_risk,
+        "by_status": by_status,
+        "by_camera": by_camera,
+        "viewer_url": "/operator",
+        "source": "road_events DB table",
+    }
+
+
 def list_jurisdictions(db_path: str) -> list[dict[str, Any]]:
     with connect(db_path) as conn:
         return [row_dict(row) for row in conn.execute("SELECT id, name, contact, priority FROM jurisdiction_settings ORDER BY id").fetchall()]
@@ -882,6 +901,10 @@ def create_app(db_path: str | None = None) -> FastAPI:
     @app.get("/api/events")
     def events() -> dict[str, Any]:
         return {"events": list_events(db_path)}
+
+    @app.get("/api/events/stats")
+    def events_stats() -> dict[str, Any]:
+        return event_stats(db_path)
 
     @app.post("/api/events/{event_id}/actions")
     def event_action(event_id: str, payload: dict[str, Any]) -> dict[str, Any]:
