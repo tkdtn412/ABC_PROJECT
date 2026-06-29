@@ -35,6 +35,12 @@
       "id": "product-cctv-form-001",
       "title": "fake 데이터 없이 관제사용 CCTV 등록 폼/API 계약 골격 추가",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-cctv-validation-001",
+      "title": "CCTV 등록 값 검증 로직과 저장 전 preview API 계약 추가",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

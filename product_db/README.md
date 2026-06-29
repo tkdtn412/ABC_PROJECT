@@ -6,6 +6,12 @@
 
 - `migrations/001_initial_empty_product_schema.sql`: PostgreSQL + PostGIS용 초기 빈 DB 스키마
 
+## CCTV 등록 폼 현재 범위
+
+- 관제 화면에는 CCTV 등록 폼 골격을 표시한다.
+- 저장 비활성 상태이며 실제 PostgreSQL/PostGIS 연결 전에는 행을 만들지 않는다.
+- 관제사 입력 전까지 행 생성 없음이 정상 상태다.
+
 ## 운영 원칙
 
 - 제품 DB는 처음에 빈 DB 상태로 시작한다.

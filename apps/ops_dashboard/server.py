@@ -39,6 +39,23 @@ PRODUCT_TABLES={
     'report_requests':['id','report_type','period_start','period_end','created_by','created_at'],
     'operator_settings':['id','operator_id','setting_key','setting_value','updated_at'],
 }
+CCTV_REGISTRATION_CONTRACT={
+    'writes_enabled':False,
+    'storage_target':'postgresql_postgis_after_approval',
+    'required_fields':[
+        {'name':'operator_label','label':'CCTV 이름','source':'operator_input'},
+        {'name':'address_text','label':'주소','source':'operator_input'},
+        {'name':'location_note','label':'설치 위치 설명','source':'operator_input'},
+        {'name':'lat','label':'위도','source':'map_or_address_lookup'},
+        {'name':'lng','label':'경도','source':'map_or_address_lookup'},
+        {'name':'source_ref','label':'실시간 영상 연결 참조','source':'runtime_reference'},
+    ],
+    'optional_fields':[
+        {'name':'jurisdiction_id','label':'관할 정보','empty_label':'관할 정보 미등록'},
+        {'name':'operator_note','label':'담당 메모'},
+    ],
+    'empty_state':'registered_cctv_not_found',
+}
 def product_schema_payload():
     return {
         'schema_version':'0.4.0',
@@ -54,9 +71,12 @@ def product_schema_payload():
 def product_api_payload(resource):
     if resource not in PRODUCT_RESOURCES:
         return {'error':'unknown resource','items':[],'data_policy':'real_user_entered_data_only'}
-    return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
+    payload={'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
+    if resource=='cctv':
+        payload['registration_contract']=CCTV_REGISTRATION_CONTRACT
+    return payload
 def operator_product_page(user):
-    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 임의 CCTV, 이벤트, 장소 데이터는 표시하지 않습니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty">아직 연결된 실제 지도/카메라 정보가 없습니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.</div></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.</div></article></section></main></body></html>'''
+    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty">아직 연결된 실제 지도/카메라 정보가 없습니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.</div></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.</div></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>저장 준비 중</button></form></article></section></main></body></html>'''
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")

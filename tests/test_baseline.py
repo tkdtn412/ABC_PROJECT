@@ -87,6 +87,40 @@ def test_product_api_skeleton_returns_empty_real_data_only():
         assert 'fake' not in encoded
 
 
+def test_cctv_registration_contract_has_required_fields_and_no_rows():
+    server = load_server_module()
+    payload = server.product_api_payload('cctv')
+    required_fields = [field['name'] for field in payload['registration_contract']['required_fields']]
+    for field in ['operator_label', 'address_text', 'location_note', 'lat', 'lng', 'source_ref']:
+        assert field in required_fields
+    assert payload['items'] == []
+    assert payload['registration_contract']['writes_enabled'] is False
+    assert payload['registration_contract']['storage_target'] == 'postgresql_postgis_after_approval'
+
+
+def test_operator_product_page_includes_cctv_registration_form_skeleton():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for label in ['CCTV 등록 준비', 'CCTV 이름', '주소', '설치 위치 설명', '실시간 영상 연결 참조', '위도', '경도']:
+        assert label in body
+    assert '<form' in body
+    assert '현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다.' in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_schema_doc_mentions_cctv_registration_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['CCTV 등록 API 계약', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
+        assert required in body
+
+
+def test_product_db_readme_mentions_cctv_form_skeleton_without_seed_data():
+    body = (ROOT / 'product_db' / 'README.md').read_text()
+    for required in ['CCTV 등록 폼', '저장 비활성', '관제사 입력 전까지 행 생성 없음']:
+        assert required in body
+
+
 def test_product_db_schema_doc_defines_empty_real_data_contract():
     doc_path = ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md'
     assert doc_path.exists()
