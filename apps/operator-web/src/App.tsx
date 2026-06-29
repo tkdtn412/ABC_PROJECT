@@ -18,6 +18,7 @@ type OpsSummary = {
 export function App() {
   const [summary, setSummary] = useState<OpsSummary | null>(null);
   const [apiEvents, setApiEvents] = useState(roadEvents);
+  const [apiCameras, setApiCameras] = useState(cameraRegistry);
 
   useEffect(() => {
     let alive = true;
@@ -39,6 +40,16 @@ export function App() {
         })
         .catch(() => {
           if (alive) setApiEvents(roadEvents);
+        });
+      fetch("/api/cameras")
+        .then((response) => response.json())
+        .then((data: { cameras?: Array<{ camera_id: string; name: string; sender?: { gate?: { status?: string } } }> }) => {
+          if (alive && data.cameras) {
+            setApiCameras(data.cameras.map((camera) => ({ id: camera.camera_id, name: camera.name, status: camera.sender?.gate?.status ?? "상태 확인 중", target: "1920x1080 30fps" })));
+          }
+        })
+        .catch(() => {
+          if (alive) setApiCameras(cameraRegistry);
         });
     };
     load();
@@ -105,7 +116,7 @@ export function App() {
         <section className="ops-grid" aria-label="카메라 설정 관제 흐름">
           <div>
             <h2>카메라</h2>
-            {cameraRegistry.map((camera) => (
+            {apiCameras.map((camera) => (
               <p key={camera.id}><strong>{camera.name}</strong> · {camera.status} · {camera.target}</p>
             ))}
           </div>
