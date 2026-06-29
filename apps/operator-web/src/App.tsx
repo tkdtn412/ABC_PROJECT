@@ -1,17 +1,62 @@
+import { useEffect, useState } from "react";
+
+type OpsSummary = {
+  status?: string;
+  current_work?: string;
+  next_work?: string;
+  user_action_required?: string;
+  audit?: { status?: string };
+};
+
 const events = [
   { id: "EVT-001", risk: "높음", camera: "강남대로 CCTV-01", action: "관할 추천 대기" },
   { id: "EVT-002", risk: "중간", camera: "올림픽대로 CCTV-03", action: "확인 필요" },
 ];
 
 export function App() {
+  const [summary, setSummary] = useState<OpsSummary | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      fetch("/api/ops/summary")
+        .then((response) => response.json())
+        .then((data: OpsSummary) => {
+          if (alive) setSummary(data);
+        })
+        .catch(() => {
+          if (alive) setSummary({ status: "API 연결 확인 필요" });
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   return (
     <main className="operator-shell">
       <section className="map-panel" aria-label="지도 중심 관제 영역">
         <div className="map-placeholder">지도 65% 영역 · CCTV 위험 이벤트</div>
+        <div className="live-status">
+          <span>자동화 상태</span>
+          <strong>{summary?.status ?? "불러오는 중"}</strong>
+          <small>{summary?.current_work ?? "현재 작업 확인 중"}</small>
+        </div>
       </section>
       <aside className="decision-panel" aria-label="영상/이벤트/조치 통합 패널">
         <h1>ABC Road CCTV 0.3</h1>
         <p>선택 CCTV의 영상, 이벤트, AI 추천 관할 조치를 한 화면에서 확인합니다.</p>
+        <div className="summary-card">
+          <b>다음 작업</b>
+          <span>{summary?.next_work ?? "대기"}</span>
+          <b>사용자 조치</b>
+          <span>{summary?.user_action_required ?? "확인 중"}</span>
+          <b>검증</b>
+          <span>{summary?.audit?.status ?? "확인 중"}</span>
+        </div>
         <ul>
           {events.map((event) => (
             <li key={event.id}>
