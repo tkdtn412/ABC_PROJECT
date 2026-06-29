@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { plannedMenus } from "./plannedMenus";
 
 type OpsSummary = {
   status?: string;
@@ -57,6 +58,15 @@ export function App() {
           <b>검증</b>
           <span>{summary?.audit?.status ?? "확인 중"}</span>
         </div>
+        <nav className="planned-menu" aria-label="계획된 관제 메뉴">
+          {plannedMenus.map((menu) => (
+            <button key={menu.id} type="button">
+              <strong>{menu.label}</strong>
+              <span>{menu.status}</span>
+              <small>{menu.description}</small>
+            </button>
+          ))}
+        </nav>
         <ul>
           {events.map((event) => (
             <li key={event.id}>
