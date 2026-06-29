@@ -93,6 +93,26 @@ PRODUCT_DB_RUNTIME_CONFIG_CONTRACT={
 }
 def product_db_runtime_config_contract():
     return dict(PRODUCT_DB_RUNTIME_CONFIG_CONTRACT)
+def product_db_readiness_payload():
+    required_names=PRODUCT_DB_RUNTIME_CONFIG_CONTRACT['required_runtime_env']
+    required_status=[{'name':name,'present':bool(os.getenv(name))} for name in required_names]
+    optional_status=[{'name':name,'present':bool(os.getenv(name))} for name in PRODUCT_DB_RUNTIME_CONFIG_CONTRACT['optional_runtime_env']]
+    all_required_present=all(item['present'] for item in required_status)
+    return {
+        'resource':'product-db-readiness',
+        'data_policy':'real_user_entered_data_only',
+        'required_runtime_env':required_status,
+        'optional_runtime_env':optional_status,
+        'all_required_present':all_required_present,
+        'ready_for_connection_review':all_required_present,
+        'connection_attempted':False,
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'allowed_current_behavior':'presence_check_only_no_connection_attempt',
+        'requires_user_supplied_values':True,
+        'next_required_step':'supply_runtime_values_then_run_separate_connection_check_with_approval',
+        'updated_at_kst':kst_now(),
+    }
 def validate_cctv_registration_preview(form):
     normalized={}
     errors=[]
@@ -151,6 +171,7 @@ def product_schema_payload():
         'infrastructure_required':True,
         'approval_required_for':['kakao_keys','postgis_connection'],
         'runtime_config':product_db_runtime_config_contract(),
+        'db_readiness':product_db_readiness_payload(),
         'tables':PRODUCT_TABLES,
         'updated_at_kst':kst_now(),
     }
@@ -188,6 +209,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/api/product-schema'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(product_schema_payload()); return
+        if self.path.startswith('/api/product-db/readiness'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            self.send_json(product_db_readiness_payload()); return
         if self.path.startswith('/api/product/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             resource=self.path.split('/api/product/',1)[1].split('?',1)[0]

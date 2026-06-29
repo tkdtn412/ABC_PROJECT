@@ -199,6 +199,33 @@ def test_product_schema_api_includes_runtime_config_contract():
     assert runtime_config['requires_user_supplied_values'] is True
 
 
+def test_product_db_readiness_api_reports_names_and_presence_only():
+    server = load_server_module()
+    payload = server.product_db_readiness_payload()
+    assert payload['resource'] == 'product-db-readiness'
+    assert payload['connection_attempted'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['data_policy'] == 'real_user_entered_data_only'
+    assert payload['required_runtime_env'] == [
+        {'name': 'PRODUCT_DB_DSN', 'present': False},
+        {'name': 'PRODUCT_DB_SSLMODE', 'present': False},
+        {'name': 'PRODUCT_DB_SCHEMA', 'present': False},
+    ]
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['postgres://user:', 'password=', 'actual-secret-value', 'insert into', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_db_readiness_is_exposed_from_schema_without_values():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    readiness = payload['db_readiness']
+    assert readiness['resource'] == 'product-db-readiness'
+    assert readiness['allowed_current_behavior'] == 'presence_check_only_no_connection_attempt'
+    assert readiness['requires_user_supplied_values'] is True
+
+
 def test_env_example_declares_product_db_runtime_names_without_values():
     body = (ROOT / '.env.example').read_text()
     for required in ['PRODUCT_DB_DSN=', 'PRODUCT_DB_SSLMODE=', 'PRODUCT_DB_SCHEMA=public']:
