@@ -56,6 +56,19 @@ CCTV_REGISTRATION_CONTRACT={
     ],
     'empty_state':'registered_cctv_not_found',
 }
+CCTV_FILTER_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'updates_product_row':False,
+    'reads_product_row':False,
+    'purpose':'empty_cctv_list_and_status_filter_contract_until_real_operator_registration',
+    'allowed_query_fields':['status','region','operator_label','include_inactive'],
+    'allowed_status_values':['active','offline','inactive','pending_review'],
+    'allowed_include_inactive_values':['true','false'],
+    'empty_state':'registered_real_cctv_not_found',
+    'data_policy':'real_user_entered_data_only',
+    'allowed_current_behavior':'filter_shape_only_no_product_db_read_or_write',
+}
 CCTV_PREVIEW_CONTRACT={
     'writes_enabled':False,
     'creates_product_row':False,
@@ -473,6 +486,38 @@ def validate_cctv_detail(query):
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
+def validate_cctv_filter(query):
+    normalized={}
+    errors=[]
+    for field in CCTV_FILTER_CONTRACT['allowed_query_fields']:
+        value=str(query.get(field,'')).strip()
+        if value:
+            normalized[field]=value
+    status=normalized.get('status')
+    if status and status not in CCTV_FILTER_CONTRACT['allowed_status_values']:
+        errors.append({'field':'status','message':'CCTV 상태 필터 값을 확인하세요.'})
+    include_inactive=normalized.get('include_inactive')
+    if include_inactive and include_inactive not in CCTV_FILTER_CONTRACT['allowed_include_inactive_values']:
+        errors.append({'field':'include_inactive','message':'비활성 포함 여부는 true 또는 false만 가능합니다.'})
+    for field in ['region','operator_label']:
+        if field in normalized and len(normalized[field])>120:
+            errors.append({'field':field,'message':'필터 값은 120자 이하여야 합니다.'})
+    return {
+        'resource':'cctv',
+        'items':[],
+        'total_count':0,
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'reads_product_row':False,
+        'valid_filter':not errors,
+        'errors':errors,
+        'normalized_filter':normalized,
+        'filter_contract':CCTV_FILTER_CONTRACT,
+        'registration_contract':CCTV_REGISTRATION_CONTRACT,
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
 def validate_events_filter(query):
     normalized={}
     errors=[]
@@ -877,6 +922,7 @@ def product_schema_payload():
         'kakao_runtime_config':kakao_runtime_config_contract(),
         'kakao_readiness':kakao_readiness_payload(),
         'kakao_geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,
+        'cctv_filter_contract':CCTV_FILTER_CONTRACT,
         'cctv_detail_contract':CCTV_DETAIL_CONTRACT,
         'report_detail_contract':REPORTS_DETAIL_CONTRACT,
         'settings_detail_contract':SETTINGS_DETAIL_CONTRACT,
@@ -926,12 +972,11 @@ def product_api_payload(resource, query=None):
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':SETTINGS_SAVE_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='kakao-geocode-preview':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
-    payload={'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
     if resource=='cctv':
-        payload['registration_contract']=CCTV_REGISTRATION_CONTRACT
-    return payload
+        return validate_cctv_filter(query or {})
+    return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
 def operator_product_page(user):
-    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>CCTV 상세 확인 준비</h2><div class="empty">선택한 실제 CCTV가 없습니다.<br>상세 내용은 실제 CCTV 등록 후 표시합니다.<br>현재는 CCTV 식별자 확인만 준비되어 있습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.<br>상태별 보기: 전체 / 접수 / 배정 / 해결 / 오탐<br>이벤트 유형별 보기: 사고 / 포트홀 / 야생동물 / 장애물 / 기타<br>실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>이벤트 상세 확인 준비</h2><div class="empty">선택한 실제 이벤트가 없습니다.<br>상세 정보는 실제 이벤트 수신 후 표시합니다.<br>현재는 이벤트 식별자 확인만 준비되어 있습니다.</div></article><article><h2>이벤트 상태 변경 준비</h2><p class="empty">현재는 변경 전 확인만 준비되어 있습니다. 이벤트 상태 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>상태 변경 대상 이벤트<input name="event_id" disabled></label><label>변경할 상태<input name="event_status" disabled></label><label>담당자<input name="operator_id" disabled></label><label>상태 변경 메모<input name="status_note" disabled></label><button type="button" disabled>변경 준비 중</button></form></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.<br>조치 유형별 보기: 신고 / 대체관할 / 오탐 / 보류 / 해결<br>실제 조치 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>조치 상세 확인 준비</h2><div class="empty">선택한 실제 조치 기록이 없습니다.<br>상세 내용은 실제 조치 기록 생성 후 표시합니다.<br>현재는 조치 기록 식별자 확인만 준비되어 있습니다.</div></article><article><h2>조치 작성 준비</h2><p class="empty">현재는 작성 전 확인만 준비되어 있습니다. 조치 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>조치 대상 이벤트<input name="event_id" disabled></label><label>조치 유형<input name="action_type" disabled></label><label>담당자<input name="operator_id" disabled></label><label>조치 내용<input name="action_note" disabled></label><button type="button" disabled>저장 준비 중</button></form></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.<br>관할 유형별 보기: 경찰 / 소방 / 도로관리 / 지자체 / 기타<br>실제 관할 등록 전에는 목록과 연락처가 비어 있습니다.</div></article><article><h2>관할 상세 확인 준비</h2><div class="empty">선택한 실제 관할 정보가 없습니다.<br>상세 내용은 실제 관할 등록 후 표시합니다.<br>현재는 관할 식별자 확인만 준비되어 있습니다.</div></article><article><h2>관할 등록 준비</h2><p class="empty">현재는 등록 전 확인만 준비되어 있습니다. 관할 등록은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>관할명<input name="name" disabled></label><label>관할 유형<input name="jurisdiction_type" disabled></label><label>담당 지역<input name="region" disabled></label><label>주소<input name="address_text" disabled></label><label>연락처 표시명<input name="contact_label" disabled></label><label>연락처 참조<input name="phone_ref" disabled></label><button type="button" disabled>등록 준비 중</button></form></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.<br>기간별 보기: 일간 / 주간 / 월간<br>기본 항목: CCTV 수 / 이벤트 수 / 조치 수 / 미처리 수 / 관할 미등록 수<br>실제 운영 데이터가 생기기 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>보고서 상세 확인 준비</h2><div class="empty">선택한 실제 보고서가 없습니다.<br>상세 내용은 실제 운영 보고서 생성 후 표시합니다.<br>현재는 보고서 식별자 확인만 준비되어 있습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.<br>설정 항목별 보기: 지도 보기 / 이벤트 알림 / 영상 배치 / 보고서 기본 기간<br>실제 관제 설정 전에는 목록과 적용 상태가 비어 있습니다.</div></article><article><h2>설정 상세 확인 준비</h2><div class="empty">선택한 실제 설정이 없습니다.<br>상세 내용은 실제 관제 설정 저장 후 표시합니다.<br>현재는 설정 식별자 확인만 준비되어 있습니다.</div></article><article><h2>설정 저장 준비</h2><p class="empty">현재는 저장 전 확인만 준비되어 있습니다. 설정 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>설정 항목<input name="setting_key" disabled></label><label>설정 범위<input name="scope" disabled></label><label>설정 값<input name="setting_value" disabled></label><button type="button" disabled>저장 준비 중</button></form></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
+    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.<br>CCTV 상태별 보기: 전체 / 정상 / 오프라인 / 검토중<br>비활성 포함: 선택 전<br>실제 CCTV 등록 전에는 목록과 위치가 비어 있습니다.</div></article><article><h2>CCTV 상세 확인 준비</h2><div class="empty">선택한 실제 CCTV가 없습니다.<br>상세 내용은 실제 CCTV 등록 후 표시합니다.<br>현재는 CCTV 식별자 확인만 준비되어 있습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.<br>상태별 보기: 전체 / 접수 / 배정 / 해결 / 오탐<br>이벤트 유형별 보기: 사고 / 포트홀 / 야생동물 / 장애물 / 기타<br>실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>이벤트 상세 확인 준비</h2><div class="empty">선택한 실제 이벤트가 없습니다.<br>상세 정보는 실제 이벤트 수신 후 표시합니다.<br>현재는 이벤트 식별자 확인만 준비되어 있습니다.</div></article><article><h2>이벤트 상태 변경 준비</h2><p class="empty">현재는 변경 전 확인만 준비되어 있습니다. 이벤트 상태 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>상태 변경 대상 이벤트<input name="event_id" disabled></label><label>변경할 상태<input name="event_status" disabled></label><label>담당자<input name="operator_id" disabled></label><label>상태 변경 메모<input name="status_note" disabled></label><button type="button" disabled>변경 준비 중</button></form></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.<br>조치 유형별 보기: 신고 / 대체관할 / 오탐 / 보류 / 해결<br>실제 조치 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>조치 상세 확인 준비</h2><div class="empty">선택한 실제 조치 기록이 없습니다.<br>상세 내용은 실제 조치 기록 생성 후 표시합니다.<br>현재는 조치 기록 식별자 확인만 준비되어 있습니다.</div></article><article><h2>조치 작성 준비</h2><p class="empty">현재는 작성 전 확인만 준비되어 있습니다. 조치 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>조치 대상 이벤트<input name="event_id" disabled></label><label>조치 유형<input name="action_type" disabled></label><label>담당자<input name="operator_id" disabled></label><label>조치 내용<input name="action_note" disabled></label><button type="button" disabled>저장 준비 중</button></form></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.<br>관할 유형별 보기: 경찰 / 소방 / 도로관리 / 지자체 / 기타<br>실제 관할 등록 전에는 목록과 연락처가 비어 있습니다.</div></article><article><h2>관할 상세 확인 준비</h2><div class="empty">선택한 실제 관할 정보가 없습니다.<br>상세 내용은 실제 관할 등록 후 표시합니다.<br>현재는 관할 식별자 확인만 준비되어 있습니다.</div></article><article><h2>관할 등록 준비</h2><p class="empty">현재는 등록 전 확인만 준비되어 있습니다. 관할 등록은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>관할명<input name="name" disabled></label><label>관할 유형<input name="jurisdiction_type" disabled></label><label>담당 지역<input name="region" disabled></label><label>주소<input name="address_text" disabled></label><label>연락처 표시명<input name="contact_label" disabled></label><label>연락처 참조<input name="phone_ref" disabled></label><button type="button" disabled>등록 준비 중</button></form></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.<br>기간별 보기: 일간 / 주간 / 월간<br>기본 항목: CCTV 수 / 이벤트 수 / 조치 수 / 미처리 수 / 관할 미등록 수<br>실제 운영 데이터가 생기기 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>보고서 상세 확인 준비</h2><div class="empty">선택한 실제 보고서가 없습니다.<br>상세 내용은 실제 운영 보고서 생성 후 표시합니다.<br>현재는 보고서 식별자 확인만 준비되어 있습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.<br>설정 항목별 보기: 지도 보기 / 이벤트 알림 / 영상 배치 / 보고서 기본 기간<br>실제 관제 설정 전에는 목록과 적용 상태가 비어 있습니다.</div></article><article><h2>설정 상세 확인 준비</h2><div class="empty">선택한 실제 설정이 없습니다.<br>상세 내용은 실제 관제 설정 저장 후 표시합니다.<br>현재는 설정 식별자 확인만 준비되어 있습니다.</div></article><article><h2>설정 저장 준비</h2><p class="empty">현재는 저장 전 확인만 준비되어 있습니다. 설정 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>설정 항목<input name="setting_key" disabled></label><label>설정 범위<input name="scope" disabled></label><label>설정 값<input name="setting_value" disabled></label><button type="button" disabled>저장 준비 중</button></form></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")

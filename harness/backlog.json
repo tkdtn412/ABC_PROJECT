@@ -185,7 +185,7 @@
       "id": "product-cctv-list-filter-contract-001",
       "title": "CCTV 목록/상태 필터 API 빈 상태 계약 골격 추가 - 실제 CCTV 행 조회/생성 없음",
       "role": "Worker Runner/Check Worker",
-      "status": "pending"
+      "status": "completed"
     }
   ]
 }

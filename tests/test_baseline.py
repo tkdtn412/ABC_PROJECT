@@ -852,6 +852,52 @@ def test_operator_product_page_includes_cctv_detail_empty_state_without_internal
         assert forbidden not in body
 
 
+def test_cctv_list_filter_contract_returns_empty_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('cctv', {
+        'status': 'active',
+        'region': '충청',
+        'operator_label': '정문',
+    })
+    contract = payload['filter_contract']
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['valid_filter'] is True
+    assert payload['normalized_filter']['status'] == 'active'
+    for field in ['status', 'region', 'operator_label', 'include_inactive']:
+        assert field in contract['allowed_query_fields']
+    assert contract['empty_state'] == 'registered_real_cctv_not_found'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_cctv_list_filter_validation_rejects_unknown_status_without_db_read():
+    server = load_server_module()
+    payload = server.validate_cctv_filter({'status': 'unknown', 'include_inactive': 'maybe'})
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['valid_filter'] is False
+    assert {err['field'] for err in payload['errors']} == {'status', 'include_inactive'}
+
+
+def test_operator_product_page_includes_cctv_list_filter_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['CCTV 상태별 보기', '정상', '오프라인', '비활성 포함', '실제 CCTV 등록 전에는 목록과 위치가 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_operator_product_page_includes_cctv_edit_deactivate_skeleton_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
@@ -1023,6 +1069,12 @@ def test_product_db_schema_doc_mentions_cctv_registration_contract():
 def test_product_db_schema_doc_mentions_cctv_detail_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['CCTV 상세 조회 API 계약', '/api/product/cctv-detail', 'item: null', 'found: false', 'reads_product_row: false', 'camera_id', '상세 CCTV 행을 읽지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_cctv_list_filter_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['CCTV 목록/상태 필터 API 계약', '/api/product/cctv', 'status', 'region', 'operator_label', 'include_inactive', '실제 CCTV 등록 전까지 빈 목록', '제품 DB에서 CCTV 행을 읽거나 만들지 않는다']:
         assert required in body
 
 
