@@ -107,6 +107,12 @@
       "id": "product-jurisdictions-empty-filter-contract-001",
       "title": "관할/연락처 목록/유형 필터 API 계약 골격 추가 - 실제 관할/연락처 행 생성 없음",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-reports-empty-filter-contract-001",
+      "title": "보고서 목록/기간 필터 API 계약 골격 추가 - 실제 보고서 행 생성 없음",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]
