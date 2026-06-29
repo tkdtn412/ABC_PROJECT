@@ -19,6 +19,8 @@ export function App() {
   const [summary, setSummary] = useState<OpsSummary | null>(null);
   const [apiEvents, setApiEvents] = useState(roadEvents);
   const [apiCameras, setApiCameras] = useState(cameraRegistry);
+  const [apiSettings, setApiSettings] = useState(jurisdictionSettings);
+  const [apiWorkflow, setApiWorkflow] = useState(operatorWorkflow);
 
   useEffect(() => {
     let alive = true;
@@ -50,6 +52,22 @@ export function App() {
         })
         .catch(() => {
           if (alive) setApiCameras(cameraRegistry);
+        });
+      fetch("/api/settings/jurisdictions")
+        .then((response) => response.json())
+        .then((data: { jurisdictions?: typeof jurisdictionSettings }) => {
+          if (alive && data.jurisdictions) setApiSettings(data.jurisdictions);
+        })
+        .catch(() => {
+          if (alive) setApiSettings(jurisdictionSettings);
+        });
+      fetch("/api/workflow")
+        .then((response) => response.json())
+        .then((data: { steps?: string[] }) => {
+          if (alive && data.steps) setApiWorkflow(data.steps);
+        })
+        .catch(() => {
+          if (alive) setApiWorkflow(operatorWorkflow);
         });
     };
     load();
@@ -122,13 +140,13 @@ export function App() {
           </div>
           <div>
             <h2>관할 설정</h2>
-            {jurisdictionSettings.map((item) => (
+            {apiSettings.map((item) => (
               <p key={item.id}><strong>{item.name}</strong> · {item.contact} · {item.priority}</p>
             ))}
           </div>
           <div>
             <h2>관제 흐름</h2>
-            <ol>{operatorWorkflow.map((step) => <li key={step}>{step}</li>)}</ol>
+            <ol>{apiWorkflow.map((step) => <li key={step}>{step}</li>)}</ol>
           </div>
         </section>
       </aside>
