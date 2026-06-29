@@ -28,7 +28,7 @@ def login_page(error=''):
 def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
-PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','jurisdictions-registration-save','reports','settings','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 PRODUCT_TABLES={
     'cctv_cameras':['id','operator_label','status','address_text','lat','lng','geom','created_at','updated_at'],
     'cctv_stream_endpoints':['id','camera_id','transport','endpoint_ref','is_active','last_checked_at'],
@@ -125,6 +125,19 @@ JURISDICTIONS_FILTER_CONTRACT={
     'empty_state':'real_jurisdictions_not_found',
     'data_policy':'real_user_entered_data_only',
     'allowed_current_behavior':'filter_shape_only_no_product_db_read_or_write',
+}
+JURISDICTIONS_SAVE_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'updates_product_row':False,
+    'purpose':'disabled_jurisdictions_registration_contract_until_real_operator_flow_ready',
+    'required_fields':['name','jurisdiction_type','region','address_text','contact_label','phone_ref'],
+    'optional_fields':['priority_order','service_note'],
+    'allowed_jurisdiction_types':['police','fire','road_management','local_government','other'],
+    'requires_before_enable':['postgresql_postgis_connection','authenticated_operator_context','operator_confirmed_real_jurisdiction'],
+    'disabled_reason':'real_jurisdiction_storage_not_enabled',
+    'allowed_current_behavior':'validate_input_only_no_product_db_write',
+    'data_policy':'real_user_entered_data_only',
 }
 REPORTS_FILTER_CONTRACT={
     'writes_enabled':False,
@@ -426,6 +439,43 @@ def validate_jurisdictions_filter(query):
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
+def validate_jurisdictions_registration_save(form):
+    normalized={}
+    errors=[]
+    text_limits={'name':120,'region':120,'address_text':240,'contact_label':120,'phone_ref':120,'priority_order':20,'service_note':240}
+    labels={'name':'관할명','jurisdiction_type':'관할 유형','region':'담당 지역','address_text':'주소','contact_label':'연락처 표시명','phone_ref':'연락처 참조','priority_order':'우선순위','service_note':'메모'}
+    for field,limit in text_limits.items():
+        value=str(form.get(field,'')).strip()
+        normalized[field]=value
+        if field in JURISDICTIONS_SAVE_CONTRACT['required_fields'] and not value:
+            errors.append({'field':field,'message':f'{labels[field]} 입력이 필요합니다.'})
+        elif value and len(value)>limit:
+            errors.append({'field':field,'message':f'{labels[field]}은 {limit}자 이하여야 합니다.'})
+    jurisdiction_type=str(form.get('jurisdiction_type','')).strip()
+    normalized['jurisdiction_type']=jurisdiction_type
+    if jurisdiction_type not in JURISDICTIONS_SAVE_CONTRACT['allowed_jurisdiction_types']:
+        errors.append({'field':'jurisdiction_type','message':'관할 유형 값을 확인하세요.'})
+    priority=normalized.get('priority_order')
+    if priority:
+        try:
+            if int(priority)<1:
+                errors.append({'field':'priority_order','message':'우선순위는 1 이상이어야 합니다.'})
+        except ValueError:
+            errors.append({'field':'priority_order','message':'우선순위는 숫자여야 합니다.'})
+    return {
+        'resource':'jurisdictions-registration-save',
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'valid':not errors,
+        'errors':errors,
+        'normalized':normalized,
+        'save_status':'blocked_until_real_jurisdiction_storage_ready',
+        'requires_before_enable':JURISDICTIONS_SAVE_CONTRACT['requires_before_enable'],
+        'disabled_reason':JURISDICTIONS_SAVE_CONTRACT['disabled_reason'],
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
 def validate_reports_filter(query):
     normalized={}
     errors=[]
@@ -531,6 +581,7 @@ def product_schema_payload():
         'kakao_runtime_config':kakao_runtime_config_contract(),
         'kakao_readiness':kakao_readiness_payload(),
         'kakao_geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,
+        'jurisdictions_registration_save_contract':JURISDICTIONS_SAVE_CONTRACT,
         'tables':PRODUCT_TABLES,
         'updated_at_kst':kst_now(),
     }
@@ -549,6 +600,8 @@ def product_api_payload(resource, query=None):
         return validate_action_logs_filter(query or {})
     if resource=='jurisdictions':
         return validate_jurisdictions_filter(query or {})
+    if resource=='jurisdictions-registration-save':
+        return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':JURISDICTIONS_SAVE_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='reports':
         return validate_reports_filter(query or {})
     if resource=='settings':
@@ -562,7 +615,7 @@ def product_api_payload(resource, query=None):
         payload['registration_contract']=CCTV_REGISTRATION_CONTRACT
     return payload
 def operator_product_page(user):
-    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.<br>상태별 보기: 전체 / 접수 / 배정 / 해결 / 오탐<br>이벤트 유형별 보기: 사고 / 포트홀 / 야생동물 / 장애물 / 기타<br>실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.<br>조치 유형별 보기: 신고 / 대체관할 / 오탐 / 보류 / 해결<br>실제 조치 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.<br>관할 유형별 보기: 경찰 / 소방 / 도로관리 / 지자체 / 기타<br>실제 관할 등록 전에는 목록과 연락처가 비어 있습니다.</div></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.<br>기간별 보기: 일간 / 주간 / 월간<br>기본 항목: CCTV 수 / 이벤트 수 / 조치 수 / 미처리 수 / 관할 미등록 수<br>실제 운영 데이터가 생기기 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.<br>설정 항목별 보기: 지도 보기 / 이벤트 알림 / 영상 배치 / 보고서 기본 기간<br>실제 관제 설정 전에는 목록과 적용 상태가 비어 있습니다.</div></article><article><h2>설정 저장 준비</h2><p class="empty">현재는 저장 전 확인만 준비되어 있습니다. 설정 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>설정 항목<input name="setting_key" disabled></label><label>설정 범위<input name="scope" disabled></label><label>설정 값<input name="setting_value" disabled></label><button type="button" disabled>저장 준비 중</button></form></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
+    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.<br>상태별 보기: 전체 / 접수 / 배정 / 해결 / 오탐<br>이벤트 유형별 보기: 사고 / 포트홀 / 야생동물 / 장애물 / 기타<br>실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.<br>조치 유형별 보기: 신고 / 대체관할 / 오탐 / 보류 / 해결<br>실제 조치 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.<br>관할 유형별 보기: 경찰 / 소방 / 도로관리 / 지자체 / 기타<br>실제 관할 등록 전에는 목록과 연락처가 비어 있습니다.</div></article><article><h2>관할 등록 준비</h2><p class="empty">현재는 등록 전 확인만 준비되어 있습니다. 관할 등록은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>관할명<input name="name" disabled></label><label>관할 유형<input name="jurisdiction_type" disabled></label><label>담당 지역<input name="region" disabled></label><label>주소<input name="address_text" disabled></label><label>연락처 표시명<input name="contact_label" disabled></label><label>연락처 참조<input name="phone_ref" disabled></label><button type="button" disabled>등록 준비 중</button></form></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.<br>기간별 보기: 일간 / 주간 / 월간<br>기본 항목: CCTV 수 / 이벤트 수 / 조치 수 / 미처리 수 / 관할 미등록 수<br>실제 운영 데이터가 생기기 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.<br>설정 항목별 보기: 지도 보기 / 이벤트 알림 / 영상 배치 / 보고서 기본 기간<br>실제 관제 설정 전에는 목록과 적용 상태가 비어 있습니다.</div></article><article><h2>설정 저장 준비</h2><p class="empty">현재는 저장 전 확인만 준비되어 있습니다. 설정 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>설정 항목<input name="setting_key" disabled></label><label>설정 범위<input name="scope" disabled></label><label>설정 값<input name="setting_value" disabled></label><button type="button" disabled>저장 준비 중</button></form></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")
@@ -605,6 +658,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_page(self.get_user())); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
+        if self.path=='/api/product/jurisdictions-registration-save':
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            if self.headers.get('Content-Type','').startswith('application/json'):
+                try: params=json.loads(raw or '{}')
+                except json.JSONDecodeError: self.send_json({'error':'invalid json','writes_enabled':False,'creates_product_row':False,'updates_product_row':False},400); return
+            else:
+                parsed=parse_qs(raw)
+                params={key:values[0] if values else '' for key,values in parsed.items()}
+            self.send_json(validate_jurisdictions_registration_save(params)); return
         if self.path=='/api/product/settings-save':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

@@ -176,6 +176,45 @@ def test_jurisdictions_filter_validation_rejects_unknown_type_without_product_ro
     assert {err['field'] for err in payload['errors']} == {'jurisdiction_type'}
 
 
+def test_jurisdictions_registration_save_contract_is_disabled_until_real_operator_flow_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('jurisdictions-registration-save')
+    contract = payload['save_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['required_fields'] == ['name', 'jurisdiction_type', 'region', 'address_text', 'contact_label', 'phone_ref']
+    assert contract['requires_before_enable'] == ['postgresql_postgis_connection', 'authenticated_operator_context', 'operator_confirmed_real_jurisdiction']
+    assert contract['disabled_reason'] == 'real_jurisdiction_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_jurisdictions_registration_save_validation_never_writes_now():
+    server = load_server_module()
+    missing = server.validate_jurisdictions_registration_save({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'name', 'jurisdiction_type', 'region', 'address_text', 'contact_label', 'phone_ref'}
+    valid = server.validate_jurisdictions_registration_save({
+        'name': '실제 관할명 입력 예정',
+        'jurisdiction_type': 'police',
+        'region': '충청',
+        'address_text': '충청 지역 실제 주소 입력 예정',
+        'contact_label': '상황실',
+        'phone_ref': 'runtime-contact-ref',
+        'priority_order': '1',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_jurisdiction_storage_ready'
+    assert valid['creates_product_row'] is False
+    assert valid['updates_product_row'] is False
+
+
 def test_reports_filter_contract_returns_empty_items_and_zero_summary_never_writes():
     server = load_server_module()
     payload = server.product_api_payload('reports', {'report_type': 'daily', 'period_start': '2026-06-30', 'period_end': '2026-06-30'})
@@ -308,6 +347,15 @@ def test_operator_product_page_includes_jurisdictions_filter_empty_state_without
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
     for required in ['관할 유형별 보기', '경찰', '소방', '도로관리', '실제 관할 등록 전에는 목록과 연락처가 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_operator_product_page_includes_jurisdictions_registration_disabled_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['관할 등록 준비', '관할명', '관할 유형', '담당 지역', '연락처 참조', '현재는 등록 전 확인만 준비되어 있습니다.', '관할 등록은 아직 연결하지 않았습니다.']:
         assert required in body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
@@ -640,6 +688,12 @@ def test_product_db_schema_doc_mentions_action_logs_filter_contract():
 def test_product_db_schema_doc_mentions_jurisdictions_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['관할/연락처 목록/유형 필터 API 계약', '/api/product/jurisdictions', 'jurisdiction_type', 'region', 'is_active', 'name', '실제 관할 정보가 등록되기 전까지 빈 목록', '제품 DB에서 관할 정보를 읽거나 만들지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_jurisdictions_registration_save_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['관할/연락처 등록 저장 API 계약', '/api/product/jurisdictions-registration-save', 'name', 'jurisdiction_type', 'contact_label', 'phone_ref', 'writes_enabled: false', 'creates_product_row: false', '관할 정보를 만들지 않는다']:
         assert required in body
 
 
