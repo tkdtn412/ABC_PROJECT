@@ -264,6 +264,12 @@
       "title": "관제 화면 메뉴 바로가기/API 계약 골격 추가 - 제품 DB 조회/쓰기 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-operational-summary-empty-contract-001",
+      "title": "운영 요약 지표 API 빈 상태 계약 골격 추가 - 제품 DB 조회/쓰기 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

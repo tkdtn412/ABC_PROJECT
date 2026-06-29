@@ -96,6 +96,13 @@
 - `/api/product/reports-request-save` 계약은 보고서 유형, 기간, 요청자 입력 검증만 수행하고 제품 DB 보고서 요청 행을 만들지 않는다.
 - 실제 보고서 생성 요청 저장/조회는 제품 DB 연결과 실제 운영 데이터가 준비된 뒤 별도 범위에서 켠다.
 
+## 운영 요약 지표 현재 범위
+
+- `/api/product/operational-summary` 계약은 관제 화면과 보고서 첫 화면용 핵심 수치를 모두 0으로 반환한다.
+- 현재 응답은 `items: []`, `total_count: 0`, `writes_enabled: false`, `reads_product_row: false`이며 제품 DB 행을 조회하거나 만들지 않는다.
+- 포함 지표는 등록 CCTV 수, 정상/오프라인/비활성 CCTV 수, 이벤트 수, 조치 수, 미처리 수, 관할 미등록 수다.
+- 실제 요약 지표 계산은 제품 DB 연결과 실제 운영 데이터가 준비된 뒤 별도 범위에서 켠다.
+
 ## 실제 DB 런타임 설정 이름
 
 실제 PostgreSQL/PostGIS 값은 git에 넣지 않고 서버 런타임에만 둔다.

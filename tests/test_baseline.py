@@ -1745,6 +1745,48 @@ def test_show_login_accounts_text_includes_url_and_no_secret_values():
         assert forbidden not in body.lower()
 
 
+def test_product_operational_summary_contract_returns_zero_metrics_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('operational-summary')
+    expected_metrics = [
+        'registered_cctv_count', 'active_cctv_count', 'offline_cctv_count', 'inactive_cctv_count',
+        'event_count', 'action_count', 'open_event_count', 'unassigned_jurisdiction_count',
+    ]
+    assert payload['resource'] == 'operational-summary'
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['summary'] == {metric: 0 for metric in expected_metrics}
+    assert payload['summary_contract']['metrics'] == expected_metrics
+    assert payload['data_policy'] == 'real_user_entered_data_only'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_payload_includes_operational_summary_contract():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    contract = payload['operational_summary_contract']
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['reads_product_row'] is False
+    assert 'registered_cctv_count' in contract['metrics']
+    assert 'unassigned_jurisdiction_count' in contract['metrics']
+
+
+def test_product_db_docs_mention_operational_summary_contract():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for body in [schema_doc, readme]:
+        for required in ['/api/product/operational-summary', '운영 요약 지표', 'reads_product_row: false', '제품 DB 행을 조회하거나 만들지 않는다']:
+            assert required in body
+
+
 def test_product_migration_validator_rejects_seed_or_secret_sql_and_matches_runtime_status_contract():
     spec = importlib.util.spec_from_file_location('validate_product_migration', ROOT / 'scripts/validate_product_migration.py')
     assert spec is not None

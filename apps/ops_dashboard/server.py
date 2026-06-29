@@ -33,7 +33,7 @@ def login_page(error=''):
 def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
-PRODUCT_RESOURCES={'operator-menus','cctv','cctv-detail','camera-connections','camera-connection-preview','events','events-detail','events-status-update','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdictions-detail','jurisdictions-registration-save','reports','reports-detail','reports-request-save','settings','settings-detail','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'operator-menus','operational-summary','cctv','cctv-detail','camera-connections','camera-connection-preview','events','events-detail','events-status-update','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdictions-detail','jurisdictions-registration-save','reports','reports-detail','reports-request-save','settings','settings-detail','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 OPERATOR_MENU_CONTRACT={
     'writes_enabled':False,
     'creates_product_row':False,
@@ -319,6 +319,20 @@ REPORTS_FILTER_CONTRACT={
     'summary_metrics':['cctv_count','event_count','action_count','open_event_count','unassigned_jurisdiction_count'],
     'data_policy':'real_user_entered_data_only',
     'allowed_current_behavior':'filter_shape_only_no_product_db_read_or_write',
+}
+OPERATIONAL_SUMMARY_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'updates_product_row':False,
+    'reads_product_row':False,
+    'purpose':'empty_operational_summary_contract_until_real_product_db_is_connected',
+    'metrics':[
+        'registered_cctv_count','active_cctv_count','offline_cctv_count','inactive_cctv_count',
+        'event_count','action_count','open_event_count','unassigned_jurisdiction_count'
+    ],
+    'empty_state':'real_operational_data_not_found',
+    'data_policy':'real_user_entered_data_only',
+    'allowed_current_behavior':'return_zero_metrics_only_no_product_db_read_or_write',
 }
 REPORTS_DETAIL_CONTRACT={
     'writes_enabled':False,
@@ -1000,6 +1014,20 @@ def validate_reports_filter(query):
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
+def operational_summary_payload():
+    return {
+        'resource':'operational-summary',
+        'items':[],
+        'total_count':0,
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'reads_product_row':False,
+        'summary':{metric:0 for metric in OPERATIONAL_SUMMARY_CONTRACT['metrics']},
+        'summary_contract':OPERATIONAL_SUMMARY_CONTRACT,
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
 def validate_report_detail(query):
     report_id=str(query.get('report_id','')).strip()
     errors=[]
@@ -1154,6 +1182,7 @@ def product_schema_payload():
         'kakao_readiness':kakao_readiness_payload(),
         'kakao_geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,
         'operator_menu_contract':OPERATOR_MENU_CONTRACT,
+        'operational_summary_contract':OPERATIONAL_SUMMARY_CONTRACT,
         'cctv_filter_contract':CCTV_FILTER_CONTRACT,
         'cctv_detail_contract':CCTV_DETAIL_CONTRACT,
         'camera_connection_contract':CAMERA_CONNECTION_CONTRACT,
@@ -1172,6 +1201,8 @@ def product_api_payload(resource, query=None):
         return {'error':'unknown resource','items':[],'data_policy':'real_user_entered_data_only'}
     if resource=='operator-menus':
         return {'resource':resource,'items':[],'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'reads_product_row':False,'data_policy':'real_user_entered_data_only','menu_contract':OPERATOR_MENU_CONTRACT,'updated_at_kst':kst_now()}
+    if resource=='operational-summary':
+        return operational_summary_payload()
     if resource=='cctv-registration-preview':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','preview_contract':CCTV_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='cctv-registration-save':
