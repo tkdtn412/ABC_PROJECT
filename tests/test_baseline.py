@@ -1974,3 +1974,53 @@ def test_product_db_docs_mention_camera_sender_readiness_contract():
     for body in [schema_doc, readme]:
         for required in ['/api/product/camera-sender-readiness', '카메라 sender 준비상태 API 계약', 'camera_attempted: false', 'sender_started: false', 'raw_video_storage_enabled: false', '실제 카메라를 열지 않는다']:
             assert required in body
+
+
+def test_webrtc_signaling_readiness_contract_reports_names_only_without_network_or_camera():
+    server = load_server_module()
+    payload = server.webrtc_signaling_readiness_payload()
+    assert payload['resource'] == 'webrtc-signaling-readiness'
+    assert payload['network_attempted'] is False
+    assert payload['camera_attempted'] is False
+    assert payload['sender_started'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['required_runtime_env'] == [
+        {'name': 'WEBRTC_SIGNALING_URL', 'present': False},
+        {'name': 'WEBRTC_ROOM_ID', 'present': False},
+        {'name': 'WEBRTC_AUTH_REF', 'present': False},
+    ]
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_and_api_expose_webrtc_signaling_readiness_contract():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    contract = schema['webrtc_signaling_readiness_contract']
+    assert contract['allowed_current_behavior'] == 'presence_check_only_no_network_no_camera_no_sender'
+    assert contract['requires_user_supplied_values'] is True
+    assert contract['raw_video_storage_enabled'] is False
+    payload = server.product_api_payload('webrtc-signaling-readiness')
+    assert payload['resource'] == 'webrtc-signaling-readiness'
+    assert payload['network_attempted'] is False
+    assert payload['camera_attempted'] is False
+
+
+def test_operator_product_page_includes_webrtc_signaling_readiness_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['실시간 연결 중계 준비', '중계 서버 연결은 아직 실행하지 않았습니다.', '주소와 방 식별자가 준비되면 연결 전 상태만 확인합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_docs_mention_webrtc_signaling_readiness_contract():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for body in [schema_doc, readme]:
+        for required in ['/api/product/webrtc-signaling-readiness', '실시간 연결 중계 준비상태 API 계약', 'network_attempted: false', 'camera_attempted: false', 'raw_video_storage_enabled: false', '외부 중계 서버에 연결하지 않는다']:
+            assert required in body

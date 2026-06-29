@@ -52,6 +52,8 @@
 - 카메라 장치 등록 저장도 `external_call_attempted: false`, `raw_video_storage_enabled: false`이며 제품 DB 행을 만들거나 수정하지 않는다.
 - `/api/product/camera-sender-readiness`는 카메라 sender 준비상태 API 계약이며 실제 카메라를 열지 않는다.
 - 현재 응답은 `camera_attempted: false`, `sender_started: false`, `network_attempted: false`, `raw_video_storage_enabled: false`이며 런타임 설정 이름만 확인하고 실제 카메라를 열지 않는다.
+- `/api/product/webrtc-signaling-readiness`는 실시간 연결 중계 준비상태 API 계약이며 외부 중계 서버에 연결하지 않는다.
+- 현재 응답은 `network_attempted: false`, `camera_attempted: false`, `sender_started: false`, `raw_video_storage_enabled: false`이며 런타임 설정 이름만 확인한다.
 - `/api/product/camera-connection-preview` 계약은 연결 대상 CCTV, 연결 참조, 방식, 표시명만 검증한다.
 - 연결 확인 preview도 `external_call_attempted: false`, `raw_video_storage_enabled: false`이며 실제 sender 호출이나 제품 DB 쓰기를 하지 않는다.
 - 실제 영상 보기는 실제 CCTV 등록, 승인된 카메라 sender, 관제사 확인 후 별도 범위에서 켠다.
