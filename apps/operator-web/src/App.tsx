@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { plannedMenus } from "./plannedMenus";
 import { roadEvents } from "./eventModel";
+import { actionHistory } from "./actionHistory";
 
 type OpsSummary = {
   status?: string;
@@ -79,6 +80,14 @@ export function App() {
             </li>
           ))}
         </ul>
+        <section className="history-panel" aria-label="처리 이력">
+          <h2>처리 이력</h2>
+          {actionHistory.map((item) => (
+            <p key={item.id}>
+              <strong>{item.eventId}</strong> · {item.operator} · {item.decision} · {item.result}
+            </p>
+          ))}
+        </section>
       </aside>
     </main>
   );
