@@ -1547,15 +1547,58 @@ def test_auth_session_payload_rejects_missing_user_without_product_rows():
     assert 'employee_id' not in payload
 
 
+def test_logout_session_invalidation_removes_server_side_session_without_product_rows():
+    server = load_server_module()
+    token = 'test-logout-token'
+    server.SESSIONS[token] = {
+        'employee_id': 'operator-login',
+        'role': 'operator',
+        'display_name': '관제 담당자',
+        'login_at_kst': '2026-06-30 07:40:00 KST',
+    }
+    result = server.invalidate_session_from_cookie(f'other=value; ops_session={token}; theme=dark')
+    assert result['invalidated'] is True
+    assert result['writes_enabled'] is False
+    assert result['creates_product_row'] is False
+    assert result['updates_product_row'] is False
+    assert result['returns_secret_values'] is False
+    assert token not in server.SESSIONS
+    encoded = json.dumps(result, ensure_ascii=False).lower()
+    for forbidden in ['password_value', 'actual-secret-value', 'api_key', 'private_key', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_logout_session_invalidation_is_safe_without_cookie():
+    server = load_server_module()
+    result = server.invalidate_session_from_cookie('')
+    assert result['invalidated'] is False
+    assert result['writes_enabled'] is False
+    assert result['creates_product_row'] is False
+    assert result['updates_product_row'] is False
+    assert result['returns_secret_values'] is False
+
+
 def test_product_db_schema_doc_mentions_auth_session_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['/api/auth/session', '현재 로그인 사원 확인 API 계약', 'authenticated: true', 'returns_secret_values: false', '제품 DB 행을 만들거나 수정하지 않는다']:
         assert required in body
 
 
+def test_product_db_schema_doc_mentions_logout_session_invalidation():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['/logout', '현재 사원 세션 종료 경로', '서버 메모리의 세션 토큰도 제거', '비밀번호/API key/secret 값을 반환하지 않는다']:
+        assert required in body
+
+
 def test_product_db_readme_mentions_auth_session_without_secret_values():
     body = (ROOT / 'product_db' / 'README.md').read_text()
     for required in ['/api/auth/session', '현재 로그인 사원 확인', '비밀번호/API key/secret 값을 반환하지 않는다', '제품 DB 행을 만들거나 수정하지 않는다']:
+        assert required in body
+
+
+def test_product_db_readme_mentions_logout_session_invalidation_without_secret_values():
+    body = (ROOT / 'product_db' / 'README.md').read_text()
+    for required in ['/logout', '현재 사원 세션 종료 경로', '서버 메모리 세션 토큰 제거', '비밀번호/API key/secret 값을 반환하지 않는다']:
         assert required in body
 
 

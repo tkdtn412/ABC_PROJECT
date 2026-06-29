@@ -471,6 +471,30 @@ def auth_session_payload(user):
     })
     return base
 
+def extract_session_token(cookie_header):
+    for part in str(cookie_header or '').split(';'):
+        part=part.strip()
+        if part.startswith('ops_session='):
+            return part.split('=',1)[1]
+    return None
+
+def invalidate_session_from_cookie(cookie_header):
+    token=extract_session_token(cookie_header)
+    invalidated=False
+    if token and token in SESSIONS:
+        del SESSIONS[token]
+        invalidated=True
+    return {
+        'resource':'auth-logout',
+        'invalidated':invalidated,
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'returns_secret_values':False,
+        'allowed_current_behavior':'server_side_session_token_removed_no_product_db_write_no_secret_value_return',
+        'updated_at_kst':kst_now(),
+    }
+
 def validate_kakao_geocode_preview(form):
     address_text=str(form.get('address_text','')).strip()
     errors=[]
@@ -1182,10 +1206,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")
     def get_user(self):
-        token=None
-        for part in self.headers.get('Cookie','').split(';'):
-            part=part.strip()
-            if part.startswith('ops_session='): token=part.split('=',1)[1]
+        token=extract_session_token(self.headers.get('Cookie',''))
         return SESSIONS.get(token)
     def send_html(self,body,code=200):
         data=body.encode(); self.send_response(code); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -1220,6 +1241,7 @@ class Handler(BaseHTTPRequestHandler):
             payload=product_api_payload(resource, query)
             self.send_json(payload,404 if 'error' in payload else 200); return
         if self.path.startswith('/logout'):
+            invalidate_session_from_cookie(self.headers.get('Cookie',''))
             self.send_response(302); self.send_header('Set-Cookie','ops_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'); self.send_header('Location','/login'); self.end_headers(); return
         if self.path.startswith('/login'): self.send_html(login_page()); return
         if not self.get_user(): self.redirect('/login'); return
