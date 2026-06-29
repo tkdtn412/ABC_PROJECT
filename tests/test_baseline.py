@@ -491,10 +491,55 @@ def test_report_detail_validation_rejects_missing_or_long_id_without_db_read():
     assert too_long['errors'][0]['field'] == 'report_id'
 
 
+def test_report_request_save_contract_is_disabled_until_real_operational_data_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('reports-request-save')
+    contract = payload['save_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['required_fields'] == ['report_type', 'period_start', 'period_end', 'created_by']
+    assert contract['requires_before_enable'] == ['postgresql_postgis_connection', 'authenticated_operator_context', 'real_operational_data_available']
+    assert contract['disabled_reason'] == 'real_report_request_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_report_request_save_validation_never_writes_now():
+    server = load_server_module()
+    missing = server.validate_report_request_save({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'report_type', 'period_start', 'period_end', 'created_by'}
+    valid = server.validate_report_request_save({
+        'report_type': 'daily',
+        'period_start': '2026-06-30',
+        'period_end': '2026-06-30',
+        'created_by': 'real-operator-id',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_report_request_storage_ready'
+    assert valid['creates_product_row'] is False
+    assert valid['updates_product_row'] is False
+
+
 def test_operator_product_page_includes_report_detail_empty_state_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
     for required in ['보고서 상세 확인 준비', '선택한 실제 보고서가 없습니다.', '상세 내용은 실제 운영 보고서 생성 후 표시합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_operator_product_page_includes_report_request_save_disabled_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['보고서 생성 요청 준비', '보고서 유형', '보고 기간 시작', '보고 기간 종료', '요청자', '보고서 생성 요청 저장은 아직 연결하지 않았습니다.']:
         assert required in body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
