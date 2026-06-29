@@ -37,6 +37,7 @@ def test_manager_continues_with_next_safe_task_after_static_backlogs_are_done(mo
     manager = load_module(MANAGER_PATH, "manager_loop_continuous_under_test")
     monkeypatch.setattr(manager, "HARNESS_BACKLOG_PATH", tmp_path / "missing_static.json")
     monkeypatch.setattr(manager, "GENERATED_PLAN_BACKLOG_PATH", tmp_path / "missing_generated.json")
+    monkeypatch.setattr(manager, "CONTINUOUS_SAFE_BACKLOG_PATH", tmp_path / "missing_continuous.json")
     completed_queue = [
         *[{"id": item["id"], "status": "done"} for item in manager.AUTOMATION_SEED_BACKLOG],
         *[{"id": item["id"], "status": "done"} for item in manager.CONTINUOUS_SAFE_BACKLOG[:1]],
@@ -50,13 +51,45 @@ def test_manager_continues_with_next_safe_task_after_static_backlogs_are_done(mo
     assert seeded[0]["auto_commit"] is True
 
 
+def test_manager_loads_continuous_safe_backlog_from_processor_harness(monkeypatch, tmp_path):
+    manager = load_module(MANAGER_PATH, "manager_loop_continuous_file_under_test")
+    continuous = tmp_path / "continuous_safe_backlog.json"
+    continuous.write_text(
+        json.dumps([
+            {
+                "id": "operator-web-planned-menus-test",
+                "title": "계획 메뉴 자동 구현 테스트",
+                "type": "write_file",
+                "status": "pending",
+                "path": "apps/operator-web/src/plannedMenus.ts",
+                "content": "export const plannedMenus = [];\n",
+                "run_pytest": True,
+                "run_operator_web_build": True,
+                "auto_commit": True,
+            }
+        ], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(manager, "HARNESS_BACKLOG_PATH", tmp_path / "missing_static.json")
+    monkeypatch.setattr(manager, "GENERATED_PLAN_BACKLOG_PATH", tmp_path / "missing_generated.json")
+    monkeypatch.setattr(manager, "CONTINUOUS_SAFE_BACKLOG_PATH", continuous)
+
+    seeded = manager.ensure_automation_backlog(
+        [],
+        [{"id": item["id"], "status": "done"} for item in manager.AUTOMATION_SEED_BACKLOG],
+    )
+
+    assert seeded[0]["id"] == "operator-web-planned-menus-test"
+    assert seeded[0]["run_operator_web_build"] is True
+
+
 def test_manager_reports_blocked_when_only_approval_work_remains(monkeypatch, tmp_path):
     manager = load_module(MANAGER_PATH, "manager_loop_blocked_under_test")
     monkeypatch.setattr(manager, "HARNESS_BACKLOG_PATH", tmp_path / "missing_static.json")
     monkeypatch.setattr(manager, "GENERATED_PLAN_BACKLOG_PATH", tmp_path / "missing_generated.json")
     completed_queue = [
         *[{"id": item["id"], "status": "done"} for item in manager.AUTOMATION_SEED_BACKLOG],
-        *[{"id": item["id"], "status": "done"} for item in manager.CONTINUOUS_SAFE_BACKLOG],
+        *[{"id": item["id"], "status": "done"} for item in manager.load_continuous_safe_backlog()],
     ]
 
     seeded = manager.ensure_automation_backlog([], completed_queue)

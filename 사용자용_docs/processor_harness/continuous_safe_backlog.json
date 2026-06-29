@@ -1,0 +1,66 @@
+[
+  {
+    "id": "operator-web-planned-menu-model",
+    "title": "관제 화면 계획 메뉴 모델 추가",
+    "type": "write_file",
+    "goal": "plan_0_3.md의 계획 메뉴(실시간 관제/이벤트/카메라/처리 이력/설정)를 코드 모델로 추가해 사용자가 지시하지 않아도 다음 UI 구현이 이어지게 함",
+    "status": "pending",
+    "path": "apps/operator-web/src/plannedMenus.ts",
+    "content": "export const plannedMenus = [\n  { id: \"live\", label: \"실시간 관제\", status: \"구현 중\", description: \"지도 중심 현재 상황과 자동화 상태\" },\n  { id: \"events\", label: \"이벤트\", status: \"다음 구현\", description: \"위험 이벤트 목록/필터/상세 처리\" },\n  { id: \"cameras\", label: \"카메라\", status: \"다음 구현\", description: \"CCTV 선택, sender 수신, gate 지표\" },\n  { id: \"history\", label: \"처리 이력\", status: \"계획됨\", description: \"관제사 최종 선택과 조치 로그\" },\n  { id: \"settings\", label: \"설정\", status: \"계획됨\", description: \"카메라/관할/알림 정책 관리\" },\n];\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "run_operator_web_build": true,
+    "auto_commit": true,
+    "commit_message": "Add operator web planned menu model"
+  },
+  {
+    "id": "operator-web-render-planned-menus",
+    "title": "관제 화면 계획 메뉴 표시",
+    "type": "safe_patch",
+    "goal": "대시보드/관제 화면에 계획상 추가 구현 메뉴와 상태를 표시해 Worker가 멈춘 것처럼 보이지 않게 함",
+    "status": "pending",
+    "run_pytest": true,
+    "run_operator_web_build": true,
+    "auto_commit": true,
+    "commit_message": "Render planned operator menus",
+    "patches": [
+      {
+        "path": "apps/operator-web/src/App.tsx",
+        "old": "import { useEffect, useState } from \"react\";\n",
+        "new": "import { useEffect, useState } from \"react\";\nimport { plannedMenus } from \"./plannedMenus\";\n"
+      },
+      {
+        "path": "apps/operator-web/src/App.tsx",
+        "old": "        <div className=\"summary-card\">\n          <b>다음 작업</b>\n          <span>{summary?.next_work ?? \"대기\"}</span>\n          <b>사용자 조치</b>\n          <span>{summary?.user_action_required ?? \"확인 중\"}</span>\n          <b>검증</b>\n          <span>{summary?.audit?.status ?? \"확인 중\"}</span>\n        </div>\n        <ul>",
+        "new": "        <div className=\"summary-card\">\n          <b>다음 작업</b>\n          <span>{summary?.next_work ?? \"대기\"}</span>\n          <b>사용자 조치</b>\n          <span>{summary?.user_action_required ?? \"확인 중\"}</span>\n          <b>검증</b>\n          <span>{summary?.audit?.status ?? \"확인 중\"}</span>\n        </div>\n        <nav className=\"planned-menu\" aria-label=\"계획된 관제 메뉴\">\n          {plannedMenus.map((menu) => (\n            <button key={menu.id} type=\"button\">\n              <strong>{menu.label}</strong>\n              <span>{menu.status}</span>\n              <small>{menu.description}</small>\n            </button>\n          ))}\n        </nav>\n        <ul>"
+      }
+    ]
+  },
+  {
+    "id": "operator-web-planned-menu-styles",
+    "title": "계획 메뉴 스타일 추가",
+    "type": "append_text_once",
+    "goal": "추가 구현 예정 메뉴가 operator-web에서 명확히 보이도록 스타일을 추가",
+    "status": "pending",
+    "path": "apps/operator-web/src/styles.css",
+    "marker": "/* AUTO-PLANNED-MENU */",
+    "text": "\n/* AUTO-PLANNED-MENU */\n.planned-menu { display: grid; gap: 10px; margin: 16px 0; }\n.planned-menu button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; text-align: left; border: 1px solid #1d4ed8; border-radius: 12px; padding: 12px; background: #0b1d33; color: #e5f0ff; }\n.planned-menu button strong { font-size: 15px; }\n.planned-menu button span { color: #93c5fd; font-size: 12px; }\n.planned-menu button small { grid-column: 1 / -1; color: #cbd5e1; }\n",
+    "run_pytest": true,
+    "run_operator_web_build": true,
+    "auto_commit": true,
+    "commit_message": "Style planned operator menus"
+  },
+  {
+    "id": "autonomy-continuous-menu-backlog-doc",
+    "title": "계획 메뉴 자동 구현 backlog 문서 갱신",
+    "type": "append_text_once",
+    "goal": "사용자 지시 없이 계속 진행할 UI/API/DB 작업 후보를 문서에 남겨 Manager가 더 이상 단순 대기로 보이지 않게 함",
+    "status": "pending",
+    "path": "사용자용_docs/auto_implementation_backlog.md",
+    "marker": "<!-- CONTINUOUS-MENU-BACKLOG -->",
+    "text": "\n<!-- CONTINUOUS-MENU-BACKLOG -->\n\n## 계속 자동 진행할 안전 구현 후보\n\n1. operator-web 계획 메뉴 모델/표시/스타일 구현\n2. 이벤트 mock API와 이벤트 상세 패널 구현\n3. 카메라 sender 상태를 관제 화면 카드에 연결\n4. 처리 이력 mock 저장/조회 API 구현\n5. 관리자 설정 화면 초안 구현\n\n위 항목은 GPU/실제 카메라/외부 배포 승인 없이도 계속 진행 가능한 안전 작업이다.\n",
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Document continuous planned menu backlog"
+  }
+]
