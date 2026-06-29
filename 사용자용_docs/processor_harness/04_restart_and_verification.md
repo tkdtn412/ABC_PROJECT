@@ -28,3 +28,9 @@ git status --short
 ## Reporting
 
 Report in Korean. Include KST time, actual test/API results, current Worker state, next action, and whether user action is needed.
+
+<!-- CONTINUOUS-AUTONOMY-POLICY -->
+
+## 무중단 자동 진행 정책
+
+Manager Loop는 static/generated backlog가 비어도 즉시 종료하지 않는다. 안전한 코드/문서/테스트 작업 후보가 남아 있으면 `runtime/auto_dev_backlog.json`에 다음 작업을 생성한다. GPU, 실제 카메라, 비용, 외부 배포처럼 승인 필요한 항목만 남으면 `user_action_required`에 승인 요청을 표시하고 Slack 보고 대상 상태로 전환한다.
