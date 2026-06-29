@@ -486,9 +486,15 @@ def login_page() -> str:
     return page_shell("직원 로그인", body)
 
 
-def operator_page(user: dict[str, Any]) -> str:
+def operator_page(user: dict[str, Any], db_path: str = str(DEFAULT_DB_PATH)) -> str:
     gpu = gpu_readiness_status()
     camera = camera_readiness_status()
+    cameras = list_cameras(db_path)
+    stats = event_stats(db_path)
+    camera_rows = "".join(
+        f"<li><b>{item['camera_id']}</b> · {item['name']} · {item['location']} · {item['connection_status']} · sender {item['sender']['gate']['status']}</li>"
+        for item in cameras
+    )
     body = f"""
 <header><strong>관제사 지도 메인</strong><span>{user['display_name']} · <a href='/ops'>운영 상태판</a> · <a href='/logout'>로그아웃</a></span></header>
 <main>
@@ -509,6 +515,26 @@ def operator_page(user: dict[str, Any]) -> str:
       <div class='actions'><button>추천 관할 신고</button><button>다른 관할 선택</button><button>보류</button><button>오탐</button></div>
     </div>
     <div class='panel wide'>
+      <h2>카메라 등록/조회</h2>
+      <p><b>등록 위치:</b> 이 화면의 등록 폼 또는 <code>POST /api/cameras</code></p>
+      <p><b>조회 위치:</b> 아래 목록 또는 <code>GET /api/cameras</code></p>
+      <form id='camera-register-form' style='display:grid;gap:8px;max-width:720px;'>
+        <input name='camera_id' value='CAM-NEW-001' aria-label='카메라 ID'>
+        <input name='name' value='신규 CCTV' aria-label='카메라 이름'>
+        <input name='location' value='위치 입력' aria-label='위치'>
+        <input name='owner' value='server-manager' aria-label='담당'>
+        <button type='submit'>카메라 등록/갱신</button>
+      </form>
+      <p id='camera-register-result' class='label'>등록 대기</p>
+      <ul class='timeline'>{camera_rows}</ul>
+    </div>
+    <div class='panel wide'>
+      <h2>이벤트 조회/통계</h2>
+      <p><b>이벤트 조회:</b> <code>GET /api/events</code> · 이 화면의 이벤트 목록</p>
+      <p><b>이벤트 통계:</b> <code>GET /api/events/stats</code></p>
+      <p><b>총 이벤트:</b> {stats['total']} · <b>위험도:</b> {stats['by_risk']} · <b>상태:</b> {stats['by_status']}</p>
+    </div>
+    <div class='panel wide'>
       <h2>GPU YOLO 분석</h2>
       <p><b>상태:</b> {gpu['yolo_analysis']}</p>
       <p><b>서버:</b> {gpu['instance_type']} · {gpu['expected_gpu']} · {gpu['state']}</p>
@@ -521,7 +547,26 @@ def operator_page(user: dict[str, Any]) -> str:
       <p class='label'>Gate 기준: {camera['gate_target']} · 실제 반복 검증 전까지 성공으로 표시하지 않음</p>
     </div>
   </section>
-</main>"""
+</main>
+<script>
+const cameraForm = document.getElementById('camera-register-form');
+if (cameraForm) {{
+  cameraForm.addEventListener('submit', async (event) => {{
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(cameraForm).entries());
+    data.target = '1920x1080 30fps';
+    const result = document.getElementById('camera-register-result');
+    result.textContent = '등록 요청 중';
+    try {{
+      const response = await fetch('/api/cameras', {{method:'POST', headers:{{'Content-Type':'application/json'}}, body:JSON.stringify(data)}});
+      const payload = await response.json();
+      result.textContent = payload.ok ? '등록 완료: ' + payload.camera.camera_id + ' · 새로고침하면 목록에 표시' : '등록 실패';
+    }} catch (error) {{
+      result.textContent = '등록 실패: API 연결 확인 필요';
+    }}
+  }});
+}}
+</script>"""
     return page_shell("관제사 지도 메인", body)
 
 
@@ -866,7 +911,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         user = require_user(session)
         if not user:
             return RedirectResponse("/login", status_code=303)
-        return HTMLResponse(operator_page(user))
+        return HTMLResponse(operator_page(user, db_path))
 
     @app.get("/ops", response_class=HTMLResponse)
     def ops(session: str | None = Cookie(default=None)) -> Response:
