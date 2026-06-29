@@ -29,6 +29,12 @@
       "id": "product-migration-001",
       "title": "제품 DB/PostGIS migration 골격과 seed 금지 검증 추가",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-cctv-form-001",
+      "title": "fake 데이터 없이 관제사용 CCTV 등록 폼/API 계약 골격 추가",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

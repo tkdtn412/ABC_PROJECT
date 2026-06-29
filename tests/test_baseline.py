@@ -123,6 +123,45 @@ def test_product_schema_api_contract_is_secret_free_and_no_seed_data():
         assert forbidden not in encoded
 
 
+def test_product_migration_skeleton_exists_and_has_expected_tables():
+    migration = ROOT / 'product_db' / 'migrations' / '001_initial_empty_product_schema.sql'
+    assert migration.exists()
+    body = migration.read_text()
+    for required in [
+        'CREATE EXTENSION IF NOT EXISTS postgis',
+        'CREATE TABLE IF NOT EXISTS cctv_cameras',
+        'CREATE TABLE IF NOT EXISTS cctv_stream_endpoints',
+        'CREATE TABLE IF NOT EXISTS road_events',
+        'CREATE TABLE IF NOT EXISTS operator_action_logs',
+        'CREATE TABLE IF NOT EXISTS jurisdictions',
+        'CREATE TABLE IF NOT EXISTS jurisdiction_contacts',
+        'CREATE TABLE IF NOT EXISTS report_requests',
+        'CREATE TABLE IF NOT EXISTS operator_settings',
+        'geometry(Point, 4326)',
+    ]:
+        assert required in body
+
+
+def test_product_migration_contains_no_seed_or_secret_values():
+    migration = ROOT / 'product_db' / 'migrations' / '001_initial_empty_product_schema.sql'
+    body = migration.read_text()
+    lowered = body.lower()
+    for forbidden in ['insert into', 'sample', 'fake', 'demo', 'password', 'secret', 'api_key']:
+        assert forbidden not in lowered
+    assert 'COMMENT ON DATABASE' not in body
+
+
+def test_product_migration_readme_declares_empty_db_policy():
+    readme = ROOT / 'product_db' / 'README.md'
+    assert readme.exists()
+    body = readme.read_text()
+    for required in ['빈 DB', '제품 데이터 seed 금지', '001_initial_empty_product_schema.sql', 'PostGIS']:
+        assert required in body
+    lowered = body.lower()
+    assert 'sample' not in lowered
+    assert 'fake' not in lowered
+
+
 def test_login_default_dashboard_remains_work_status_page():
     server = load_server_module()
     body = server.dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})
