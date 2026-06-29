@@ -87,6 +87,44 @@ def test_product_api_skeleton_returns_empty_real_data_only():
         assert 'fake' not in encoded
 
 
+def test_events_filter_contract_returns_empty_items_and_never_writes():
+    server = load_server_module()
+    payload = server.product_api_payload('events', {'event_status': 'open', 'event_type': 'pothole', 'camera_id': 'real-camera-id-after-registration'})
+    contract = payload['filter_contract']
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['valid_filter'] is True
+    assert payload['normalized_filter']['event_status'] == 'open'
+    for field in ['event_status', 'event_type', 'camera_id', 'occurred_from', 'occurred_to']:
+        assert field in contract['allowed_query_fields']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_events_filter_validation_rejects_unknown_status_without_product_rows():
+    server = load_server_module()
+    payload = server.validate_events_filter({'event_status': 'unknown', 'event_type': 'accident'})
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['valid_filter'] is False
+    assert {err['field'] for err in payload['errors']} == {'event_status'}
+
+
+def test_operator_product_page_includes_events_filter_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['상태별 보기', '접수', '배정', '해결', '오탐', '이벤트 유형별 보기', '실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_cctv_registration_contract_has_required_fields_and_no_rows():
     server = load_server_module()
     payload = server.product_api_payload('cctv')

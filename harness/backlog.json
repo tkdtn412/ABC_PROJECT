@@ -95,6 +95,12 @@
       "id": "product-events-empty-filter-contract-001",
       "title": "이벤트 목록/상태 필터 API 계약 골격 추가 - 실제 이벤트 행 생성 없음",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-action-logs-empty-filter-contract-001",
+      "title": "조치 로그 목록/유형 필터 API 계약 골격 추가 - 실제 조치 로그 행 생성 없음",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 import argparse, datetime, hashlib, html, json, os, secrets, sqlite3
 ROOT=Path(__file__).resolve().parents[2]
 DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
@@ -90,6 +90,18 @@ CCTV_EDIT_CONTRACT={
     'requires_before_enable':['postgresql_postgis_connection','operator_selected_existing_real_cctv'],
     'disabled_reason':'real_infrastructure_and_existing_cctv_required',
     'allowed_current_behavior':'validate_input_only_no_product_db_update',
+}
+EVENTS_FILTER_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'updates_product_row':False,
+    'purpose':'empty_events_list_and_filter_contract_until_real_event_pipeline_ready',
+    'allowed_query_fields':['event_status','event_type','camera_id','occurred_from','occurred_to'],
+    'allowed_status_values':['open','assigned','resolved','dismissed'],
+    'allowed_event_types':['accident','pothole','animal_dead','animal_appearance','obstacle','other'],
+    'empty_state':'received_real_events_not_found',
+    'data_policy':'real_user_entered_data_only',
+    'allowed_current_behavior':'filter_shape_only_no_product_db_read_or_write',
 }
 PRODUCT_DB_RUNTIME_CONFIG_CONTRACT={
     'env_prefix':'PRODUCT_DB_',
@@ -268,6 +280,36 @@ def validate_cctv_edit(form):
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
+def validate_events_filter(query):
+    normalized={}
+    errors=[]
+    for field in EVENTS_FILTER_CONTRACT['allowed_query_fields']:
+        value=str(query.get(field,'')).strip()
+        if value:
+            normalized[field]=value
+    status=normalized.get('event_status')
+    if status and status not in EVENTS_FILTER_CONTRACT['allowed_status_values']:
+        errors.append({'field':'event_status','message':'이벤트 상태 필터 값을 확인하세요.'})
+    event_type=normalized.get('event_type')
+    if event_type and event_type not in EVENTS_FILTER_CONTRACT['allowed_event_types']:
+        errors.append({'field':'event_type','message':'이벤트 유형 필터 값을 확인하세요.'})
+    for field in ['camera_id','occurred_from','occurred_to']:
+        if field in normalized and len(normalized[field])>120:
+            errors.append({'field':field,'message':'필터 값은 120자 이하여야 합니다.'})
+    return {
+        'resource':'events',
+        'items':[],
+        'total_count':0,
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'valid_filter':not errors,
+        'errors':errors,
+        'normalized_filter':normalized,
+        'filter_contract':EVENTS_FILTER_CONTRACT,
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
 def product_schema_payload():
     return {
         'schema_version':'0.4.0',
@@ -285,7 +327,7 @@ def product_schema_payload():
         'tables':PRODUCT_TABLES,
         'updated_at_kst':kst_now(),
     }
-def product_api_payload(resource):
+def product_api_payload(resource, query=None):
     if resource not in PRODUCT_RESOURCES:
         return {'error':'unknown resource','items':[],'data_policy':'real_user_entered_data_only'}
     if resource=='cctv-registration-preview':
@@ -294,6 +336,8 @@ def product_api_payload(resource):
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':CCTV_SAVE_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='cctv-edit':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','edit_contract':CCTV_EDIT_CONTRACT,'updated_at_kst':kst_now()}
+    if resource=='events':
+        return validate_events_filter(query or {})
     if resource=='kakao-geocode-preview':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
     payload={'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
@@ -301,7 +345,7 @@ def product_api_payload(resource):
         payload['registration_contract']=CCTV_REGISTRATION_CONTRACT
     return payload
 def operator_product_page(user):
-    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.</div></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.</div></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
+    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.<br>상태별 보기: 전체 / 접수 / 배정 / 해결 / 오탐<br>이벤트 유형별 보기: 사고 / 포트홀 / 야생동물 / 장애물 / 기타<br>실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.</div></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.</div></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")
@@ -331,8 +375,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(kakao_readiness_payload()); return
         if self.path.startswith('/api/product/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
-            resource=self.path.split('/api/product/',1)[1].split('?',1)[0]
-            payload=product_api_payload(resource)
+            parsed_url=urlparse(self.path)
+            resource=parsed_url.path.split('/api/product/',1)[1]
+            query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
+            payload=product_api_payload(resource, query)
             self.send_json(payload,404 if 'error' in payload else 200); return
         if self.path.startswith('/logout'):
             self.send_response(302); self.send_header('Set-Cookie','ops_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'); self.send_header('Location','/login'); self.end_headers(); return

@@ -21,6 +21,13 @@
 - `/api/product/cctv-edit` 계약은 입력 검증만 수행하고 제품 DB 행을 수정하거나 비활성화하지 않는다.
 - 실제 PostgreSQL/PostGIS 연결과 기존 실제 CCTV 선택 전까지 수정 저장과 비활성화는 비활성 상태다.
 
+## 이벤트 목록/상태 필터 현재 범위
+
+- 관제 화면에는 실제 이벤트가 없을 때 빈 목록과 상태/유형별 보기 준비 문구를 표시한다.
+- `/api/product/events` 계약은 `event_status`, `event_type`, `camera_id`, `occurred_from`, `occurred_to` 필터 형태만 고정한다.
+- 현재 응답은 `items: []`, `total_count: 0`이며 제품 DB 조회, 제품 DB 쓰기, 이벤트 행 생성은 하지 않는다.
+- 실제 이벤트 수신/저장은 카메라 sender, 분석 파이프라인, 제품 DB 연결이 준비된 뒤 별도 승인 범위에서 켠다.
+
 ## 실제 DB 런타임 설정 이름
 
 실제 PostgreSQL/PostGIS 값은 git에 넣지 않고 서버 런타임에만 둔다.
