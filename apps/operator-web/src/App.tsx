@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { plannedMenus } from "./plannedMenus";
+import { roadEvents } from "./eventModel";
 
 type OpsSummary = {
   status?: string;
@@ -9,11 +10,6 @@ type OpsSummary = {
   audit?: { status?: string };
   camera_gate?: { status?: string; frame_id?: string; note?: string; metrics?: { fps?: number; latency_ms?: number; duplicate_count?: number; width?: number; height?: number } };
 };
-
-const events = [
-  { id: "EVT-001", risk: "높음", camera: "강남대로 CCTV-01", action: "관할 추천 대기" },
-  { id: "EVT-002", risk: "중간", camera: "올림픽대로 CCTV-03", action: "확인 필요" },
-];
 
 export function App() {
   const [summary, setSummary] = useState<OpsSummary | null>(null);
@@ -77,9 +73,9 @@ export function App() {
           ))}
         </nav>
         <ul>
-          {events.map((event) => (
+          {roadEvents.map((event) => (
             <li key={event.id}>
-              <strong>{event.risk}</strong> · {event.camera} · {event.action}
+              <strong>{event.risk}</strong> · {event.camera} · {event.location} · {event.recommendedAction} · {event.status}
             </li>
           ))}
         </ul>
