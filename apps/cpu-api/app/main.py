@@ -633,6 +633,23 @@ def create_app(db_path: str | None = None) -> FastAPI:
         status = load_camera_status() or {"gate": {"status": "대기", "note": "sender 프레임 수신 전"}}
         return {"cameras": [{"camera_id": "CAM-001", "name": "기본 CCTV", "sender": status}]}
 
+    @app.get("/api/settings/jurisdictions")
+    def settings_jurisdictions() -> dict[str, Any]:
+        return {
+            "jurisdictions": [
+                {"id": "JUR-001", "name": "강남 관할", "contact": "112", "priority": "높음"},
+                {"id": "JUR-002", "name": "올림픽대로 관할", "contact": "120", "priority": "중간"},
+            ]
+        }
+
+    @app.post("/api/settings/jurisdictions")
+    def create_settings_jurisdiction(payload: dict[str, Any]) -> dict[str, Any]:
+        return {"ok": True, "jurisdiction": payload, "created_at": utc_now()}
+
+    @app.get("/api/workflow")
+    def workflow() -> dict[str, Any]:
+        return {"steps": ["이벤트 선택", "영상/Gate 확인", "AI 추천 관할 확인", "관제사 최종 선택", "처리 이력 기록"]}
+
     @app.get("/api/staff/bootstrap-credentials")
     def bootstrap_credentials() -> dict[str, Any]:
         return {
