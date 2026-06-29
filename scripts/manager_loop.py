@@ -94,6 +94,61 @@ AUTOMATION_SEED_BACKLOG: list[dict[str, Any]] = [
 ]
 
 
+CONTINUOUS_SAFE_BACKLOG: list[dict[str, Any]] = [
+    {
+        "id": "operator-web-live-ops-summary-app",
+        "title": "operator-web가 ops summary API를 직접 읽도록 연결",
+        "type": "safe_patch",
+        "goal": "사용자 지시 없이 다음 안전 구현을 계속 진행: 관제 웹앱이 /api/ops/summary를 fetch해서 자동화 상태를 표시",
+        "status": "pending",
+        "run_pytest": True,
+        "run_operator_web_build": True,
+        "auto_commit": True,
+        "commit_message": "Connect operator web to ops summary API",
+        "patches": [
+            {
+                "path": "apps/operator-web/src/App.tsx",
+                "old": "const events = [\n  { id: \"EVT-001\", risk: \"높음\", camera: \"강남대로 CCTV-01\", action: \"관할 추천 대기\" },\n  { id: \"EVT-002\", risk: \"중간\", camera: \"올림픽대로 CCTV-03\", action: \"확인 필요\" },\n];\n\nexport function App() {\n  return (\n    <main className=\"operator-shell\">\n      <section className=\"map-panel\" aria-label=\"지도 중심 관제 영역\">\n        <div className=\"map-placeholder\">지도 65% 영역 · CCTV 위험 이벤트</div>\n      </section>\n      <aside className=\"decision-panel\" aria-label=\"영상/이벤트/조치 통합 패널\">\n        <h1>ABC Road CCTV 0.3</h1>\n        <p>선택 CCTV의 영상, 이벤트, AI 추천 관할 조치를 한 화면에서 확인합니다.</p>\n        <ul>\n          {events.map((event) => (\n            <li key={event.id}>\n              <strong>{event.risk}</strong> · {event.camera} · {event.action}\n            </li>\n          ))}\n        </ul>\n      </aside>\n    </main>\n  );\n}\n",
+                "new": "import { useEffect, useState } from \"react\";\n\ntype OpsSummary = {\n  status?: string;\n  current_work?: string;\n  next_work?: string;\n  user_action_required?: string;\n  audit?: { status?: string };\n};\n\nconst events = [\n  { id: \"EVT-001\", risk: \"높음\", camera: \"강남대로 CCTV-01\", action: \"관할 추천 대기\" },\n  { id: \"EVT-002\", risk: \"중간\", camera: \"올림픽대로 CCTV-03\", action: \"확인 필요\" },\n];\n\nexport function App() {\n  const [summary, setSummary] = useState<OpsSummary | null>(null);\n\n  useEffect(() => {\n    let alive = true;\n    const load = () => {\n      fetch(\"/api/ops/summary\")\n        .then((response) => response.json())\n        .then((data: OpsSummary) => {\n          if (alive) setSummary(data);\n        })\n        .catch(() => {\n          if (alive) setSummary({ status: \"API 연결 확인 필요\" });\n        });\n    };\n    load();\n    const timer = window.setInterval(load, 5000);\n    return () => {\n      alive = false;\n      window.clearInterval(timer);\n    };\n  }, []);\n\n  return (\n    <main className=\"operator-shell\">\n      <section className=\"map-panel\" aria-label=\"지도 중심 관제 영역\">\n        <div className=\"map-placeholder\">지도 65% 영역 · CCTV 위험 이벤트</div>\n        <div className=\"live-status\">\n          <span>자동화 상태</span>\n          <strong>{summary?.status ?? \"불러오는 중\"}</strong>\n          <small>{summary?.current_work ?? \"현재 작업 확인 중\"}</small>\n        </div>\n      </section>\n      <aside className=\"decision-panel\" aria-label=\"영상/이벤트/조치 통합 패널\">\n        <h1>ABC Road CCTV 0.3</h1>\n        <p>선택 CCTV의 영상, 이벤트, AI 추천 관할 조치를 한 화면에서 확인합니다.</p>\n        <div className=\"summary-card\">\n          <b>다음 작업</b>\n          <span>{summary?.next_work ?? \"대기\"}</span>\n          <b>사용자 조치</b>\n          <span>{summary?.user_action_required ?? \"확인 중\"}</span>\n          <b>검증</b>\n          <span>{summary?.audit?.status ?? \"확인 중\"}</span>\n        </div>\n        <ul>\n          {events.map((event) => (\n            <li key={event.id}>\n              <strong>{event.risk}</strong> · {event.camera} · {event.action}\n            </li>\n          ))}\n        </ul>\n      </aside>\n    </main>\n  );\n}\n",
+            }
+        ],
+    },
+    {
+        "id": "operator-web-live-ops-summary-styles",
+        "title": "operator-web live ops summary 스타일 추가",
+        "type": "append_text_once",
+        "goal": "관제 웹앱의 live automation status 카드가 사용자에게 분명히 보이도록 스타일 추가",
+        "status": "pending",
+        "path": "apps/operator-web/src/styles.css",
+        "marker": "/* AUTO-LIVE-OPS-SUMMARY */",
+        "text": "\n/* AUTO-LIVE-OPS-SUMMARY */\n.live-status { margin-top: 16px; display: grid; gap: 6px; padding: 14px; border-radius: 14px; background: rgba(14, 165, 233, 0.14); border: 1px solid rgba(147, 197, 253, 0.45); }\n.live-status span, .summary-card b { color: #93c5fd; font-size: 13px; }\n.live-status strong { font-size: 20px; }\n.live-status small, .summary-card span { color: #dbeafe; }\n.summary-card { display: grid; grid-template-columns: 92px 1fr; gap: 8px 12px; margin: 16px 0; padding: 14px; border-radius: 14px; background: #0b1d33; }\n",
+        "run_pytest": True,
+        "run_operator_web_build": True,
+        "auto_commit": True,
+        "commit_message": "Style live ops summary on operator web",
+    },
+    {
+        "id": "autonomy-next-safe-roadmap-doc",
+        "title": "무중단 자동 진행 정책 문서화",
+        "type": "append_text_once",
+        "goal": "큐 고갈 시 Manager가 안전 구현 backlog를 자체 생성하고 승인 필요 시 사용자 조치 필요로 전환한다는 운영 기준을 고정",
+        "status": "pending",
+        "path": "사용자용_docs/processor_harness/04_restart_and_verification.md",
+        "marker": "<!-- CONTINUOUS-AUTONOMY-POLICY -->",
+        "text": "\n<!-- CONTINUOUS-AUTONOMY-POLICY -->\n\n## 무중단 자동 진행 정책\n\nManager Loop는 static/generated backlog가 비어도 즉시 종료하지 않는다. 안전한 코드/문서/테스트 작업 후보가 남아 있으면 `runtime/auto_dev_backlog.json`에 다음 작업을 생성한다. GPU, 실제 카메라, 비용, 외부 배포처럼 승인 필요한 항목만 남으면 `user_action_required`에 승인 요청을 표시하고 Slack 보고 대상 상태로 전환한다.\n",
+        "run_pytest": True,
+        "auto_commit": True,
+        "commit_message": "Document continuous autonomy policy",
+    },
+]
+
+APPROVAL_REQUIRED_ITEMS = [
+    "GPU 가동/비용 발생 작업 승인 필요",
+    "실제 CCTV 카메라 루프 검증 승인 필요",
+    "외부 배포/터널 고정화 승인 필요",
+]
+
+
 def now_dt() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -175,8 +230,21 @@ def ensure_automation_backlog(backlog: list[dict[str, Any]], queue: list[dict[st
         if str(seed.get("id")) not in known:
             backlog.append(dict(seed))
             append_log(f"seeded automation backlog task={seed.get('id')} title={seed.get('title')}")
-            break
+            return backlog
+    for task in CONTINUOUS_SAFE_BACKLOG:
+        if str(task.get("id")) not in known:
+            backlog.append(dict(task))
+            append_log(f"generated continuous safe task={task.get('id')} title={task.get('title')}")
+            return backlog
     return backlog
+
+
+def build_blocked_status() -> dict[str, Any]:
+    return {
+        "user_action_required": "승인 필요: GPU/실제 카메라/외부 배포 작업만 남음",
+        "blocked_items": APPROVAL_REQUIRED_ITEMS,
+        "note": "안전 자동 구현 backlog는 모두 완료됨. 다음 단계는 비용/실기기/배포 영향이 있어 사용자 승인 없이는 진행하지 않음.",
+    }
 
 
 def write_status(state: str, selected: dict[str, Any] | None) -> None:
@@ -192,7 +260,9 @@ def write_status(state: str, selected: dict[str, Any] | None) -> None:
             "state": state,
             "selected_task": selected,
             "role": "Manager Loop / 자동 작업 선택자",
-            "note": "프로젝트 파일은 직접 수정하지 않고 Worker Runner 큐만 갱신",
+            "user_action_required": build_blocked_status()["user_action_required"] if "승인 필요" in state else "없음",
+            "blocked_items": build_blocked_status()["blocked_items"] if "승인 필요" in state else [],
+            "note": "프로젝트 파일은 직접 수정하지 않고 Worker Runner 큐만 갱신. 큐가 비면 안전 backlog를 자체 생성하고, 승인 필요 작업만 남으면 사용자 조치 필요로 표시.",
         },
     )
 
@@ -213,8 +283,9 @@ def main() -> None:
         atomic_write_json(BACKLOG_PATH, backlog)
         task = next_backlog(backlog)
         if task is None:
-            write_status("대기: 자동 seed backlog 모두 완료", None)
-            append_log("idle all automation seed backlog done")
+            blocked = build_blocked_status()
+            write_status(f"승인 필요: {blocked['user_action_required']}", None)
+            append_log(f"blocked approval required items={blocked['blocked_items']}")
             time.sleep(CYCLE_SECONDS)
             continue
         task = dict(task)

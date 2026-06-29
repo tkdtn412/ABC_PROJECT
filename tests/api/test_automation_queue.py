@@ -28,9 +28,43 @@ def test_manager_seeds_real_automation_backlog_when_no_pending_items(tmp_path):
     assert seeded, "Manager must create new implementation backlog instead of idling forever"
     assert seeded[0]["status"] == "pending"
     assert seeded[0]["type"] in {"append_text_once", "safe_patch", "write_file"}
-    assert seeded[0]["id"].startswith(("automation-", "harness-"))
+    assert seeded[0]["id"].startswith(("automation-", "harness-", "operator-web-"))
     assert seeded[0]["run_pytest"] is True
     assert seeded[0]["auto_commit"] is True
+
+
+def test_manager_continues_with_next_safe_task_after_static_backlogs_are_done(monkeypatch, tmp_path):
+    manager = load_module(MANAGER_PATH, "manager_loop_continuous_under_test")
+    monkeypatch.setattr(manager, "HARNESS_BACKLOG_PATH", tmp_path / "missing_static.json")
+    monkeypatch.setattr(manager, "GENERATED_PLAN_BACKLOG_PATH", tmp_path / "missing_generated.json")
+    completed_queue = [
+        *[{"id": item["id"], "status": "done"} for item in manager.AUTOMATION_SEED_BACKLOG],
+        *[{"id": item["id"], "status": "done"} for item in manager.CONTINUOUS_SAFE_BACKLOG[:1]],
+    ]
+
+    seeded = manager.ensure_automation_backlog([], completed_queue)
+
+    assert seeded, "Manager must keep creating safe follow-up implementation tasks instead of stopping"
+    assert seeded[0]["id"] == manager.CONTINUOUS_SAFE_BACKLOG[1]["id"]
+    assert seeded[0]["run_operator_web_build"] is True
+    assert seeded[0]["auto_commit"] is True
+
+
+def test_manager_reports_blocked_when_only_approval_work_remains(monkeypatch, tmp_path):
+    manager = load_module(MANAGER_PATH, "manager_loop_blocked_under_test")
+    monkeypatch.setattr(manager, "HARNESS_BACKLOG_PATH", tmp_path / "missing_static.json")
+    monkeypatch.setattr(manager, "GENERATED_PLAN_BACKLOG_PATH", tmp_path / "missing_generated.json")
+    completed_queue = [
+        *[{"id": item["id"], "status": "done"} for item in manager.AUTOMATION_SEED_BACKLOG],
+        *[{"id": item["id"], "status": "done"} for item in manager.CONTINUOUS_SAFE_BACKLOG],
+    ]
+
+    seeded = manager.ensure_automation_backlog([], completed_queue)
+
+    assert seeded == []
+    blocked = manager.build_blocked_status()
+    assert blocked["user_action_required"] != "없음"
+    assert "GPU" in blocked["blocked_items"][0]
 
 
 def test_worker_runner_supports_append_text_once_and_write_file(tmp_path, monkeypatch):
