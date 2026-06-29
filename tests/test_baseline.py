@@ -530,6 +530,48 @@ def test_settings_filter_validation_rejects_unknown_key_without_product_rows():
     assert {err['field'] for err in payload['errors']} == {'setting_key'}
 
 
+def test_settings_detail_contract_returns_empty_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('settings-detail', {'setting_id': 'real-setting-id-after-operator-save'})
+    contract = payload['detail_contract']
+    assert payload['item'] is None
+    assert payload['items'] == []
+    assert payload['found'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['valid_query'] is True
+    assert payload['normalized_query']['setting_id'] == 'real-setting-id-after-operator-save'
+    assert contract['required_query_fields'] == ['setting_id']
+    assert contract['empty_state'] == 'selected_real_operator_setting_not_found'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_settings_detail_validation_rejects_missing_or_long_id_without_db_read():
+    server = load_server_module()
+    missing = server.validate_settings_detail({})
+    assert missing['valid_query'] is False
+    assert missing['reads_product_row'] is False
+    assert missing['found'] is False
+    assert {err['field'] for err in missing['errors']} == {'setting_id'}
+    too_long = server.validate_settings_detail({'setting_id': 'x' * 121})
+    assert too_long['valid_query'] is False
+    assert too_long['reads_product_row'] is False
+    assert too_long['errors'][0]['field'] == 'setting_id'
+
+
+def test_operator_product_page_includes_settings_detail_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['설정 상세 확인 준비', '선택한 실제 설정이 없습니다.', '상세 내용은 실제 관제 설정 저장 후 표시합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_settings_save_contract_is_disabled_until_real_operator_flow_ready():
     server = load_server_module()
     payload = server.product_api_payload('settings-save')
@@ -999,6 +1041,12 @@ def test_product_db_schema_doc_mentions_report_detail_contract():
 def test_product_db_schema_doc_mentions_settings_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['설정 메뉴/항목 필터 API 계약', '/api/product/settings', 'operator_id', 'setting_key', 'scope', '실제 관제 설정이 생기기 전까지 빈 목록', '제품 DB에서 설정을 읽거나 만들지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_settings_detail_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['설정 상세 조회 API 계약', '/api/product/settings-detail', 'item: null', 'found: false', 'reads_product_row: false', 'setting_id', '상세 설정 행을 읽지 않는다']:
         assert required in body
 
 
