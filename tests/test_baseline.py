@@ -2124,3 +2124,76 @@ def test_product_db_docs_mention_live_view_quality_gate_contract():
     for body in [schema_doc, readme]:
         for required in ['/api/product/live-view-quality-gate', '실시간 영상 품질 확인 기준 API 계약', 'video_pass_fps: 25', 'video_target_fps: 30', 'camera_attempted: false', 'gpu_attempted: false', 'raw_video_storage_enabled: false']:
             assert required in body
+
+
+def test_live_view_quality_evidence_preview_validates_metrics_without_camera_or_storage():
+    server = load_server_module()
+    payload = server.validate_live_view_quality_evidence_preview({
+        'camera_id': 'real-camera-after-registration',
+        'observed_resolution': '1920x1080',
+        'observed_fps': '30',
+        'duplicate_frames': '0',
+        'latency_ms': '80',
+        'check_rounds': '3',
+    })
+    assert payload['resource'] == 'live-view-quality-evidence-preview'
+    assert payload['valid'] is True
+    assert payload['gate_status'] == 'blocked_until_real_camera_gate_approved'
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['network_attempted'] is False
+    assert payload['camera_attempted'] is False
+    assert payload['sender_started'] is False
+    assert payload['gpu_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['normalized']['observed_fps'] == 30.0
+    assert payload['normalized']['duplicate_frames'] == 0
+    assert payload['normalized']['latency_ms'] == 80.0
+    assert payload['normalized']['check_rounds'] == 3
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_live_view_quality_evidence_preview_rejects_bad_metrics_without_claiming_real_gate_pass():
+    server = load_server_module()
+    payload = server.validate_live_view_quality_evidence_preview({
+        'camera_id': '',
+        'observed_resolution': '1280x720',
+        'observed_fps': '12',
+        'duplicate_frames': '2',
+        'latency_ms': '200',
+        'check_rounds': '1',
+    })
+    assert payload['valid'] is False
+    assert payload['real_gate_passed'] is False
+    assert payload['gate_status'] == 'blocked_until_required_inputs'
+    assert {err['field'] for err in payload['errors']} >= {
+        'camera_id', 'observed_resolution', 'observed_fps', 'duplicate_frames', 'latency_ms', 'check_rounds'
+    }
+    assert payload['camera_attempted'] is False
+    assert payload['gpu_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+
+
+def test_product_schema_api_and_docs_expose_live_view_quality_evidence_preview_contract():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    contract = schema['live_view_quality_evidence_preview_contract']
+    assert contract['required_fields'] == ['camera_id', 'observed_resolution', 'observed_fps', 'duplicate_frames', 'latency_ms', 'check_rounds']
+    assert contract['real_gate_can_pass_in_this_endpoint'] is False
+    assert contract['allowed_current_behavior'] == 'validate_declared_metrics_only_no_camera_no_network_no_gpu_no_storage'
+    payload = server.product_api_payload('live-view-quality-evidence-preview')
+    assert payload['resource'] == 'live-view-quality-evidence-preview'
+    assert payload['preview_contract'] == contract
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['품질 확인 결과 입력 준비', '실제 통과 판정은 아직 하지 않습니다.', '반복 확인 횟수']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/live-view-quality-evidence-preview', '실시간 영상 품질 확인 결과 preview API 계약', 'real_gate_passed: false', 'camera_attempted: false', 'gpu_attempted: false', 'raw_video_storage_enabled: false']:
+            assert required in doc

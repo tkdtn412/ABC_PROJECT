@@ -306,6 +306,12 @@
       "title": "실시간 영상 품질 확인 기준 API/문서 골격 추가 - 실제 카메라/sender/GPU 실행 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-live-view-quality-evidence-preview-contract-001",
+      "title": "실시간 영상 품질 확인 결과 preview API/화면 빈 상태 계약 추가 - 실제 카메라/sender/GPU 실행 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
