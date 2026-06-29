@@ -22,8 +22,35 @@ def test_required_files_exist():
         'harness/state.template.json',
         'harness/runtime_nodes.template.json',
         'apps/ops_dashboard/server.py',
+        'releases/README.md',
+        'releases/current.template.json',
     ]:
         assert (ROOT / rel).exists(), rel
+
+
+def test_release_manifest_template_is_safe_and_inactive():
+    manifest = json.loads((ROOT / 'releases' / 'current.template.json').read_text())
+    assert manifest['active'] is False
+    assert manifest['git_commit'] == 'COMMIT_HASH_AFTER_TESTS'
+    assert manifest['rollback_commit'] == 'ROLLBACK_COMMIT_HASH'
+    assert manifest['requires_gpu_approval'] is True
+    assert manifest['requires_camera_approval'] is True
+    assert manifest['requires_external_public_access_approval'] is True
+    assert manifest['raw_video_storage_enabled'] is False
+    assert manifest['product_db_seed_enabled'] is False
+    assert manifest['allowed_runners']['gpu'] == []
+    encoded = json.dumps(manifest, ensure_ascii=False).lower()
+    for forbidden in ['password', 'secret_value', 'private key', 'api_key', 'insert into', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_release_manifest_readme_keeps_nodes_execute_only_and_secret_free():
+    body = (ROOT / 'releases' / 'README.md').read_text()
+    for required in ['노트북/GPU 실행 노드', '실제 노드 pull 실행 없음', 'GPU 실행 없음', 'secret/deploy key/private key 값 저장 금지', '지정 commit만 pull']:
+        assert required in body
+    lowered = body.lower()
+    for forbidden in ['password=', 'actual-secret-value', 'insert into', 'sample', 'fake']:
+        assert forbidden not in lowered
 
 
 def test_runtime_files_are_ignored():

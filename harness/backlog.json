@@ -204,6 +204,12 @@
       "title": "실시간 연결 확인 preview API/화면 빈 상태 계약 추가 - sender 호출/원본 저장 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "release-manifest-template-001",
+      "title": "노드 pull용 release manifest 안전 템플릿/검증 추가 - 실제 배포 실행 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
