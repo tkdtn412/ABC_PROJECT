@@ -243,6 +243,49 @@ def test_settings_filter_validation_rejects_unknown_key_without_product_rows():
     assert {err['field'] for err in payload['errors']} == {'setting_key'}
 
 
+def test_settings_save_contract_is_disabled_until_real_operator_flow_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('settings-save')
+    contract = payload['save_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['requires_before_enable'] == ['postgresql_postgis_connection', 'authenticated_operator_context', 'operator_confirmed_setting_change']
+    assert contract['disabled_reason'] == 'real_operator_settings_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_settings_save_validation_never_writes_now():
+    server = load_server_module()
+    missing = server.validate_settings_save({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'operator_id', 'setting_key', 'scope', 'setting_value'}
+    valid = server.validate_settings_save({
+        'operator_id': 'real-operator-id',
+        'setting_key': 'map_view',
+        'scope': 'personal',
+        'setting_value': 'default',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_operator_settings_storage_ready'
+    assert valid['updates_product_row'] is False
+
+
+def test_operator_product_page_includes_settings_save_disabled_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['설정 저장 준비', '현재는 저장 전 확인만 준비되어 있습니다.', '설정 저장은 아직 연결하지 않았습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_operator_product_page_includes_events_filter_empty_state_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})

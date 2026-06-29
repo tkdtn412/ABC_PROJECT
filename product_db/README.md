@@ -33,6 +33,7 @@
 - 관제 화면에는 실제 설정이 없을 때 빈 목록과 설정 항목별 보기 준비 문구를 표시한다.
 - `/api/product/settings` 계약은 `operator_id`, `setting_key`, `scope` 필터 형태만 고정한다.
 - 현재 응답은 `items: []`, `total_count: 0`이며 제품 DB 조회, 제품 DB 쓰기, 설정 행 생성/수정은 하지 않는다.
+- `/api/product/settings-save` 계약은 설정 저장 입력 검증만 수행하고 제품 DB 행 생성/수정을 하지 않는다.
 - 실제 설정 저장은 제품 DB 연결과 운영자 입력 흐름이 준비된 뒤 별도 범위에서 켠다.
 
 ## 실제 DB 런타임 설정 이름
