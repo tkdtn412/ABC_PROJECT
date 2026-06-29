@@ -17,6 +17,7 @@ type OpsSummary = {
 
 export function App() {
   const [summary, setSummary] = useState<OpsSummary | null>(null);
+  const [apiEvents, setApiEvents] = useState(roadEvents);
 
   useEffect(() => {
     let alive = true;
@@ -28,6 +29,16 @@ export function App() {
         })
         .catch(() => {
           if (alive) setSummary({ status: "API 연결 확인 필요" });
+        });
+      fetch("/api/events")
+        .then((response) => response.json())
+        .then((data: { events?: Array<{ id: string; risk: "높음" | "중간" | "낮음"; camera: string; location: string; recommended_action?: string; status: "신규" | "확인 중" | "처리 완료" }> }) => {
+          if (alive && data.events) {
+            setApiEvents(data.events.map((event) => ({ ...event, recommendedAction: event.recommended_action ?? "확인 필요" })));
+          }
+        })
+        .catch(() => {
+          if (alive) setApiEvents(roadEvents);
         });
     };
     load();
@@ -77,7 +88,7 @@ export function App() {
           ))}
         </nav>
         <ul>
-          {roadEvents.map((event) => (
+          {apiEvents.map((event) => (
             <li key={event.id}>
               <strong>{event.risk}</strong> · {event.camera} · {event.location} · {event.recommendedAction} · {event.status}
             </li>
