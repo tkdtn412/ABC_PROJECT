@@ -1484,6 +1484,64 @@ def test_product_db_docs_mention_camera_nodes_contract():
             assert required in body
 
 
+def test_camera_node_registration_save_contract_is_disabled_until_real_sender_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('camera-node-registration-save')
+    contract = payload['save_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['external_call_attempted'] is False
+    assert contract['raw_video_storage_enabled'] is False
+    assert contract['required_fields'] == ['node_id', 'device_label', 'transport', 'source_ref']
+    assert contract['requires_before_enable'] == ['operator_registered_real_cctv', 'approved_camera_device', 'runtime_sender_configured']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret_value', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_camera_node_registration_save_validation_never_calls_sender_or_writes():
+    server = load_server_module()
+    missing = server.validate_camera_node_registration_save({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert missing['external_call_attempted'] is False
+    assert missing['raw_video_storage_enabled'] is False
+    assert {err['field'] for err in missing['errors']} >= {'node_id', 'device_label', 'transport', 'source_ref'}
+    valid = server.validate_camera_node_registration_save({
+        'node_id': 'camera-laptop-real-01',
+        'device_label': '관제 노트북 카메라 1',
+        'transport': 'webrtc',
+        'source_ref': 'runtime-camera-device-ref',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_camera_device_storage_ready'
+    assert valid['external_call_attempted'] is False
+    assert valid['raw_video_storage_enabled'] is False
+
+
+def test_product_schema_payload_includes_camera_node_registration_save_contract():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    contract = payload['camera_node_registration_save_contract']
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['external_call_attempted'] is False
+    assert contract['raw_video_storage_enabled'] is False
+
+
+def test_product_db_docs_mention_camera_node_registration_save_contract():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for body in [schema_doc, readme]:
+        for required in ['/api/product/camera-node-registration-save', '카메라 장치 등록 저장 API 비활성 계약', 'external_call_attempted: false', 'raw_video_storage_enabled: false', '제품 DB 행을 만들거나 수정하지 않는다']:
+            assert required in body
+
+
 def test_operator_product_page_includes_camera_connection_preview_disabled_state_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})

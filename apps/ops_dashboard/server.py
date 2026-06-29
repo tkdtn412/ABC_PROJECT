@@ -33,7 +33,7 @@ def login_page(error=''):
 def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
-PRODUCT_RESOURCES={'operator-menus','operational-summary','cctv','cctv-detail','camera-nodes','camera-connections','camera-connection-preview','events','events-detail','events-status-update','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdictions-detail','jurisdictions-registration-save','reports','reports-detail','reports-request-save','settings','settings-detail','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'operator-menus','operational-summary','cctv','cctv-detail','camera-nodes','camera-node-registration-save','camera-connections','camera-connection-preview','events','events-detail','events-status-update','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdictions-detail','jurisdictions-registration-save','reports','reports-detail','reports-request-save','settings','settings-detail','settings-save','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 OPERATOR_MENU_CONTRACT={
     'writes_enabled':False,
     'creates_product_row':False,
@@ -183,6 +183,20 @@ CAMERA_NODES_CONTRACT={
     'empty_state':'registered_real_camera_device_not_found',
     'requires_before_enable':['operator_registered_real_cctv','approved_camera_device','runtime_sender_secret_configured'],
     'allowed_current_behavior':'empty_camera_device_registry_contract_only_no_sender_call_no_product_db_read_or_write',
+    'data_policy':'real_user_entered_data_only',
+}
+CAMERA_NODE_REGISTRATION_SAVE_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'updates_product_row':False,
+    'external_call_attempted':False,
+    'raw_video_storage_enabled':False,
+    'purpose':'disabled_camera_device_registration_contract_until_real_sender_ready',
+    'required_fields':['node_id','device_label','transport','source_ref'],
+    'allowed_transports':['webrtc','mjpeg'],
+    'requires_before_enable':['operator_registered_real_cctv','approved_camera_device','runtime_sender_configured'],
+    'disabled_reason':'real_camera_device_storage_not_enabled',
+    'allowed_current_behavior':'validate_input_only_no_sender_call_no_product_db_write_no_raw_video_storage',
     'data_policy':'real_user_entered_data_only',
 }
 CAMERA_CONNECTION_PREVIEW_CONTRACT={
@@ -689,6 +703,38 @@ def validate_cctv_filter(query):
         'normalized_filter':normalized,
         'filter_contract':CCTV_FILTER_CONTRACT,
         'registration_contract':CCTV_REGISTRATION_CONTRACT,
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
+def validate_camera_node_registration_save(form):
+    normalized={}
+    errors=[]
+    text_limits={'node_id':120,'device_label':120,'source_ref':120}
+    labels={'node_id':'카메라 장치 식별자','device_label':'카메라 장치 표시명','transport':'연결 방식','source_ref':'실시간 영상 연결 참조'}
+    for field,limit in text_limits.items():
+        value=str(form.get(field,'')).strip()
+        normalized[field]=value
+        if field in CAMERA_NODE_REGISTRATION_SAVE_CONTRACT['required_fields'] and not value:
+            errors.append({'field':field,'message':f'{labels[field]} 입력이 필요합니다.'})
+        elif value and len(value)>limit:
+            errors.append({'field':field,'message':f'{labels[field]}은 {limit}자 이하여야 합니다.'})
+    transport=str(form.get('transport','')).strip()
+    normalized['transport']=transport
+    if transport not in CAMERA_NODE_REGISTRATION_SAVE_CONTRACT['allowed_transports']:
+        errors.append({'field':'transport','message':'연결 방식은 webrtc 또는 mjpeg만 가능합니다.'})
+    return {
+        'resource':'camera-node-registration-save',
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'external_call_attempted':False,
+        'raw_video_storage_enabled':False,
+        'valid':not errors,
+        'errors':errors,
+        'normalized':normalized,
+        'save_status':'blocked_until_real_camera_device_storage_ready',
+        'requires_before_enable':CAMERA_NODE_REGISTRATION_SAVE_CONTRACT['requires_before_enable'],
+        'disabled_reason':CAMERA_NODE_REGISTRATION_SAVE_CONTRACT['disabled_reason'],
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
@@ -1201,6 +1247,7 @@ def product_schema_payload():
         'cctv_detail_contract':CCTV_DETAIL_CONTRACT,
         'camera_connection_contract':CAMERA_CONNECTION_CONTRACT,
         'camera_nodes_contract':CAMERA_NODES_CONTRACT,
+        'camera_node_registration_save_contract':CAMERA_NODE_REGISTRATION_SAVE_CONTRACT,
         'camera_connection_preview_contract':CAMERA_CONNECTION_PREVIEW_CONTRACT,
         'ai_recommendations_contract':AI_RECOMMENDATIONS_CONTRACT,
         'report_detail_contract':REPORTS_DETAIL_CONTRACT,
@@ -1228,6 +1275,8 @@ def product_api_payload(resource, query=None):
         return validate_cctv_detail(query or {})
     if resource=='camera-nodes':
         return {'resource':resource,'items':[],'total_count':0,'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'reads_product_row':False,'external_call_attempted':False,'raw_video_storage_enabled':False,'data_policy':'real_user_entered_data_only','node_contract':CAMERA_NODES_CONTRACT,'updated_at_kst':kst_now()}
+    if resource=='camera-node-registration-save':
+        return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':CAMERA_NODE_REGISTRATION_SAVE_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='camera-connections':
         return {'resource':resource,'items':[],'total_count':0,'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'external_call_attempted':False,'raw_video_storage_enabled':False,'data_policy':'real_user_entered_data_only','connection_contract':CAMERA_CONNECTION_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='camera-connection-preview':
@@ -1318,6 +1367,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_page(self.get_user())); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
+        if self.path=='/api/product/camera-node-registration-save':
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            if self.headers.get('Content-Type','').startswith('application/json'):
+                try: params=json.loads(raw or '{}')
+                except json.JSONDecodeError: self.send_json({'error':'invalid json','writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'external_call_attempted':False,'raw_video_storage_enabled':False},400); return
+            else:
+                parsed=parse_qs(raw)
+                params={key:values[0] if values else '' for key,values in parsed.items()}
+            self.send_json(validate_camera_node_registration_save(params)); return
         if self.path=='/api/product/camera-connection-preview':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

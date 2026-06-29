@@ -276,6 +276,12 @@
       "title": "카메라 장치 등록/상태 API 빈 상태 계약 골격 추가 - sender 호출/제품 DB 조회·쓰기/원본 저장 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-camera-node-registration-save-disabled-contract-001",
+      "title": "카메라 장치 등록 저장 API 비활성 계약 골격 추가 - sender 호출/제품 DB 쓰기/원본 저장 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
