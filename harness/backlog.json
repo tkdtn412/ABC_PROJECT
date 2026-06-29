@@ -318,6 +318,12 @@
       "title": "실제 카메라 확인 전 필요 조건 API/화면 계약 추가 - 실제 카메라/sender/GPU 실행 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-live-view-storage-policy-contract-001",
+      "title": "영상 저장 정책 API/화면 계약 추가 - 원본 영상/캡처/클립 저장 비활성",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
