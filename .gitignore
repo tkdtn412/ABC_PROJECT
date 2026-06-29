@@ -1,0 +1,34 @@
+# Local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
+
+# Runtime state / local DB
+harness/state.json
+harness/runtime_nodes.json
+data/*.db
+data/*.sqlite
+data/initial_login.txt
+runtime/
+logs/
+
+# Media / generated artifacts
+*.log
+*.pid
+*.dump
+*.backup
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# Python / Node
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+build/

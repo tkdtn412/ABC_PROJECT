@@ -1,0 +1,17 @@
+{
+  "schema_version": "0.4.0",
+  "items": [
+    {
+      "id": "baseline-001",
+      "title": "공통 골격/하네스/대시보드 기준 생성",
+      "role": "Worker Runner",
+      "status": "completed"
+    },
+    {
+      "id": "baseline-002",
+      "title": "검증 및 GitHub main 반영",
+      "role": "Manager/Check Worker",
+      "status": "pending"
+    }
+  ]
+}

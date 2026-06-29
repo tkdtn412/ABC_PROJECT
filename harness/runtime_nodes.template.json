@@ -1,0 +1,23 @@
+{
+  "schema_version": "0.4.0",
+  "nodes": [
+    {
+      "node_id": "aws_gpu_01",
+      "provider": "aws",
+      "region": "us-east-1",
+      "instance_id": "i-0c3f2f455c206e6ae",
+      "instance_type": "g5.2xlarge",
+      "role": "gpu_execution_node",
+      "state": "stopped",
+      "public_ip": null,
+      "private_ip": "172.31.15.178",
+      "ssh_user": "ubuntu",
+      "ssh_key_path": "local secret path only",
+      "hourly_price": "verify in AWS console",
+      "created_at_kst": null,
+      "must_stop_or_destroy_at_kst": null,
+      "notes": "No secret/API key/private key contents here."
+    }
+  ],
+  "updated_at_kst": "2026-06-30 03:12:45 KST"
+}

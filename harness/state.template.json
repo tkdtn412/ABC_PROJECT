@@ -1,0 +1,27 @@
+{
+  "schema_version": "0.4.0",
+  "current_goal": "ver0.4 baseline harness/dashboard setup",
+  "current_task": null,
+  "completed_tasks": [
+    {
+      "id": "baseline-001",
+      "title": "공통 골격/하네스/대시보드 기준 생성",
+      "completed_at_kst": "2026-06-30 03:12:45 KST"
+    }
+  ],
+  "blocked_items": [],
+  "next_task": "login-protected live dashboard and GitHub overwrite verification",
+  "active_workers": [],
+  "locks": {},
+  "last_check_result": null,
+  "last_reported_at_kst": null,
+  "needs_user_action": false,
+  "forbidden_without_user_approval": [
+    "gpu_runner",
+    "unauthenticated_public_access",
+    "force_push_without_backup_tag",
+    "insert_fake_product_data",
+    "store_raw_video"
+  ],
+  "updated_at_kst": "2026-06-30 03:12:45 KST"
+}

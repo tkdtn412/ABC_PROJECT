@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import parse_qs
+import argparse, datetime, hashlib, html, json, os, secrets, sqlite3
+ROOT=Path(__file__).resolve().parents[2]
+DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
+STATE_PATH=ROOT/os.getenv('OPS_DASHBOARD_STATE_PATH','harness/state.json')
+STATE_TEMPLATE=ROOT/'harness/state.template.json'
+RUNTIME_PATH=ROOT/os.getenv('OPS_DASHBOARD_RUNTIME_NODES_PATH','harness/runtime_nodes.json')
+RUNTIME_TEMPLATE=ROOT/'harness/runtime_nodes.template.json'
+SESSIONS={}
+def kst_now(): return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
+def load_json(path,fallback):
+    try: return json.loads((path if path.exists() else fallback).read_text())
+    except Exception as e: return {'error':str(e),'updated_at_kst':kst_now()}
+def verify_user(employee_id,password):
+    if not DB_PATH.exists(): return None
+    conn=sqlite3.connect(DB_PATH); conn.row_factory=sqlite3.Row
+    row=conn.execute('SELECT * FROM employee_accounts WHERE employee_id=? AND is_active=1',(employee_id,)).fetchone()
+    if not row: return None
+    digest=hashlib.sha256((row['salt']+password).encode()).hexdigest()
+    return dict(row) if secrets.compare_digest(digest,row['password_hash']) else None
+CSS='''body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0b1020;color:#eef3ff}header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;background:#121a32;border-bottom:1px solid #263250}header div{display:flex;gap:16px;flex-wrap:wrap}a{color:#8bd3ff}.login{max-width:430px;margin:10vh auto;background:#121a32;padding:28px;border:1px solid #263250;border-radius:18px}label{display:block;margin:14px 0}input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #41506f;background:#0b1020;color:#fff}button{width:100%;padding:12px;border:0;border-radius:10px;background:#39b5ff;color:#001528;font-weight:700}.error{color:#ff9a9a}.hero{padding:28px 24px;background:linear-gradient(135deg,#142147,#152f30)}main{max-width:1180px;margin:0 auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;padding:24px}article{background:#121a32;border:1px solid #263250;border-radius:16px;padding:18px}pre{white-space:pre-wrap;word-break:break-word;background:#080d1c;padding:12px;border-radius:10px;max-height:360px;overflow:auto}h1,h2{margin-top:0}'''
+def login_page(error=''):
+    err='<p class="error">'+html.escape(error)+'</p>' if error else ''
+    return f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 로그인</title><style>{CSS}</style></head><body><main class="login"><h1>ABC ROAD 관제 작업 현황</h1><p>등록된 사원 계정으로만 접근 가능합니다.</p>{err}<form method="post" action="/login"><label>사원 아이디<input name="employee_id" autocomplete="username" required></label><label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label><button>로그인</button></form></main></body></html>'
+def dashboard_page(user):
+    state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
+    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><a href="/logout">로그아웃</a></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
+class Handler(BaseHTTPRequestHandler):
+    server_version='ABCRoadOps/0.4'
+    def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")
+    def get_user(self):
+        token=None
+        for part in self.headers.get('Cookie','').split(';'):
+            part=part.strip()
+            if part.startswith('ops_session='): token=part.split('=',1)[1]
+        return SESSIONS.get(token)
+    def send_html(self,body,code=200):
+        data=body.encode(); self.send_response(code); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+    def send_json(self,obj,code=200):
+        data=json.dumps(obj,ensure_ascii=False,indent=2).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+    def redirect(self,path): self.send_response(302); self.send_header('Location',path); self.end_headers()
+    def do_GET(self):
+        if self.path.startswith('/api/status'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            self.send_json({'now_kst':kst_now(),'state':load_json(STATE_PATH,STATE_TEMPLATE),'runtime_nodes':load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)}); return
+        if self.path.startswith('/logout'):
+            self.send_response(302); self.send_header('Set-Cookie','ops_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'); self.send_header('Location','/login'); self.end_headers(); return
+        if self.path.startswith('/login'): self.send_html(login_page()); return
+        if not self.get_user(): self.redirect('/login'); return
+        self.send_html(dashboard_page(self.get_user()))
+    def do_POST(self):
+        if self.path!='/login': self.send_response(404); self.end_headers(); return
+        params=parse_qs(self.rfile.read(int(self.headers.get('Content-Length','0'))).decode())
+        user=verify_user(params.get('employee_id',[''])[0],params.get('password',[''])[0])
+        if not user: self.send_html(login_page('아이디 또는 비밀번호가 맞지 않습니다.'),401); return
+        token=secrets.token_urlsafe(32); SESSIONS[token]={'employee_id':user['employee_id'],'role':user['role'],'display_name':user['display_name'],'login_at_kst':kst_now()}
+        self.send_response(302); self.send_header('Set-Cookie',f'ops_session={token}; Path=/; HttpOnly; SameSite=Lax'); self.send_header('Location','/'); self.end_headers()
+if __name__=='__main__':
+    ap=argparse.ArgumentParser(); ap.add_argument('--host',default='127.0.0.1'); ap.add_argument('--port',type=int,default=8000); args=ap.parse_args()
+    print(f'{kst_now()} serving http://{args.host}:{args.port} root={ROOT}')
+    ThreadingHTTPServer((args.host,args.port),Handler).serve_forever()

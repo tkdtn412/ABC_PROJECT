@@ -1,0 +1,20 @@
+# ABC ROAD CCTV PROJECT ver 0.4
+
+충청 지역 기반 CCTV 관제 시스템 ver 0.4 기준 저장소입니다.
+
+- Canonical plan: `사용자용_docs/00_ver0.4_통합_한눈에_계획서.md`
+- 작업 영역: `/home/ubuntu/ABC_ROAD_CCTV_PROJECT_ver_0.4`
+- CPU/background server + GitHub가 source-of-truth입니다.
+- 노트북/GPU 서버는 실행 노드이며 직접 코드/제품 DB를 수정하지 않습니다.
+- 제품 DB는 초기 빈 DB입니다. 테스트/가상 운영 데이터는 제품 DB에 넣지 않습니다.
+
+## 빠른 실행
+```bash
+python3 scripts/init_login_db.py
+python3 apps/ops_dashboard/server.py --host 0.0.0.0 --port 8000
+```
+
+## 비밀값
+실제 키/비밀번호는 `.env.local`, `data/auth.db`, `harness/state.json`, `harness/runtime_nodes.json` 등 local/runtime 파일에만 둡니다. GitHub에는 올리지 않습니다.
+
+작성 기준: 2026-06-30 03:12:45 KST
