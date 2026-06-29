@@ -83,6 +83,12 @@
       "id": "product-kakao-map-placeholder-ui-001",
       "title": "관제 지도에 주소 확인용 빈 지도 영역과 승인 전 안내 골격 추가 - 실제 SDK/외부 호출 없음",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-cctv-edit-contract-001",
+      "title": "CCTV 수정/비활성화 API 계약 골격 추가 - fake 데이터/DB 쓰기 없음",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

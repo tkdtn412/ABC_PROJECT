@@ -302,6 +302,15 @@ def test_operator_product_page_includes_address_lookup_preview_button_and_status
         assert forbidden not in body
 
 
+def test_operator_product_page_includes_safe_map_placeholder_without_sdk_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['주소 확인용 지도 영역', '지도 사용 준비 전입니다', '저장 전 위치 확인 영역', '등록된 CCTV 위치만 표시합니다']:
+        assert required in body
+    for forbidden in ['SDK', 'external_call_attempted', 'API debug', 'Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_env_example_declares_product_db_runtime_names_without_values():
     body = (ROOT / '.env.example').read_text()
     for required in ['PRODUCT_DB_DSN=', 'PRODUCT_DB_SSLMODE=', 'PRODUCT_DB_SCHEMA=public']:
