@@ -17,6 +17,7 @@ from pydantic import BaseModel
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DB_PATH = ROOT / "runtime" / "abc_road_03.sqlite3"
 PROCESSOR_STATUS_PATH = ROOT / "runtime" / "processor_status.json"
+CAMERA_STATUS_PATH = ROOT / "runtime" / "camera_status.json"
 KST = timezone(timedelta(hours=9))
 DEFAULT_PASSWORD = "RoadCCTV03!"
 APP_STARTED_AT = datetime.now(timezone.utc)
@@ -34,6 +35,18 @@ SESSION_TOKENS: dict[str, dict[str, Any]] = {}
 class LoginPayload(BaseModel):
     username: str
     password: str
+
+
+class CameraFramePayload(BaseModel):
+    camera_id: str = "CAM-001"
+    frame_id: str
+    width: int
+    height: int
+    fps: float
+    latency_ms: float
+    duplicate_count: int = 0
+    source: str = "notebook-sender"
+    captured_at: str | None = None
 
 
 def utc_now() -> str:
@@ -339,7 +352,7 @@ def fallback_ops_summary() -> dict[str, Any]:
 def current_ops_summary() -> dict[str, Any]:
     status = load_processor_status()
     if status is None:
-        return fallback_ops_summary()
+        status = fallback_ops_summary()
     status.setdefault("last_checked_at", status.get("updated_at") or utc_now())
     status.setdefault("task_started_at", status.get("updated_at") or utc_now())
     status.setdefault("task_estimated_end_at", "상시 작업 - 전환 예정 미확인")
@@ -347,6 +360,57 @@ def current_ops_summary() -> dict[str, Any]:
     status.setdefault("current_goal", status.get("current_work", "상태 확인"))
     status.setdefault("live_refresh_seconds", 5)
     status.setdefault("links", {"operator": "/operator", "ops": "/ops", "api": "/api/ops/summary"})
+    camera = load_camera_status()
+    if camera:
+        status["camera_gate"] = camera["gate"]
+    return status
+
+
+def camera_gate_from_payload(payload: CameraFramePayload) -> dict[str, Any]:
+    failed: list[str] = []
+    if payload.width != 1920 or payload.height != 1080:
+        failed.append("resolution")
+    if payload.fps < 29.0:
+        failed.append("fps")
+    if payload.latency_ms > 100:
+        failed.append("latency")
+    if payload.duplicate_count != 0:
+        failed.append("duplicate")
+    return {
+        "status": "통과" if not failed else "미통과",
+        "camera_id": payload.camera_id,
+        "frame_id": payload.frame_id,
+        "target": "1920x1080 30fps duplicate 0 latency <=100ms",
+        "failed_checks": failed,
+        "metrics": {
+            "width": payload.width,
+            "height": payload.height,
+            "fps": payload.fps,
+            "latency_ms": payload.latency_ms,
+            "duplicate_count": payload.duplicate_count,
+            "source": payload.source,
+            "captured_at": payload.captured_at,
+            "received_at": utc_now(),
+        },
+        "note": "실제 sender 프레임 수신 기준 판정",
+    }
+
+
+def load_camera_status() -> dict[str, Any] | None:
+    if not CAMERA_STATUS_PATH.exists():
+        return None
+    try:
+        data = json.loads(CAMERA_STATUS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_camera_status(payload: CameraFramePayload) -> dict[str, Any]:
+    gate = camera_gate_from_payload(payload)
+    status = {"updated_at": utc_now(), "gate": gate}
+    CAMERA_STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CAMERA_STATUS_PATH.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
     return status
 
 
@@ -534,6 +598,17 @@ def create_app(db_path: str | None = None) -> FastAPI:
     @app.get("/api/ops/summary")
     def ops_summary() -> dict[str, Any]:
         return current_ops_summary()
+
+    @app.post("/api/camera/frame")
+    def camera_frame(payload: CameraFramePayload) -> dict[str, Any]:
+        return save_camera_status(payload)
+
+    @app.get("/api/camera/status")
+    def camera_status() -> dict[str, Any]:
+        status = load_camera_status()
+        if status is None:
+            return {"gate": {"status": "대기", "target": "1920x1080 30fps duplicate 0 latency <=100ms", "note": "sender 프레임 수신 전"}}
+        return status
 
     @app.get("/api/staff/bootstrap-credentials")
     def bootstrap_credentials() -> dict[str, Any]:
