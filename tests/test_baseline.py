@@ -178,6 +178,56 @@ def test_cctv_registration_save_validation_reuses_preview_and_never_writes_now()
     assert valid['creates_product_row'] is False
 
 
+def test_cctv_edit_contract_is_disabled_until_real_infra_ready_and_secret_free():
+    server = load_server_module()
+    payload = server.product_api_payload('cctv-edit')
+    contract = payload['edit_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['deactivates_product_row'] is False
+    assert contract['requires_existing_real_cctv'] is True
+    for field in ['camera_id', 'operator_label', 'address_text', 'location_note', 'lat', 'lng', 'source_ref', 'status']:
+        assert field in contract['allowed_update_fields']
+    assert contract['allowed_status_values'] == ['active', 'inactive']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_cctv_edit_validation_never_writes_and_requires_real_camera_id():
+    server = load_server_module()
+    missing = server.validate_cctv_edit({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['updates_product_row'] is False
+    assert missing['deactivates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'camera_id', 'operator_label', 'address_text', 'location_note', 'lat', 'lng', 'source_ref', 'status'}
+    valid = server.validate_cctv_edit({
+        'camera_id': 'cctv-real-id-after-db',
+        'operator_label': '정문 CCTV',
+        'address_text': '충청 지역 실제 주소 입력 예정',
+        'location_note': '교차로 북측',
+        'lat': '36.5',
+        'lng': '127.3',
+        'source_ref': 'runtime-camera-ref',
+        'status': 'inactive',
+    })
+    assert valid['valid'] is True
+    assert valid['edit_status'] == 'blocked_until_real_infrastructure_ready'
+    assert valid['updates_product_row'] is False
+    assert valid['deactivates_product_row'] is False
+
+
+def test_operator_product_page_includes_cctv_edit_deactivate_skeleton_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['CCTV 수정 준비', '선택한 CCTV가 없습니다', '수정 저장 준비 중', '비활성화 준비 중']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_product_db_runtime_config_contract_names_only_and_secret_free():
     server = load_server_module()
     contract = server.product_db_runtime_config_contract()
@@ -333,13 +383,13 @@ def test_product_db_schema_doc_mentions_kakao_runtime_config_contract():
 
 def test_product_db_schema_doc_mentions_cctv_registration_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
-    for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'CCTV 등록 저장 API 계약', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
+    for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'CCTV 등록 저장 API 계약', 'CCTV 수정/비활성화 API 계약', '/api/product/cctv-edit', 'updates_product_row: false', 'deactivates_product_row: false', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
         assert required in body
 
 
 def test_product_db_readme_mentions_cctv_form_skeleton_without_seed_data():
     body = (ROOT / 'product_db' / 'README.md').read_text()
-    for required in ['CCTV 등록 폼', '저장 비활성', '저장 API도 비활성', '관제사 입력 전까지 행 생성 없음']:
+    for required in ['CCTV 등록 폼', '저장 비활성', '저장 API도 비활성', '관제사 입력 전까지 행 생성 없음', 'CCTV 수정/비활성화', '/api/product/cctv-edit', '제품 DB 행을 수정하거나 비활성화하지 않는다']:
         assert required in body
 
 

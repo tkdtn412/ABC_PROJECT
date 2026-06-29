@@ -28,7 +28,7 @@ def login_page(error=''):
 def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
-PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings','cctv-registration-preview','cctv-registration-save','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 PRODUCT_TABLES={
     'cctv_cameras':['id','operator_label','status','address_text','lat','lng','geom','created_at','updated_at'],
     'cctv_stream_endpoints':['id','camera_id','transport','endpoint_ref','is_active','last_checked_at'],
@@ -78,6 +78,18 @@ CCTV_SAVE_CONTRACT={
     'requires_before_enable':['postgresql_postgis_connection','kakao_local_key','operator_confirmed_real_cctv'],
     'disabled_reason':'real_infrastructure_and_operator_confirmation_required',
     'allowed_current_behavior':'validate_input_only_no_product_db_write',
+}
+CCTV_EDIT_CONTRACT={
+    'writes_enabled':False,
+    'updates_product_row':False,
+    'deactivates_product_row':False,
+    'requires_existing_real_cctv':True,
+    'purpose':'disabled_edit_and_deactivate_contract_until_real_infrastructure_ready',
+    'allowed_update_fields':['camera_id','operator_label','address_text','location_note','lat','lng','source_ref','status'],
+    'allowed_status_values':['active','inactive'],
+    'requires_before_enable':['postgresql_postgis_connection','operator_selected_existing_real_cctv'],
+    'disabled_reason':'real_infrastructure_and_existing_cctv_required',
+    'allowed_current_behavior':'validate_input_only_no_product_db_update',
 }
 PRODUCT_DB_RUNTIME_CONFIG_CONTRACT={
     'env_prefix':'PRODUCT_DB_',
@@ -228,6 +240,34 @@ def validate_cctv_registration_save(form):
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
+def validate_cctv_edit(form):
+    preview=validate_cctv_registration_preview(form)
+    normalized=dict(preview['normalized'])
+    errors=list(preview['errors'])
+    camera_id=str(form.get('camera_id','')).strip()
+    status=str(form.get('status','')).strip()
+    normalized['camera_id']=camera_id
+    normalized['status']=status
+    if not camera_id:
+        errors.append({'field':'camera_id','message':'수정할 CCTV 선택이 필요합니다.'})
+    elif len(camera_id)>120:
+        errors.append({'field':'camera_id','message':'CCTV 식별자는 120자 이하여야 합니다.'})
+    if status not in CCTV_EDIT_CONTRACT['allowed_status_values']:
+        errors.append({'field':'status','message':'상태는 active 또는 inactive만 가능합니다.'})
+    return {
+        'resource':'cctv-edit',
+        'writes_enabled':False,
+        'updates_product_row':False,
+        'deactivates_product_row':False,
+        'valid':not errors,
+        'errors':errors,
+        'normalized':normalized,
+        'edit_status':'blocked_until_real_infrastructure_ready',
+        'requires_before_enable':CCTV_EDIT_CONTRACT['requires_before_enable'],
+        'disabled_reason':CCTV_EDIT_CONTRACT['disabled_reason'],
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
 def product_schema_payload():
     return {
         'schema_version':'0.4.0',
@@ -252,6 +292,8 @@ def product_api_payload(resource):
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','preview_contract':CCTV_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='cctv-registration-save':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':CCTV_SAVE_CONTRACT,'updated_at_kst':kst_now()}
+    if resource=='cctv-edit':
+        return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','edit_contract':CCTV_EDIT_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='kakao-geocode-preview':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
     payload={'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
@@ -259,7 +301,7 @@ def product_api_payload(resource):
         payload['registration_contract']=CCTV_REGISTRATION_CONTRACT
     return payload
 def operator_product_page(user):
-    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.</div></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.</div></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article></section></main></body></html>'''
+    return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>승인된 실제 연동 정보가 준비되기 전까지 등록된 CCTV, 이벤트, 장소 데이터만 표시합니다.</p></section><section class="grid" aria-label="관제 메뉴"><article><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>CCTV 관리</h2><div class="empty">등록된 실제 카메라 목록이 없습니다.</div></article><article><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.</div></article><article><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.</div></article><article><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.</div></article><article><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.</div></article><article><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.</div></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")
@@ -300,6 +342,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_page(self.get_user())); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
+        if self.path=='/api/product/cctv-edit':
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            if self.headers.get('Content-Type','').startswith('application/json'):
+                try: params=json.loads(raw or '{}')
+                except json.JSONDecodeError: self.send_json({'error':'invalid json','writes_enabled':False,'updates_product_row':False,'deactivates_product_row':False},400); return
+            else:
+                parsed=parse_qs(raw)
+                params={key:values[0] if values else '' for key,values in parsed.items()}
+            self.send_json(validate_cctv_edit(params)); return
         if self.path=='/api/product/kakao-geocode-preview':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
