@@ -116,6 +116,50 @@ def test_events_filter_validation_rejects_unknown_status_without_product_rows():
     assert {err['field'] for err in payload['errors']} == {'event_status'}
 
 
+def test_events_status_update_contract_is_disabled_until_real_event_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('events-status-update')
+    contract = payload['update_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['required_fields'] == ['event_id', 'event_status', 'operator_id']
+    assert contract['requires_before_enable'] == ['postgresql_postgis_connection', 'authenticated_operator_context', 'operator_selected_real_event']
+    assert contract['disabled_reason'] == 'real_event_status_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_events_status_update_validation_never_writes_now():
+    server = load_server_module()
+    missing = server.validate_events_status_update({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'event_id', 'event_status', 'operator_id'}
+    valid = server.validate_events_status_update({
+        'event_id': 'real-event-id-after-pipeline',
+        'event_status': 'resolved',
+        'operator_id': 'real-operator-id',
+        'status_note': '실제 상태 변경 메모 입력 예정',
+    })
+    assert valid['valid'] is True
+    assert valid['update_status'] == 'blocked_until_real_event_status_storage_ready'
+    assert valid['updates_product_row'] is False
+
+
+def test_operator_product_page_includes_event_status_update_disabled_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['이벤트 상태 변경 준비', '상태 변경 대상 이벤트', '변경할 상태', '이벤트 상태 저장은 아직 연결하지 않았습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_action_logs_filter_contract_returns_empty_items_and_never_writes():
     server = load_server_module()
     payload = server.product_api_payload('action-logs', {'action_type': 'report', 'event_id': 'real-event-id-after-registration', 'operator_id': 'real-operator-id'})
@@ -727,6 +771,12 @@ def test_product_db_schema_doc_mentions_cctv_registration_contract():
 def test_product_db_schema_doc_mentions_action_logs_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['조치 로그 목록/유형 필터 API 계약', '/api/product/action-logs', 'action_type', 'event_id', 'operator_id', 'created_from', 'created_to', '실제 운영자 조치가 생기기 전까지 빈 목록', '제품 DB에서 조치 로그를 읽거나 만들지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_events_status_update_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['이벤트 상태 변경 API 계약', '/api/product/events-status-update', 'event_id', 'event_status', 'operator_id', 'writes_enabled: false', 'updates_product_row: false', '상태 변경을 저장하지 않는다']:
         assert required in body
 
 

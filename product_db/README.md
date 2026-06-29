@@ -26,6 +26,8 @@
 - 관제 화면에는 실제 이벤트가 없을 때 빈 목록과 상태/유형별 보기 준비 문구를 표시한다.
 - `/api/product/events` 계약은 `event_status`, `event_type`, `camera_id`, `occurred_from`, `occurred_to` 필터 형태만 고정한다.
 - 현재 응답은 `items: []`, `total_count: 0`이며 제품 DB 조회, 제품 DB 쓰기, 이벤트 행 생성은 하지 않는다.
+- `/api/product/events-status-update` 계약은 `event_id`, `event_status`, `operator_id`, `status_note` 입력 검증만 수행한다.
+- 상태 변경은 `writes_enabled: false`, `updates_product_row: false`이며 실제 이벤트 행을 수정하지 않는다.
 - 실제 이벤트 수신/저장은 카메라 sender, 분석 파이프라인, 제품 DB 연결이 준비된 뒤 별도 승인 범위에서 켠다.
 
 ## 관할/연락처 등록 현재 범위
