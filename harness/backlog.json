@@ -41,6 +41,12 @@
       "id": "product-cctv-validation-001",
       "title": "CCTV 등록 값 검증 로직과 저장 전 preview API 계약 추가",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-cctv-save-api-001",
+      "title": "CCTV 등록 저장 API 골격을 writes_enabled=false 상태로 승인 조건과 분리",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

@@ -109,9 +109,43 @@ def test_operator_product_page_includes_cctv_registration_form_skeleton():
         assert forbidden not in body
 
 
+def test_cctv_registration_preview_contract_is_validation_only_and_no_rows():
+    server = load_server_module()
+    payload = server.product_api_payload('cctv-registration-preview')
+    contract = payload['preview_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    for field in ['operator_label', 'address_text', 'location_note', 'lat', 'lng', 'source_ref']:
+        assert field in contract['required_fields']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_cctv_registration_preview_validation_has_no_product_write_side_effect():
+    server = load_server_module()
+    missing = server.validate_cctv_registration_preview({})
+    assert missing['valid'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['writes_enabled'] is False
+    assert {err['field'] for err in missing['errors']} >= {'operator_label', 'address_text', 'location_note', 'lat', 'lng', 'source_ref'}
+    valid = server.validate_cctv_registration_preview({
+        'operator_label': '정문 CCTV',
+        'address_text': '충청 지역 실제 주소 입력 예정',
+        'location_note': '교차로 북측',
+        'lat': '36.5',
+        'lng': '127.3',
+        'source_ref': 'runtime-camera-ref',
+    })
+    assert valid['valid'] is True
+    assert valid['preview_status'] == 'ready_for_review_without_save'
+    assert valid['creates_product_row'] is False
+
+
 def test_product_db_schema_doc_mentions_cctv_registration_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
-    for required in ['CCTV 등록 API 계약', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
+    for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
         assert required in body
 
 
