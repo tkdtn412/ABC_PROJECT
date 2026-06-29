@@ -21,6 +21,7 @@ KST = timezone(timedelta(hours=9))
 
 ALLOWED_SOURCE_PREFIXES = (
     "apps/cpu-api/app/",
+    "apps/operator-web/",
     "scripts/",
     "tests/",
     "사용자용_docs/",

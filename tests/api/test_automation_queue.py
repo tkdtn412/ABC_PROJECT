@@ -72,6 +72,19 @@ def test_worker_runner_supports_append_text_once_and_write_file(tmp_path, monkey
     assert result["modified_files"] == ["사용자용_docs/generated_backlog.md"]
     assert (tmp_path / "사용자용_docs" / "generated_backlog.md").read_text(encoding="utf-8") == "# 자동 생성 backlog\n"
 
+    app_task = {
+        "id": "operator-web-package",
+        "title": "operator package",
+        "type": "write_file",
+        "path": "apps/operator-web/package.json",
+        "content": "{\"scripts\":{\"test\":\"echo ok\"}}\n",
+        "overwrite": True,
+        "run_pytest": False,
+        "auto_commit": False,
+    }
+    app_result = worker.execute_task(app_task)
+    assert app_result["modified_files"] == ["apps/operator-web/package.json"]
+
 
 def test_worker_idle_status_keeps_last_result_evidence(tmp_path, monkeypatch):
     worker = load_module(WORKER_PATH, "worker_runner_idle_status_under_test")

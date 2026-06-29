@@ -87,6 +87,34 @@ def test_manager_loads_autonomous_backlog_from_processor_harness(monkeypatch, tm
     assert seeded[0]["id"] == "harness-test-task"
 
 
+def test_background_processor_idle_worker_separates_current_state_from_last_completed(monkeypatch):
+    background = load_module(BACKGROUND_PATH, "background_processor_idle_worker_contract")
+    monkeypatch.setattr(background, "http_status", lambda path: {"ok": True, "status": 200, "ms": 1})
+    monkeypatch.setattr(background, "port_open", lambda host, port: True)
+    monkeypatch.setattr(background, "load_manager_loop_status", lambda: {"state": "대기: 자동 seed backlog 모두 완료"})
+    monkeypatch.setattr(background, "load_harness_config", lambda: {"source_of_truth": "사용자용_docs/plan_0_3.md"})
+    monkeypatch.setattr(
+        background,
+        "load_worker_runner_status",
+        lambda: {
+            "state": "대기: pending 실제 구현 작업 없음",
+            "note": "현재는 제한적 자동 개발자",
+            "current_task": None,
+            "last_completed_task": {"id": "plan-next-operator-web-scaffold", "title": "첫 React/Vite 관제 화면 scaffold 실행 문서 생성"},
+            "last_result": {"modified_files": ["사용자용_docs/processor_harness/generated/operator_web_scaffold.md"]},
+            "updated_at": "2026-06-29T00:00:00+00:00",
+        },
+    )
+
+    status = background.build_status(1, {"ok": True, "output": "ok"})
+    worker = next(item for item in status["processors"] if item["id"] == "worker_runner")
+
+    assert worker["focus"] == "대기: pending 실제 구현 작업 없음"
+    assert "현재 작업 없음" in worker["detail"]
+    assert "마지막 완료" in worker["evidence"]
+    assert "수정 파일" not in worker["detail"]
+
+
 def test_background_processor_exposes_harness_contract_in_status(tmp_path, monkeypatch):
     background = load_module(BACKGROUND_PATH, "background_processor_harness_contract")
     harness_dir = tmp_path / "사용자용_docs" / "processor_harness"

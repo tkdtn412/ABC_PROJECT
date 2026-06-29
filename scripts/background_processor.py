@@ -186,10 +186,19 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
     manager_loop_focus = str(manager_loop_task.get("title") if manager_loop_task else manager_loop.get("state", "상태 미확인"))
     worker_runner_task = worker_runner.get("current_task") if isinstance(worker_runner.get("current_task"), dict) else None
     worker_runner_result = worker_runner.get("last_result") if isinstance(worker_runner.get("last_result"), dict) else None
-    worker_runner_focus = str(worker_runner_task.get("title") if worker_runner_task else worker_runner.get("state", "상태 미확인"))
-    worker_runner_detail = str(worker_runner_task.get("goal") if worker_runner_task else worker_runner.get("note", "대기"))
-    if worker_runner_result and worker_runner_result.get("modified_files"):
-        worker_runner_detail += f" / 수정 파일: {worker_runner_result.get('modified_files')}"
+    worker_runner_last_task = worker_runner.get("last_completed_task") if isinstance(worker_runner.get("last_completed_task"), dict) else None
+    worker_runner_state_text = str(worker_runner.get("state", "상태 미확인"))
+    worker_runner_focus = str(worker_runner_task.get("title") if worker_runner_task else worker_runner_state_text)
+    if worker_runner_task:
+        worker_runner_detail = str(worker_runner_task.get("goal", "구현 작업 중"))
+        worker_runner_evidence = "현재 Worker Runner 큐 작업 수행 중"
+        if worker_runner_result and worker_runner_result.get("modified_files"):
+            worker_runner_detail += f" / 수정 파일: {worker_runner_result.get('modified_files')}"
+    else:
+        worker_runner_detail = "현재 작업 없음. 새 pending 큐가 들어오면 Worker Runner가 수행함."
+        last_title = str(worker_runner_last_task.get("title")) if worker_runner_last_task else "없음"
+        last_files = worker_runner_result.get("modified_files") if worker_runner_result else []
+        worker_runner_evidence = f"현재 대기. 마지막 완료: {last_title}; 마지막 수정 파일: {last_files}"
     server_ok = port_open("127.0.0.1", 8000)
     audit_ok = bool(audit.get("ok"))
     worker_state = "성과 작업 진행 중" if server_ok and audit_ok else "수정 필요"
@@ -273,7 +282,7 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
                 "elapsed_minutes": 0,
                 "elapsed_seconds": 0,
                 "last_checked_at": str(worker_runner.get("updated_at") or checked),
-                "evidence": "유일한 자동 파일 수정 프로세스. 현재 안전 범위는 문서 산출물, 테스트, CPU API, scripts, runtime 상태 파일로 제한",
+                "evidence": worker_runner_evidence,
             },
             {
                 "id": "watcher",
