@@ -89,5 +89,44 @@
     "run_pytest": true,
     "auto_commit": true,
     "commit_message": "Scaffold operator web styles"
+  },
+  {
+    "id": "actual-operator-web-package-json-retry",
+    "title": "React/Vite 관제 화면 package.json 재생성",
+    "type": "write_file",
+    "goal": "허용 경로 확장 후 package.json 실제 scaffold 생성",
+    "status": "pending",
+    "path": "apps/operator-web/package.json",
+    "content": "{\n  \"name\": \"abc-road-operator-web\",\n  \"version\": \"0.3.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"dev\": \"vite --host 0.0.0.0\",\n    \"build\": \"tsc -b && vite build\",\n    \"preview\": \"vite preview --host 0.0.0.0\"\n  },\n  \"dependencies\": {\n    \"@vitejs/plugin-react\": \"latest\",\n    \"vite\": \"latest\",\n    \"typescript\": \"latest\",\n    \"react\": \"latest\",\n    \"react-dom\": \"latest\"\n  },\n  \"devDependencies\": {}\n}\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Scaffold operator web package"
+  },
+  {
+    "id": "actual-operator-web-index-html-retry",
+    "title": "React/Vite 관제 화면 index.html 재생성",
+    "type": "write_file",
+    "goal": "허용 경로 확장 후 브라우저 진입점 실제 생성",
+    "status": "pending",
+    "path": "apps/operator-web/index.html",
+    "content": "<!doctype html>\n<html lang=\"ko\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>ABC Road CCTV Operator</title>\n  </head>\n  <body>\n    <div id=\"root\"></div>\n    <script type=\"module\" src=\"/src/main.tsx\"></script>\n  </body>\n</html>\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Scaffold operator web index"
+  },
+  {
+    "id": "actual-operator-web-main-tsx-retry",
+    "title": "React/Vite 관제 화면 main.tsx 재생성",
+    "type": "write_file",
+    "goal": "허용 경로 확장 후 React mount 파일 실제 생성",
+    "status": "pending",
+    "path": "apps/operator-web/src/main.tsx",
+    "content": "import React from \"react\";\nimport { createRoot } from \"react-dom/client\";\nimport { App } from \"./App\";\nimport \"./styles.css\";\n\ncreateRoot(document.getElementById(\"root\") as HTMLElement).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>,\n);\n",
+    "overwrite": false,
+    "run_pytest": true,
+    "auto_commit": true,
+    "commit_message": "Scaffold operator web entrypoint"
   }
 ]
