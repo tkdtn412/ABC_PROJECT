@@ -198,6 +198,12 @@
       "title": "실시간 영상 연결 API/화면 빈 상태 계약 골격 추가 - sender 호출/원본 저장 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-camera-connection-preview-contract-001",
+      "title": "실시간 연결 확인 preview API/화면 빈 상태 계약 추가 - sender 호출/원본 저장 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

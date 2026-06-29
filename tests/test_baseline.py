@@ -1310,6 +1310,60 @@ def test_product_db_schema_doc_mentions_camera_connection_contract():
         assert required in body
 
 
+def test_camera_connection_preview_contract_is_disabled_until_real_sender_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('camera-connection-preview')
+    contract = payload['preview_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['external_call_attempted'] is False
+    assert contract['raw_video_storage_enabled'] is False
+    assert contract['required_fields'] == ['camera_id', 'source_ref', 'transport', 'connection_label']
+    assert contract['requires_before_enable'] == ['registered_real_cctv', 'approved_camera_sender', 'operator_confirmed_live_view']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_camera_connection_preview_validation_never_calls_sender_or_writes():
+    server = load_server_module()
+    missing = server.validate_camera_connection_preview({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert missing['external_call_attempted'] is False
+    assert missing['raw_video_storage_enabled'] is False
+    assert {err['field'] for err in missing['errors']} >= {'camera_id', 'source_ref', 'transport', 'connection_label'}
+    valid = server.validate_camera_connection_preview({
+        'camera_id': 'real-camera-id-after-registration',
+        'source_ref': 'runtime-camera-ref',
+        'transport': 'webrtc',
+        'connection_label': '관제 실시간 보기',
+    })
+    assert valid['valid'] is True
+    assert valid['preview_status'] == 'blocked_until_real_camera_sender_approved'
+    assert valid['external_call_attempted'] is False
+    assert valid['raw_video_storage_enabled'] is False
+
+
+def test_operator_product_page_includes_camera_connection_preview_disabled_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['실시간 연결 확인 준비', '연결 대상 CCTV', '연결 방식', '연결 표시명', '카메라 연결 확인은 아직 실행하지 않습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_schema_doc_mentions_camera_connection_preview_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['/api/product/camera-connection-preview', '실시간 연결 확인 preview API 계약', 'camera_id', 'source_ref', 'transport', 'connection_label', 'external_call_attempted: false', 'raw_video_storage_enabled: false']:
+        assert required in body
+
+
 def test_login_default_dashboard_remains_work_status_page():
     server = load_server_module()
     body = server.dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})
