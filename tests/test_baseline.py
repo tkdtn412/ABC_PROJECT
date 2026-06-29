@@ -458,6 +458,48 @@ def test_reports_filter_validation_rejects_unknown_type_without_product_rows():
     assert {err['field'] for err in payload['errors']} == {'report_type'}
 
 
+def test_report_detail_contract_returns_empty_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('reports-detail', {'report_id': 'real-report-id-after-operator-request'})
+    contract = payload['detail_contract']
+    assert payload['item'] is None
+    assert payload['items'] == []
+    assert payload['found'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['valid_query'] is True
+    assert payload['normalized_query']['report_id'] == 'real-report-id-after-operator-request'
+    assert contract['required_query_fields'] == ['report_id']
+    assert contract['empty_state'] == 'selected_real_report_not_found'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_report_detail_validation_rejects_missing_or_long_id_without_db_read():
+    server = load_server_module()
+    missing = server.validate_report_detail({})
+    assert missing['valid_query'] is False
+    assert missing['reads_product_row'] is False
+    assert missing['found'] is False
+    assert {err['field'] for err in missing['errors']} == {'report_id'}
+    too_long = server.validate_report_detail({'report_id': 'x' * 121})
+    assert too_long['valid_query'] is False
+    assert too_long['reads_product_row'] is False
+    assert too_long['errors'][0]['field'] == 'report_id'
+
+
+def test_operator_product_page_includes_report_detail_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['보고서 상세 확인 준비', '선택한 실제 보고서가 없습니다.', '상세 내용은 실제 운영 보고서 생성 후 표시합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_settings_filter_contract_returns_empty_items_and_never_writes():
     server = load_server_module()
     payload = server.product_api_payload('settings', {'setting_key': 'map_view', 'scope': 'personal', 'operator_id': 'real-operator-id'})
@@ -945,6 +987,12 @@ def test_product_db_schema_doc_mentions_jurisdiction_detail_contract():
 def test_product_db_schema_doc_mentions_reports_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['보고서 목록/기간 필터 API 계약', '/api/product/reports', 'report_type', 'period_start', 'period_end', 'created_by', '실제 운영 데이터가 생기기 전까지 빈 목록', '제품 DB에서 보고서를 읽거나 만들지 않는다', 'summary.cctv_count: 0']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_report_detail_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['보고서 상세 조회 API 계약', '/api/product/reports-detail', 'item: null', 'found: false', 'reads_product_row: false', 'report_id', '상세 보고서 행을 읽지 않는다']:
         assert required in body
 
 
