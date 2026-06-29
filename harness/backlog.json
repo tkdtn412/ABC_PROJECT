@@ -113,6 +113,12 @@
       "id": "product-reports-empty-filter-contract-001",
       "title": "보고서 목록/기간 필터 API 계약 골격 추가 - 실제 보고서 행 생성 없음",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-settings-empty-contract-001",
+      "title": "설정 메뉴/API 빈 상태 계약 골격 추가 - 실제 설정 행 생성 없음",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

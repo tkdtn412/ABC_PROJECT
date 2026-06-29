@@ -176,6 +176,43 @@ def test_jurisdictions_filter_validation_rejects_unknown_type_without_product_ro
     assert {err['field'] for err in payload['errors']} == {'jurisdiction_type'}
 
 
+def test_reports_filter_contract_returns_empty_items_and_zero_summary_never_writes():
+    server = load_server_module()
+    payload = server.product_api_payload('reports', {'report_type': 'daily', 'period_start': '2026-06-30', 'period_end': '2026-06-30'})
+    contract = payload['filter_contract']
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['valid_filter'] is True
+    assert payload['normalized_filter']['report_type'] == 'daily'
+    assert payload['summary'] == {
+        'cctv_count': 0,
+        'event_count': 0,
+        'action_count': 0,
+        'open_event_count': 0,
+        'unassigned_jurisdiction_count': 0,
+    }
+    for field in ['report_type', 'period_start', 'period_end', 'created_by']:
+        assert field in contract['allowed_query_fields']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_reports_filter_validation_rejects_unknown_type_without_product_rows():
+    server = load_server_module()
+    payload = server.validate_reports_filter({'report_type': 'unknown', 'created_by': 'real-operator-id'})
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['valid_filter'] is False
+    assert {err['field'] for err in payload['errors']} == {'report_type'}
+
+
 def test_operator_product_page_includes_events_filter_empty_state_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
@@ -198,6 +235,15 @@ def test_operator_product_page_includes_jurisdictions_filter_empty_state_without
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
     for required in ['관할 유형별 보기', '경찰', '소방', '도로관리', '실제 관할 등록 전에는 목록과 연락처가 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_operator_product_page_includes_reports_filter_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['기간별 보기', '일간', '주간', '월간', 'CCTV 수', '이벤트 수', '조치 수', '미처리 수', '관할 미등록 수', '실제 운영 데이터가 생기기 전에는 목록과 집계가 비어 있습니다.']:
         assert required in body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
@@ -512,6 +558,12 @@ def test_product_db_schema_doc_mentions_action_logs_filter_contract():
 def test_product_db_schema_doc_mentions_jurisdictions_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['관할/연락처 목록/유형 필터 API 계약', '/api/product/jurisdictions', 'jurisdiction_type', 'region', 'is_active', 'name', '실제 관할 정보가 등록되기 전까지 빈 목록', '제품 DB에서 관할 정보를 읽거나 만들지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_reports_filter_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['보고서 목록/기간 필터 API 계약', '/api/product/reports', 'report_type', 'period_start', 'period_end', 'created_by', '실제 운영 데이터가 생기기 전까지 빈 목록', '제품 DB에서 보고서를 읽거나 만들지 않는다', 'summary.cctv_count: 0']:
         assert required in body
 
 
