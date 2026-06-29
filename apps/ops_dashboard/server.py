@@ -28,7 +28,7 @@ def login_page(error=''):
 def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
-PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings','cctv-registration-preview','cctv-registration-save'}
+PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings','cctv-registration-preview','cctv-registration-save','kakao-geocode-preview'}
 PRODUCT_TABLES={
     'cctv_cameras':['id','operator_label','status','address_text','lat','lng','geom','created_at','updated_at'],
     'cctv_stream_endpoints':['id','camera_id','transport','endpoint_ref','is_active','last_checked_at'],
@@ -104,6 +104,18 @@ KAKAO_RUNTIME_CONFIG_CONTRACT={
     'approval_required_before_external_call':['kakao_key_values_supplied','allowed_browser_origins_confirmed'],
     'data_policy':'real_user_entered_data_only',
 }
+KAKAO_GEOCODE_PREVIEW_CONTRACT={
+    'writes_enabled':False,
+    'creates_product_row':False,
+    'external_call_attempted':False,
+    'purpose':'validate_address_before_kakao_lookup_only',
+    'required_fields':['address_text'],
+    'validation_rules':{
+        'address_text':'required_text_max_240',
+    },
+    'approval_required_before_external_call':['kakao_key_values_supplied','allowed_browser_origins_confirmed'],
+    'allowed_current_behavior':'validate_input_only_no_external_call',
+}
 def product_db_runtime_config_contract():
     return dict(PRODUCT_DB_RUNTIME_CONFIG_CONTRACT)
 def kakao_runtime_config_contract():
@@ -146,6 +158,26 @@ def product_db_readiness_payload():
         'allowed_current_behavior':'presence_check_only_no_connection_attempt',
         'requires_user_supplied_values':True,
         'next_required_step':'supply_runtime_values_then_run_separate_connection_check_with_approval',
+        'updated_at_kst':kst_now(),
+    }
+def validate_kakao_geocode_preview(form):
+    address_text=str(form.get('address_text','')).strip()
+    errors=[]
+    if not address_text:
+        errors.append({'field':'address_text','message':'주소 입력이 필요합니다.'})
+    elif len(address_text)>240:
+        errors.append({'field':'address_text','message':'주소는 240자 이하여야 합니다.'})
+    return {
+        'resource':'kakao-geocode-preview',
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'external_call_attempted':False,
+        'valid':not errors,
+        'errors':errors,
+        'normalized':{'address_text':address_text},
+        'candidate_coordinates':[],
+        'preview_status':'ready_for_kakao_lookup_after_key_approval' if not errors else 'blocked_until_required_inputs',
+        'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
 def validate_cctv_registration_preview(form):
@@ -209,6 +241,7 @@ def product_schema_payload():
         'db_readiness':product_db_readiness_payload(),
         'kakao_runtime_config':kakao_runtime_config_contract(),
         'kakao_readiness':kakao_readiness_payload(),
+        'kakao_geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,
         'tables':PRODUCT_TABLES,
         'updated_at_kst':kst_now(),
     }
@@ -219,6 +252,8 @@ def product_api_payload(resource):
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','preview_contract':CCTV_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='cctv-registration-save':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':CCTV_SAVE_CONTRACT,'updated_at_kst':kst_now()}
+    if resource=='kakao-geocode-preview':
+        return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','geocode_preview_contract':KAKAO_GEOCODE_PREVIEW_CONTRACT,'updated_at_kst':kst_now()}
     payload={'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
     if resource=='cctv':
         payload['registration_contract']=CCTV_REGISTRATION_CONTRACT
@@ -265,6 +300,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_page(self.get_user())); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
+        if self.path=='/api/product/kakao-geocode-preview':
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            if self.headers.get('Content-Type','').startswith('application/json'):
+                try: params=json.loads(raw or '{}')
+                except json.JSONDecodeError: self.send_json({'error':'invalid json','writes_enabled':False,'creates_product_row':False,'external_call_attempted':False},400); return
+            else:
+                parsed=parse_qs(raw)
+                params={key:values[0] if values else '' for key,values in parsed.items()}
+            self.send_json(validate_kakao_geocode_preview(params)); return
         if self.path=='/api/product/cctv-registration-save':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

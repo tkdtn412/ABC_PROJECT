@@ -71,6 +71,12 @@
       "id": "product-kakao-geocode-preview-001",
       "title": "Kakao Local 주소 변환 preview API 골격을 실제 외부 호출 없이 추가",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-kakao-geocode-ui-001",
+      "title": "관제 화면 CCTV 등록 폼에 주소 변환 preview 버튼/상태 표시 골격 추가 - 실제 외부 호출 없음",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

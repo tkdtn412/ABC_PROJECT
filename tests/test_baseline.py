@@ -263,6 +263,35 @@ def test_product_schema_exposes_kakao_readiness_without_values():
     assert readiness['requires_user_supplied_values'] is True
 
 
+def test_kakao_geocode_preview_contract_is_validation_only_and_secret_free():
+    server = load_server_module()
+    payload = server.product_api_payload('kakao-geocode-preview')
+    contract = payload['geocode_preview_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['external_call_attempted'] is False
+    assert contract['required_fields'] == ['address_text']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'javascript-key-value', 'rest-api-key-value', 'password=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_kakao_geocode_preview_validation_never_calls_external_service_or_writes():
+    server = load_server_module()
+    missing = server.validate_kakao_geocode_preview({})
+    assert missing['valid'] is False
+    assert missing['external_call_attempted'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['normalized']['address_text'] == ''
+    valid = server.validate_kakao_geocode_preview({'address_text': '충청 지역 실제 주소 입력 예정'})
+    assert valid['valid'] is True
+    assert valid['preview_status'] == 'ready_for_kakao_lookup_after_key_approval'
+    assert valid['candidate_coordinates'] == []
+    assert valid['external_call_attempted'] is False
+
+
 def test_env_example_declares_product_db_runtime_names_without_values():
     body = (ROOT / '.env.example').read_text()
     for required in ['PRODUCT_DB_DSN=', 'PRODUCT_DB_SSLMODE=', 'PRODUCT_DB_SCHEMA=public']:
@@ -279,7 +308,7 @@ def test_product_db_schema_doc_mentions_runtime_config_contract():
 
 def test_product_db_schema_doc_mentions_kakao_runtime_config_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
-    for required in ['Kakao Map/Local 런타임 설정 계약', 'KAKAO_JAVASCRIPT_KEY', 'KAKAO_REST_API_KEY', '실제 키 값은 git/문서/API 응답에 저장하지 않는다', '/api/kakao/readiness']:
+    for required in ['Kakao Map/Local 런타임 설정 계약', 'KAKAO_JAVASCRIPT_KEY', 'KAKAO_REST_API_KEY', '실제 키 값은 git/문서/API 응답에 저장하지 않는다', '/api/kakao/readiness', 'Kakao 주소 변환 preview API 계약', '/api/product/kakao-geocode-preview']:
         assert required in body
 
 
