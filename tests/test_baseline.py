@@ -1,18 +1,95 @@
 from pathlib import Path
+import importlib.util
 import json
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_server_module():
+    spec = importlib.util.spec_from_file_location('ops_dashboard_server', ROOT / 'apps/ops_dashboard/server.py')
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_required_files_exist():
-    for rel in ['README.md','AGENTS.md','.gitignore','.env.example','harness/state.template.json','harness/runtime_nodes.template.json','apps/ops_dashboard/server.py']:
+    for rel in [
+        'README.md',
+        'AGENTS.md',
+        '.gitignore',
+        '.env.example',
+        'harness/state.template.json',
+        'harness/runtime_nodes.template.json',
+        'apps/ops_dashboard/server.py',
+    ]:
         assert (ROOT / rel).exists(), rel
+
+
 def test_runtime_files_are_ignored():
     gi = (ROOT / '.gitignore').read_text()
     assert 'harness/state.json' in gi
     assert 'harness/runtime_nodes.json' in gi
     assert '.env.*' in gi
     assert 'data/initial_login.txt' in gi
+
+
 def test_templates_are_valid_json_and_secret_free():
-    for rel in ['harness/state.template.json','harness/runtime_nodes.template.json']:
+    for rel in ['harness/state.template.json', 'harness/runtime_nodes.template.json']:
         data = json.loads((ROOT / rel).read_text())
         txt = json.dumps(data)
         assert 'KAKAO_REST_API_KEY' not in txt
         assert 'AWS_SECRET_ACCESS_KEY' not in txt
+
+
+def test_backlog_and_state_do_not_disagree_on_completed_items():
+    state_path = ROOT / 'harness/state.json'
+    if not state_path.exists():
+        return
+    state = json.loads(state_path.read_text())
+    backlog = json.loads((ROOT / 'harness/backlog.json').read_text())
+    completed_ids = {item['id'] for item in state.get('completed_tasks', [])}
+    pending_ids = {item['id'] for item in backlog.get('items', []) if item.get('status') == 'pending'}
+    assert completed_ids.isdisjoint(pending_ids), completed_ids & pending_ids
+
+
+def test_baseline_002_state_and_backlog_are_consistent():
+    state_path = ROOT / 'harness/state.json'
+    if not state_path.exists():
+        return
+    state = json.loads(state_path.read_text())
+    backlog = json.loads((ROOT / 'harness/backlog.json').read_text())
+    completed_ids = {item['id'] for item in state['completed_tasks']}
+    backlog_status = {item['id']: item['status'] for item in backlog['items']}
+    assert 'baseline-002' in completed_ids
+    assert backlog_status['baseline-002'] == 'completed'
+
+
+def test_operator_product_page_has_product_menus_and_no_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for label in ['지도', 'CCTV 관리', '이벤트', '조치 로그', '관할/연락처', '보고서', '설정']:
+        assert label in body
+    assert '/operator/product' in body
+    assert '등록된 실제 카메라 목록이 없습니다.' in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_api_skeleton_returns_empty_real_data_only():
+    server = load_server_module()
+    for resource in ['cctv', 'events', 'action-logs', 'jurisdictions', 'reports', 'settings']:
+        payload = server.product_api_payload(resource)
+        encoded = json.dumps(payload).lower()
+        assert payload['items'] == []
+        assert payload['data_policy'] == 'real_user_entered_data_only'
+        assert 'sample' not in encoded
+        assert 'fake' not in encoded
+
+
+def test_login_default_dashboard_remains_work_status_page():
+    server = load_server_module()
+    body = server.dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})
+    assert '현재 작업 현황' in body
+    assert '관제사 제품 화면이 아닙니다.' in body
+    assert '/operator/product' in body

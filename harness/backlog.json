@@ -11,6 +11,18 @@
       "id": "baseline-002",
       "title": "검증 및 GitHub main 반영",
       "role": "Manager/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-shell-001",
+      "title": "관제사용 제품 화면 첫 안전 골격(route/page/menu/API skeleton) 추가",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-db-schema-001",
+      "title": "fake 데이터 없이 제품 DB/PostGIS 스키마 문서와 빈 상태 API 계약 정리",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]
