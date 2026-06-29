@@ -13,6 +13,12 @@
 - 검사 항목은 제품 DB seed 없음, secret 값 힌트 없음, 원본 영상 저장 컬럼 힌트 없음, CCTV status 계약 일치다.
 - 이 검사는 PostgreSQL/PostGIS에 연결하지 않고 제품 DB 행을 만들거나 수정하지 않는다.
 
+## 관제 메뉴 이동 현재 범위
+
+- 관제 화면에는 지도, CCTV 관리, 이벤트, 조치 로그, 관할/연락처, 보고서, 설정으로 이동하는 화면 안 바로가기를 표시한다.
+- `/api/product/operator-menus` 계약은 메뉴 라벨과 `/operator/product#...` 경로만 반환한다.
+- 현재 응답은 `items: []`, `writes_enabled: false`, `reads_product_row: false`이며 제품 DB 행을 조회하거나 만들지 않는다.
+
 ## CCTV 등록 폼 현재 범위
 
 - 관제 화면에는 CCTV 등록 폼 골격을 표시한다.

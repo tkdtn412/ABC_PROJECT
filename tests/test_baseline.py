@@ -145,6 +145,35 @@ def test_product_api_skeleton_returns_empty_real_data_only():
         assert 'fake' not in encoded
 
 
+def test_operator_menu_contract_returns_safe_routes_without_product_rows():
+    server = load_server_module()
+    payload = server.product_api_payload('operator-menus')
+    assert payload['resource'] == 'operator-menus'
+    assert payload['items'] == []
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['data_policy'] == 'real_user_entered_data_only'
+    labels = [item['label'] for item in payload['menu_contract']['routes']]
+    assert labels == ['지도', 'CCTV 관리', '이벤트', '조치 로그', '관할/연락처', '보고서', '설정']
+    for route in payload['menu_contract']['routes']:
+        assert route['href'].startswith('/operator/product#')
+        assert route['empty_state_only'] is True
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_operator_product_page_exposes_menu_anchor_routes_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['href="#map"', 'href="#cctv"', 'href="#events"', 'id="map"', 'id="settings"']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_events_filter_contract_returns_empty_items_and_never_writes():
     server = load_server_module()
     payload = server.product_api_payload('events', {'event_status': 'open', 'event_type': 'pothole', 'camera_id': 'real-camera-id-after-registration'})
