@@ -116,10 +116,49 @@ def test_events_filter_validation_rejects_unknown_status_without_product_rows():
     assert {err['field'] for err in payload['errors']} == {'event_status'}
 
 
+def test_action_logs_filter_contract_returns_empty_items_and_never_writes():
+    server = load_server_module()
+    payload = server.product_api_payload('action-logs', {'action_type': 'report', 'event_id': 'real-event-id-after-registration', 'operator_id': 'real-operator-id'})
+    contract = payload['filter_contract']
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['valid_filter'] is True
+    assert payload['normalized_filter']['action_type'] == 'report'
+    for field in ['action_type', 'event_id', 'operator_id', 'created_from', 'created_to']:
+        assert field in contract['allowed_query_fields']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_action_logs_filter_validation_rejects_unknown_action_type_without_product_rows():
+    server = load_server_module()
+    payload = server.validate_action_logs_filter({'action_type': 'unknown', 'event_id': 'real-event-id-after-registration'})
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['valid_filter'] is False
+    assert {err['field'] for err in payload['errors']} == {'action_type'}
+
+
 def test_operator_product_page_includes_events_filter_empty_state_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
     for required in ['상태별 보기', '접수', '배정', '해결', '오탐', '이벤트 유형별 보기', '실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_operator_product_page_includes_action_logs_filter_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['조치 유형별 보기', '신고', '대체관할', '보류', '실제 조치 전에는 목록과 집계가 비어 있습니다.']:
         assert required in body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
@@ -422,6 +461,12 @@ def test_product_db_schema_doc_mentions_kakao_runtime_config_contract():
 def test_product_db_schema_doc_mentions_cctv_registration_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['CCTV 등록 API 계약', '저장 전 preview API 계약', 'CCTV 등록 저장 API 계약', 'CCTV 수정/비활성화 API 계약', '/api/product/cctv-edit', 'updates_product_row: false', 'deactivates_product_row: false', 'operator_label', 'address_text', 'location_note', 'source_ref', '저장 비활성']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_action_logs_filter_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['조치 로그 목록/유형 필터 API 계약', '/api/product/action-logs', 'action_type', 'event_id', 'operator_id', 'created_from', 'created_to', '실제 운영자 조치가 생기기 전까지 빈 목록', '제품 DB에서 조치 로그를 읽거나 만들지 않는다']:
         assert required in body
 
 
