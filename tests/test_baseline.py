@@ -213,6 +213,36 @@ def test_reports_filter_validation_rejects_unknown_type_without_product_rows():
     assert {err['field'] for err in payload['errors']} == {'report_type'}
 
 
+def test_settings_filter_contract_returns_empty_items_and_never_writes():
+    server = load_server_module()
+    payload = server.product_api_payload('settings', {'setting_key': 'map_view', 'scope': 'personal', 'operator_id': 'real-operator-id'})
+    contract = payload['filter_contract']
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['valid_filter'] is True
+    assert payload['normalized_filter']['setting_key'] == 'map_view'
+    for field in ['operator_id', 'setting_key', 'scope']:
+        assert field in contract['allowed_query_fields']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_settings_filter_validation_rejects_unknown_key_without_product_rows():
+    server = load_server_module()
+    payload = server.validate_settings_filter({'setting_key': 'unknown', 'scope': 'personal'})
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['valid_filter'] is False
+    assert {err['field'] for err in payload['errors']} == {'setting_key'}
+
+
 def test_operator_product_page_includes_events_filter_empty_state_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
@@ -244,6 +274,15 @@ def test_operator_product_page_includes_reports_filter_empty_state_without_inter
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
     for required in ['기간별 보기', '일간', '주간', '월간', 'CCTV 수', '이벤트 수', '조치 수', '미처리 수', '관할 미등록 수', '실제 운영 데이터가 생기기 전에는 목록과 집계가 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_operator_product_page_includes_settings_filter_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['설정 항목별 보기', '지도 보기', '이벤트 알림', '영상 배치', '보고서 기본 기간', '실제 관제 설정 전에는 목록과 적용 상태가 비어 있습니다.']:
         assert required in body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
@@ -564,6 +603,12 @@ def test_product_db_schema_doc_mentions_jurisdictions_filter_contract():
 def test_product_db_schema_doc_mentions_reports_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['보고서 목록/기간 필터 API 계약', '/api/product/reports', 'report_type', 'period_start', 'period_end', 'created_by', '실제 운영 데이터가 생기기 전까지 빈 목록', '제품 DB에서 보고서를 읽거나 만들지 않는다', 'summary.cctv_count: 0']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_settings_filter_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['설정 메뉴/항목 필터 API 계약', '/api/product/settings', 'operator_id', 'setting_key', 'scope', '실제 관제 설정이 생기기 전까지 빈 목록', '제품 DB에서 설정을 읽거나 만들지 않는다']:
         assert required in body
 
 
