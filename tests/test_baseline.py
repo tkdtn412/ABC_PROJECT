@@ -232,6 +232,39 @@ def test_action_logs_filter_validation_rejects_unknown_action_type_without_produ
     assert {err['field'] for err in payload['errors']} == {'action_type'}
 
 
+def test_action_log_detail_contract_returns_empty_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('action-log-detail', {'action_log_id': 'real-action-log-id-after-operator-action'})
+    contract = payload['detail_contract']
+    assert payload['item'] is None
+    assert payload['items'] == []
+    assert payload['found'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['valid_query'] is True
+    assert payload['normalized_query']['action_log_id'] == 'real-action-log-id-after-operator-action'
+    assert contract['required_query_fields'] == ['action_log_id']
+    assert contract['empty_state'] == 'selected_real_action_log_not_found'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_action_log_detail_validation_rejects_missing_or_long_id_without_db_read():
+    server = load_server_module()
+    missing = server.validate_action_log_detail({})
+    assert missing['valid_query'] is False
+    assert missing['reads_product_row'] is False
+    assert missing['found'] is False
+    assert {err['field'] for err in missing['errors']} == {'action_log_id'}
+    too_long = server.validate_action_log_detail({'action_log_id': 'x' * 121})
+    assert too_long['valid_query'] is False
+    assert too_long['reads_product_row'] is False
+    assert too_long['errors'][0]['field'] == 'action_log_id'
+
+
 def test_action_log_save_contract_is_disabled_until_real_operator_action_ready():
     server = load_server_module()
     payload = server.product_api_payload('action-log-save')
@@ -469,6 +502,15 @@ def test_operator_product_page_includes_action_logs_filter_empty_state_without_i
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
     for required in ['조치 유형별 보기', '신고', '대체관할', '보류', '실제 조치 전에는 목록과 집계가 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_operator_product_page_includes_action_log_detail_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['조치 상세 확인 준비', '선택한 실제 조치 기록이 없습니다.', '상세 내용은 실제 조치 기록 생성 후 표시합니다.']:
         assert required in body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
@@ -813,6 +855,12 @@ def test_product_db_schema_doc_mentions_cctv_registration_contract():
 def test_product_db_schema_doc_mentions_action_logs_filter_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['조치 로그 목록/유형 필터 API 계약', '/api/product/action-logs', 'action_type', 'event_id', 'operator_id', 'created_from', 'created_to', '실제 운영자 조치가 생기기 전까지 빈 목록', '제품 DB에서 조치 로그를 읽거나 만들지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_action_log_detail_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['조치 로그 상세 조회 API 계약', '/api/product/action-log-detail', 'item: null', 'found: false', 'reads_product_row: false', 'action_log_id', '상세 조치 행을 읽지 않는다']:
         assert required in body
 
 

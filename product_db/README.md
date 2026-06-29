@@ -32,6 +32,16 @@
 - 상세 확인은 `reads_product_row: false`이며 실제 이벤트 행을 조회하거나 만들지 않는다.
 - 실제 이벤트 수신/저장은 카메라 sender, 분석 파이프라인, 제품 DB 연결이 준비된 뒤 별도 승인 범위에서 켠다.
 
+## 조치 로그 현재 범위
+
+- 관제 화면에는 실제 조치 기록이 없을 때 빈 목록과 조치 유형별 보기 준비 문구를 표시한다.
+- `/api/product/action-logs` 계약은 `action_type`, `event_id`, `operator_id`, `created_from`, `created_to` 필터 형태만 고정한다.
+- 현재 응답은 `items: []`, `total_count: 0`이며 제품 DB 조회, 제품 DB 쓰기, 조치 로그 행 생성은 하지 않는다.
+- `/api/product/action-log-detail` 계약은 `action_log_id` 조회값만 검증하고 `item: null`, `found: false`를 반환한다.
+- 상세 확인은 `reads_product_row: false`이며 실제 조치 로그 행을 조회하거나 만들지 않는다.
+- `/api/product/action-log-save` 계약은 조치 작성 입력 검증만 수행하고 제품 DB 행 생성/수정을 하지 않는다.
+- 실제 조치 로그 저장/조회는 제품 DB 연결과 운영자 입력 흐름이 준비된 뒤 별도 범위에서 켠다.
+
 ## 관할/연락처 등록 현재 범위
 
 - 관제 화면에는 관할 등록 준비 영역을 표시한다.
