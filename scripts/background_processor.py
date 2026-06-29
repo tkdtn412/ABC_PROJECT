@@ -211,6 +211,7 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
         last_files = worker_runner_result.get("modified_files") if worker_runner_result else []
         worker_runner_evidence = f"현재 대기. 마지막 완료: {last_title}; 마지막 수정 파일: {last_files}"
     server_ok = port_open("127.0.0.1", 8000)
+    manager_user_action = str(manager_loop.get("user_action_required") or "없음")
     audit_ok = bool(audit.get("ok"))
     worker_state = "성과 작업 진행 중" if server_ok and audit_ok else "수정 필요"
     auditor_state = "검증 통과" if audit_ok and api.get("ok") else "검증 실패/재확인 필요"
@@ -239,7 +240,7 @@ def build_status(cycle: int, audit: dict[str, object]) -> dict[str, object]:
         "current_work": current_task,
         "current_goal": current_goal,
         "status": "상시 자동 작업 중" if worker_state == "성과 작업 진행 중" else "주의 필요",
-        "user_action_required": "없음" if worker_state == "성과 작업 진행 중" else "없음 - Manager가 원인 확인 중",
+        "user_action_required": manager_user_action if manager_user_action != "없음" else ("없음" if worker_state == "성과 작업 진행 중" else "없음 - Manager가 원인 확인 중"),
         "task_started_at": task_started.isoformat(),
         "task_estimated_end_at": estimated_end.isoformat(),
         "task_remaining_cycles": remaining_cycles,

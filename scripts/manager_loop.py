@@ -284,7 +284,7 @@ def main() -> None:
         task = next_backlog(backlog)
         if task is None:
             blocked = build_blocked_status()
-            write_status(f"승인 필요: {blocked['user_action_required']}", None)
+            write_status(blocked["user_action_required"], None)
             append_log(f"blocked approval required items={blocked['blocked_items']}")
             time.sleep(CYCLE_SECONDS)
             continue
