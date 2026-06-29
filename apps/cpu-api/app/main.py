@@ -615,6 +615,24 @@ def create_app(db_path: str | None = None) -> FastAPI:
             return {"gate": {"status": "대기", "target": "1920x1080 30fps duplicate 0 latency <=100ms", "note": "sender 프레임 수신 전"}}
         return status
 
+    @app.get("/api/events")
+    def events() -> dict[str, Any]:
+        return {
+            "events": [
+                {"id": "EVT-001", "risk": "높음", "camera": "강남대로 CCTV-01", "location": "강남대로 북단", "recommended_action": "추천 관할 신고", "status": "신규"},
+                {"id": "EVT-002", "risk": "중간", "camera": "올림픽대로 CCTV-03", "location": "올림픽대로 진입부", "recommended_action": "관제사 확인", "status": "확인 중"},
+            ]
+        }
+
+    @app.post("/api/events/{event_id}/actions")
+    def event_action(event_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return {"ok": True, "event_id": event_id, "recorded_action": payload, "recorded_at": utc_now()}
+
+    @app.get("/api/cameras")
+    def cameras() -> dict[str, Any]:
+        status = load_camera_status() or {"gate": {"status": "대기", "note": "sender 프레임 수신 전"}}
+        return {"cameras": [{"camera_id": "CAM-001", "name": "기본 CCTV", "sender": status}]}
+
     @app.get("/api/staff/bootstrap-credentials")
     def bootstrap_credentials() -> dict[str, Any]:
         return {
