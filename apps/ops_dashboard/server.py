@@ -449,6 +449,28 @@ def auth_policy_payload():
     payload['updated_at_kst']=kst_now()
     return payload
 
+def auth_session_payload(user):
+    base={
+        'resource':'auth-session',
+        'authenticated':bool(user),
+        'allowed_roles':AUTH_POLICY_CONTRACT['roles'],
+        'writes_enabled':False,
+        'creates_product_row':False,
+        'updates_product_row':False,
+        'returns_secret_values':False,
+        'allowed_current_behavior':'current_session_identity_only_no_product_db_write_no_secret_value_return',
+        'updated_at_kst':kst_now(),
+    }
+    if not user:
+        return base
+    base.update({
+        'employee_id':str(user.get('employee_id','')),
+        'display_name':str(user.get('display_name','')),
+        'role':str(user.get('role','')),
+        'login_at_kst':str(user.get('login_at_kst','')),
+    })
+    return base
+
 def validate_kakao_geocode_preview(form):
     address_text=str(form.get('address_text','')).strip()
     errors=[]
@@ -1177,6 +1199,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/api/auth/policy'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(auth_policy_payload()); return
+        if self.path.startswith('/api/auth/session'):
+            user=self.get_user()
+            if not user: self.send_json(auth_session_payload(None),401); return
+            self.send_json(auth_session_payload(user)); return
         if self.path.startswith('/api/product-schema'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(product_schema_payload()); return

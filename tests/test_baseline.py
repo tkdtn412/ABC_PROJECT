@@ -1518,6 +1518,47 @@ def test_product_db_readme_mentions_auth_policy_without_product_rows():
         assert required in body
 
 
+def test_auth_session_payload_returns_current_user_without_secret_or_product_rows():
+    server = load_server_module()
+    user = {'employee_id': 'operator-login', 'role': 'operator', 'display_name': '관제 담당자', 'login_at_kst': '2026-06-30 07:30:00 KST'}
+    payload = server.auth_session_payload(user)
+    assert payload['authenticated'] is True
+    assert payload['employee_id'] == 'operator-login'
+    assert payload['display_name'] == '관제 담당자'
+    assert payload['role'] == 'operator'
+    assert payload['allowed_roles'] == ['viewer', 'operator', 'cctv_manager', 'supervisor']
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['returns_secret_values'] is False
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['password_value', 'actual-secret-value', 'api_key', 'private_key', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_auth_session_payload_rejects_missing_user_without_product_rows():
+    server = load_server_module()
+    payload = server.auth_session_payload(None)
+    assert payload['authenticated'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['returns_secret_values'] is False
+    assert 'employee_id' not in payload
+
+
+def test_product_db_schema_doc_mentions_auth_session_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['/api/auth/session', '현재 로그인 사원 확인 API 계약', 'authenticated: true', 'returns_secret_values: false', '제품 DB 행을 만들거나 수정하지 않는다']:
+        assert required in body
+
+
+def test_product_db_readme_mentions_auth_session_without_secret_values():
+    body = (ROOT / 'product_db' / 'README.md').read_text()
+    for required in ['/api/auth/session', '현재 로그인 사원 확인', '비밀번호/API key/secret 값을 반환하지 않는다', '제품 DB 행을 만들거나 수정하지 않는다']:
+        assert required in body
+
+
 def test_init_login_db_hashes_password_without_printing_or_storing_plaintext():
     import tempfile
     spec = importlib.util.spec_from_file_location('init_login_db', ROOT / 'scripts/init_login_db.py')
