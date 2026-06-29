@@ -1276,6 +1276,40 @@ def test_product_migration_readme_declares_empty_db_policy():
     assert 'fake' not in lowered
 
 
+def test_camera_connection_contract_returns_empty_without_external_or_db_work():
+    server = load_server_module()
+    payload = server.product_api_payload('camera-connections')
+    contract = payload['connection_contract']
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['external_call_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert contract['transport_target'] == 'webrtc'
+    assert contract['debug_fallback_candidate'] == 'mjpeg'
+    assert contract['required_fields'] == ['camera_id', 'source_ref', 'transport', 'connection_label']
+    assert contract['requires_before_enable'] == ['registered_real_cctv', 'approved_camera_sender', 'operator_confirmed_live_view']
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_operator_product_page_includes_live_video_connection_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['실시간 영상 연결 준비', '연결된 실제 카메라가 없습니다.', '원본 영상 저장 없이 실시간 보기만 준비합니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_schema_doc_mentions_camera_connection_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['/api/product/camera-connections', '실시간 영상 연결 API 계약', 'items: []', 'external_call_attempted: false', 'raw_video_storage_enabled: false', '원본 영상을 저장하지 않는다']:
+        assert required in body
+
+
 def test_login_default_dashboard_remains_work_status_page():
     server = load_server_module()
     body = server.dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})

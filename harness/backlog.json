@@ -192,6 +192,12 @@
       "title": "보고서 생성 요청 저장 API 비활성 계약 골격 추가 - 실제 보고서 요청 행 생성 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-camera-connection-empty-contract-001",
+      "title": "실시간 영상 연결 API/화면 빈 상태 계약 골격 추가 - sender 호출/원본 저장 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
