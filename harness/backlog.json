@@ -65,6 +65,12 @@
       "id": "product-kakao-runtime-config-001",
       "title": "Kakao Map/Local 키 이름과 준비상태 API 계약을 실제 키 값 없이 추가",
       "role": "Worker Runner/Check Worker",
+      "status": "completed"
+    },
+    {
+      "id": "product-kakao-geocode-preview-001",
+      "title": "Kakao Local 주소 변환 preview API 골격을 실제 외부 호출 없이 추가",
+      "role": "Worker Runner/Check Worker",
       "status": "pending"
     }
   ]

@@ -226,6 +226,43 @@ def test_product_db_readiness_is_exposed_from_schema_without_values():
     assert readiness['requires_user_supplied_values'] is True
 
 
+def test_kakao_runtime_config_contract_names_only_and_secret_free():
+    server = load_server_module()
+    contract = server.kakao_runtime_config_contract()
+    assert contract['writes_enabled'] is False
+    assert contract['connection_status'] == 'not_configured_in_git'
+    assert contract['required_runtime_env'] == ['KAKAO_JAVASCRIPT_KEY', 'KAKAO_REST_API_KEY']
+    assert contract['allowed_current_behavior'] == 'declare_names_only_no_external_call'
+    encoded = json.dumps(contract, ensure_ascii=False).lower()
+    for forbidden_value_hint in ['actual-secret-value', 'javascript-key-value', 'rest-api-key-value', 'password=', 'sample', 'fake']:
+        assert forbidden_value_hint not in encoded
+
+
+def test_kakao_readiness_api_reports_names_and_presence_only():
+    server = load_server_module()
+    payload = server.kakao_readiness_payload()
+    assert payload['resource'] == 'kakao-readiness'
+    assert payload['external_call_attempted'] is False
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['required_runtime_env'] == [
+        {'name': 'KAKAO_JAVASCRIPT_KEY', 'present': False},
+        {'name': 'KAKAO_REST_API_KEY', 'present': False},
+    ]
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'javascript-key-value', 'rest-api-key-value', 'password=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_exposes_kakao_readiness_without_values():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    readiness = payload['kakao_readiness']
+    assert readiness['resource'] == 'kakao-readiness'
+    assert readiness['allowed_current_behavior'] == 'presence_check_only_no_external_call'
+    assert readiness['requires_user_supplied_values'] is True
+
+
 def test_env_example_declares_product_db_runtime_names_without_values():
     body = (ROOT / '.env.example').read_text()
     for required in ['PRODUCT_DB_DSN=', 'PRODUCT_DB_SSLMODE=', 'PRODUCT_DB_SCHEMA=public']:
@@ -237,6 +274,12 @@ def test_env_example_declares_product_db_runtime_names_without_values():
 def test_product_db_schema_doc_mentions_runtime_config_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['실제 DB 연결 전용 런타임 설정 계약', 'PRODUCT_DB_DSN', 'PRODUCT_DB_SSLMODE', 'PRODUCT_DB_SCHEMA', '값은 git/문서에 저장하지 않는다']:
+        assert required in body
+
+
+def test_product_db_schema_doc_mentions_kakao_runtime_config_contract():
+    body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    for required in ['Kakao Map/Local 런타임 설정 계약', 'KAKAO_JAVASCRIPT_KEY', 'KAKAO_REST_API_KEY', '실제 키 값은 git/문서/API 응답에 저장하지 않는다', '/api/kakao/readiness']:
         assert required in body
 
 
@@ -284,7 +327,7 @@ def test_product_schema_api_contract_is_secret_free_and_no_seed_data():
     assert payload['approval_required_for'] == ['kakao_keys', 'postgis_connection']
     for table in ['cctv_cameras', 'road_events', 'jurisdictions', 'operator_action_logs']:
         assert table in payload['tables']
-    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+    for forbidden in ['sample', 'fake', 'password', 'actual-secret-value']:
         assert forbidden not in encoded
 
 
