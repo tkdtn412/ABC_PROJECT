@@ -87,6 +87,7 @@ def test_manager_reports_blocked_when_only_approval_work_remains(monkeypatch, tm
     manager = load_module(MANAGER_PATH, "manager_loop_blocked_under_test")
     monkeypatch.setattr(manager, "HARNESS_BACKLOG_PATH", tmp_path / "missing_static.json")
     monkeypatch.setattr(manager, "GENERATED_PLAN_BACKLOG_PATH", tmp_path / "missing_generated.json")
+    monkeypatch.setattr(manager, "refresh_dynamic_safe_backlog", lambda: [])
     completed_queue = [
         *[{"id": item["id"], "status": "done"} for item in manager.AUTOMATION_SEED_BACKLOG],
         *[{"id": item["id"], "status": "done"} for item in manager.load_continuous_safe_backlog()],

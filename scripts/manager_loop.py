@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import time
@@ -14,6 +15,7 @@ WORKER_QUEUE_PATH = RUNTIME / "worker_runner_queue.json"
 HARNESS_BACKLOG_PATH = ROOT / "사용자용_docs" / "processor_harness" / "autonomous_backlog.json"
 GENERATED_PLAN_BACKLOG_PATH = ROOT / "사용자용_docs" / "processor_harness" / "generated_plan_backlog.json"
 CONTINUOUS_SAFE_BACKLOG_PATH = ROOT / "사용자용_docs" / "processor_harness" / "continuous_safe_backlog.json"
+CONTINUOUS_BACKLOG_GENERATOR_PATH = ROOT / "scripts" / "continuous_backlog_generator.py"
 STATUS_PATH = RUNTIME / "manager_loop_status.json"
 PID_PATH = RUNTIME / "manager_loop.pid"
 LOG_PATH = ROOT / "logs" / "manager_loop.log"
@@ -234,6 +236,25 @@ def load_continuous_safe_backlog() -> list[dict[str, Any]]:
     return [dict(item) for item in CONTINUOUS_SAFE_BACKLOG]
 
 
+def refresh_dynamic_safe_backlog() -> list[str]:
+    if not CONTINUOUS_BACKLOG_GENERATOR_PATH.exists():
+        return []
+    try:
+        spec = importlib.util.spec_from_file_location("continuous_backlog_generator", CONTINUOUS_BACKLOG_GENERATOR_PATH)
+        if spec is None or spec.loader is None:
+            return []
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        added = module.refresh_continuous_backlog(CONTINUOUS_SAFE_BACKLOG_PATH)
+        ids = [str(item.get("id")) for item in added if isinstance(item, dict)]
+        if ids:
+            append_log(f"dynamic generator added tasks={ids}")
+        return ids
+    except Exception as exc:  # noqa: BLE001 - Manager must keep running and log exact generator failure
+        append_log(f"dynamic generator failed: {type(exc).__name__}: {exc}")
+        return []
+
+
 def ensure_automation_backlog(backlog: list[dict[str, Any]], queue: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if next_backlog(backlog) is not None:
         return backlog
@@ -247,6 +268,12 @@ def ensure_automation_backlog(backlog: list[dict[str, Any]], queue: list[dict[st
         if str(task.get("id")) not in known:
             backlog.append(dict(task))
             append_log(f"generated continuous safe task={task.get('id')} title={task.get('title')}")
+            return backlog
+    refresh_dynamic_safe_backlog()
+    for task in load_continuous_safe_backlog():
+        if str(task.get("id")) not in known:
+            backlog.append(dict(task))
+            append_log(f"generated dynamic safe task={task.get('id')} title={task.get('title')}")
             return backlog
     return backlog
 
