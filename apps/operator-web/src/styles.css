@@ -12,3 +12,10 @@ body { margin: 0; }
 .live-status strong { font-size: 20px; }
 .live-status small, .summary-card span { color: #dbeafe; }
 .summary-card { display: grid; grid-template-columns: 92px 1fr; gap: 8px 12px; margin: 16px 0; padding: 14px; border-radius: 14px; background: #0b1d33; }
+
+/* AUTO-PLANNED-MENU */
+.planned-menu { display: grid; gap: 10px; margin: 16px 0; }
+.planned-menu button { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; text-align: left; border: 1px solid #1d4ed8; border-radius: 12px; padding: 12px; background: #0b1d33; color: #e5f0ff; }
+.planned-menu button strong { font-size: 15px; }
+.planned-menu button span { color: #93c5fd; font-size: 12px; }
+.planned-menu button small { grid-column: 1 / -1; color: #cbd5e1; }
