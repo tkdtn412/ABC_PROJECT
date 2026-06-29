@@ -29,6 +29,28 @@ def dashboard_page(user):
     state=load_json(STATE_PATH,STATE_TEMPLATE); nodes=load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{kst_now()}</p><p>구현/검증/차단 상태를 구분해서 보여주는 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/외부 공개/secret/비용 작업은 승인 전 진행하지 않습니다.</p></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps(state.get('completed_tasks', []), ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify(d.state.completed_tasks||[],null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
 PRODUCT_RESOURCES={'cctv','events','action-logs','jurisdictions','reports','settings'}
+PRODUCT_TABLES={
+    'cctv_cameras':['id','operator_label','status','address_text','lat','lng','geom','created_at','updated_at'],
+    'cctv_stream_endpoints':['id','camera_id','transport','endpoint_ref','is_active','last_checked_at'],
+    'road_events':['id','camera_id','event_type','event_status','occurred_at','lat','lng','geom'],
+    'operator_action_logs':['id','event_id','operator_id','action_type','action_note','created_at'],
+    'jurisdictions':['id','name','region','address_text','lat','lng','geom','is_active'],
+    'jurisdiction_contacts':['id','jurisdiction_id','contact_label','phone_ref','priority_order','is_active'],
+    'report_requests':['id','report_type','period_start','period_end','created_by','created_at'],
+    'operator_settings':['id','operator_id','setting_key','setting_value','updated_at'],
+}
+def product_schema_payload():
+    return {
+        'schema_version':'0.4.0',
+        'data_policy':'real_user_entered_data_only',
+        'seed_policy':'no_product_seed_data',
+        'database':'postgresql_postgis',
+        'initial_state':'empty_database',
+        'infrastructure_required':True,
+        'approval_required_for':['kakao_keys','postgis_connection'],
+        'tables':PRODUCT_TABLES,
+        'updated_at_kst':kst_now(),
+    }
 def product_api_payload(resource):
     if resource not in PRODUCT_RESOURCES:
         return {'error':'unknown resource','items':[],'data_policy':'real_user_entered_data_only'}
@@ -53,6 +75,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/api/status'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json({'now_kst':kst_now(),'state':load_json(STATE_PATH,STATE_TEMPLATE),'runtime_nodes':load_json(RUNTIME_PATH,RUNTIME_TEMPLATE)}); return
+        if self.path.startswith('/api/product-schema'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            self.send_json(product_schema_payload()); return
         if self.path.startswith('/api/product/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             resource=self.path.split('/api/product/',1)[1].split('?',1)[0]

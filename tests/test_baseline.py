@@ -87,6 +87,42 @@ def test_product_api_skeleton_returns_empty_real_data_only():
         assert 'fake' not in encoded
 
 
+def test_product_db_schema_doc_defines_empty_real_data_contract():
+    doc_path = ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md'
+    assert doc_path.exists()
+    body = doc_path.read_text()
+    for table in [
+        'cctv_cameras',
+        'cctv_stream_endpoints',
+        'road_events',
+        'operator_action_logs',
+        'jurisdictions',
+        'jurisdiction_contacts',
+        'report_requests',
+        'operator_settings',
+    ]:
+        assert table in body
+    for required in ['PostGIS', 'lat', 'lng', 'geom', '빈 DB', '제품 DB에 INSERT 금지']:
+        assert required in body
+    lowered = body.lower()
+    assert 'sample' not in lowered
+    assert 'fake' not in lowered
+
+
+def test_product_schema_api_contract_is_secret_free_and_no_seed_data():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    assert payload['data_policy'] == 'real_user_entered_data_only'
+    assert payload['seed_policy'] == 'no_product_seed_data'
+    assert payload['infrastructure_required'] is True
+    assert payload['approval_required_for'] == ['kakao_keys', 'postgis_connection']
+    for table in ['cctv_cameras', 'road_events', 'jurisdictions', 'operator_action_logs']:
+        assert table in payload['tables']
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
 def test_login_default_dashboard_remains_work_status_page():
     server = load_server_module()
     body = server.dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})
