@@ -228,6 +228,12 @@
       "title": "로그인/권한 정책 API/화면 안내 골격 추가 - secret/제품 DB 쓰기 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-login-db-provisioning-safe-001",
+      "title": "사원 로그인 DB 초기화/검증을 비밀번호 원문 미출력·미저장 PBKDF2 hash 방식으로 보강",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

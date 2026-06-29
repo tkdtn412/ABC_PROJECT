@@ -18,8 +18,13 @@ def verify_user(employee_id,password):
     if not DB_PATH.exists(): return None
     conn=sqlite3.connect(DB_PATH); conn.row_factory=sqlite3.Row
     row=conn.execute('SELECT * FROM employee_accounts WHERE employee_id=? AND is_active=1',(employee_id,)).fetchone()
+    conn.close()
     if not row: return None
-    digest=hashlib.sha256((row['salt']+password).encode()).hexdigest()
+    columns=set(row.keys())
+    if 'hash_algorithm' in columns and row['hash_algorithm']=='pbkdf2_sha256':
+        digest=hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), bytes.fromhex(row['salt']), int(row['hash_iterations'])).hex()
+    else:
+        digest=hashlib.sha256((row['salt']+password).encode()).hexdigest()
     return dict(row) if secrets.compare_digest(digest,row['password_hash']) else None
 CSS='''body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0b1020;color:#eef3ff}header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;background:#121a32;border-bottom:1px solid #263250}header div{display:flex;gap:16px;flex-wrap:wrap;align-items:center}nav{display:flex;gap:10px;flex-wrap:wrap}nav a{padding:8px 10px;border:1px solid #334263;border-radius:999px;text-decoration:none}a{color:#8bd3ff}.login{max-width:430px;margin:10vh auto;background:#121a32;padding:28px;border:1px solid #263250;border-radius:18px}label{display:block;margin:14px 0}input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #41506f;background:#0b1020;color:#fff}button{width:100%;padding:12px;border:0;border-radius:10px;background:#39b5ff;color:#001528;font-weight:700}.error{color:#ff9a9a}.hero{padding:28px 24px;background:linear-gradient(135deg,#142147,#152f30)}main{max-width:1180px;margin:0 auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;padding:24px}article{background:#121a32;border:1px solid #263250;border-radius:16px;padding:18px}.empty{border:1px dashed #51617f;background:#0d1428;color:#cbd7ef;border-radius:14px;padding:16px}pre{white-space:pre-wrap;word-break:break-word;background:#080d1c;padding:12px;border-radius:10px;max-height:360px;overflow:auto}h1,h2{margin-top:0}'''
 def login_page(error=''):

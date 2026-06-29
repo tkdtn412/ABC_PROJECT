@@ -1516,3 +1516,66 @@ def test_product_db_readme_mentions_auth_policy_without_product_rows():
     body = (ROOT / 'product_db' / 'README.md').read_text()
     for required in ['로그인/권한 정책 현재 범위', '/api/auth/policy', '회원가입과 외부 로그인은 비활성', '제품 DB 행을 만들거나 수정하지 않는다', 'secret 값을 반환하지 않는다']:
         assert required in body
+
+
+def test_init_login_db_hashes_password_without_printing_or_storing_plaintext():
+    import tempfile
+    spec = importlib.util.spec_from_file_location('init_login_db', ROOT / 'scripts/init_login_db.py')
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / 'auth.db'
+        result = module.upsert_employee(db_path, 'operator-real', 'do-not-print-this-password', 'operator', '실제 관제사')
+        assert result['employee_id'] == 'operator-real'
+        conn = module.sqlite3.connect(db_path)
+        conn.row_factory = module.sqlite3.Row
+        row = conn.execute('SELECT * FROM employee_accounts WHERE employee_id=?', ('operator-real',)).fetchone()
+        conn.close()
+    assert row is not None
+    assert row['password_hash'] != 'do-not-print-this-password'
+    assert row['salt'] != 'do-not-print-this-password'
+    assert row['hash_algorithm'] == 'pbkdf2_sha256'
+    assert row['hash_iterations'] == module.PBKDF2_ITERATIONS
+    assert module.verify_password('do-not-print-this-password', row['salt'], row['password_hash']) is True
+    assert module.verify_password('wrong-password', row['salt'], row['password_hash']) is False
+    encoded = ''.join(str(row[key]) for key in row.keys())
+    assert 'do-not-print-this-password' not in encoded
+
+
+def test_init_login_db_account_can_log_in_through_dashboard_verify_user():
+    import tempfile
+    init_spec = importlib.util.spec_from_file_location('init_login_db', ROOT / 'scripts/init_login_db.py')
+    assert init_spec is not None
+    init_module = importlib.util.module_from_spec(init_spec)
+    assert init_spec.loader is not None
+    init_spec.loader.exec_module(init_module)
+    server = load_server_module()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / 'auth.db'
+        init_module.upsert_employee(db_path, 'operator-login', 'login-password-not-printed', 'supervisor', '로그인 담당자')
+        old_db_path = server.DB_PATH
+        server.DB_PATH = db_path
+        try:
+            user = server.verify_user('operator-login', 'login-password-not-printed')
+            wrong = server.verify_user('operator-login', 'wrong-password')
+        finally:
+            server.DB_PATH = old_db_path
+    assert user is not None
+    assert user['employee_id'] == 'operator-login'
+    assert user['role'] == 'supervisor'
+    assert wrong is None
+
+
+def test_init_login_db_script_has_no_embedded_static_account_hash_or_plaintext_secret():
+    body = (ROOT / 'scripts' / 'init_login_db.py').read_text().lower()
+    for forbidden in [
+        '2445c07ef531a9f4fa7a2644c1a70bf6b608aa48e8d90d532f3ac15bbb5ff807',
+        '329547c7a4d693bb0d3d5cf15e5ef877',
+        'delete from employee_accounts',
+        'password=',
+        'actual-secret-value',
+        'private_key=',
+    ]:
+        assert forbidden not in body

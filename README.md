@@ -10,11 +10,13 @@
 
 ## 빠른 실행
 ```bash
+# 비밀번호는 화면/문서에 남기지 말고 프롬프트 또는 stdin으로만 입력합니다.
 python3 scripts/init_login_db.py
+# 자동화 환경 예: printf '%s\n' "$INITIAL_EMPLOYEE_PASSWORD" | python3 scripts/init_login_db.py --password-stdin
 python3 apps/ops_dashboard/server.py --host 0.0.0.0 --port 8000
 ```
 
 ## 비밀값
-실제 키/비밀번호는 `.env.local`, `data/auth.db`, `harness/state.json`, `harness/runtime_nodes.json` 등 local/runtime 파일에만 둡니다. GitHub에는 올리지 않습니다.
+실제 키/비밀번호는 `.env.local`, `data/auth.db`, `harness/state.json`, `harness/runtime_nodes.json` 등 local/runtime 파일에만 둡니다. GitHub에는 올리지 않습니다. 로그인 DB 초기화 스크립트는 비밀번호 원문을 출력하거나 저장하지 않고 PBKDF2 hash와 salt만 local DB에 저장합니다.
 
 작성 기준: 2026-06-30 03:12:45 KST
