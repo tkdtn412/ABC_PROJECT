@@ -56,6 +56,8 @@
 - 현재 응답은 `network_attempted: false`, `camera_attempted: false`, `sender_started: false`, `raw_video_storage_enabled: false`이며 런타임 설정 이름만 확인한다.
 - `/api/product/webrtc-session-preview`는 실시간 연결 세션 preview API 계약이며 연결 대상 CCTV, 중계 방 식별자, 확인 방식만 검증한다.
 - 세션 preview도 `network_attempted: false`, `sender_started: false`, `raw_video_storage_enabled: false`이며 제품 DB에 연결 세션을 만들지 않는다.
+- `/api/product/live-view-quality-gate`는 실시간 영상 품질 확인 기준 API 계약이며 실제 카메라 품질 확인 전 통과/목표 기준만 제공한다.
+- 품질 기준 응답은 `video_pass_fps: 25`, `video_target_fps: 30`, `camera_attempted: false`, `gpu_attempted: false`, `raw_video_storage_enabled: false`이며 실제 카메라/GPU를 실행하지 않는다.
 - `/api/product/camera-connection-preview` 계약은 연결 대상 CCTV, 연결 참조, 방식, 표시명만 검증한다.
 - 연결 확인 preview도 `external_call_attempted: false`, `raw_video_storage_enabled: false`이며 실제 sender 호출이나 제품 DB 쓰기를 하지 않는다.
 - 실제 영상 보기는 실제 CCTV 등록, 승인된 카메라 sender, 관제사 확인 후 별도 범위에서 켠다.

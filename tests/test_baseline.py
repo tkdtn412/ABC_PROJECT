@@ -2072,3 +2072,55 @@ def test_product_db_docs_mention_webrtc_session_preview_contract():
     for body in [schema_doc, readme]:
         for required in ['/api/product/webrtc-session-preview', '실시간 연결 세션 preview API 계약', 'network_attempted: false', 'sender_started: false', 'raw_video_storage_enabled: false', '제품 DB에 연결 세션을 만들지 않는다']:
             assert required in body
+
+
+def test_live_view_quality_gate_contract_declares_thresholds_without_camera_or_gpu():
+    server = load_server_module()
+    payload = server.product_api_payload('live-view-quality-gate')
+    contract = payload['quality_gate_contract']
+    assert payload['resource'] == 'live-view-quality-gate'
+    assert payload['items'] == []
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['network_attempted'] is False
+    assert payload['camera_attempted'] is False
+    assert payload['sender_started'] is False
+    assert payload['gpu_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert contract['video_pass_fps'] == 25
+    assert contract['video_target_fps'] == 30
+    assert contract['input_resolution'] == '1920x1080'
+    assert contract['duplicate_frame_target'] == 0
+    assert contract['latency_target_ms'] == 100
+    assert contract['real_gate_status'] == 'not_attempted'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual-secret-value', 'password=', 'api_key=', 'private_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_exposes_live_view_quality_gate_contract():
+    server = load_server_module()
+    payload = server.product_schema_payload()
+    contract = payload['live_view_quality_gate_contract']
+    assert contract['camera_attempted'] is False
+    assert contract['gpu_attempted'] is False
+    assert contract['raw_video_storage_enabled'] is False
+    assert contract['allowed_current_behavior'] == 'declare_acceptance_thresholds_only_no_camera_no_network_no_gpu'
+
+
+def test_operator_product_page_includes_live_view_quality_gate_empty_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['영상 품질 확인 기준', '실제 카메라 품질 확인은 아직 실행하지 않았습니다.', '통과 기준 25fps / 목표 30fps', '1920×1080 입력 유지']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
+def test_product_db_docs_mention_live_view_quality_gate_contract():
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for body in [schema_doc, readme]:
+        for required in ['/api/product/live-view-quality-gate', '실시간 영상 품질 확인 기준 API 계약', 'video_pass_fps: 25', 'video_target_fps: 30', 'camera_attempted: false', 'gpu_attempted: false', 'raw_video_storage_enabled: false']:
+            assert required in body
