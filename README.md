@@ -13,6 +13,8 @@
 # 비밀번호는 화면/문서에 남기지 말고 프롬프트 또는 stdin으로만 입력합니다.
 python3 scripts/init_login_db.py
 # 자동화 환경 예: printf '%s\n' "$INITIAL_EMPLOYEE_PASSWORD" | python3 scripts/init_login_db.py --password-stdin
+# 등록된 사원 계정/접속 주소 확인. 비밀번호/hash/salt 값은 출력하지 않습니다.
+python3 scripts/show_login_accounts.py
 python3 apps/ops_dashboard/server.py --host 0.0.0.0 --port 8000
 ```
 

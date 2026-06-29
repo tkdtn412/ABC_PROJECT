@@ -1663,3 +1663,54 @@ def test_init_login_db_script_has_no_embedded_static_account_hash_or_plaintext_s
         'private_key=',
     ]:
         assert forbidden not in body
+
+
+def test_show_login_accounts_lists_safe_account_status_only():
+    import tempfile
+    init_spec = importlib.util.spec_from_file_location('init_login_db', ROOT / 'scripts/init_login_db.py')
+    assert init_spec is not None
+    init_module = importlib.util.module_from_spec(init_spec)
+    assert init_spec.loader is not None
+    init_spec.loader.exec_module(init_module)
+    show_spec = importlib.util.spec_from_file_location('show_login_accounts', ROOT / 'scripts/show_login_accounts.py')
+    assert show_spec is not None
+    show_module = importlib.util.module_from_spec(show_spec)
+    assert show_spec.loader is not None
+    show_spec.loader.exec_module(show_module)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / 'auth.db'
+        init_module.upsert_employee(db_path, 'operator-visible', 'never-return-this-password', 'operator', '조회 담당자')
+        payload = show_module.list_accounts(db_path)
+    assert payload['account_count'] == 1
+    assert payload['accounts'] == [{
+        'employee_id': 'operator-visible',
+        'role': 'operator',
+        'display_name': '조회 담당자',
+        'is_active': 1,
+        'created_at_kst': payload['accounts'][0]['created_at_kst'],
+        'updated_at_kst': payload['accounts'][0]['updated_at_kst'],
+    }]
+    assert payload['returns_secret_values'] is False
+    assert payload['password_plaintext_returned'] is False
+    assert payload['password_hash_returned'] is False
+    assert payload['salt_returned'] is False
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['never-return-this-password', 'actual-secret-value', 'api_key', 'private_key']:
+        assert forbidden not in encoded
+
+
+def test_show_login_accounts_text_includes_url_and_no_secret_values():
+    import tempfile
+    show_spec = importlib.util.spec_from_file_location('show_login_accounts', ROOT / 'scripts/show_login_accounts.py')
+    assert show_spec is not None
+    show_module = importlib.util.module_from_spec(show_spec)
+    assert show_spec.loader is not None
+    show_spec.loader.exec_module(show_module)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        payload = show_module.list_accounts(Path(tmpdir) / 'missing-auth.db')
+    body = show_module.format_text(payload, 'http://127.0.0.1:8000')
+    assert '접속 주소: http://127.0.0.1:8000' in body
+    assert '등록 계정 수: 0' in body
+    assert '비밀번호/해시/salt 출력: 없음' in body
+    for forbidden in ['actual-secret-value', 'api_key', 'private_key']:
+        assert forbidden not in body.lower()

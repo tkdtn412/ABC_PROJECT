@@ -113,12 +113,14 @@
 - `/api/auth/policy`는 로그인 후 접근 가능한 정책 상태 계약이다.
 - `/api/auth/session`은 현재 로그인 사원 확인 계약이다.
 - `/logout`은 현재 사원 세션 종료 경로이며 쿠키 만료와 서버 메모리 세션 토큰 제거만 수행한다.
+- `scripts/show_login_accounts.py`는 로컬 로그인 DB에 등록된 사원 아이디/표시명/권한/활성 상태와 접속 주소만 확인한다.
 - 회원가입과 외부 로그인은 비활성 상태다.
 - 계정은 사전 등록된 사원 계정만 사용하고 비밀번호 원문 저장은 허용하지 않는다.
 - 현재 응답은 제품 DB 행을 만들거나 수정하지 않는다.
 - secret 값을 반환하지 않는다.
 - `/api/auth/session`은 비밀번호/API key/secret 값을 반환하지 않는다.
 - `/logout`은 비밀번호/API key/secret 값을 반환하지 않는다.
+- `scripts/show_login_accounts.py`도 비밀번호/hash/salt/API key/secret 값을 반환하지 않는다.
 
 ## 운영 원칙
 
