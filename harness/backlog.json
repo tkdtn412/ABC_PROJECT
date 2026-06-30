@@ -342,6 +342,12 @@
       "title": "이벤트 관할 이관 저장 API 비활성 계약 골격 추가 - 실제 이벤트 행 수정/조치 로그 생성 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-events-review-note-save-disabled-contract-001",
+      "title": "이벤트 검토 메모 저장 API 비활성 계약 골격 추가 - 실제 이벤트 행 수정/조치 로그 생성 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

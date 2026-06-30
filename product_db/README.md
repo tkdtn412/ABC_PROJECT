@@ -79,6 +79,10 @@
 - 상태 변경은 `writes_enabled: false`, `updates_product_row: false`이며 실제 이벤트 행을 수정하지 않는다.
 - `/api/product/events-assignment-save` 계약은 `event_id`, `assignee_operator_id`, `assigned_by`, 선택 관할/메모 입력 검증만 수행한다.
 - 담당 배정은 `writes_enabled: false`, `updates_product_row: false`이며 담당 배정이나 조치 기록을 저장하지 않는다.
+- `/api/product/events-escalation-save` 계약은 `event_id`, `escalation_target`, `requested_by`, 선택 이관 메모 입력 검증만 수행한다.
+- 관할 이관은 `writes_enabled: false`, `updates_product_row: false`이며 이벤트 행이나 조치 기록을 저장하지 않는다.
+- `/api/product/events-review-note-save`는 이벤트 검토 메모 저장 API 비활성 계약이며 `event_id`, `reviewed_by`, `review_note`, 선택 검토 상태 입력 형태만 검증한다.
+- 검토 메모도 `writes_enabled: false`, `updates_product_row: false`이며 이벤트 행을 수정하거나 조치 기록을 만들지 않는다.
 - `/api/product/events-detail` 계약은 `event_id` 조회값만 검증하고 `item: null`, `found: false`를 반환한다.
 - 상세 확인은 `reads_product_row: false`이며 실제 이벤트 행을 조회하거나 만들지 않는다.
 - 실제 이벤트 수신/저장은 카메라 sender, 분석 파이프라인, 제품 DB 연결이 준비된 뒤 별도 승인 범위에서 켠다.
