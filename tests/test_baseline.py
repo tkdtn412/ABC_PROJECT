@@ -2800,3 +2800,42 @@ def test_schema_operator_page_and_docs_expose_event_statistics_without_internal_
     for doc in [schema_doc, readme]:
         for required in ['/api/product/event-statistics', '이벤트 통계 API 계약', 'reads_product_row: false', 'gpu_attempted: false', '실제 이벤트 수신 전에는 통계가 모두 0']:
             assert required in doc
+
+def test_action_log_statistics_empty_contract_returns_zero_counts_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('action-log-statistics')
+    contract = payload['statistics_contract']
+    assert payload['resource'] == 'action-log-statistics'
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['statistics'] == {
+        'report': 0,
+        'alternate_jurisdiction': 0,
+        'dismissed': 0,
+        'hold': 0,
+        'resolved': 0,
+    }
+    assert contract['allowed_current_behavior'] == 'return_zero_action_statistics_only_no_product_db_read_or_write'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual' + '-secret-value', 'pass' + 'word=', 'api' + '_key=', 'private' + '_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_schema_operator_page_and_docs_expose_action_log_statistics_without_internal_terms():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    assert schema['action_log_statistics_contract']['reads_product_row'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['조치 통계 준비', '신고 0', '대체관할 0', '오탐 0', '보류 0', '해결 0', '실제 조치 기록 생성 전에는 통계가 모두 0입니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/action-log-statistics', '조치 로그 통계 API 계약', 'reads_product_row: false', '실제 조치 기록 생성 전에는 통계가 모두 0']:
+            assert required in doc
