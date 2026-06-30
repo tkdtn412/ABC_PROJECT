@@ -2348,10 +2348,34 @@ def operator_api(section):
         cctv=operator_list('cctv'); events=operator_list('event')
         markers=[{'id':x['id'],'label':x['title'],'lat':x.get('lat'),'lng':x.get('lng'),'status':x.get('status'),'kind':x.get('kind')} for x in cctv+events if x.get('lat') is not None and x.get('lng') is not None]
         return {'resource':'operator-map','items':markers,'map_provider':'kakao_if_key_configured_else_local_coordinates','external_call_attempted':False,'updated_at_kst':kst_now()}
+    if section=='summary':
+        return operator_summary()
     if section not in OPERATOR_FEATURES:
         return {'error':'unknown operator section','section':section}
     spec=OPERATOR_FEATURES[section]
     return {'resource':'operator-'+section,'items':operator_list(spec['kind']),'writes_enabled':True,'reads_product_row':True,'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
+
+
+def operator_summary():
+    cctv=operator_list('cctv')
+    events=operator_list('event')
+    actions=operator_list('action-log')
+    jurisdictions=operator_list('jurisdiction')
+    reports=operator_list('report')
+    settings=operator_list('setting')
+    summary={
+        'registered_cctv_count':len(cctv),
+        'active_cctv_count':sum(1 for item in cctv if item.get('status')=='active'),
+        'offline_cctv_count':sum(1 for item in cctv if item.get('status')=='offline'),
+        'inactive_cctv_count':sum(1 for item in cctv if item.get('status')=='inactive'),
+        'event_count':len(events),
+        'open_event_count':sum(1 for item in events if item.get('status') in ('open','pending','review')),
+        'action_count':len(actions),
+        'jurisdiction_count':len(jurisdictions),
+        'report_count':len(reports),
+        'setting_count':len(settings),
+    }
+    return {'resource':'operator-summary','summary':summary,'writes_enabled':False,'reads_product_row':True,'data_policy':'real_user_entered_data_only','seed_product_data_inserted':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
 
 def operator_geocode(params):
     address=str(params.get('address_text','')).strip()
@@ -2416,8 +2440,10 @@ def operator_shell(user, title, body):
     return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD {title}</title><style>{css}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {user}</span></div><nav><a href="/operator/product">메뉴</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>{title}</h1><p>메뉴를 눌러 필요한 화면으로 들어가는 구조입니다. 한 창에 모든 기능을 펼치지 않습니다.</p></section><nav aria-label="관제 메뉴">{nav}</nav>{body}</main></body></html>'.format(title=html.escape(title), css=CSS, user=html.escape(user['display_name']), nav=nav, body=body)
 
 def operator_product_menu_page(user):
+    summary=operator_summary()['summary']
+    summary_card='<article><h2>운영 요약</h2><div class="empty">등록 CCTV {cctv}<br>정상 CCTV {active}<br>진행 중 이벤트 {open_events}<br>조치 로그 {actions}<br>관할/연락처 {jurisdictions}<br>보고서 {reports}</div></article>'.format(cctv=summary['registered_cctv_count'], active=summary['active_cctv_count'], open_events=summary['open_event_count'], actions=summary['action_count'], jurisdictions=summary['jurisdiction_count'], reports=summary['report_count'])
     cards=''.join('<article><h2><a href="/operator/product/{0}">{1}</a></h2><div class="empty">{2}</div></article>'.format(slug,label,desc) for slug,label,desc in PRODUCT_SECTION_LINKS)
-    return operator_shell(user, '관제 메뉴', '<section class="grid" aria-label="관제 메뉴">'+cards+'</section>')
+    return operator_shell(user, '관제 메뉴', '<section class="grid" aria-label="관제 메뉴">'+summary_card+cards+'</section>')
 
 def operator_product_section_page(user, section):
     labels={slug:label for slug,label,_ in PRODUCT_SECTION_LINKS}

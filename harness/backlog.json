@@ -420,6 +420,12 @@
       "title": "보고서 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/파일 생성 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "operator-summary-real-counts-001",
+      "title": "관제 메뉴에 실제 입력 데이터 기반 운영 요약 카운트/API 표시",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

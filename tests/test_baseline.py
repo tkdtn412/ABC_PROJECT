@@ -1308,6 +1308,50 @@ def test_operator_cctv_section_exposes_edit_and_delete_forms_without_internal_te
         assert forbidden not in body
 
 
+def test_operator_summary_counts_real_user_entered_rows_only(tmp_path=None):
+    import tempfile
+    server = load_server_module()
+    with tempfile.TemporaryDirectory() as td:
+        server.PRODUCT_DB_PATH = Path(td) / 'operator-product.db'
+        server.operator_save('cctv', {
+            'operator_label': '정문 CCTV',
+            'address_text': '충청 실제 주소',
+            'location_note': '교차로 북측',
+            'lat': '36.5',
+            'lng': '127.3',
+            'source_ref': 'runtime-camera-ref',
+            'status': 'active',
+        })
+        server.operator_save('events', {
+            'title': '실제 접수 이벤트',
+            'event_type': 'obstacle',
+            'event_status': 'open',
+            'address_text': '충청 실제 주소',
+            'operator_note': '관제사가 입력한 이벤트',
+        })
+        server.operator_save('action-logs', {
+            'title': '실제 조치',
+            'action_type': 'report',
+            'operator_note': '관제사가 입력한 조치',
+            'status': 'resolved',
+        })
+        payload = server.operator_summary()
+        body = server.operator_product_menu_page({'display_name': '관제 사용자'})
+    assert payload['resource'] == 'operator-summary'
+    assert payload['data_policy'] == 'real_user_entered_data_only'
+    assert payload['seed_product_data_inserted'] is False
+    assert payload['summary']['registered_cctv_count'] == 1
+    assert payload['summary']['active_cctv_count'] == 1
+    assert payload['summary']['event_count'] == 1
+    assert payload['summary']['open_event_count'] == 1
+    assert payload['summary']['action_count'] == 1
+    for required in ['운영 요약', '등록 CCTV 1', '진행 중 이벤트 1', '조치 로그 1']:
+        assert required in body
+    encoded = json.dumps(payload, ensure_ascii=False).lower() + body.lower()
+    for forbidden in ['worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
 def test_operator_product_page_includes_cctv_edit_deactivate_skeleton_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
