@@ -135,6 +135,8 @@
 - 관제 화면에는 실제 보고서가 없을 때 보고서 상세 확인 준비 문구를 표시한다.
 - `/api/product/reports-detail` 계약은 `report_id` 조회값만 검증하고 `item: null`, `found: false`를 반환한다.
 - 상세 확인은 `reads_product_row: false`이며 실제 보고서 행을 조회하거나 만들지 않는다.
+- `/api/product/report-statistics`는 보고서 통계 API 계약이며 실제 보고서 생성 전에는 통계가 모두 0이다.
+- 보고서 통계는 `reads_product_row: false`, `export_file_created: false`이며 제품 DB 조회와 파일 생성을 하지 않는다.
 - `/api/product/reports-request-save` 계약은 보고서 유형, 기간, 요청자 입력 검증만 수행하고 제품 DB 보고서 요청 행을 만들지 않는다.
 - `/api/product/reports-export-request`는 보고서 내보내기 요청 API 비활성 계약이며 보고서 식별자, 내보내기 형식, 요청자 입력만 검증한다.
 - 내보내기 요청도 `reads_product_row: false`, `export_file_created: false`이며 제품 DB 행을 조회하거나 파일을 만들지 않는다.

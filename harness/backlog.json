@@ -414,6 +414,12 @@
       "title": "로컬 로그인 DB 백업 파일 git 추적 방지 규칙과 검증 추가",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-report-statistics-empty-contract-001",
+      "title": "보고서 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/파일 생성 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

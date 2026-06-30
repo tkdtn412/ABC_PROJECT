@@ -2923,6 +2923,49 @@ def test_schema_operator_page_and_docs_expose_action_log_statistics_without_inte
         for required in ['/api/product/action-log-statistics', '조치 로그 통계 API 계약', 'reads_product_row: false', '실제 조치 기록 생성 전에는 통계가 모두 0']:
             assert required in doc
 
+
+def test_report_statistics_empty_contract_returns_zero_counts_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('report-statistics')
+    contract = payload['statistics_contract']
+    assert payload['resource'] == 'report-statistics'
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['statistics'] == {
+        'daily': 0,
+        'weekly': 0,
+        'monthly': 0,
+        'requested': 0,
+        'ready': 0,
+        'exported': 0,
+    }
+    assert contract['allowed_current_behavior'] == 'return_zero_report_statistics_only_no_product_db_read_or_write_no_file_create'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual' + '-secret-value', 'pass' + 'word=', 'api' + '_key=', 'private' + '_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_schema_operator_page_and_docs_expose_report_statistics_without_internal_terms():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    assert schema['report_statistics_contract']['reads_product_row'] is False
+    assert schema['report_statistics_contract']['export_file_created'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['보고서 통계 준비', '일간 0', '주간 0', '월간 0', '요청 0', '완료 0', '내보내기 0', '실제 보고서 생성 전에는 통계가 모두 0입니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/report-statistics', '보고서 통계 API 계약', 'reads_product_row: false', 'export_file_created: false', '실제 보고서 생성 전에는 통계가 모두 0']:
+            assert required in doc
+
+
 def test_operator_screen_is_operator_first_and_usage_is_separate_md():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
@@ -2949,3 +2992,31 @@ def test_operator_screen_is_operator_first_and_usage_is_separate_md():
         '아직 관제사가 직접 못 하는 부분',
     ]:
         assert required in guide
+
+
+def test_ops_dashboard_exposes_real_implementation_status_fields():
+    server = load_server_module()
+    payload = server.ops_status_payload()
+    assert 'headline' in payload
+    assert 'active_process_count' in payload
+    assert 'last_completed' in payload
+    body = server.dashboard_page({'display_name': '관리자', 'role': 'admin'})
+    for required in ['지금 실제로 하는 일', '최근 완료', '작업자 상태', 'GPU/실제 카메라/비용/외부 공개가 필요하면 즉시 요청']:
+        assert required in body
+    for required in ['headline', 'active_process_count', 'last_completed', 'daemon_cycle']:
+        assert required in payload
+
+
+def test_daemon_prompt_forbids_skeleton_only_and_requests_gpu_camera_immediately():
+    prompt = (ROOT / 'scripts' / 'abc_safe_impl_daemon_prompt.md').read_text()
+    assert '계약/빈 골격만 반복하지 말고' in prompt
+    assert '사용자 화면에서 보이는 실제 동작' in prompt
+    assert 'GPU/카메라/비용/외부 공개가 필요하면 즉시 요청' in prompt
+    assert '실제 입력/저장/조회/수정/삭제 단위로 구현' in prompt
+
+
+def test_agents_records_current_user_approval_without_fake_data_or_secret_leak():
+    body = (ROOT / 'AGENTS.md').read_text()
+    assert 'Current user approval (2026-06-30 KST)' in body
+    assert 'Local product DB CRUD' in body
+    assert 'Fake/sample product rows, secrets in git, and raw video storage remain forbidden' in body
