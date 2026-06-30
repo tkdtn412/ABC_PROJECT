@@ -89,6 +89,7 @@ def test_runtime_files_are_ignored():
     assert 'harness/state.json' in gi
     assert 'harness/runtime_nodes.json' in gi
     assert '.env.*' in gi
+    assert 'data/*.db.bak.*' in gi
     assert 'data/initial_login.txt' in gi
 
 

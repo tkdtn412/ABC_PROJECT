@@ -10,6 +10,7 @@ id_rsa*
 harness/state.json
 harness/runtime_nodes.json
 data/*.db
+data/*.db.bak.*
 data/*.sqlite
 data/initial_login.txt
 runtime/

@@ -408,6 +408,12 @@
       "title": "관할 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/쓰기 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "runtime-secret-backup-ignore-001",
+      "title": "로컬 로그인 DB 백업 파일 git 추적 방지 규칙과 검증 추가",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
