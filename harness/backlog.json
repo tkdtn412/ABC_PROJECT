@@ -330,6 +330,12 @@
       "title": "이벤트 클립 요청 저장 API 비활성 계약 골격 추가 - 원본 영상/클립 저장/제품 DB 쓰기 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-events-assignment-save-disabled-contract-001",
+      "title": "이벤트 담당 배정 저장 API 비활성 계약 골격 추가 - 실제 이벤트 행 수정/조치 로그 생성 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
