@@ -27,6 +27,7 @@ logs/
 *.mkv
 
 # Python / Node
+.venv/
 __pycache__/
 *.pyc
 .pytest_cache/

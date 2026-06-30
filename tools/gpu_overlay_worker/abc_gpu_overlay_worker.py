@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""ABC ROAD CCTV GPU overlay worker.
+
+Runs on the GPU server when approved. It receives JPEG frames from the camera
+notebook sender, performs the analysis/overlay step, and forwards the processed
+overlay packet to the CPU dashboard. It never writes raw video to disk.
+"""
+import argparse
+import base64
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+raw_video_storage_enabled = False
+
+try:
+    import cv2  # type: ignore
+    import numpy as np  # type: ignore
+except Exception:  # pragma: no cover - optional runtime acceleration
+    cv2 = None
+    np = None
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _safe_text(value, limit=160):
+    return str(value or '').strip()[:limit]
+
+
+def _overlay_jpeg(jpeg_base64, camera_id, frame_id, gpu_node_id):
+    """Return an overlay JPEG base64 string.
+
+    If OpenCV/numpy are unavailable or the frame cannot be decoded, forward the
+    original JPEG bytes as the overlay payload and mark analysis as model-not-loaded.
+    This keeps the transport path testable before the paid GPU server/model is opened.
+    """
+    if not jpeg_base64:
+        return ''
+    if cv2 is None or np is None:
+        return jpeg_base64
+    try:
+        raw = base64.b64decode(jpeg_base64, validate=False)
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if frame is None:
+            return jpeg_base64
+        label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id}"
+        cv2.rectangle(frame, (12, 12), (min(frame.shape[1] - 1, 760), 58), (0, 0, 0), -1)
+        cv2.putText(frame, label, (22, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (57, 181, 255), 2, cv2.LINE_AA)
+        ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        if ok:
+            return base64.b64encode(bytes(buf)).decode('ascii')
+    except Exception:
+        return jpeg_base64
+    return jpeg_base64
+
+
+def build_overlay_packet(frame_packet, gpu_node_id):
+    camera_id = _safe_text(frame_packet.get('camera_id'), 120)
+    frame_id = _safe_text(frame_packet.get('frame_id') or f"frame-{_now_ms()}", 120)
+    source_node_id = _safe_text(frame_packet.get('source_node_id'), 120)
+    jpeg_base64 = str(frame_packet.get('jpeg_base64') or '')
+    metrics = dict(frame_packet.get('metrics') or {})
+    return {
+        'camera_id': camera_id,
+        'frame_id': frame_id,
+        'source_node_id': source_node_id,
+        'gpu_node_id': _safe_text(gpu_node_id, 120),
+        'overlay_jpeg_base64': _overlay_jpeg(jpeg_base64, camera_id, frame_id, gpu_node_id),
+        'analysis': {
+            'detections': [],
+            'model_status': 'not_loaded_until_gpu_open',
+            'overlay_generated': bool(jpeg_base64),
+        },
+        'metrics': metrics,
+        'raw_video_storage_enabled': raw_video_storage_enabled,
+        'processed_at_epoch_ms': _now_ms(),
+    }
+
+
+def forward_to_cpu_dashboard(packet, forward_url, token='', timeout=5):
+    body = json.dumps(packet, ensure_ascii=False).encode('utf-8')
+    req = urllib.request.Request(forward_url, data=body, method='POST')
+    req.add_header('Content-Type', 'application/json; charset=utf-8')
+    if token:
+        req.add_header('Authorization', f'Bearer {token}')
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        data = res.read().decode('utf-8')
+    try:
+        return json.loads(data)
+    except json.JSONDecodeError:
+        return {'ok': True, 'status_text': data[:200]}
+
+
+def process_camera_frame(frame_packet, gpu_node_id, forwarder):
+    packet = build_overlay_packet(frame_packet, gpu_node_id)
+    result = forwarder(packet)
+    return {
+        'processed': True,
+        'forward_result': result,
+        'raw_video_storage_enabled': raw_video_storage_enabled,
+        'packet': packet,
+    }
+
+
+def build_webrtc_overlay_session(offer, gpu_node_id):
+    room_id = _safe_text(offer.get('room_id') or f"room-{_now_ms()}", 120)
+    camera_id = _safe_text(offer.get('camera_id'), 120)
+    source_node_id = _safe_text(offer.get('source_node_id'), 120)
+    return {
+        'transport': 'webrtc',
+        'camera_id': camera_id,
+        'room_id': room_id,
+        'source_node_id': source_node_id,
+        'gpu_node_id': _safe_text(gpu_node_id, 120),
+        'camera_to_gpu_endpoint': '/api/webrtc/camera-offer',
+        'dashboard_transport': 'webrtc',
+        'dashboard_view_url': f'webrtc://{room_id}/overlay',
+        'answer': {
+            'type': 'answer',
+            'sdp': 'v=0\\n# placeholder until aiortc model runtime is enabled on approved GPU server',
+        },
+        'analysis': {
+            'detections': [],
+            'model_status': 'not_loaded_until_gpu_open',
+            'overlay_generated': False,
+        },
+        'metrics': dict(offer.get('metrics') or {'target_width': 1920, 'target_height': 1080, 'target_fps': 30}),
+        'raw_video_storage_enabled': raw_video_storage_enabled,
+        'processed_at_epoch_ms': _now_ms(),
+    }
+
+
+def process_webrtc_offer(offer, gpu_node_id, forwarder):
+    session = build_webrtc_overlay_session(offer, gpu_node_id)
+    result = forwarder(session)
+    return {
+        'accepted': True,
+        'transport': 'webrtc',
+        'forward_result': result,
+        'raw_video_storage_enabled': raw_video_storage_enabled,
+        'session': session,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    gpu_node_id = 'gpu-node'
+    cpu_forward_url = ''
+    cpu_token = ''
+
+    def log_message(self, format, *args):
+        print(format % args)
+
+    def _send_json(self, payload, status=200):
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self._send_json({
+            'service': 'abc_gpu_overlay_worker',
+            'transport_primary': 'webrtc',
+            'debug_fallback': 'mjpeg',
+            'gpu_node_id': self.gpu_node_id,
+            'cpu_forward_url_configured': bool(self.cpu_forward_url),
+            'camera_to_gpu_endpoint': '/api/webrtc/camera-offer',
+            'legacy_jpeg_endpoint': '/api/gpu/frame',
+            'raw_video_storage_enabled': raw_video_storage_enabled,
+        })
+
+    def do_POST(self):
+        if self.path == '/api/webrtc/camera-offer':
+            try:
+                raw = self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode('utf-8')
+                offer = json.loads(raw or '{}')
+            except Exception as exc:
+                self._send_json({'error': 'invalid_json', 'transport': 'webrtc', 'detail': str(exc), 'raw_video_storage_enabled': False}, 400)
+                return
+            if not self.cpu_forward_url:
+                self._send_json({'error': 'cpu_forward_url_not_configured', 'transport': 'webrtc', 'raw_video_storage_enabled': False}, 503)
+                return
+            try:
+                result = process_webrtc_offer(
+                    offer,
+                    self.gpu_node_id,
+                    lambda session: forward_to_cpu_dashboard(session, self.cpu_forward_url, self.cpu_token),
+                )
+                self._send_json(result)
+            except urllib.error.URLError as exc:
+                self._send_json({'error': 'cpu_forward_failed', 'transport': 'webrtc', 'detail': str(exc), 'raw_video_storage_enabled': False}, 502)
+            return
+        if self.path != '/api/gpu/frame':
+            self._send_json({'error': 'not_found'}, 404)
+            return
+        try:
+            raw = self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode('utf-8')
+            frame_packet = json.loads(raw or '{}')
+        except Exception as exc:
+            self._send_json({'error': 'invalid_json', 'detail': str(exc), 'raw_video_storage_enabled': False}, 400)
+            return
+        if not self.cpu_forward_url:
+            self._send_json({'error': 'cpu_forward_url_not_configured', 'raw_video_storage_enabled': False}, 503)
+            return
+        try:
+            result = process_camera_frame(
+                frame_packet,
+                self.gpu_node_id,
+                lambda packet: forward_to_cpu_dashboard(packet, self.cpu_forward_url, self.cpu_token),
+            )
+            self._send_json(result)
+        except urllib.error.URLError as exc:
+            self._send_json({'error': 'cpu_forward_failed', 'detail': str(exc), 'raw_video_storage_enabled': False}, 502)
+
+
+def main():
+    ap = argparse.ArgumentParser(description='ABC ROAD CCTV GPU overlay worker')
+    ap.add_argument('--host', default='0.0.0.0')
+    ap.add_argument('--port', type=int, default=8775)
+    ap.add_argument('--gpu-node-id', default=os.getenv('GPU_NODE_ID', 'gpu-node'))
+    ap.add_argument('--cpu-forward-url', default=os.getenv('GPU_WEBRTC_CPU_FORWARD_URL', os.getenv('GPU_OVERLAY_FORWARD_URL', '')))
+    ap.add_argument('--cpu-token', default=os.getenv('CPU_PIPELINE_INGEST_TOKEN', ''))
+    args = ap.parse_args()
+    Handler.gpu_node_id = args.gpu_node_id
+    Handler.cpu_forward_url = args.cpu_forward_url
+    Handler.cpu_token = args.cpu_token
+    print(f'abc_gpu_overlay_worker.py serving http://{args.host}:{args.port}/api/gpu/frame')
+    print('raw video storage: disabled')
+    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
+
+
+if __name__ == '__main__':
+    main()

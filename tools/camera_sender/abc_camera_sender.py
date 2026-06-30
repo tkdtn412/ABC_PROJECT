@@ -2,12 +2,16 @@
 """ABC ROAD CCTV laptop camera sender.
 
 Runs on the notebook/PC that has the camera. It opens the camera, serves a live
-MJPEG preview and a JSON status endpoint. It does not write raw video to disk.
+MJPEG preview and a JSON status endpoint, and can optionally push JPEG frames to
+an approved GPU ingest endpoint. It does not write raw video to disk.
 """
 import argparse
+import base64
 import json
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
@@ -16,22 +20,49 @@ except ImportError:  # pragma: no cover - user-facing runtime message
     cv2 = None
 
 raw_video_storage_enabled = False
-LATEST = {"ok": False, "message": "starting", "width": 0, "height": 0, "fps": 0.0, "frames": 0}
+LATEST = {
+    "ok": False,
+    "message": "starting",
+    "width": 0,
+    "height": 0,
+    "fps": 0.0,
+    "frames": 0,
+    "gpu_push_enabled": False,
+    "last_gpu_push_ok": False,
+}
 LATEST_JPEG = None
 LOCK = threading.Lock()
 
 
-def capture_loop(camera_index: int, width: int, height: int):
+def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: float = 2.0):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(gpu_ingest_url, data=body, method="POST")
+    req.add_header("Content-Type", "application/json; charset=utf-8")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        raw = res.read().decode("utf-8")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return {"ok": True, "status_text": raw[:200]}
+
+
+def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0):
     global LATEST_JPEG
     if cv2 is None:
         with LOCK:
             LATEST.update({"ok": False, "message": "opencv-python is required: python -m pip install opencv-python"})
         return
+    if not gpu_ingest_url:
+        print("GPU push disabled: --gpu-ingest-url not set")
     cap = cv2.VideoCapture(camera_index)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     last = time.time()
+    last_push = 0.0
     frames = 0
+    push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
     while True:
         ok, frame = cap.read()
         now = time.time()
@@ -49,15 +80,44 @@ def capture_loop(camera_index: int, width: int, height: int):
             fps = LATEST.get("fps", 0.0)
         ok, buf = cv2.imencode(".jpg", frame)
         if ok:
+            jpg_bytes = bytes(buf)
+            frame_count = int(LATEST.get("frames", 0)) + 1
+            push_ok = bool(LATEST.get("last_gpu_push_ok", False))
+            push_message = str(LATEST.get("last_gpu_push_message", ""))
+            if gpu_ingest_url and now - last_push >= push_interval:
+                last_push = now
+                payload = {
+                    "camera_id": camera_id,
+                    "frame_id": f"{node_id}-{frame_count}",
+                    "source_node_id": node_id,
+                    "jpeg_base64": base64.b64encode(jpg_bytes).decode("ascii"),
+                    "metrics": {
+                        "width": int(frame.shape[1]),
+                        "height": int(frame.shape[0]),
+                        "fps": round(float(fps), 1),
+                        "captured_at_epoch_ms": int(now * 1000),
+                    },
+                    "raw_video_storage_enabled": raw_video_storage_enabled,
+                }
+                try:
+                    result = _post_frame_to_gpu(gpu_ingest_url, gpu_ingest_token, payload)
+                    push_ok = True
+                    push_message = str(result.get("status_text") or result.get("error") or "forwarded")[:200]
+                except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                    push_ok = False
+                    push_message = str(exc)[:200]
             with LOCK:
-                LATEST_JPEG = bytes(buf)
+                LATEST_JPEG = jpg_bytes
                 LATEST.update({
                     "ok": True,
                     "message": "streaming",
                     "width": int(frame.shape[1]),
                     "height": int(frame.shape[0]),
                     "fps": round(float(fps), 1),
-                    "frames": int(LATEST.get("frames", 0)) + 1,
+                    "frames": frame_count,
+                    "gpu_push_enabled": bool(gpu_ingest_url),
+                    "last_gpu_push_ok": push_ok,
+                    "last_gpu_push_message": push_message,
                     "raw_video_storage_enabled": raw_video_storage_enabled,
                 })
 
@@ -92,6 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         body = ("ABC ROAD camera sender running\n"
                 "status: /status.json\n"
                 "video:  /video.mjpg\n"
+                "gpu push: optional --gpu-ingest-url http://GPU:8775/api/gpu/frame\n"
                 "raw video storage: disabled\n").encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -107,10 +168,32 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--width", type=int, default=1920)
     ap.add_argument("--height", type=int, default=1080)
+    ap.add_argument("--transport", choices=['webrtc', 'mjpeg'], default="webrtc", help="final transport is webrtc; mjpeg is debug fallback only")
+    ap.add_argument("--webrtc-signaling-url", default="", help="final WebRTC GPU signaling endpoint, e.g. http://GPU:8775/api/webrtc/camera-offer")
+    ap.add_argument("--webrtc-room-id", default="", help="WebRTC room/session id for this camera")
+    ap.add_argument("--debug-mjpeg-fallback", action="store_true", help="enable legacy MJPEG/JPEG frame push fallback for debugging")
+    ap.add_argument("--gpu-ingest-url", default="", help="legacy MJPEG/JPEG debug endpoint, e.g. http://GPU:8775/api/gpu/frame")
+    ap.add_argument("--gpu-ingest-token", default="", help="optional bearer token for the GPU ingest endpoint")
+    ap.add_argument("--node-id", default="camera-notebook", help="camera notebook node id")
+    ap.add_argument("--camera-id", default="operator-camera", help="operator CCTV/camera id")
+    ap.add_argument("--push-fps", type=float, default=5.0, help="frame push rate to GPU ingest endpoint")
     args = ap.parse_args()
-    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height), daemon=True).start()
+    if args.transport == "webrtc" and not args.debug_mjpeg_fallback:
+        print("Final transport: WebRTC")
+        print("MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set")
+        if args.webrtc_signaling_url:
+            print(f"WebRTC signaling target: {args.webrtc_signaling_url}")
+        else:
+            print("WebRTC signaling URL not set: use --webrtc-signaling-url http://GPU:8775/api/webrtc/camera-offer")
+        gpu_ingest_url = ""
+    else:
+        gpu_ingest_url = args.gpu_ingest_url
+        print("Debug fallback transport: MJPEG/JPEG")
+    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps), daemon=True).start()
     print(f"abc_camera_sender.py serving http://{args.host}:{args.port}")
-    print(f"CCTV source_ref example: http://<notebook-ip>:{args.port}/video.mjpg")
+    print(f"CCTV source_ref example: webrtc://{args.webrtc_room_id or args.camera_id}/live")
+    if gpu_ingest_url:
+        print(f"Legacy GPU ingest enabled: {gpu_ingest_url}")
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 
 

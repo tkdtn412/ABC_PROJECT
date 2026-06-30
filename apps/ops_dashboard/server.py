@@ -11,6 +11,8 @@ STATE_TEMPLATE=ROOT/'harness/state.template.json'
 RUNTIME_PATH=ROOT/os.getenv('OPS_DASHBOARD_RUNTIME_NODES_PATH','harness/runtime_nodes.json')
 RUNTIME_TEMPLATE=ROOT/'harness/runtime_nodes.template.json'
 SESSIONS={}
+LATEST_OVERLAY_PACKET=None
+LATEST_WEBRTC_OVERLAY_SESSION=None
 
 def load_local_env_for_server():
     env_path=ROOT/'.env.local'
@@ -67,7 +69,7 @@ def dashboard_page(user):
     worker_rows=[{'name':'구현 Worker','status':payload['headline'],'evidence':f"활성 프로세스 {payload['active_process_count']}개"},{'name':'검증','status':(state.get('last_check_result') or {}).get('status','확인 중'),'evidence':'; '.join((state.get('last_check_result') or {}).get('evidence',[])[:2])},{'name':'다음 전환','status':state.get('next_task','확인 중'),'evidence':(state.get('daemon_cycle') or {}).get('last_finished_at_kst','시간 정보 없음')}]
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}.status{{font-size:1.35rem;font-weight:800;color:#8bd3ff}}.pill{{display:inline-block;padding:6px 10px;border-radius:999px;background:#173252;border:1px solid #32618f;margin:3px}}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{payload['now_kst']}</p><p class="status" id="headline">{html.escape(payload['headline'])}</p><p>지금 실제 구현 여부, 최근 완료, 다음 작업, 승인 필요 항목을 바로 보이게 한 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 실제로 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><span class="pill" id="proc">활성 구현 프로세스 {payload['active_process_count']}개</span><span class="pill" id="updated">상태 갱신 {html.escape(str(state.get('updated_at_kst','시간 정보 없음')))}</span></p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>최근 완료</h2><p id="lastDone"><b>{html.escape(str(last_completed.get('id','없음')))}</b><br>{html.escape(str(last_completed.get('title','아직 완료 기록 없음')))}<br>{html.escape(str(last_completed.get('completed_at_kst','시간 정보 없음')))}</p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/실제 카메라/비용/외부 공개가 필요하면 즉시 요청하도록 전환했습니다.</p></article><article><h2>작업자 상태</h2><pre id="workers">{html.escape(json.dumps(worker_rows, ensure_ascii=False, indent=2))}</pre></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps((state.get('completed_tasks') or [])[-12:], ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;headline.textContent=d.headline;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';proc.textContent='활성 구현 프로세스 '+d.active_process_count+'개';updated.textContent='상태 갱신 '+(d.state.updated_at_kst||'시간 정보 없음');const lc=(d.last_completed&&d.last_completed[0])||{{}};lastDone.innerHTML='<b>'+ (lc.id||'없음') +'</b><br>'+ (lc.title||'아직 완료 기록 없음') +'<br>'+ (lc.completed_at_kst||'시간 정보 없음');workers.textContent=JSON.stringify([{{name:'구현 Worker',status:d.headline,evidence:'활성 프로세스 '+d.active_process_count+'개'}},{{name:'검증',status:(d.state.last_check_result||{{}}).status||'확인 중',evidence:((d.state.last_check_result||{{}}).evidence||[]).slice(0,2).join('; ')}},{{name:'다음 전환',status:d.state.next_task||'확인 중',evidence:(d.daemon_cycle||{{}}).last_finished_at_kst||'시간 정보 없음'}}],null,2);nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify((d.state.completed_tasks||[]).slice(-12),null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
 
-PRODUCT_RESOURCES={'operator-menus','map-markers','operational-summary','cctv','cctv-detail','cctv-statistics','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','webrtc-session-preview','live-view-quality-gate','live-view-quality-evidence-preview','live-view-gate-approval-checklist','live-view-storage-policy','event-clip-request-save','camera-connections','camera-connection-preview','events','events-detail','event-statistics','action-log-statistics','events-status-update','events-assignment-save','events-escalation-save','events-review-note-save','events-follow-up-save','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdiction-statistics','jurisdictions-detail','jurisdictions-registration-save','jurisdictions-edit','reports','reports-detail','reports-request-save','report-statistics','reports-export-request','settings','settings-detail','settings-save','settings-reset','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'operator-menus','map-markers','operational-summary','cctv','cctv-detail','cctv-statistics','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','webrtc-session-preview','live-view-quality-gate','live-view-quality-evidence-preview','live-view-gate-approval-checklist','live-view-storage-policy','camera-gpu-cpu-video-pipeline','dashboard-overlay-latest','dashboard-webrtc-overlay-session-latest','event-clip-request-save','camera-connections','camera-connection-preview','events','events-detail','event-statistics','action-log-statistics','events-status-update','events-assignment-save','events-escalation-save','events-review-note-save','events-follow-up-save','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdiction-statistics','jurisdictions-detail','jurisdictions-registration-save','jurisdictions-edit','reports','reports-detail','reports-request-save','report-statistics','reports-export-request','settings','settings-detail','settings-save','settings-reset','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 OPERATOR_MENU_CONTRACT={
     'writes_enabled':False,
     'creates_product_row':False,
@@ -908,6 +910,134 @@ def live_view_quality_gate_payload():
         'gpu_attempted':False,
         'raw_video_storage_enabled':False,
         'quality_gate_contract':LIVE_VIEW_QUALITY_GATE_CONTRACT,
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
+
+def video_pipeline_readiness_payload():
+    required=['CPU_PIPELINE_INGEST_TOKEN','WEBRTC_SIGNALING_URL','CAMERA_SENDER_WEBRTC_ROOM_ID','GPU_WEBRTC_INGEST_URL']
+    optional=['GPU_NODE_ID','CAMERA_SENDER_NODE_ID','CAMERA_SENDER_SOURCE_REF','CAMERA_SENDER_TRANSPORT','WEBRTC_STUN_URLS','WEBRTC_TURN_URLS']
+    return {
+        'resource':'camera-gpu-cpu-video-pipeline',
+        'transport_primary':'webrtc',
+        'debug_fallback':'mjpeg',
+        'debug_fallback_enabled_by_default':False,
+        'flow':['camera_notebook_sender_webrtc','gpu_webrtc_overlay_processor','cpu_dashboard_webrtc_overlay_view'],
+        'required_runtime_env':[{'name':name,'present':bool(os.getenv(name))} for name in required],
+        'optional_runtime_env':[{'name':name,'present':bool(os.getenv(name))} for name in optional],
+        'requires_before_gpu_open':required,
+        'camera_attempted':False,
+        'gpu_server_started':False,
+        'network_attempted':False,
+        'raw_video_storage_enabled':False,
+        'writes_product_db':False,
+        'latest_overlay':latest_overlay_payload(),
+        'latest_webrtc_session':latest_webrtc_overlay_session_payload(),
+        'download_sender_path':'/downloads/camera-sender.py',
+        'gpu_worker_script':'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py',
+        'camera_to_gpu_endpoint':'/api/webrtc/camera-offer',
+        'gpu_to_cpu_endpoint':'/api/pipeline/webrtc-overlay-session',
+        'legacy_jpeg_ingest_endpoint':'/api/gpu/frame',
+        'allowed_current_behavior':'webrtc_final_structure_ready_no_gpu_server_start_no_camera_open',
+        'next_required_step':'open_gpu_server_then_run_webrtc_signaling_and_real_camera_sender',
+        'updated_at_kst':kst_now(),
+    }
+
+def _overlay_packet_error(field, message):
+    return {'field':field,'message':message}
+
+def validate_overlay_packet(packet):
+    errors=[]
+    if not isinstance(packet, dict):
+        return [_overlay_packet_error('packet','JSON object is required')]
+    for field in ['camera_id','frame_id','source_node_id','gpu_node_id','overlay_jpeg_base64']:
+        value=str(packet.get(field,'')).strip()
+        if not value:
+            errors.append(_overlay_packet_error(field,'required'))
+        elif len(value)>2000000 if field=='overlay_jpeg_base64' else len(value)>160:
+            errors.append(_overlay_packet_error(field,'too_long'))
+    metrics=packet.get('metrics') or {}
+    if not isinstance(metrics, dict):
+        errors.append(_overlay_packet_error('metrics','object required'))
+    else:
+        width=int(metrics.get('width') or 0) if str(metrics.get('width') or '').replace('.','',1).isdigit() else 0
+        height=int(metrics.get('height') or 0) if str(metrics.get('height') or '').replace('.','',1).isdigit() else 0
+        if width and width!=1920:
+            errors.append(_overlay_packet_error('metrics.width','1920 expected for gate pass'))
+        if height and height!=1080:
+            errors.append(_overlay_packet_error('metrics.height','1080 expected for gate pass'))
+    return errors
+
+def accept_overlay_packet(packet, expected_token=None, provided_token=None):
+    global LATEST_OVERLAY_PACKET
+    expected_token = expected_token if expected_token is not None else os.getenv('CPU_PIPELINE_INGEST_TOKEN','')
+    if expected_token and provided_token != expected_token:
+        return {'accepted':False,'errors':[{'field':'authorization','message':'invalid token'}],'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    if not expected_token:
+        return {'accepted':False,'needs_user_action':True,'blocked_item':'CPU_PIPELINE_INGEST_TOKEN','errors':[{'field':'CPU_PIPELINE_INGEST_TOKEN','message':'required before GPU overlay ingest'}],'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    errors=validate_overlay_packet(packet)
+    if errors:
+        return {'accepted':False,'errors':errors,'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    normalized=dict(packet)
+    normalized['accepted_at_kst']=kst_now()
+    normalized['raw_video_storage_enabled']=False
+    LATEST_OVERLAY_PACKET=normalized
+    return {'accepted':True,'errors':[],'writes_product_db':False,'raw_video_storage_enabled':False,'latest':normalized,'updated_at_kst':normalized['accepted_at_kst']}
+
+def latest_overlay_payload():
+    latest=LATEST_OVERLAY_PACKET
+    return {
+        'resource':'dashboard-overlay-latest',
+        'has_overlay_frame':bool(latest),
+        'latest':latest,
+        'writes_product_db':False,
+        'raw_video_storage_enabled':False,
+        'data_policy':'real_user_entered_data_only',
+        'updated_at_kst':kst_now(),
+    }
+
+def validate_webrtc_overlay_session(session):
+    errors=[]
+    if not isinstance(session, dict):
+        return [{'field':'session','message':'JSON object is required'}]
+    for field in ['camera_id','room_id','gpu_node_id','dashboard_view_url']:
+        value=str(session.get(field,'')).strip()
+        if not value:
+            errors.append({'field':field,'message':'required'})
+        elif len(value)>240:
+            errors.append({'field':field,'message':'too_long'})
+    metrics=session.get('metrics') or {}
+    if metrics and not isinstance(metrics, dict):
+        errors.append({'field':'metrics','message':'object required'})
+    return errors
+
+def accept_webrtc_overlay_session(session, expected_token=None, provided_token=None):
+    global LATEST_WEBRTC_OVERLAY_SESSION
+    expected_token = expected_token if expected_token is not None else os.getenv('CPU_PIPELINE_INGEST_TOKEN','')
+    if expected_token and provided_token != expected_token:
+        return {'accepted':False,'transport':'webrtc','errors':[{'field':'authorization','message':'invalid token'}],'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    if not expected_token:
+        return {'accepted':False,'transport':'webrtc','needs_user_action':True,'blocked_item':'CPU_PIPELINE_INGEST_TOKEN','errors':[{'field':'CPU_PIPELINE_INGEST_TOKEN','message':'required before WebRTC overlay session ingest'}],'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    errors=validate_webrtc_overlay_session(session)
+    if errors:
+        return {'accepted':False,'transport':'webrtc','errors':errors,'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    normalized=dict(session)
+    normalized['transport']='webrtc'
+    normalized['accepted_at_kst']=kst_now()
+    normalized['raw_video_storage_enabled']=False
+    normalized['writes_product_db']=False
+    LATEST_WEBRTC_OVERLAY_SESSION=normalized
+    return {'accepted':True,'transport':'webrtc','errors':[],'writes_product_db':False,'raw_video_storage_enabled':False,'latest':normalized,'updated_at_kst':normalized['accepted_at_kst']}
+
+def latest_webrtc_overlay_session_payload():
+    latest=LATEST_WEBRTC_OVERLAY_SESSION
+    return {
+        'resource':'dashboard-webrtc-overlay-session-latest',
+        'transport':'webrtc',
+        'has_session':bool(latest),
+        'latest':latest,
+        'writes_product_db':False,
+        'raw_video_storage_enabled':False,
         'data_policy':'real_user_entered_data_only',
         'updated_at_kst':kst_now(),
     }
@@ -2158,6 +2288,12 @@ def product_api_payload(resource, query=None):
         return {'resource':resource,'items':[],'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'network_attempted':False,'camera_attempted':False,'sender_started':False,'gpu_attempted':False,'raw_video_storage_enabled':False,'real_gate_passed':False,'data_policy':'real_user_entered_data_only','approval_checklist_contract':LIVE_VIEW_GATE_APPROVAL_CHECKLIST_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='live-view-storage-policy':
         return {'resource':resource,'items':[],'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'network_attempted':False,'camera_attempted':False,'sender_started':False,'gpu_attempted':False,'raw_video_storage_enabled':False,'frame_snapshot_storage_enabled':False,'clip_export_enabled':False,'retention_policy_enabled':False,'data_policy':'real_user_entered_data_only','storage_policy_contract':LIVE_VIEW_STORAGE_POLICY_CONTRACT,'updated_at_kst':kst_now()}
+    if resource=='camera-gpu-cpu-video-pipeline':
+        return video_pipeline_readiness_payload()
+    if resource=='dashboard-overlay-latest':
+        return latest_overlay_payload()
+    if resource=='dashboard-webrtc-overlay-session-latest':
+        return latest_webrtc_overlay_session_payload()
     if resource=='event-clip-request-save':
         return {'resource':resource,'items':[],'data_policy':'real_user_entered_data_only','save_contract':EVENT_CLIP_REQUEST_SAVE_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='camera-connections':
@@ -2805,6 +2941,26 @@ class Handler(BaseHTTPRequestHandler):
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
         parsed_path=urlparse(self.path).path
+        if parsed_path=='/api/pipeline/overlay-ingest':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','writes_product_db':False,'raw_video_storage_enabled':False},400); return
+            auth=self.headers.get('Authorization','')
+            provided_token=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
+            result=accept_overlay_packet(params, provided_token=provided_token)
+            self.send_json(result,200 if result.get('accepted') else 403 if result.get('errors',[{}])[0].get('field')=='authorization' else 503 if result.get('needs_user_action') else 400); return
+        if parsed_path=='/api/pipeline/webrtc-overlay-session':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'transport':'webrtc','error':'invalid json','writes_product_db':False,'raw_video_storage_enabled':False},400); return
+            auth=self.headers.get('Authorization','')
+            provided_token=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
+            result=accept_webrtc_overlay_session(params, provided_token=provided_token)
+            self.send_json(result,200 if result.get('accepted') else 403 if result.get('errors',[{}])[0].get('field')=='authorization' else 503 if result.get('needs_user_action') else 400); return
         if parsed_path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

@@ -102,21 +102,61 @@
 
 - 지도 화면에 `센더 받기` 링크가 있습니다.
 - 다운로드 파일명: `abc_camera_sender.py`
-- 노트북에서 실행하면 `/video.mjpg` 실시간 미리보기와 `/status.json` 상태 확인을 제공합니다.
+- 최종 구조는 WebRTC 기준입니다.
+- `/video.mjpg`와 JPEG 전송은 디버그/fallback 전용입니다.
 - 원본 영상 저장: 안 함
-- 실시간 연결 품질 자동 판정: 아직 별도 구현 전
+- 실시간 연결 품질 자동 판정: 실제 카메라 연결 뒤 반복 검증 필요
 
-노트북 실행 순서:
+노트북 단독 확인 실행 순서:
 
 ```bash
 python -m pip install opencv-python
-python abc_camera_sender.py --host 0.0.0.0 --port 8765 --camera 0
+python abc_camera_sender.py --host 0.0.0.0 --port 8765 --camera 0 \
+  --transport webrtc \
+  --webrtc-room-id 등록된_CCTV_ID
 ```
+
+GPU 서버를 열고 나서 영상 전송까지 연결할 때의 실행 순서:
+
+1. CPU 대시보드 서버에 오버레이 수신 토큰을 설정합니다.
+
+```bash
+export CPU_PIPELINE_INGEST_TOKEN="운영자가_정한_토큰"
+```
+
+2. GPU 서버에서 WebRTC 오버레이 처리 워커를 실행합니다.
+
+```bash
+export GPU_WEBRTC_CPU_FORWARD_URL="http://CPU서버주소:8000/api/pipeline/webrtc-overlay-session"
+python tools/gpu_overlay_worker/abc_gpu_overlay_worker.py \
+  --host 0.0.0.0 \
+  --port 8775 \
+  --gpu-node-id gpu-1 \
+  --cpu-forward-url "$GPU_WEBRTC_CPU_FORWARD_URL" \
+  --cpu-token "$CPU_PIPELINE_INGEST_TOKEN"
+```
+
+3. 카메라 연결 노트북에서 센더를 WebRTC 방식으로 GPU 서버에 연결합니다.
+
+```bash
+python -m pip install opencv-python
+python abc_camera_sender.py \
+  --host 0.0.0.0 \
+  --port 8765 \
+  --camera 0 \
+  --transport webrtc \
+  --node-id notebook-1 \
+  --camera-id 등록된_CCTV_ID \
+  --webrtc-room-id 등록된_CCTV_ID \
+  --webrtc-signaling-url "http://GPU서버주소:8775/api/webrtc/camera-offer"
+```
+
+흐름은 `카메라 노트북 WebRTC → GPU WebRTC 오버레이 워커 → CPU 대시보드 WebRTC 오버레이 세션`입니다. 원본 영상은 저장하지 않고, MJPEG/JPEG는 디버그 fallback으로만 사용합니다.
 
 실행 후 CCTV 등록/수정 화면의 `카메라/영상 연결 참조`에는 아래 형식으로 넣습니다.
 
 ```text
-http://노트북IP:8765/video.mjpg
+webrtc://등록된_CCTV_ID/live
 ```
 
 같은 노트북에서만 먼저 확인할 때는 브라우저에서 아래 주소를 열어봅니다.

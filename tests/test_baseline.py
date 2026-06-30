@@ -1,6 +1,8 @@
 from pathlib import Path
 import importlib.util
 import json
+import sys
+import types
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -11,6 +13,37 @@ def load_server_module():
     assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
+
+
+def load_slack_gateway_module():
+    fake_slack = types.ModuleType('slack_sdk')
+    fake_slack.WebClient = object
+    fake_socket_mode = types.ModuleType('slack_sdk.socket_mode')
+    fake_socket_mode.SocketModeClient = object
+    fake_socket_response = types.ModuleType('slack_sdk.socket_mode.response')
+    fake_socket_response.SocketModeResponse = object
+    old_modules = {
+        name: sys.modules.get(name)
+        for name in ['slack_sdk', 'slack_sdk.socket_mode', 'slack_sdk.socket_mode.response']
+    }
+    sys.modules['slack_sdk'] = fake_slack
+    sys.modules['slack_sdk.socket_mode'] = fake_socket_mode
+    sys.modules['slack_sdk.socket_mode.response'] = fake_socket_response
+    try:
+        spec = importlib.util.spec_from_file_location(
+            'slack_codex_gateway',
+            ROOT / 'scripts/slack_codex_gateway.py',
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        for name, old_module in old_modules.items():
+            if old_module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = old_module
 
 
 def test_required_files_exist():
@@ -26,6 +59,41 @@ def test_required_files_exist():
         'releases/current.template.json',
     ]:
         assert (ROOT / rel).exists(), rel
+
+
+def test_slack_gateway_uses_cpu_server_codex_profile_by_default():
+    gateway = load_slack_gateway_module()
+    cmd = gateway.build_codex_command('codex', gateway.DEFAULT_CODEX_PROFILE, '요청')
+    assert cmd[:4] == [
+        'codex',
+        'exec',
+        '--dangerously-bypass-approvals-and-sandbox',
+        '--profile',
+    ]
+    assert cmd[4] == 'cpu-server'
+    assert cmd[5:7] == ['-C', str(ROOT)]
+
+
+def test_slack_gateway_ignores_runtime_profile_override():
+    gateway = load_slack_gateway_module()
+    assert gateway.locked_codex_profile({'SLACK_CODEX_PROFILE': 'unsafe-profile'}) == 'cpu-server'
+
+
+def test_slack_gateway_only_accepts_locked_operator_dm():
+    gateway = load_slack_gateway_module()
+    valid_event = {
+        'type': 'message',
+        'user': gateway.LOCKED_OPERATOR_USER_ID,
+        'channel': gateway.LOCKED_OPERATOR_DM_CHANNEL_ID,
+        'text': '상태 확인',
+        'ts': str(gateway.GATEWAY_STARTED_AT + 1),
+    }
+    assert gateway.should_handle_event(valid_event, 'BOT_USER') is True
+
+    wrong_user = dict(valid_event, user='U_OTHER')
+    wrong_channel = dict(valid_event, channel='C_PUBLIC')
+    assert gateway.should_handle_event(wrong_user, 'BOT_USER') is False
+    assert gateway.should_handle_event(wrong_channel, 'BOT_USER') is False
 
 
 def test_release_manifest_template_is_safe_and_inactive():
@@ -3332,3 +3400,126 @@ def test_operator_menu_is_simplified_to_planned_routes():
     assert body.count('<article') <= 4
     for removed in ['한 창에 모든 기능을 펼치지 않습니다.', '서버 노드', '완료 기록']:
         assert removed not in body
+
+
+def test_camera_to_gpu_to_cpu_pipeline_contract_exists_without_gpu_side_effects():
+    server = load_server_module()
+    payload = server.video_pipeline_readiness_payload()
+    assert payload['resource'] == 'camera-gpu-cpu-video-pipeline'
+    assert payload['flow'] == ['camera_notebook_sender_webrtc', 'gpu_webrtc_overlay_processor', 'cpu_dashboard_webrtc_overlay_view']
+    assert payload['gpu_server_started'] is False
+    assert payload['camera_attempted'] is False
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['requires_before_gpu_open'] == ['CPU_PIPELINE_INGEST_TOKEN', 'WEBRTC_SIGNALING_URL', 'CAMERA_SENDER_WEBRTC_ROOM_ID', 'GPU_WEBRTC_INGEST_URL']
+
+
+def test_cpu_dashboard_accepts_valid_overlay_packet_in_memory_only():
+    server = load_server_module()
+    packet = {
+        'camera_id': 'real-operator-camera-1',
+        'frame_id': 'frame-0001',
+        'source_node_id': 'notebook-a',
+        'gpu_node_id': 'gpu-a',
+        'overlay_jpeg_base64': 'dW5pdC1vdmVybGF5LWpwZWc=',
+        'analysis': {'detections': [], 'model_status': 'not_loaded_until_gpu_open'},
+        'metrics': {'width': 1920, 'height': 1080, 'fps': 30.0, 'latency_ms': 80, 'duplicate_frames': 0},
+    }
+    result = server.accept_overlay_packet(packet, expected_token='unit-token', provided_token='unit-token')
+    assert result['accepted'] is True
+    assert result['writes_product_db'] is False
+    assert result['raw_video_storage_enabled'] is False
+    latest = server.latest_overlay_payload()
+    assert latest['has_overlay_frame'] is True
+    assert latest['latest']['camera_id'] == 'real-operator-camera-1'
+    assert latest['latest']['metrics']['width'] == 1920
+
+
+def test_gpu_overlay_worker_forwards_analyzed_overlay_without_raw_storage():
+    spec = importlib.util.spec_from_file_location('abc_gpu_overlay_worker', ROOT / 'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py')
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    forwarded = []
+    frame_packet = {
+        'camera_id': 'real-operator-camera-1',
+        'frame_id': 'frame-0001',
+        'source_node_id': 'notebook-a',
+        'jpeg_base64': 'ZmFrZS1qcGVn',
+        'metrics': {'width': 1920, 'height': 1080, 'fps': 30.0},
+    }
+    result = module.process_camera_frame(frame_packet, 'gpu-a', lambda packet: forwarded.append(packet) or {'ok': True})
+    assert result['processed'] is True
+    assert result['raw_video_storage_enabled'] is False
+    assert forwarded[0]['gpu_node_id'] == 'gpu-a'
+    assert forwarded[0]['overlay_jpeg_base64']
+    assert forwarded[0]['analysis']['model_status'] == 'not_loaded_until_gpu_open'
+
+
+def test_camera_sender_exposes_gpu_push_options_without_starting_gpu():
+    sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
+    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', 'raw_video_storage_enabled = False']:
+        assert required in sender
+    assert 'GPU push disabled: --gpu-ingest-url not set' in sender
+
+
+def test_final_video_pipeline_uses_webrtc_as_primary_transport():
+    server = load_server_module()
+    payload = server.video_pipeline_readiness_payload()
+    assert payload['transport_primary'] == 'webrtc'
+    assert payload['debug_fallback'] == 'mjpeg'
+    assert payload['debug_fallback_enabled_by_default'] is False
+    assert payload['flow'] == [
+        'camera_notebook_sender_webrtc',
+        'gpu_webrtc_overlay_processor',
+        'cpu_dashboard_webrtc_overlay_view',
+    ]
+    assert payload['camera_to_gpu_endpoint'] == '/api/webrtc/camera-offer'
+    assert payload['gpu_to_cpu_endpoint'] == '/api/pipeline/webrtc-overlay-session'
+
+
+def test_camera_sender_defaults_to_webrtc_final_transport_and_keeps_mjpeg_debug_only():
+    sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
+    assert '--transport' in sender
+    assert "choices=['webrtc', 'mjpeg']" in sender
+    assert 'default="webrtc"' in sender
+    assert '--webrtc-signaling-url' in sender
+    assert '--debug-mjpeg-fallback' in sender
+    assert 'MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set' in sender
+
+
+def test_gpu_worker_exposes_webrtc_offer_contract_without_raw_storage():
+    spec = importlib.util.spec_from_file_location('abc_gpu_overlay_worker', ROOT / 'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py')
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    session = module.build_webrtc_overlay_session({
+        'camera_id': 'real-operator-camera-1',
+        'room_id': 'room-1',
+        'sdp': 'v=0\n',
+        'source_node_id': 'notebook-a',
+    }, gpu_node_id='gpu-a')
+    assert session['transport'] == 'webrtc'
+    assert session['camera_to_gpu_endpoint'] == '/api/webrtc/camera-offer'
+    assert session['dashboard_transport'] == 'webrtc'
+    assert session['raw_video_storage_enabled'] is False
+    assert session['analysis']['model_status'] == 'not_loaded_until_gpu_open'
+
+
+def test_cpu_dashboard_accepts_webrtc_overlay_session_in_memory_only():
+    server = load_server_module()
+    session = {
+        'camera_id': 'real-operator-camera-1',
+        'room_id': 'room-1',
+        'gpu_node_id': 'gpu-a',
+        'dashboard_view_url': 'webrtc://room-1/overlay',
+        'analysis': {'model_status': 'not_loaded_until_gpu_open'},
+        'metrics': {'width': 1920, 'height': 1080, 'target_fps': 30},
+    }
+    result = server.accept_webrtc_overlay_session(session, expected_token='unit-token', provided_token='unit-token')
+    assert result['accepted'] is True
+    assert result['transport'] == 'webrtc'
+    assert result['writes_product_db'] is False
+    assert result['raw_video_storage_enabled'] is False
+    latest = server.latest_webrtc_overlay_session_payload()
+    assert latest['has_session'] is True
+    assert latest['latest']['dashboard_view_url'] == 'webrtc://room-1/overlay'
