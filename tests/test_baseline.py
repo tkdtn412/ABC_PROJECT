@@ -124,16 +124,87 @@ def test_baseline_002_state_and_backlog_are_consistent():
     assert backlog_status['baseline-002'] == 'completed'
 
 
-def test_operator_product_page_has_product_menus_and_no_internal_terms():
+
+
+def test_operator_geocode_to_cctv_saves_first_kakao_result_without_raw_video(tmp_path=None):
+    import os
+    import tempfile
+
     server = load_server_module()
-    body = server.operator_product_page({'display_name': '관제 사용자'})
-    for label in ['지도', 'CCTV 관리', '이벤트', '조치 로그', '관할/연락처', '보고서', '설정']:
-        assert label in body
-    assert '/operator/product' in body
-    assert '등록된 실제 카메라 목록이 없습니다.' in body
+    old_db_path = server.PRODUCT_DB_PATH
+    old_key = os.environ.get('KAKAO_REST_API_KEY')
+    old_urlopen = server.urllib.request.urlopen
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+        def read(self):
+            return json.dumps({
+                'documents': [
+                    {'address_name': '충청남도 천안시 서북구 번영로 156', 'x': '127.1139', 'y': '36.8151'}
+                ]
+            }).encode()
+
+    def fake_urlopen(req, timeout=5):
+        assert timeout == 5
+        assert 'dapi.kakao.com' in req.full_url
+        return FakeResponse()
+
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            setattr(server, 'PRODUCT_DB_PATH', Path(td) / 'product.db')
+            os.environ['KAKAO_REST_API_KEY'] = 'unit-test-kakao-key'
+            server.urllib.request.urlopen = fake_urlopen
+            payload = server.operator_geocode_to_cctv({
+                'operator_label': '북문 실제 CCTV',
+                'address_text': '천안시 서북구 번영로 156',
+                'location_note': '정문 방향',
+                'source_ref': 'operator-provided-camera-ref',
+                'status': 'active',
+            })
+            assert payload['valid'] is True
+            assert payload['creates_product_row'] is True
+            assert payload['external_call_attempted'] is True
+            assert payload['raw_video_storage_enabled'] is False
+            assert payload['seed_product_data_inserted'] is False
+            assert payload['address_save_flow'] == 'kakao_result_saved_to_cctv'
+            item = payload['item']
+            assert item['operator_label'] == '북문 실제 CCTV'
+            assert item['address_text'] == '충청남도 천안시 서북구 번영로 156'
+            assert item['lat'] == 36.8151
+            assert item['lng'] == 127.1139
+            map_payload = server.operator_api('map')
+            assert map_payload['items'][0]['label'] == '북문 실제 CCTV'
+            assert map_payload['external_call_attempted'] is False
+        finally:
+            setattr(server, 'PRODUCT_DB_PATH', old_db_path)
+            server.urllib.request.urlopen = old_urlopen
+            if old_key is None:
+                os.environ.pop('KAKAO_REST_API_KEY', None)
+            else:
+                os.environ['KAKAO_REST_API_KEY'] = old_key
+
+def test_operator_map_page_links_kakao_result_to_cctv_save_form():
+    server = load_server_module()
+    body = server.operator_product_section_page({'display_name': '관제 사용자'}, 'map')
+    for required in ['주소 변환 후 CCTV로 저장', '/api/operator/geocode-to-cctv', 'Kakao 주소 결과로 CCTV 저장']:
+        assert required in body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
 
+
+
+
+def test_operator_product_page_has_product_menus_and_no_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_menu_page({'display_name': '관제 사용자'})
+    for label in ['지도', 'CCTV 관리', '이벤트', '조치 로그', '관할/연락처', '보고서', '설정']:
+        assert label in body
+    assert '/operator/product' in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
 
 def test_product_api_skeleton_returns_empty_real_data_only():
     server = load_server_module()
@@ -3143,3 +3214,22 @@ def test_operator_product_visible_routes_are_split_by_menu():
     reports = server.operator_product_section_page(user, 'reports')
     assert '보고서 통계 준비' in reports
     assert 'CCTV 등록/조회 전용 화면입니다.' not in reports
+
+
+
+def test_operator_map_page_renders_kakao_javascript_map_when_key_present():
+    import os
+    server = load_server_module()
+    old_key = os.environ.get('KAKAO_JAVASCRIPT_KEY')
+    try:
+        os.environ['KAKAO_JAVASCRIPT_KEY'] = 'unit-test-js-key'
+        body = server.operator_product_section_page({'display_name': '관제 사용자'}, 'map')
+        assert 'dapi.kakao.com/v2/maps/sdk.js' in body
+        assert 'appkey=unit-test-js-key' in body
+        assert 'id="operatorMap"' in body
+        assert 'new kakao.maps.Map' in body
+    finally:
+        if old_key is None:
+            os.environ.pop('KAKAO_JAVASCRIPT_KEY', None)
+        else:
+            os.environ['KAKAO_JAVASCRIPT_KEY'] = old_key

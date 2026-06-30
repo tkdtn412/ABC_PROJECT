@@ -2394,7 +2394,7 @@ def operator_summary():
 def operator_geocode(params):
     address=str(params.get('address_text','')).strip()
     if not address:
-        return {'valid':False,'errors':[{'field':'address_text','message':'주소 입력이 필요합니다.'}], 'external_call_attempted':False}
+        return {'valid':False,'errors':[{'field':'address_text','message':'주소 입력이 필요합니다.'}], 'external_call_attempted':False, 'items':[]}
     key=os.getenv('KAKAO_REST_API_KEY') or os.getenv('KAKAO_LOCAL_REST_API_KEY')
     if not key:
         return {'valid':True,'address_text':address,'items':[],'external_call_attempted':False,'needs_user_action':True,'blocked_item':'KAKAO_REST_API_KEY 필요','message':'Kakao 주소 API 키가 없어 실제 주소 변환은 대기 중입니다. 키를 환경변수로 설정하면 바로 호출합니다.'}
@@ -2404,9 +2404,46 @@ def operator_geocode(params):
         with urllib.request.urlopen(req,timeout=5) as r:
             doc=json.loads(r.read().decode())
         items=[{'address_name':d.get('address_name'),'lat':d.get('y'),'lng':d.get('x')} for d in doc.get('documents',[])[:5]]
-        return {'valid':True,'items':items,'external_call_attempted':True,'updated_at_kst':kst_now()}
+        return {'valid':True,'address_text':address,'items':items,'external_call_attempted':True,'updated_at_kst':kst_now()}
     except Exception as e:
-        return {'valid':False,'items':[],'external_call_attempted':True,'error':str(e),'updated_at_kst':kst_now()}
+        return {'valid':False,'address_text':address,'items':[],'external_call_attempted':True,'error':str(e),'updated_at_kst':kst_now()}
+
+def operator_geocode_to_cctv(params):
+    """Convert an operator-entered address with Kakao and persist the chosen result as a real user-entered CCTV row.
+
+    This stores only the operator's label/address/coordinates/reference in the local product DB.
+    It never stores raw video and never fabricates rows when Kakao returns no candidate.
+    """
+    now=kst_now()
+    lookup=operator_geocode(params)
+    base={'resource':'operator-geocode-to-cctv','writes_enabled':True,'creates_product_row':False,'data_policy':'real_user_entered_data_only','seed_product_data_inserted':False,'raw_video_storage_enabled':False,'updated_at_kst':now,'geocode':lookup}
+    errors=[]
+    for field,label in [('operator_label','CCTV 이름'),('location_note','설치 위치 설명'),('source_ref','카메라/영상 연결 참조')]:
+        if not str(params.get(field,'')).strip():
+            errors.append({'field':field,'message':label+' 입력이 필요합니다.'})
+    if not lookup.get('valid'):
+        errors.extend(lookup.get('errors') or [{'field':'address_text','message':'주소 변환에 실패했습니다.'}])
+    if lookup.get('needs_user_action'):
+        base.update({'valid':False,'errors':errors,'needs_user_action':True,'blocked_item':lookup.get('blocked_item'),'message':lookup.get('message'),'items':operator_list('cctv')})
+        return base
+    if not lookup.get('items'):
+        errors.append({'field':'address_text','message':'저장할 Kakao 주소 변환 결과가 없습니다.'})
+    if errors:
+        base.update({'valid':False,'errors':errors,'items':operator_list('cctv')})
+        return base
+    selected=lookup['items'][0]
+    save_params={
+        'operator_label':str(params.get('operator_label','')).strip(),
+        'address_text':selected.get('address_name') or str(params.get('address_text','')).strip(),
+        'location_note':str(params.get('location_note','')).strip(),
+        'lat':str(selected.get('lat','')),
+        'lng':str(selected.get('lng','')),
+        'source_ref':str(params.get('source_ref','')).strip(),
+        'status':str(params.get('status','active')).strip() or 'active',
+    }
+    saved=operator_save('cctv', save_params)
+    saved.update({'resource':'operator-geocode-to-cctv','geocode':lookup,'external_call_attempted':lookup.get('external_call_attempted',False),'address_save_flow':'kakao_result_saved_to_cctv','raw_video_storage_enabled':False,'seed_product_data_inserted':False})
+    return saved
 
 def operator_form(section):
     spec=OPERATOR_FEATURES[section]
@@ -2424,7 +2461,13 @@ def operator_list_html(section):
     if section=='map':
         payload=operator_api('map')
         rows=''.join('<li>{label} · {lat},{lng} · {status}</li>'.format(label=html.escape(str(i['label'])),lat=html.escape(str(i['lat'])),lng=html.escape(str(i['lng'])),status=html.escape(str(i['status']))) for i in payload['items']) or '<li>지도에 표시할 좌표가 없습니다.</li>'
-        return '<article><h2>지도 표시</h2><div class="empty">Kakao 지도 API 키가 있으면 주소 변환을 호출합니다. 키가 없으면 입력 좌표 기반으로 표시합니다.</div><ul>{}</ul><form method="post" action="/api/operator/geocode" class="empty"><label>주소<input name="address_text" required></label><button>주소 좌표 찾기</button></form></article>'.format(rows)
+        js_key=os.getenv('KAKAO_JAVASCRIPT_KEY','').strip()
+        markers_json=json.dumps(payload['items'], ensure_ascii=False)
+        if js_key:
+            map_block='<div id="operatorMap" style="height:420px;border-radius:14px;border:1px solid #26415f;background:#0c1522"></div><script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey={}"></script><script>const operatorMarkers={};const center=operatorMarkers.find(m=>m.lat!==null&&m.lng!==null)||{{lat:36.5,lng:127.8}};const map=new kakao.maps.Map(document.getElementById("operatorMap"),{{center:new kakao.maps.LatLng(Number(center.lat),Number(center.lng)),level:7}});operatorMarkers.forEach(m=>{{if(m.lat===null||m.lng===null)return;const marker=new kakao.maps.Marker({{position:new kakao.maps.LatLng(Number(m.lat),Number(m.lng)),map}});const iw=new kakao.maps.InfoWindow({{content:"<div style=\\"padding:6px;color:#111\\">"+String(m.label)+"</div>"}});kakao.maps.event.addListener(marker,"click",()=>iw.open(map,marker));}});</script>'.format(html.escape(js_key, quote=True), markers_json)
+        else:
+            map_block='<div class="empty">Kakao JavaScript 키가 없으면 지도 대신 좌표 목록만 표시합니다.</div>'
+        return '<article><h2>지도 표시</h2><div class="empty">Kakao 지도 API로 등록 CCTV/이벤트 좌표를 지도에 표시하고, Kakao 주소 변환 결과를 CCTV 저장 흐름에 바로 연결합니다. 저장되는 값은 관제사가 입력한 CCTV 이름/주소/좌표/연결 참조뿐입니다.</div>{}<ul>{}</ul><form method="post" action="/api/operator/geocode" class="empty"><label>주소<input name="address_text" required></label><button>주소 좌표 찾기</button></form><form method="post" action="/api/operator/geocode-to-cctv" class="empty"><b>주소 변환 후 CCTV로 저장</b><label>CCTV 이름<input name="operator_label" required></label><label>주소<input name="address_text" required></label><label>설치 위치 설명<input name="location_note" required></label><label>카메라/영상 연결 참조<input name="source_ref" required></label><label>상태<input name="status" value="active"></label><button>Kakao 주소 결과로 CCTV 저장</button></form></article>'.format(map_block, rows)
     spec=OPERATOR_FEATURES[section]; items=operator_list(spec['kind'])
     def item_controls(i):
         hidden='<input type="hidden" name="id" value="{}">'.format(html.escape(str(i.get('id',''))))
@@ -2535,6 +2578,8 @@ class Handler(BaseHTTPRequestHandler):
             section=parsed_path.split('/api/operator/',1)[1]
             if section=='geocode':
                 self.send_json(operator_geocode(params)); return
+            if section=='geocode-to-cctv':
+                self.send_json(operator_geocode_to_cctv(params)); return
             if section.endswith('/update'):
                 base_section=section.rsplit('/',1)[0]
                 self.send_json(operator_update(base_section, str(params.get('id','')).strip(), params), 404 if base_section not in OPERATOR_FEATURES else 200); return
