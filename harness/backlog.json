@@ -360,6 +360,12 @@
       "title": "보고서 내보내기 요청 API 비활성 계약 골격 추가 - 제품 DB 조회/파일 생성 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-jurisdictions-edit-disabled-contract-001",
+      "title": "관할/연락처 수정 API 비활성 계약 골격 추가 - 실제 관할/연락처 행 수정/비활성화 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

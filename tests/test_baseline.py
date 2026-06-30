@@ -2593,3 +2593,63 @@ def test_schema_operator_page_and_docs_expose_reports_export_request_without_int
     for doc in [schema_doc, readme]:
         for required in ['/api/product/reports-export-request', '보고서 내보내기 요청 API 비활성 계약', 'export_file_created: false', 'reads_product_row: false', '제품 DB 행을 조회하거나 파일을 만들지 않는다']:
             assert required in doc
+
+
+def test_jurisdictions_edit_contract_is_disabled_until_real_jurisdiction_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('jurisdictions-edit')
+    contract = payload['edit_contract']
+    assert payload['resource'] == 'jurisdictions-edit'
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['deactivates_product_row'] is False
+    assert contract['required_fields'] == ['jurisdiction_id', 'name', 'jurisdiction_type', 'region', 'address_text', 'contact_label', 'phone_ref', 'is_active']
+    assert contract['disabled_reason'] == 'real_jurisdiction_edit_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual' + '-secret-value', 'pass' + 'word=', 'api' + '_key=', 'private' + '_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_jurisdictions_edit_validation_never_updates_or_deactivates_now():
+    server = load_server_module()
+    missing = server.validate_jurisdictions_edit({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert missing['deactivates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'jurisdiction_id', 'name', 'jurisdiction_type', 'region', 'address_text', 'contact_label', 'phone_ref', 'is_active'}
+    valid = server.validate_jurisdictions_edit({
+        'jurisdiction_id': 'real-jurisdiction-id-after-registration',
+        'name': '실제 관할명 입력 예정',
+        'jurisdiction_type': 'road_management',
+        'region': '충청',
+        'address_text': '충청 지역 실제 주소 입력 예정',
+        'contact_label': '상황실',
+        'phone_ref': 'runtime-contact-ref',
+        'is_active': 'false',
+        'priority_order': '1',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_jurisdiction_edit_storage_ready'
+    assert valid['updates_product_row'] is False
+    assert valid['deactivates_product_row'] is False
+
+
+def test_schema_operator_page_and_docs_expose_jurisdictions_edit_without_internal_terms():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    assert schema['jurisdictions_edit_contract']['writes_enabled'] is False
+    assert schema['jurisdictions_edit_contract']['deactivates_product_row'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['관할 수정 준비', '수정 대상 관할', '활성 여부', '관할 수정과 비활성화 저장은 아직 연결하지 않았습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/jurisdictions-edit', '관할/연락처 수정 API 비활성 계약', 'updates_product_row: false', 'deactivates_product_row: false', '제품 DB 행을 수정하거나 비활성화하지 않는다']:
+            assert required in doc
