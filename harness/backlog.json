@@ -354,6 +354,12 @@
       "title": "이벤트 후속 확인 저장 API 비활성 계약 골격 추가 - 실제 이벤트 행 수정/조치 로그 생성 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-reports-export-request-disabled-contract-001",
+      "title": "보고서 내보내기 요청 API 비활성 계약 골격 추가 - 제품 DB 조회/파일 생성 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

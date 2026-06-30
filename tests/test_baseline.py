@@ -2535,3 +2535,61 @@ def test_schema_operator_page_and_docs_expose_events_review_note_without_interna
     for doc in [schema_doc, readme]:
         for required in ['/api/product/events-review-note-save', '이벤트 검토 메모 저장 API 비활성 계약', 'writes_enabled: false', 'updates_product_row: false', '조치 기록을 만들지 않는다']:
             assert required in doc
+
+
+def test_reports_export_request_contract_is_disabled_until_real_report_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('reports-export-request')
+    contract = payload['export_contract']
+    assert payload['resource'] == 'reports-export-request'
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['reads_product_row'] is False
+    assert contract['export_file_created'] is False
+    assert contract['required_fields'] == ['report_id', 'export_format', 'requested_by']
+    assert contract['allowed_export_formats'] == ['pdf', 'csv']
+    assert contract['disabled_reason'] == 'real_report_export_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual' + '-secret-value', 'pass' + 'word=', 'api' + '_key=', 'private' + '_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_reports_export_request_validation_never_writes_or_creates_file_now():
+    server = load_server_module()
+    missing = server.validate_reports_export_request({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert missing['reads_product_row'] is False
+    assert missing['export_file_created'] is False
+    assert {err['field'] for err in missing['errors']} >= {'report_id', 'export_format', 'requested_by'}
+    valid = server.validate_reports_export_request({
+        'report_id': 'real-report-id-after-generation',
+        'export_format': 'pdf',
+        'requested_by': 'real-operator-id',
+        'export_note': '실제 보고서 내보내기 요청 메모 입력 예정',
+    })
+    assert valid['valid'] is True
+    assert valid['export_status'] == 'blocked_until_real_report_export_ready'
+    assert valid['export_file_created'] is False
+    assert valid['reads_product_row'] is False
+
+
+def test_schema_operator_page_and_docs_expose_reports_export_request_without_internal_terms():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    assert schema['reports_export_request_contract']['writes_enabled'] is False
+    assert schema['reports_export_request_contract']['export_file_created'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['보고서 내보내기 준비', '내보낼 보고서', '내보내기 형식', '보고서 파일 생성은 아직 연결하지 않았습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/reports-export-request', '보고서 내보내기 요청 API 비활성 계약', 'export_file_created: false', 'reads_product_row: false', '제품 DB 행을 조회하거나 파일을 만들지 않는다']:
+            assert required in doc
