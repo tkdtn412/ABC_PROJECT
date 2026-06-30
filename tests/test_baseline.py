@@ -2921,3 +2921,30 @@ def test_schema_operator_page_and_docs_expose_action_log_statistics_without_inte
     for doc in [schema_doc, readme]:
         for required in ['/api/product/action-log-statistics', '조치 로그 통계 API 계약', 'reads_product_row: false', '실제 조치 기록 생성 전에는 통계가 모두 0']:
             assert required in doc
+
+def test_operator_screen_is_operator_first_and_usage_is_separate_md():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in [
+        '관제사가 지도에서 CCTV를 찾고, 등록하고, 영상을 확인하고, 이벤트를 처리하는 화면입니다.',
+        '관제사가 할 일',
+        'CCTV 등록',
+        '카메라 장치 등록',
+        '센더 받기 / 연결 방법',
+        '연결 상태',
+        '복잡한 설정값은 관제 화면에 보이지 않게 합니다.',
+        '관제사 CCTV 등록 · 카메라 연결 사용법',
+    ]:
+        assert required in body
+    for forbidden in ['CAMERA_SENDER_NODE_ID', 'WEBRTC_SIGNALING_URL', 'writes_enabled', 'product_db', 'release manifest', 'Worker', 'git', 'test', 'harness', 'processor']:
+        assert forbidden not in body
+    guide = (ROOT / '사용자용_docs' / '02_관제사_CCTV등록_센더사용법.md').read_text()
+    for required in [
+        '# 관제사 CCTV 등록 · 카메라 연결 사용법',
+        '관제사가 실제 화면에서 따라 할 순서',
+        '센더 받기',
+        'CCTV 등록 시 입력할 내용',
+        '카메라 장치 등록 시 입력할 내용',
+        '아직 관제사가 직접 못 하는 부분',
+    ]:
+        assert required in guide
