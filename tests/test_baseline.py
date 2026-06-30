@@ -3523,3 +3523,49 @@ def test_cpu_dashboard_accepts_webrtc_overlay_session_in_memory_only():
     latest = server.latest_webrtc_overlay_session_payload()
     assert latest['has_session'] is True
     assert latest['latest']['dashboard_view_url'] == 'webrtc://room-1/overlay'
+
+
+def test_operator_cctv_registration_uses_placeholders_and_dropdowns_for_storage_safe_fields():
+    server = load_server_module()
+    body = server.operator_cctv_management_page({'display_name': '관제 사용자'})
+    for required in [
+        'placeholder="예: 충북대 정문 CCTV"',
+        'placeholder="예: 충북 청주시 서원구 충대로 1"',
+        'placeholder="예: 정문 앞 교차로 북측 폴대"',
+        'placeholder="예: 36.6285"',
+        'placeholder="예: 127.4574"',
+        'placeholder="예: webrtc://cctv-cbnu-main/live"',
+        '<select name="status" required>',
+        '<option value="active">정상</option>',
+        '<option value="offline">연결 끊김</option>',
+        '<option value="review">확인 필요</option>',
+        '<option value="inactive">사용 안 함</option>',
+    ]:
+        assert required in body
+    assert 'name="status" value="active"' not in body
+
+
+def test_operator_camera_node_registration_uses_transport_dropdown_not_free_text():
+    server = load_server_module()
+    body = server.operator_records_table_page({'display_name': '관제 사용자'}, 'camera-nodes', 'cctv', '카메라 등록')
+    assert '<select name="transport" required>' in body
+    assert '<option value="webrtc">WebRTC</option>' in body
+    assert '<option value="mjpeg">MJPEG fallback</option>' in body
+    assert 'name="transport" required></label>' not in body
+
+
+def test_operator_save_rejects_invalid_dropdown_values_before_db_write():
+    server = load_server_module()
+    result = server.operator_save('cctv', {
+        'operator_label': '정문 CCTV',
+        'address_text': '충청 지역 실제 주소',
+        'location_note': '정문 앞',
+        'lat': '36.6285',
+        'lng': '127.4574',
+        'source_ref': 'webrtc://cctv-cbnu-main/live',
+        'status': 'free-text-bad-status',
+    })
+    assert result['valid'] is False
+    assert any(err['field'] == 'status' for err in result['errors'])
+    assert result['db_storage_policy']['status_indexed_column'] is True
+    assert result['db_storage_policy']['lat_lng_real_columns'] is True
