@@ -1316,6 +1316,13 @@ def test_env_example_declares_product_db_runtime_names_without_values():
         assert forbidden not in body.lower()
 
 
+def test_env_example_does_not_change_product_db_provider_plan():
+    body = (ROOT / '.env.example').read_text()
+    encoded = body.lower()
+    for forbidden in ['supabase', 'neon', 'rds_', 'cloud_sql']:
+        assert forbidden not in encoded
+
+
 def test_product_db_schema_doc_mentions_runtime_config_contract():
     body = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
     for required in ['실제 DB 연결 전용 런타임 설정 계약', 'PRODUCT_DB_DSN', 'PRODUCT_DB_SSLMODE', 'PRODUCT_DB_SCHEMA', '값은 git/문서에 저장하지 않는다']:
