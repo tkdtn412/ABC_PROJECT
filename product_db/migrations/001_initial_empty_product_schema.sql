@@ -53,9 +53,18 @@ CREATE TABLE IF NOT EXISTS jurisdictions (
 CREATE INDEX IF NOT EXISTS idx_jurisdictions_geom ON jurisdictions USING gist (geom);
 CREATE INDEX IF NOT EXISTS idx_jurisdictions_active ON jurisdictions (is_active);
 
-ALTER TABLE cctv_cameras
-    ADD CONSTRAINT cctv_cameras_jurisdiction_id_fkey
-    FOREIGN KEY (jurisdiction_id) REFERENCES jurisdictions(id) ON DELETE SET NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'cctv_cameras_jurisdiction_id_fkey'
+    ) THEN
+        ALTER TABLE cctv_cameras
+            ADD CONSTRAINT cctv_cameras_jurisdiction_id_fkey
+            FOREIGN KEY (jurisdiction_id) REFERENCES jurisdictions(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS jurisdiction_contacts (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
