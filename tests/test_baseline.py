@@ -284,6 +284,51 @@ def test_operator_product_page_includes_event_assignment_disabled_state_without_
         assert forbidden not in body
 
 
+def test_events_escalation_save_contract_is_disabled_until_real_event_ready():
+    server = load_server_module()
+    payload = server.product_api_payload('events-escalation-save')
+    contract = payload['save_contract']
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['required_fields'] == ['event_id', 'escalation_target', 'requested_by']
+    assert contract['requires_before_enable'] == ['postgresql_postgis_connection', 'authenticated_operator_context', 'operator_selected_real_event', 'confirmed_escalation_contact']
+    assert contract['disabled_reason'] == 'real_event_escalation_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['sample', 'fake', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_events_escalation_save_validation_never_writes_now():
+    server = load_server_module()
+    missing = server.validate_events_escalation_save({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['updates_product_row'] is False
+    assert {err['field'] for err in missing['errors']} >= {'event_id', 'escalation_target', 'requested_by'}
+    valid = server.validate_events_escalation_save({
+        'event_id': 'real-event-id-after-pipeline',
+        'escalation_target': 'real-jurisdiction-contact-id',
+        'requested_by': 'real-supervisor-id',
+        'escalation_note': '실제 관할 이관 메모 입력 예정',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_real_event_escalation_storage_ready'
+    assert valid['updates_product_row'] is False
+    assert valid['creates_product_row'] is False
+
+
+def test_operator_product_page_includes_event_escalation_disabled_state_without_internal_terms():
+    server = load_server_module()
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['이벤트 관할 이관 준비', '이관 대상 이벤트', '이관할 관할/연락처', '이벤트 관할 이관 저장은 아직 연결하지 않았습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_events_detail_contract_returns_empty_without_product_db_read():
     server = load_server_module()
     payload = server.product_api_payload('events-detail', {'event_id': 'real-event-id-after-pipeline'})
