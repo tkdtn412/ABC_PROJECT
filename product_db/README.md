@@ -116,7 +116,9 @@
 - `/api/product/settings-detail` 계약은 `setting_id` 조회값만 검증하고 `item: null`, `found: false`를 반환한다.
 - 상세 확인은 `reads_product_row: false`이며 실제 설정 행을 조회하거나 만들지 않는다.
 - `/api/product/settings-save` 계약은 설정 저장 입력 검증만 수행하고 제품 DB 행 생성/수정을 하지 않는다.
-- 실제 설정 저장/조회는 제품 DB 연결과 운영자 입력 흐름이 준비된 뒤 별도 범위에서 켠다.
+- `/api/product/settings-reset`은 설정 초기화 API 비활성 계약이며 초기화 대상 사원, 설정 항목, 범위, 요청자 입력만 검증한다.
+- 초기화 요청도 `updates_product_row: false`, `deletes_product_row: false`이며 제품 DB 설정 행을 수정하거나 삭제하지 않는다.
+- 실제 설정 저장/조회/초기화는 제품 DB 연결과 운영자 입력 흐름이 준비된 뒤 별도 범위에서 켠다.
 
 ## 보고서 상세 현재 범위
 

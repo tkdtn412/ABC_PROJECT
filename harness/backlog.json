@@ -366,6 +366,12 @@
       "title": "관할/연락처 수정 API 비활성 계약 골격 추가 - 실제 관할/연락처 행 수정/비활성화 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-settings-reset-disabled-contract-001",
+      "title": "설정 초기화 API 비활성 계약 골격 추가 - 실제 설정 행 수정/삭제 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
