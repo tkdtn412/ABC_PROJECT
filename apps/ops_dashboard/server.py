@@ -11,6 +11,20 @@ STATE_TEMPLATE=ROOT/'harness/state.template.json'
 RUNTIME_PATH=ROOT/os.getenv('OPS_DASHBOARD_RUNTIME_NODES_PATH','harness/runtime_nodes.json')
 RUNTIME_TEMPLATE=ROOT/'harness/runtime_nodes.template.json'
 SESSIONS={}
+
+def load_local_env_for_server():
+    env_path=ROOT/'.env.local'
+    if not env_path.exists():
+        return
+    for raw in env_path.read_text().splitlines():
+        line=raw.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key,value=line.split('=',1)
+        key=key.strip(); value=value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key]=value
+
 def kst_now(): return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
 def load_json(path,fallback):
     try: return json.loads((path if path.exists() else fallback).read_text())
@@ -2735,6 +2749,7 @@ class Handler(BaseHTTPRequestHandler):
         token=secrets.token_urlsafe(32); SESSIONS[token]={'employee_id':user['employee_id'],'role':user['role'],'display_name':user['display_name'],'login_at_kst':kst_now()}
         self.send_response(302); self.send_header('Set-Cookie',f'ops_session={token}; Path=/; HttpOnly; SameSite=Lax'); self.send_header('Location','/'); self.end_headers()
 if __name__=='__main__':
+    load_local_env_for_server()
     ap=argparse.ArgumentParser(); ap.add_argument('--host',default='127.0.0.1'); ap.add_argument('--port',type=int,default=8000); args=ap.parse_args()
     print(f'{kst_now()} serving http://{args.host}:{args.port} root={ROOT}')
     ThreadingHTTPServer((args.host,args.port),Handler).serve_forever()
