@@ -2753,3 +2753,50 @@ def test_schema_operator_page_and_docs_expose_settings_reset_without_internal_te
     for doc in [schema_doc, readme]:
         for required in ['/api/product/settings-reset', '설정 초기화 API 비활성 계약', 'updates_product_row: false', 'deletes_product_row: false', '제품 DB 설정 행을 수정하거나 삭제하지 않는다']:
             assert required in doc
+
+
+def test_event_statistics_empty_contract_returns_zero_counts_without_product_db_read():
+    server = load_server_module()
+    payload = server.product_api_payload('event-statistics')
+    contract = payload['statistics_contract']
+    assert payload['resource'] == 'event-statistics'
+    assert payload['items'] == []
+    assert payload['total_count'] == 0
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['gpu_attempted'] is False
+    assert payload['statistics'] == {
+        'open': 0,
+        'assigned': 0,
+        'resolved': 0,
+        'dismissed': 0,
+        'accident': 0,
+        'pothole': 0,
+        'animal_dead': 0,
+        'animal_appearance': 0,
+        'obstacle': 0,
+        'other': 0,
+    }
+    assert contract['allowed_current_behavior'] == 'return_zero_statistics_only_no_product_db_read_or_write_no_gpu'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual' + '-secret-value', 'pass' + 'word=', 'api' + '_key=', 'private' + '_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_schema_operator_page_and_docs_expose_event_statistics_without_internal_terms():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    assert schema['event_statistics_contract']['reads_product_row'] is False
+    assert schema['event_statistics_contract']['gpu_attempted'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['이벤트 통계 준비', '접수 0', '배정 0', '해결 0', '오탐 0', '실제 이벤트 수신 전에는 통계가 모두 0입니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/event-statistics', '이벤트 통계 API 계약', 'reads_product_row: false', 'gpu_attempted: false', '실제 이벤트 수신 전에는 통계가 모두 0']:
+            assert required in doc

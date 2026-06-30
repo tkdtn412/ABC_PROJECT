@@ -384,6 +384,12 @@
       "title": "지도 표시 항목 API 빈 상태 계약 골격 추가 - 제품 DB 조회/Kakao 호출/fake 마커 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-event-statistics-empty-contract-001",
+      "title": "이벤트 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/쓰기/GPU 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
