@@ -64,6 +64,8 @@
 - 필요 조건 응답은 `camera_attempted: false`, `sender_started: false`, `gpu_attempted: false`, `raw_video_storage_enabled: false`이며 실제 카메라 품질 통과 판정을 하지 않는다.
 - `/api/product/live-view-storage-policy`는 영상 저장 정책 API 계약이며 원본 저장, 프레임 캡처, 클립 내보내기, 보관 기간 정책을 모두 비활성으로 표시한다.
 - 저장 정책 응답은 `raw_video_storage_enabled: false`, `frame_snapshot_storage_enabled: false`, `clip_export_enabled: false`, `retention_policy_enabled: false`이며 별도 승인 전에는 영상 저장 기능을 켜지 않는다.
+- `/api/product/event-clip-request-save`는 이벤트 클립 요청 저장 API 비활성 계약이며 이벤트, CCTV, 요청자, 요청 범위 입력 형태만 검증한다.
+- 클립 요청도 `raw_video_storage_enabled: false`, `clip_export_enabled: false`, `writes_enabled: false`이며 원본 영상/클립을 저장하지 않고 제품 DB 행을 만들지 않는다.
 - `/api/product/camera-connection-preview` 계약은 연결 대상 CCTV, 연결 참조, 방식, 표시명만 검증한다.
 - 연결 확인 preview도 `external_call_attempted: false`, `raw_video_storage_enabled: false`이며 실제 sender 호출이나 제품 DB 쓰기를 하지 않는다.
 - 실제 영상 보기는 실제 CCTV 등록, 승인된 카메라 sender, 관제사 확인 후 별도 범위에서 켠다.

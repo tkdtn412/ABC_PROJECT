@@ -2283,3 +2283,60 @@ def test_schema_operator_page_and_docs_expose_live_view_storage_policy_without_i
     for doc in [schema_doc, readme]:
         for required in ['/api/product/live-view-storage-policy', '영상 저장 정책 API 계약', 'raw_video_storage_enabled: false', 'frame_snapshot_storage_enabled: false', 'clip_export_enabled: false', 'retention_policy_enabled: false']:
             assert required in doc
+
+
+def test_event_clip_request_disabled_contract_never_stores_video_or_rows():
+    server = load_server_module()
+    payload = server.product_api_payload('event-clip-request-save')
+    contract = payload['save_contract']
+    assert payload['resource'] == 'event-clip-request-save'
+    assert payload['items'] == []
+    assert contract['writes_enabled'] is False
+    assert contract['creates_product_row'] is False
+    assert contract['updates_product_row'] is False
+    assert contract['raw_video_storage_enabled'] is False
+    assert contract['clip_export_enabled'] is False
+    assert contract['required_fields'] == ['event_id', 'camera_id', 'requested_by', 'clip_window_seconds']
+    assert contract['disabled_reason'] == 'event_clip_storage_not_enabled'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['actual' + '-secret-value', 'pass' + 'word=', 'api' + '_key=', 'private' + '_key=', 'sample', 'fake']:
+        assert forbidden not in encoded
+
+
+def test_event_clip_request_validation_accepts_shape_but_never_writes():
+    server = load_server_module()
+    missing = server.validate_event_clip_request_save({})
+    assert missing['valid'] is False
+    assert missing['writes_enabled'] is False
+    assert missing['creates_product_row'] is False
+    assert missing['raw_video_storage_enabled'] is False
+    assert {err['field'] for err in missing['errors']} >= {'event_id', 'camera_id', 'requested_by', 'clip_window_seconds'}
+    valid = server.validate_event_clip_request_save({
+        'event_id': 'real-event-id-after-pipeline',
+        'camera_id': 'real-camera-id-after-registration',
+        'requested_by': 'real-operator-id',
+        'clip_window_seconds': '20',
+        'request_note': '실제 이벤트 전후 클립 요청 검토 예정',
+    })
+    assert valid['valid'] is True
+    assert valid['save_status'] == 'blocked_until_event_clip_storage_policy_approved'
+    assert valid['creates_product_row'] is False
+    assert valid['raw_video_storage_enabled'] is False
+    assert valid['clip_export_enabled'] is False
+
+
+def test_schema_operator_page_and_docs_expose_event_clip_request_without_internal_terms():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    assert schema['event_clip_request_save_contract']['raw_video_storage_enabled'] is False
+    assert schema['event_clip_request_save_contract']['clip_export_enabled'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['이벤트 클립 요청 준비', '이벤트 전후 클립 저장은 아직 사용하지 않습니다.', '승인 전에는 원본 영상이나 클립을 저장하지 않습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/event-clip-request-save', '이벤트 클립 요청 저장 API 비활성 계약', 'raw_video_storage_enabled: false', 'clip_export_enabled: false', '제품 DB 행을 만들지 않는다']:
+            assert required in doc

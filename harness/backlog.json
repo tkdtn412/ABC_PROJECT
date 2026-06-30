@@ -324,6 +324,12 @@
       "title": "영상 저장 정책 API/화면 계약 추가 - 원본 영상/캡처/클립 저장 비활성",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-event-clip-request-save-disabled-contract-001",
+      "title": "이벤트 클립 요청 저장 API 비활성 계약 골격 추가 - 원본 영상/클립 저장/제품 DB 쓰기 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
