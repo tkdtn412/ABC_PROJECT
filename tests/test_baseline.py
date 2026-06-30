@@ -3233,3 +3233,27 @@ def test_operator_map_page_renders_kakao_javascript_map_when_key_present():
             os.environ.pop('KAKAO_JAVASCRIPT_KEY', None)
         else:
             os.environ['KAKAO_JAVASCRIPT_KEY'] = old_key
+
+
+
+def test_camera_sender_download_script_exists_and_avoids_raw_video_storage():
+    sender = ROOT / 'tools' / 'camera_sender' / 'abc_camera_sender.py'
+    assert sender.exists()
+    body = sender.read_text()
+    for required in ['argparse', 'cv2.VideoCapture', 'ThreadingHTTPServer', '/video.mjpg', '/status.json', 'raw_video_storage_enabled = False']:
+        assert required in body
+    for forbidden in ['VideoWriter', '.mp4', '.avi', 'open("frame', "open('frame"]:
+        assert forbidden not in body
+
+
+def test_server_exposes_camera_sender_download_and_operator_map_event_actions():
+    server = load_server_module()
+    user = {'display_name': '관제 사용자'}
+    body = server.operator_product_section_page(user, 'map')
+    for required in ['센더 받기', '/downloads/camera-sender.py', '지도에서 이벤트 신고', '/api/operator/events', '지도에서 조치/신고 처리', '/api/operator/action-logs']:
+        assert required in body
+    sender_body = server.camera_sender_download_body()
+    assert 'abc_camera_sender.py' in sender_body
+    assert 'raw_video_storage_enabled = False' in sender_body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body

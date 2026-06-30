@@ -2445,6 +2445,10 @@ def operator_geocode_to_cctv(params):
     saved.update({'resource':'operator-geocode-to-cctv','geocode':lookup,'external_call_attempted':lookup.get('external_call_attempted',False),'address_save_flow':'kakao_result_saved_to_cctv','raw_video_storage_enabled':False,'seed_product_data_inserted':False})
     return saved
 
+def camera_sender_download_body():
+    sender_path=ROOT/'tools/camera_sender/abc_camera_sender.py'
+    return sender_path.read_text()
+
 def operator_form(section):
     spec=OPERATOR_FEATURES[section]
     if section=='cctv':
@@ -2467,7 +2471,7 @@ def operator_list_html(section):
             map_block='<div id="operatorMap" style="height:420px;border-radius:14px;border:1px solid #26415f;background:#0c1522"></div><script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey={}"></script><script>const operatorMarkers={};const center=operatorMarkers.find(m=>m.lat!==null&&m.lng!==null)||{{lat:36.5,lng:127.8}};const map=new kakao.maps.Map(document.getElementById("operatorMap"),{{center:new kakao.maps.LatLng(Number(center.lat),Number(center.lng)),level:7}});operatorMarkers.forEach(m=>{{if(m.lat===null||m.lng===null)return;const marker=new kakao.maps.Marker({{position:new kakao.maps.LatLng(Number(m.lat),Number(m.lng)),map}});const iw=new kakao.maps.InfoWindow({{content:"<div style=\\"padding:6px;color:#111\\">"+String(m.label)+"</div>"}});kakao.maps.event.addListener(marker,"click",()=>iw.open(map,marker));}});</script>'.format(html.escape(js_key, quote=True), markers_json)
         else:
             map_block='<div class="empty">Kakao JavaScript 키가 없으면 지도 대신 좌표 목록만 표시합니다.</div>'
-        return '<article><h2>지도 표시</h2><div class="empty">Kakao 지도 API로 등록 CCTV/이벤트 좌표를 지도에 표시하고, Kakao 주소 변환 결과를 CCTV 저장 흐름에 바로 연결합니다. 저장되는 값은 관제사가 입력한 CCTV 이름/주소/좌표/연결 참조뿐입니다.</div>{}<ul>{}</ul><form method="post" action="/api/operator/geocode" class="empty"><label>주소<input name="address_text" required></label><button>주소 좌표 찾기</button></form><form method="post" action="/api/operator/geocode-to-cctv" class="empty"><b>주소 변환 후 CCTV로 저장</b><label>CCTV 이름<input name="operator_label" required></label><label>주소<input name="address_text" required></label><label>설치 위치 설명<input name="location_note" required></label><label>카메라/영상 연결 참조<input name="source_ref" required></label><label>상태<input name="status" value="active"></label><button>Kakao 주소 결과로 CCTV 저장</button></form></article>'.format(map_block, rows)
+        return '<article><h2>지도 표시</h2><div class="empty">Kakao 지도 API로 등록 CCTV/이벤트 좌표를 지도에 표시하고, Kakao 주소 변환 결과를 CCTV 저장 흐름에 바로 연결합니다. 저장되는 값은 관제사가 입력한 CCTV 이름/주소/좌표/연결 참조뿐입니다.</div>{}<ul>{}</ul><p><a href="/downloads/camera-sender.py">센더 받기</a></p><div class="empty">노트북에서 센더를 실행한 뒤 CCTV의 카메라/영상 연결 참조에 <b>http://노트북IP:8765/video.mjpg</b> 형식으로 입력합니다. 원본 영상은 저장하지 않습니다.</div><form method="post" action="/api/operator/geocode" class="empty"><label>주소<input name="address_text" required></label><button>주소 좌표 찾기</button></form><form method="post" action="/api/operator/geocode-to-cctv" class="empty"><b>주소 변환 후 CCTV로 저장</b><label>CCTV 이름<input name="operator_label" required></label><label>주소<input name="address_text" required></label><label>설치 위치 설명<input name="location_note" required></label><label>카메라/영상 연결 참조<input name="source_ref" required></label><label>상태<input name="status" value="active"></label><button>Kakao 주소 결과로 CCTV 저장</button></form><form method="post" action="/api/operator/events" class="empty"><b>지도에서 이벤트 신고</b><label>이벤트 제목<input name="title" required></label><label>유형<input name="event_type" value="accident" required></label><label>상태<input name="event_status" value="open" required></label><label>위치/주소<input name="address_text"></label><label>메모<input name="operator_note"></label><button>이벤트 신고</button></form><form method="post" action="/api/operator/action-logs" class="empty"><b>지도에서 조치/신고 처리</b><label>조치 제목<input name="title" required></label><label>조치 유형<input name="action_type" value="report" required></label><label>조치 내용<input name="operator_note" required></label><label>상태<input name="status" value="reported"></label><button>조치 기록</button></form></article>'.format(map_block, rows)
     spec=OPERATOR_FEATURES[section]; items=operator_list(spec['kind'])
     def item_controls(i):
         hidden='<input type="hidden" name="id" value="{}">'.format(html.escape(str(i.get('id',''))))
@@ -2558,6 +2562,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/login'): self.send_html(login_page()); return
         if not self.get_user(): self.redirect('/login'); return
         parsed_path=urlparse(self.path).path
+        if parsed_path=='/downloads/camera-sender.py':
+            body=camera_sender_download_body().encode()
+            self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
         if parsed_path=='/operator/product':
             self.send_html(operator_product_menu_page(self.get_user())); return
         if parsed_path.startswith('/operator/product/'):
