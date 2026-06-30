@@ -396,6 +396,12 @@
       "title": "조치 로그 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/쓰기 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-cctv-statistics-empty-contract-001",
+      "title": "CCTV 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/쓰기 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }

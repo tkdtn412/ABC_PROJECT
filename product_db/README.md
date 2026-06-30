@@ -41,6 +41,8 @@
 - 관제 화면에는 CCTV 상세 확인 준비 영역을 표시한다.
 - `/api/product/cctv-detail` 계약은 `camera_id` 조회값만 검증하고 `item: null`, `found: false`를 반환한다.
 - 상세 확인은 `reads_product_row: false`이며 실제 CCTV 행을 조회하거나 만들지 않는다.
+- `/api/product/cctv-statistics`는 CCTV 통계 API 계약이며 실제 CCTV 등록 전에는 통계가 모두 0이다.
+- CCTV 통계도 `reads_product_row: false`이며 제품 DB 행 조회나 CCTV 행 생성을 하지 않는다.
 - 실제 CCTV 상세 조회는 제품 DB 연결과 관제사가 등록한 실제 CCTV가 준비된 뒤 별도 범위에서 켠다.
 
 ## 실시간 영상 연결 현재 범위
