@@ -18,6 +18,8 @@
 - 관제 화면에는 지도, CCTV 관리, 이벤트, 조치 로그, 관할/연락처, 보고서, 설정으로 이동하는 화면 안 바로가기를 표시한다.
 - `/api/product/operator-menus` 계약은 메뉴 라벨과 `/operator/product#...` 경로만 반환한다.
 - 현재 응답은 `items: []`, `writes_enabled: false`, `reads_product_row: false`이며 제품 DB 행을 조회하거나 만들지 않는다.
+- `/api/product/map-markers`는 지도 표시 항목 API 계약이며 `cctv_markers: []`, `event_markers: []`를 반환한다.
+- 지도 표시 항목도 `reads_product_row: false`, `external_call_attempted: false`이며 제품 DB 조회, Kakao 외부 호출, 임의 마커 생성을 하지 않는다.
 
 ## CCTV 등록 폼 현재 범위
 

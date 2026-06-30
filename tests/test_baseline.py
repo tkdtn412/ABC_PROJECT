@@ -165,6 +165,43 @@ def test_operator_menu_contract_returns_safe_routes_without_product_rows():
         assert forbidden not in encoded
 
 
+def test_map_markers_contract_returns_empty_without_product_db_or_kakao_call():
+    server = load_server_module()
+    payload = server.product_api_payload('map-markers')
+    contract = payload['marker_contract']
+    assert payload['resource'] == 'map-markers'
+    assert payload['items'] == []
+    assert payload['cctv_markers'] == []
+    assert payload['event_markers'] == []
+    assert payload['writes_enabled'] is False
+    assert payload['creates_product_row'] is False
+    assert payload['updates_product_row'] is False
+    assert payload['reads_product_row'] is False
+    assert payload['external_call_attempted'] is False
+    assert contract['marker_sources'] == ['registered_real_cctv', 'received_real_events']
+    assert contract['allowed_current_behavior'] == 'empty_marker_contract_only_no_product_db_read_no_kakao_call'
+    encoded = json.dumps(payload, ensure_ascii=False).lower()
+    for forbidden in ['worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor', 'password', 'secret', 'api_key']:
+        assert forbidden not in encoded
+
+
+def test_product_schema_and_docs_expose_map_markers_contract_without_fake_data():
+    server = load_server_module()
+    schema = server.product_schema_payload()
+    assert schema['map_markers_contract']['reads_product_row'] is False
+    assert schema['map_markers_contract']['external_call_attempted'] is False
+    body = server.operator_product_page({'display_name': '관제 사용자'})
+    for required in ['지도 표시 항목 준비', '등록된 CCTV 위치와 실제 이벤트 위치만 표시합니다.', '현재 지도 표시 항목은 비어 있습니다.']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+    schema_doc = (ROOT / '사용자용_docs' / '01_ver0.4_product_db_schema.md').read_text()
+    readme = (ROOT / 'product_db' / 'README.md').read_text()
+    for doc in [schema_doc, readme]:
+        for required in ['/api/product/map-markers', '지도 표시 항목 API 계약', 'cctv_markers: []', 'event_markers: []', 'reads_product_row: false', 'external_call_attempted: false']:
+            assert required in doc
+
+
 def test_operator_product_page_exposes_menu_anchor_routes_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})

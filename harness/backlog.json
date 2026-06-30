@@ -378,6 +378,12 @@
       "title": "제품 DB 제공자 계획 불일치 방지 검증 추가 - CPU/PostgreSQL 계획 유지",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-map-markers-empty-contract-001",
+      "title": "지도 표시 항목 API 빈 상태 계약 골격 추가 - 제품 DB 조회/Kakao 호출/fake 마커 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
