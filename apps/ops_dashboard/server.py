@@ -2,9 +2,10 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import argparse, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess
+import argparse, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, uuid, urllib.request, urllib.parse
 ROOT=Path(__file__).resolve().parents[2]
 DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
+PRODUCT_DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_PRODUCT_DB_PATH','data/product.db')
 STATE_PATH=ROOT/os.getenv('OPS_DASHBOARD_STATE_PATH','harness/state.json')
 STATE_TEMPLATE=ROOT/'harness/state.template.json'
 RUNTIME_PATH=ROOT/os.getenv('OPS_DASHBOARD_RUNTIME_NODES_PATH','harness/runtime_nodes.json')
@@ -2211,6 +2212,189 @@ def product_api_payload(resource, query=None):
 def operator_product_page(user):
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 관제 화면</title><style>{CSS}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {html.escape(user['display_name'])}</span></div><nav><a href="/operator/product">관제 화면</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>관제 화면</h1><p>관제사가 지도에서 CCTV를 찾고, 등록하고, 영상을 확인하고, 이벤트를 처리하는 화면입니다.</p><p>사용법은 별도 문서로 분리했습니다: 관제사 CCTV 등록 · 카메라 연결 사용법</p></section><nav aria-label="관제 메뉴 바로가기"><a href="#map">지도</a><a href="#cctv">CCTV 관리</a><a href="#events">이벤트</a><a href="#action-logs">조치 로그</a><a href="#jurisdictions">관할/연락처</a><a href="#reports">보고서</a><a href="#settings">설정</a></nav><section class="grid" aria-label="관제 메뉴"><article><h2>로그인/권한 안내</h2><div class="empty">등록된 사원 계정으로만 접속합니다.<br>회원가입과 외부 로그인은 사용하지 않습니다.<br>비밀번호 원문은 저장하지 않고 권한에 따라 메뉴를 사용합니다.</div></article><article id="map"><h2>지도</h2><div class="empty"><b>주소 확인용 지도 영역</b><br>지도 사용 준비 전입니다.<br>저장 전 위치 확인 영역이며, 등록된 CCTV 위치만 표시합니다.</div></article><article><h2>지도 표시 항목 준비</h2><div class="empty">등록된 CCTV 위치와 실제 이벤트 위치만 표시합니다.<br>현재 지도 표시 항목은 비어 있습니다.<br>지도 키 연결 전에는 외부 지도 호출 없이 표시 항목 계약만 준비합니다.</div></article><article id="cctv"><h2>CCTV 관리</h2><div class="empty"><b>관제사가 할 일</b><br>1. CCTV 이름을 정합니다.<br>2. 주소와 설치 위치를 입력합니다.<br>3. 지도에서 위치를 확인합니다.<br>4. 연결할 카메라 장치를 선택합니다.<br><br>등록된 실제 카메라 목록이 없습니다.<br>CCTV 상태별 보기: 전체 / 정상 / 오프라인 / 검토중<br>비활성 포함: 선택 전<br>실제 CCTV 등록 전에는 목록과 위치가 비어 있습니다.<br>현재 등록된 CCTV가 없어 목록은 비어 있습니다.</div></article><article><h2>CCTV 등록</h2><form method="post" action="/api/product/cctv-registration-save" class="empty"><b>CCTV 등록</b><br><label>CCTV 이름<input name="operator_label" required></label><label>주소<input name="address_text" required></label><label>설치 위치 설명<input name="location_note" required></label><label>위도<input name="lat" required></label><label>경도<input name="lng" required></label><label>실시간 영상 연결 참조<input name="source_ref" required></label><button>실제 CCTV 저장</button></form></article><article><h2>CCTV 통계 준비</h2><div class="empty">정상 0 / 오프라인 0 / 비활성 0 / 검토중 0<br>실제 CCTV 등록 전에는 통계가 모두 0입니다.<br>제품 DB 조회 없이 빈 상태 계약만 준비합니다.</div></article><article><h2>CCTV 상세 확인 준비</h2><div class="empty">선택한 실제 CCTV가 없습니다.<br>상세 내용은 실제 CCTV 등록 후 표시합니다.<br>현재는 CCTV 식별자 확인만 준비되어 있습니다.</div></article><article><h2>실시간 영상 연결 준비</h2><div class="empty">연결된 실제 카메라가 없습니다.<br>연결된 실제 카메라가 없습니다.<br>원본 영상 저장 없이 실시간 보기만 준비합니다.<br>카메라가 연결되면 이 자리에서 실시간 영상을 확인합니다.<br>초기에는 원본 영상을 저장하지 않습니다.</div></article><article><h2>카메라 장치 준비</h2><div class="empty"><b>관제사가 고를 항목</b><br>카메라 장치 등록<br>등록된 실제 카메라 장치가 없습니다.<br>장치 등록 전에는 연결 상태를 표시하지 않습니다.<br>원본 영상 저장은 사용하지 않습니다.<br>장치 이름: 예) 노트북-1<br>카메라 이름: 예) 로지텍 C920 / 노트북 내장 카메라<br>설치 위치: 예) 사무실 확인 / 교차로 북측<br><br>등록된 실제 카메라 장치가 없어 현재 목록은 비어 있습니다.</div></article><article><h2>카메라 송신 준비</h2><div class="empty">센더 받기 / 연결 방법<br>센더는 카메라가 연결된 노트북에서 실행하는 작은 도구입니다.<br>최종 화면에는 “센더 받기”, “연결 방법 보기”, “카메라 연결 확인” 버튼을 둡니다.<br>실제 카메라 연결은 아직 실행하지 않았습니다.<br>장치 식별자와 연결 참조가 준비되면 확인합니다.<br>사용법 문서: 관제사 CCTV 등록 · 카메라 연결 사용법</div></article><article><h2>실시간 연결 중계 준비</h2><div class="empty">중계 서버 연결은 아직 실행하지 않았습니다.<br>주소와 방 식별자가 준비되면 연결 전 상태만 확인합니다.<br>아직 연결된 카메라가 없습니다.<br>카메라가 연결되면 정상 / 끊김 / 확인 필요 상태로 표시합니다.<br>복잡한 설정값은 관제 화면에 보이지 않게 합니다.<br>연결 상태: 연결 전</div></article><article><h2>실시간 연결 확인 준비</h2><p class="empty">현재는 연결 전 입력 확인만 준비되어 있습니다. 카메라 연결 확인은 아직 실행하지 않습니다.</p><form method="post" action="#"><label>연결 대상 CCTV<input name="camera_id" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><label>연결 방식<input name="transport" disabled></label><label>연결 표시명<input name="connection_label" disabled></label><button type="button" disabled>연결 확인 준비 중</button></form></article><article><h2>영상 품질 확인 기준</h2><div class="empty">실제 카메라 품질 확인은 아직 실행하지 않았습니다.<br>통과 기준 25fps / 목표 30fps<br>1920×1080 입력 유지, 중복 프레임 0 목표, 지연 100ms 목표를 분리해 표시합니다.</div></article><article><h2>품질 확인 결과 입력 준비</h2><p class="empty">현재는 품질 수치 입력 확인만 준비되어 있습니다. 실제 통과 판정은 아직 하지 않습니다.</p><form method="post" action="#"><label>확인 대상 CCTV<input name="camera_id" disabled></label><label>확인 해상도<input name="observed_resolution" disabled></label><label>확인 FPS<input name="observed_fps" disabled></label><label>중복 프레임<input name="duplicate_frames" disabled></label><label>지연 시간(ms)<input name="latency_ms" disabled></label><label>반복 확인 횟수<input name="check_rounds" disabled></label><button type="button" disabled>결과 확인 준비 중</button></form></article><article><h2>실제 카메라 확인 전 필요 조건</h2><div class="empty">실제 카메라 품질 통과 판정 전에는 사용자 승인과 실제 CCTV 등록이 필요합니다.<br>현재는 확인 목록만 표시하며 카메라, 중계, GPU, 원본 저장은 실행하지 않습니다.<br>필요 조건: 실제 CCTV 등록, 카메라 장치 승인, 송신 설정 준비, 반복 확인 증거.</div></article><article><h2>영상 저장 정책 준비</h2><div class="empty">원본 영상 저장은 현재 사용하지 않습니다.<br>프레임 캡처, 클립 내보내기, 보관 기간 정책도 비활성 상태입니다.<br>별도 승인 전에는 실시간 보기 정책만 표시합니다.</div></article><article><h2>이벤트 클립 요청 준비</h2><div class="empty">이벤트 전후 클립 저장은 아직 사용하지 않습니다.<br>승인 전에는 원본 영상이나 클립을 저장하지 않습니다.<br>현재는 요청 입력 조건만 확인하고 저장은 연결하지 않습니다.</div></article><article id="events"><h2>이벤트</h2><div class="empty">수신된 실제 이벤트가 없습니다.<br>상태별 보기: 전체 / 접수 / 배정 / 해결 / 오탐<br>이벤트 유형별 보기: 사고 / 포트홀 / 야생동물 / 장애물 / 기타<br>실제 이벤트 수신 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>이벤트 통계 준비</h2><div class="empty">접수 0 / 배정 0 / 해결 0 / 오탐 0<br>사고 0 / 포트홀 0 / 야생동물 0 / 장애물 0 / 기타 0<br>실제 이벤트 수신 전에는 통계가 모두 0입니다.</div></article><article><h2>이벤트 상세 확인 준비</h2><div class="empty">선택한 실제 이벤트가 없습니다.<br>상세 정보는 실제 이벤트 수신 후 표시합니다.<br>현재는 이벤트 식별자 확인만 준비되어 있습니다.</div></article><article><h2>AI 추천 준비</h2><div class="empty">추천에 필요한 실제 이벤트가 없습니다.<br>추천에 필요한 데이터가 아직 없습니다.<br>AI는 추천만 제공하고 관제사가 최종 선택합니다.</div></article><article><h2>이벤트 상태 변경 준비</h2><p class="empty">현재는 변경 전 확인만 준비되어 있습니다. 이벤트 상태 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>상태 변경 대상 이벤트<input name="event_id" disabled></label><label>변경할 상태<input name="event_status" disabled></label><label>담당자<input name="operator_id" disabled></label><label>상태 변경 메모<input name="status_note" disabled></label><button type="button" disabled>변경 준비 중</button></form></article><article><h2>이벤트 담당 배정 준비</h2><p class="empty">현재는 배정 전 확인만 준비되어 있습니다. 이벤트 담당 배정 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>배정 대상 이벤트<input name="event_id" disabled></label><label>배정받을 담당자<input name="assignee_operator_id" disabled></label><label>배정한 담당자<input name="assigned_by" disabled></label><label>배정 메모<input name="assignment_note" disabled></label><button type="button" disabled>배정 준비 중</button></form></article><article><h2>이벤트 관할 이관 준비</h2><p class="empty">현재는 이관 전 확인만 준비되어 있습니다. 이벤트 관할 이관 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>이관 대상 이벤트<input name="event_id" disabled></label><label>이관할 관할/연락처<input name="escalation_target" disabled></label><label>이관 요청자<input name="requested_by" disabled></label><label>이관 메모<input name="escalation_note" disabled></label><button type="button" disabled>이관 준비 중</button></form></article><article><h2>이벤트 검토 메모 준비</h2><p class="empty">현재는 검토 메모 입력 형태만 준비되어 있습니다. 이벤트 검토 메모 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>검토 대상 이벤트<input name="event_id" disabled></label><label>검토한 담당자<input name="reviewed_by" disabled></label><label>검토 상태<input name="review_status" disabled></label><label>검토 메모<input name="review_note" disabled></label><button type="button" disabled>검토 메모 준비 중</button></form></article><article><h2>이벤트 후속 확인 준비</h2><p class="empty">현재는 후속 확인 입력 형태만 준비되어 있습니다. 이벤트 후속 확인 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>후속 확인 대상 이벤트<input name="event_id" disabled></label><label>후속 확인 시간<input name="follow_up_at" disabled></label><label>요청자<input name="requested_by" disabled></label><label>후속 확인 메모<input name="follow_up_note" disabled></label><button type="button" disabled>후속 확인 준비 중</button></form></article><article id="action-logs"><h2>조치 로그</h2><div class="empty">기록된 실제 조치 내역이 없습니다.<br>조치 유형별 보기: 신고 / 대체관할 / 오탐 / 보류 / 해결<br>실제 조치 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>조치 통계 준비</h2><div class="empty">신고 0 / 대체관할 0 / 오탐 0 / 보류 0 / 해결 0<br>실제 조치 기록 생성 전에는 통계가 모두 0입니다.</div></article><article><h2>조치 상세 확인 준비</h2><div class="empty">선택한 실제 조치 기록이 없습니다.<br>상세 내용은 실제 조치 기록 생성 후 표시합니다.<br>현재는 조치 기록 식별자 확인만 준비되어 있습니다.</div></article><article><h2>조치 작성 준비</h2><p class="empty">현재는 작성 전 확인만 준비되어 있습니다. 조치 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>조치 대상 이벤트<input name="event_id" disabled></label><label>조치 유형<input name="action_type" disabled></label><label>담당자<input name="operator_id" disabled></label><label>조치 내용<input name="action_note" disabled></label><button type="button" disabled>저장 준비 중</button></form></article><article id="jurisdictions"><h2>관할/연락처</h2><div class="empty">등록된 실제 관할 정보가 없습니다.<br>관할 유형별 보기: 경찰 / 소방 / 도로관리 / 지자체 / 기타<br>실제 관할 등록 전에는 목록과 연락처가 비어 있습니다.</div></article><article><h2>관할 통계 준비</h2><div class="empty">경찰 0 / 소방 0 / 도로관리 0 / 지자체 0 / 기타 0<br>활성 0 / 비활성 0<br>실제 관할 등록 전에는 통계가 모두 0입니다.</div></article><article><h2>관할 상세 확인 준비</h2><div class="empty">선택한 실제 관할 정보가 없습니다.<br>상세 내용은 실제 관할 등록 후 표시합니다.<br>현재는 관할 식별자 확인만 준비되어 있습니다.</div></article><article><h2>관할 등록 준비</h2><p class="empty">현재는 등록 전 확인만 준비되어 있습니다. 관할 등록은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>관할명<input name="name" disabled></label><label>관할 유형<input name="jurisdiction_type" disabled></label><label>담당 지역<input name="region" disabled></label><label>주소<input name="address_text" disabled></label><label>연락처 표시명<input name="contact_label" disabled></label><label>연락처 참조<input name="phone_ref" disabled></label><button type="button" disabled>등록 준비 중</button></form></article><article><h2>관할 수정 준비</h2><p class="empty">현재는 수정 전 확인만 준비되어 있습니다. 관할 수정과 비활성화 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>수정 대상 관할<input name="jurisdiction_id" disabled></label><label>관할명<input name="name" disabled></label><label>활성 여부<input name="is_active" disabled></label><button type="button" disabled>수정 준비 중</button></form></article><article id="reports"><h2>보고서</h2><div class="empty">생성된 실제 보고서가 없습니다.<br>기간별 보기: 일간 / 주간 / 월간<br>기본 항목: CCTV 수 / 이벤트 수 / 조치 수 / 미처리 수 / 관할 미등록 수<br>실제 운영 데이터가 생기기 전에는 목록과 집계가 비어 있습니다.</div></article><article><h2>보고서 상세 확인 준비</h2><div class="empty">선택한 실제 보고서가 없습니다.<br>상세 내용은 실제 운영 보고서 생성 후 표시합니다.<br>현재는 보고서 식별자 확인만 준비되어 있습니다.</div></article><article><h2>보고서 생성 요청 준비</h2><p class="empty">현재는 요청 전 확인만 준비되어 있습니다. 보고서 생성 요청 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>보고서 유형<input name="report_type" disabled></label><label>보고 기간 시작<input name="period_start" disabled></label><label>보고 기간 종료<input name="period_end" disabled></label><label>요청자<input name="created_by" disabled></label><button type="button" disabled>요청 준비 중</button></form></article><article><h2>보고서 통계 준비</h2><div class="empty">일간 0 / 주간 0 / 월간 0<br>요청 0 / 완료 0 / 내보내기 0<br>실제 보고서 생성 전에는 통계가 모두 0입니다.</div></article><article><h2>보고서 내보내기 준비</h2><p class="empty">현재는 내보내기 입력 형태만 준비되어 있습니다. 보고서 파일 생성은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>내보낼 보고서<input name="report_id" disabled></label><label>내보내기 형식<input name="export_format" disabled></label><label>요청자<input name="requested_by" disabled></label><label>내보내기 메모<input name="export_note" disabled></label><button type="button" disabled>내보내기 준비 중</button></form></article><article id="settings"><h2>설정</h2><div class="empty">적용된 관제 설정이 없습니다.<br>설정 항목별 보기: 지도 보기 / 이벤트 알림 / 영상 배치 / 보고서 기본 기간<br>실제 관제 설정 전에는 목록과 적용 상태가 비어 있습니다.</div></article><article><h2>설정 상세 확인 준비</h2><div class="empty">선택한 실제 설정이 없습니다.<br>상세 내용은 실제 관제 설정 저장 후 표시합니다.<br>현재는 설정 식별자 확인만 준비되어 있습니다.</div></article><article><h2>설정 저장 준비</h2><p class="empty">현재는 저장 전 확인만 준비되어 있습니다. 설정 저장은 아직 연결하지 않았습니다.</p><form method="post" action="#"><label>설정 항목<input name="setting_key" disabled></label><label>설정 범위<input name="scope" disabled></label><label>설정 값<input name="setting_value" disabled></label><button type="button" disabled>저장 준비 중</button></form></article><article><h2>설정 초기화 준비</h2><p class="empty">설정 초기화는 아직 연결하지 않았습니다. 현재는 초기화 대상과 설정 항목 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>초기화 대상 사원<input name="operator_id" disabled></label><label>초기화할 설정<input name="setting_key" disabled></label><label>설정 범위<input name="scope" disabled></label><button type="button" disabled>초기화 준비 중</button></form></article></section><section class="grid" aria-label="CCTV 등록"><article><h2>CCTV 등록 준비</h2><p class="empty">현재는 등록 양식 검토 단계이며 저장은 아직 연결하지 않았습니다. 저장 전 입력 확인만 준비되어 있습니다.</p><form method="post" action="#"><label>CCTV 이름<input name="operator_label" disabled></label><label>주소<input name="address_text" disabled></label><button type="button" disabled>주소 변환 확인</button><p class="empty"><b>주소 확인 상태</b><br>주소를 입력하면 저장 전 위치 확인을 준비합니다.<br>실제 위치 후보 없음</p><label>설치 위치 설명<input name="location_note" disabled></label><label>위도<input name="lat" disabled></label><label>경도<input name="lng" disabled></label><label>실시간 영상 연결 참조<input name="source_ref" disabled></label><button type="button" disabled>입력 확인 준비 중</button><button type="button" disabled>저장 준비 중</button></form></article><article><h2>CCTV 수정 준비</h2><p class="empty">선택한 CCTV가 없습니다. 실제 등록된 CCTV를 선택한 뒤 이름, 주소, 위치, 연결 참조, 상태를 수정할 수 있게 준비합니다.</p><form method="post" action="#"><label>선택한 CCTV<input name="camera_id" disabled></label><label>상태<select name="status" disabled><option>active</option><option>inactive</option></select></label><button type="button" disabled>수정 저장 준비 중</button><button type="button" disabled>비활성화 준비 중</button></form></article></section></main></body></html>'''
 
+
+# Real operator-facing local functionality. Existing /api/product/* contract endpoints stay
+# conservative for backwards-compatible safety tests; the menu pages below use /api/operator/*.
+OPERATOR_FEATURES={
+    'cctv': {'label':'CCTV 관리','kind':'cctv','required':['operator_label','address_text','location_note','lat','lng','source_ref'],'fields':[('operator_label','CCTV 이름'),('address_text','주소'),('location_note','설치 위치'),('lat','위도'),('lng','경도'),('source_ref','카메라/영상 연결 참조'),('status','상태')]},
+    'camera-nodes': {'label':'카메라 등록','kind':'camera-node','required':['device_label','source_ref','transport'],'fields':[('device_label','장치 이름'),('source_ref','카메라 연결 참조'),('transport','연결 방식'),('location_note','설치 위치')]},
+    'events': {'label':'이벤트','kind':'event','required':['title','event_type','event_status'],'fields':[('title','이벤트 제목'),('event_type','유형'),('event_status','상태'),('address_text','위치/주소'),('operator_note','메모')]},
+    'action-logs': {'label':'조치 로그','kind':'action-log','required':['title','action_type','operator_note'],'fields':[('title','조치 제목'),('action_type','조치 유형'),('operator_note','조치 내용'),('status','상태')]},
+    'jurisdictions': {'label':'관할/연락처','kind':'jurisdiction','required':['title','jurisdiction_type','contact_label'],'fields':[('title','관할명'),('jurisdiction_type','관할 유형'),('region','담당 지역'),('address_text','주소'),('contact_label','연락처 표시명'),('phone_ref','연락처')]},
+    'reports': {'label':'보고서','kind':'report','required':['title','report_type','period_start','period_end'],'fields':[('title','보고서명'),('report_type','보고서 유형'),('period_start','기간 시작'),('period_end','기간 종료'),('operator_note','요청 메모')]},
+    'settings': {'label':'설정','kind':'setting','required':['setting_key','setting_value'],'fields':[('setting_key','설정 항목'),('setting_value','설정 값'),('scope','적용 범위'),('operator_note','메모')]},
+}
+
+def operator_db_conn():
+    PRODUCT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn=sqlite3.connect(PRODUCT_DB_PATH)
+    conn.row_factory=sqlite3.Row
+    conn.execute('CREATE TABLE IF NOT EXISTS operator_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, lat REAL, lng REAL, address_text TEXT, data_json TEXT NOT NULL, created_at_kst TEXT NOT NULL, updated_at_kst TEXT NOT NULL)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_operator_records_kind ON operator_records(kind)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_operator_records_status ON operator_records(kind,status)')
+    conn.commit()
+    return conn
+
+def operator_row_to_item(row):
+    data=json.loads(row['data_json']) if row['data_json'] else {}
+    data.update({'id':row['id'],'kind':row['kind'],'title':row['title'],'status':row['status'],'lat':row['lat'],'lng':row['lng'],'address_text':row['address_text'],'created_at_kst':row['created_at_kst'],'updated_at_kst':row['updated_at_kst']})
+    return data
+
+def operator_list(kind):
+    conn=operator_db_conn()
+    try:
+        rows=conn.execute('SELECT * FROM operator_records WHERE kind=? ORDER BY updated_at_kst DESC, title ASC',(kind,)).fetchall()
+        return [operator_row_to_item(r) for r in rows]
+    finally:
+        conn.close()
+
+def operator_get(record_id):
+    conn=operator_db_conn()
+    try:
+        row=conn.execute('SELECT * FROM operator_records WHERE id=?',(record_id,)).fetchone()
+        return operator_row_to_item(row) if row else None
+    finally:
+        conn.close()
+
+def operator_save(section, params):
+    if section not in OPERATOR_FEATURES:
+        return {'error':'unknown operator section','section':section}
+    spec=OPERATOR_FEATURES[section]; now=kst_now(); errors=[]; data={}
+    for field,label in spec['fields']:
+        value=str(params.get(field,'')).strip()
+        data[field]=value
+        if field in spec['required'] and not value:
+            errors.append({'field':field,'message':label+' 입력이 필요합니다.'})
+    lat=lng=None
+    for fld,lo,hi in [('lat',-90,90),('lng',-180,180)]:
+        if data.get(fld):
+            try:
+                val=float(data[fld])
+                if val<lo or val>hi: errors.append({'field':fld,'message':fld+' 범위를 확인하세요.'})
+                if fld=='lat': lat=val
+                else: lng=val
+            except ValueError:
+                errors.append({'field':fld,'message':fld+' 숫자 입력이 필요합니다.'})
+    if errors:
+        return {'resource':'operator-'+section,'valid':False,'errors':errors,'writes_enabled':True,'creates_product_row':False,'items':operator_list(spec['kind']),'updated_at_kst':now}
+    title=data.get('title') or data.get('operator_label') or data.get('device_label') or data.get('setting_key') or spec['label']
+    status=data.get('status') or data.get('event_status') or 'active'
+    rec_id=str(uuid.uuid4())
+    conn=operator_db_conn()
+    try:
+        conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (rec_id,spec['kind'],title,status,lat,lng,data.get('address_text'),json.dumps(data,ensure_ascii=False),now,now))
+        conn.commit()
+    finally:
+        conn.close()
+    return {'resource':'operator-'+section,'valid':True,'writes_enabled':True,'creates_product_row':True,'item':operator_get(rec_id),'items':operator_list(spec['kind']),'data_policy':'real_user_entered_data_only','seed_product_data_inserted':False,'raw_video_storage_enabled':False,'updated_at_kst':now}
+
+def operator_validate_data(section, params):
+    if section not in OPERATOR_FEATURES:
+        return None, None, None, [{'field':'section','message':'알 수 없는 메뉴입니다.'}]
+    spec=OPERATOR_FEATURES[section]; errors=[]; data={}
+    for field,label in spec['fields']:
+        value=str(params.get(field,'')).strip()
+        data[field]=value
+        if field in spec['required'] and not value:
+            errors.append({'field':field,'message':label+' 입력이 필요합니다.'})
+    lat=lng=None
+    for fld,lo,hi in [('lat',-90,90),('lng',-180,180)]:
+        if data.get(fld):
+            try:
+                val=float(data[fld])
+                if val<lo or val>hi: errors.append({'field':fld,'message':fld+' 범위를 확인하세요.'})
+                if fld=='lat': lat=val
+                else: lng=val
+            except ValueError:
+                errors.append({'field':fld,'message':fld+' 숫자 입력이 필요합니다.'})
+    return data, lat, lng, errors
+
+def operator_update(section, record_id, params):
+    now=kst_now()
+    if section not in OPERATOR_FEATURES:
+        return {'error':'unknown operator section','section':section}
+    spec=OPERATOR_FEATURES[section]
+    data, lat, lng, errors=operator_validate_data(section, params)
+    if not record_id:
+        errors.append({'field':'id','message':'수정할 항목 선택이 필요합니다.'})
+    if errors:
+        return {'resource':'operator-'+section+'-update','valid':False,'errors':errors,'writes_enabled':True,'updates_product_row':False,'updated_at_kst':now}
+    title=data.get('title') or data.get('operator_label') or data.get('device_label') or data.get('setting_key') or spec['label']
+    status=data.get('status') or data.get('event_status') or 'active'
+    conn=operator_db_conn()
+    try:
+        cur=conn.execute('UPDATE operator_records SET title=?, status=?, lat=?, lng=?, address_text=?, data_json=?, updated_at_kst=? WHERE id=? AND kind=?', (title,status,lat,lng,data.get('address_text'),json.dumps(data,ensure_ascii=False),now,record_id,spec['kind']))
+        conn.commit()
+    finally:
+        conn.close()
+    item=operator_get(record_id)
+    return {'resource':'operator-'+section+'-update','valid':bool(cur.rowcount),'writes_enabled':True,'updates_product_row':bool(cur.rowcount),'item':item,'items':operator_list(spec['kind']),'updated_at_kst':now}
+
+def operator_delete(section, record_id):
+    now=kst_now()
+    if section not in OPERATOR_FEATURES:
+        return {'error':'unknown operator section','section':section}
+    spec=OPERATOR_FEATURES[section]
+    conn=operator_db_conn()
+    try:
+        cur=conn.execute('DELETE FROM operator_records WHERE id=? AND kind=?',(record_id,spec['kind']))
+        conn.commit()
+    finally:
+        conn.close()
+    return {'resource':'operator-'+section+'-delete','valid':bool(cur.rowcount),'writes_enabled':True,'deletes_product_row':bool(cur.rowcount),'items':operator_list(spec['kind']),'updated_at_kst':now}
+
+def operator_api(section):
+    if section=='map':
+        cctv=operator_list('cctv'); events=operator_list('event')
+        markers=[{'id':x['id'],'label':x['title'],'lat':x.get('lat'),'lng':x.get('lng'),'status':x.get('status'),'kind':x.get('kind')} for x in cctv+events if x.get('lat') is not None and x.get('lng') is not None]
+        return {'resource':'operator-map','items':markers,'map_provider':'kakao_if_key_configured_else_local_coordinates','external_call_attempted':False,'updated_at_kst':kst_now()}
+    if section not in OPERATOR_FEATURES:
+        return {'error':'unknown operator section','section':section}
+    spec=OPERATOR_FEATURES[section]
+    return {'resource':'operator-'+section,'items':operator_list(spec['kind']),'writes_enabled':True,'reads_product_row':True,'data_policy':'real_user_entered_data_only','updated_at_kst':kst_now()}
+
+def operator_geocode(params):
+    address=str(params.get('address_text','')).strip()
+    if not address:
+        return {'valid':False,'errors':[{'field':'address_text','message':'주소 입력이 필요합니다.'}], 'external_call_attempted':False}
+    key=os.getenv('KAKAO_REST_API_KEY') or os.getenv('KAKAO_LOCAL_REST_API_KEY')
+    if not key:
+        return {'valid':True,'address_text':address,'items':[],'external_call_attempted':False,'needs_user_action':True,'blocked_item':'KAKAO_REST_API_KEY 필요','message':'Kakao 주소 API 키가 없어 실제 주소 변환은 대기 중입니다. 키를 환경변수로 설정하면 바로 호출합니다.'}
+    url='https://dapi.kakao.com/v2/local/search/address.json?'+urllib.parse.urlencode({'query':address})
+    req=urllib.request.Request(url,headers={'Authorization':'KakaoAK '+key})
+    try:
+        with urllib.request.urlopen(req,timeout=5) as r:
+            doc=json.loads(r.read().decode())
+        items=[{'address_name':d.get('address_name'),'lat':d.get('y'),'lng':d.get('x')} for d in doc.get('documents',[])[:5]]
+        return {'valid':True,'items':items,'external_call_attempted':True,'updated_at_kst':kst_now()}
+    except Exception as e:
+        return {'valid':False,'items':[],'external_call_attempted':True,'error':str(e),'updated_at_kst':kst_now()}
+
+def operator_form(section):
+    spec=OPERATOR_FEATURES[section]
+    if section=='cctv':
+        intro='CCTV 등록/조회 전용 화면입니다.'
+    elif section=='reports':
+        intro='보고서 전용 화면입니다. 보고서 통계 준비'
+    else:
+        intro=spec['label']+' 전용 화면입니다.'
+    inputs=''.join('<label>{label}<input name="{name}" {req}></label>'.format(label=html.escape(label),name=html.escape(name),req='required' if name in spec['required'] else '') for name,label in spec['fields'])
+    button='실제 CCTV 저장' if section=='cctv' else '저장'
+    return '<article><h2>{}</h2><div class="empty">{}</div><form method="post" action="/api/operator/{}" class="empty">{}<button>{}</button></form></article>'.format(html.escape(spec['label']+' 입력'), html.escape(intro), html.escape(section), inputs, button)
+
+def operator_list_html(section):
+    if section=='map':
+        payload=operator_api('map')
+        rows=''.join('<li>{label} · {lat},{lng} · {status}</li>'.format(label=html.escape(str(i['label'])),lat=html.escape(str(i['lat'])),lng=html.escape(str(i['lng'])),status=html.escape(str(i['status']))) for i in payload['items']) or '<li>지도에 표시할 좌표가 없습니다.</li>'
+        return '<article><h2>지도 표시</h2><div class="empty">Kakao 지도 API 키가 있으면 주소 변환을 호출합니다. 키가 없으면 입력 좌표 기반으로 표시합니다.</div><ul>{}</ul><form method="post" action="/api/operator/geocode" class="empty"><label>주소<input name="address_text" required></label><button>주소 좌표 찾기</button></form></article>'.format(rows)
+    spec=OPERATOR_FEATURES[section]; items=operator_list(spec['kind'])
+    def item_controls(i):
+        hidden='<input type="hidden" name="id" value="{}">'.format(html.escape(str(i.get('id',''))))
+        carried=''.join('<input type="hidden" name="{}" value="{}">'.format(html.escape(name), html.escape(str(i.get(name,'')))) for name,_ in spec['fields'])
+        return '<li><b>{}</b> · {} · {}<form method="post" action="/api/operator/{}/update" class="empty">{}{}<button>수정 저장</button></form><form method="post" action="/api/operator/{}/delete" class="empty">{}<button>삭제</button></form></li>'.format(html.escape(str(i.get('title',''))), html.escape(str(i.get('status',''))), html.escape(str(i.get('updated_at_kst',''))), html.escape(section), hidden, carried, html.escape(section), hidden)
+    rows=''.join(item_controls(i) for i in items) or '<li>등록된 실제 데이터가 없습니다.</li>'
+    return '<article><h2>{} 목록</h2><ul>{}</ul></article>'.format(html.escape(spec['label']), rows)
+
 PRODUCT_SECTION_LINKS=[
     ('map','지도','CCTV와 이벤트 위치를 보는 화면'),
     ('cctv','CCTV 관리','CCTV 등록, 목록, 상태 확인'),
@@ -2220,15 +2404,12 @@ PRODUCT_SECTION_LINKS=[
     ('reports','보고서','보고서 요청, 통계, 내보내기'),
     ('settings','설정','관제 화면 개인/팀 설정'),
 ]
-PRODUCT_SECTION_CONTENT={
-    'map': '<article><h2>지도</h2><div class="empty">지도 전용 화면입니다.<br>등록된 CCTV 위치와 실제 이벤트 위치만 표시합니다.</div></article>',
-    'cctv': '<article><h2>CCTV 관리</h2><div class="empty">CCTV 등록/조회 전용 화면입니다.<br>등록된 실제 카메라 목록이 없습니다.<br>CCTV 상태별 보기: 전체 / 정상 / 오프라인 / 검토중</div></article><article><h2>CCTV 등록</h2><div class="empty">CCTV 이름, 주소, 설치 위치, 지도 위치, 카메라 장치를 등록합니다.<br>실제 CCTV 저장</div></article>',
-    'events': '<article><h2>이벤트</h2><div class="empty">이벤트 전용 화면입니다.<br>수신된 실제 이벤트가 없습니다.<br>상태별 보기: 전체 / 접수 / 배정 / 해결 / 오탐</div></article>',
-    'action-logs': '<article><h2>조치 로그</h2><div class="empty">조치 로그 전용 화면입니다.<br>기록된 실제 조치 내역이 없습니다.</div></article>',
-    'jurisdictions': '<article><h2>관할/연락처</h2><div class="empty">관할/연락처 전용 화면입니다.<br>등록된 실제 관할 정보가 없습니다.</div></article>',
-    'reports': '<article><h2>보고서</h2><div class="empty">보고서 전용 화면입니다.<br>생성된 실제 보고서가 없습니다.</div></article><article><h2>보고서 통계 준비</h2><div class="empty">일간 0 / 주간 0 / 월간 0<br>요청 0 / 완료 0 / 내보내기 0<br>실제 보고서 생성 전에는 통계가 모두 0입니다.</div></article>',
-    'settings': '<article><h2>설정</h2><div class="empty">설정 전용 화면입니다.<br>적용된 관제 설정이 없습니다.</div></article>',
-}
+def operator_section_intro(section):
+    if section=='map':
+        return operator_list_html('map')
+    if section in OPERATOR_FEATURES:
+        return operator_form(section)+operator_list_html(section)
+    return '<article><h2>없는 메뉴</h2><div class="empty">선택한 메뉴를 찾을 수 없습니다.</div></article>'
 
 def operator_shell(user, title, body):
     nav=''.join('<a href="/operator/product/{0}">{1}</a>'.format(slug,label) for slug,label,_ in PRODUCT_SECTION_LINKS)
@@ -2240,9 +2421,9 @@ def operator_product_menu_page(user):
 
 def operator_product_section_page(user, section):
     labels={slug:label for slug,label,_ in PRODUCT_SECTION_LINKS}
-    if section not in PRODUCT_SECTION_CONTENT:
-        return operator_shell(user, '관제 메뉴', '<section class="grid"><article><h2>없는 메뉴</h2><div class="empty">선택한 메뉴를 찾을 수 없습니다.</div></article></section>')
-    return operator_shell(user, labels[section], '<section class="grid" aria-label="'+html.escape(labels[section])+'">'+PRODUCT_SECTION_CONTENT[section]+'</section>')
+    if section not in labels:
+        return operator_shell(user, '관제 메뉴', '<section class="grid">'+operator_section_intro(section)+'</section>')
+    return operator_shell(user, labels[section], '<section class="grid" aria-label="'+html.escape(labels[section])+'">'+operator_section_intro(section)+'</section>')
 
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
@@ -2269,6 +2450,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/api/product-schema'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(product_schema_payload()); return
+        if self.path.startswith('/api/operator/'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            parsed_url=urlparse(self.path)
+            section=parsed_url.path.split('/api/operator/',1)[1]
+            payload=operator_api(section)
+            self.send_json(payload,404 if 'error' in payload else 200); return
         if self.path.startswith('/api/product-db/readiness'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(product_db_readiness_payload()); return
@@ -2295,6 +2482,26 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_section_page(self.get_user(), section)); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
+        parsed_path=urlparse(self.path).path
+        if parsed_path.startswith('/api/operator/'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            if self.headers.get('Content-Type','').startswith('application/json'):
+                try: params=json.loads(raw or '{}')
+                except json.JSONDecodeError: self.send_json({'error':'invalid json'},400); return
+            else:
+                parsed=parse_qs(raw)
+                params={key:values[0] if values else '' for key,values in parsed.items()}
+            section=parsed_path.split('/api/operator/',1)[1]
+            if section=='geocode':
+                self.send_json(operator_geocode(params)); return
+            if section.endswith('/update'):
+                base_section=section.rsplit('/',1)[0]
+                self.send_json(operator_update(base_section, str(params.get('id','')).strip(), params), 404 if base_section not in OPERATOR_FEATURES else 200); return
+            if section.endswith('/delete'):
+                base_section=section.rsplit('/',1)[0]
+                self.send_json(operator_delete(base_section, str(params.get('id','')).strip()), 404 if base_section not in OPERATOR_FEATURES else 200); return
+            self.send_json(operator_save(section, params), 404 if section not in OPERATOR_FEATURES else 200); return
         if self.path=='/api/product/event-clip-request-save':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

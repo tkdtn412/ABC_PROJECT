@@ -1247,6 +1247,67 @@ def test_operator_product_page_includes_cctv_list_filter_empty_state_without_int
         assert forbidden not in body
 
 
+def test_operator_cctv_local_crud_saves_updates_and_deletes_real_user_rows(tmp_path=None):
+    import tempfile
+    server = load_server_module()
+    with tempfile.TemporaryDirectory() as td:
+        server.PRODUCT_DB_PATH = Path(td) / 'operator-product.db'
+        created = server.operator_save('cctv', {
+            'operator_label': '정문 CCTV',
+            'address_text': '충청 실제 주소',
+            'location_note': '교차로 북측',
+            'lat': '36.5',
+            'lng': '127.3',
+            'source_ref': 'runtime-camera-ref',
+            'status': 'active',
+        })
+        assert created['valid'] is True
+        assert created['creates_product_row'] is True
+        record_id = created['item']['id']
+        assert server.operator_api('cctv')['items'][0]['operator_label'] == '정문 CCTV'
+        assert server.operator_api('map')['items'][0]['label'] == '정문 CCTV'
+
+        updated = server.operator_update('cctv', record_id, {
+            'operator_label': '후문 CCTV',
+            'address_text': '충청 실제 주소',
+            'location_note': '교차로 남측',
+            'lat': '36.6',
+            'lng': '127.4',
+            'source_ref': 'runtime-camera-ref-2',
+            'status': 'inactive',
+        })
+        assert updated['valid'] is True
+        assert updated['updates_product_row'] is True
+        assert updated['item']['operator_label'] == '후문 CCTV'
+        assert updated['item']['status'] == 'inactive'
+
+        deleted = server.operator_delete('cctv', record_id)
+        assert deleted['valid'] is True
+        assert deleted['deletes_product_row'] is True
+        assert server.operator_api('cctv')['items'] == []
+
+
+def test_operator_cctv_section_exposes_edit_and_delete_forms_without_internal_terms(tmp_path=None):
+    import tempfile
+    server = load_server_module()
+    with tempfile.TemporaryDirectory() as td:
+        server.PRODUCT_DB_PATH = Path(td) / 'operator-product.db'
+        server.operator_save('cctv', {
+            'operator_label': '정문 CCTV',
+            'address_text': '충청 실제 주소',
+            'location_note': '교차로 북측',
+            'lat': '36.5',
+            'lng': '127.3',
+            'source_ref': 'runtime-camera-ref',
+            'status': 'active',
+        })
+        body = server.operator_product_section_page({'display_name': '관제 사용자'}, 'cctv')
+    for required in ['정문 CCTV', '수정 저장', '삭제', '/update', '/delete']:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
+        assert forbidden not in body
+
+
 def test_operator_product_page_includes_cctv_edit_deactivate_skeleton_without_internal_terms():
     server = load_server_module()
     body = server.operator_product_page({'display_name': '관제 사용자'})
