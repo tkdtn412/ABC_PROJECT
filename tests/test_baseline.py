@@ -3257,3 +3257,36 @@ def test_server_exposes_camera_sender_download_and_operator_map_event_actions():
     assert 'raw_video_storage_enabled = False' in sender_body
     for forbidden in ['Worker', 'git', 'test', 'harness', 'sample', 'demo', 'fake', 'processor']:
         assert forbidden not in body
+
+
+
+def test_operator_map_has_visible_server_side_fallback_markers_when_sdk_blank():
+    import os
+    import tempfile
+    server = load_server_module()
+    old_db_path = server.PRODUCT_DB_PATH
+    old_key = os.environ.get('KAKAO_JAVASCRIPT_KEY')
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            server.PRODUCT_DB_PATH = Path(td) / 'product.db'
+            os.environ['KAKAO_JAVASCRIPT_KEY'] = 'unit-test-js-key'
+            server.operator_save('cctv', {
+                'operator_label': '지도 표시 CCTV',
+                'address_text': '청주시 검증 주소',
+                'location_note': '교차로',
+                'lat': '36.642',
+                'lng': '127.489',
+                'source_ref': 'local-camera-ref',
+                'status': 'active',
+            })
+            body = server.operator_product_section_page({'display_name': '관제 사용자'}, 'map')
+            assert '지도 로딩 전 좌표 표시' in body
+            assert 'fallbackMarker' in body
+            assert '지도 표시 CCTV' in body
+            assert '36.642,127.489' in body
+    finally:
+        server.PRODUCT_DB_PATH = old_db_path
+        if old_key is None:
+            os.environ.pop('KAKAO_JAVASCRIPT_KEY', None)
+        else:
+            os.environ['KAKAO_JAVASCRIPT_KEY'] = old_key
