@@ -3020,3 +3020,21 @@ def test_agents_records_current_user_approval_without_fake_data_or_secret_leak()
     assert 'Current user approval (2026-06-30 KST)' in body
     assert 'Local product DB CRUD' in body
     assert 'Fake/sample product rows, secrets in git, and raw video storage remain forbidden' in body
+
+
+
+def test_operator_product_visible_routes_are_split_by_menu():
+    server = load_server_module()
+    user = {'display_name': '관제 사용자'}
+    menu = server.operator_product_menu_page(user)
+    assert '<a href="/operator/product/map">지도</a>' in menu
+    assert '<a href="/operator/product/cctv">CCTV 관리</a>' in menu
+    assert '<a href="/operator/product/events">이벤트</a>' in menu
+    assert menu.count('<article') <= 8
+    cctv = server.operator_product_section_page(user, 'cctv')
+    assert 'CCTV 등록/조회 전용 화면입니다.' in cctv
+    assert '실제 CCTV 저장' in cctv
+    assert '보고서 통계 준비' not in cctv
+    reports = server.operator_product_section_page(user, 'reports')
+    assert '보고서 통계 준비' in reports
+    assert 'CCTV 등록/조회 전용 화면입니다.' not in reports
