@@ -112,6 +112,8 @@
 - 관제 화면에는 관할 등록 준비 영역을 표시한다.
 - `/api/product/jurisdictions-registration-save` 계약은 관할명, 관할 유형, 담당 지역, 주소, 연락처 참조 입력 형태만 고정한다.
 - 현재 응답은 `writes_enabled: false`, `creates_product_row: false`, `updates_product_row: false`이며 제품 DB 행을 생성/수정하지 않는다.
+- `/api/product/jurisdiction-statistics`는 관할 통계 API 계약이며 실제 관할 등록 전에는 관할 유형별/활성 상태별 통계가 모두 0이다.
+- 관할 통계도 `reads_product_row: false`이며 제품 DB 행 조회나 관할 행 생성을 하지 않는다.
 - `/api/product/jurisdictions-edit`는 관할/연락처 수정 API 비활성 계약이며 기존 관할 식별자, 관할명, 유형, 담당 지역, 주소, 연락처 참조, 활성 여부 입력만 검증한다.
 - 수정 요청도 `updates_product_row: false`, `deactivates_product_row: false`이며 제품 DB 행을 수정하거나 비활성화하지 않는다.
 - 실제 관할/연락처 저장은 제품 DB 연결과 관제사가 확인한 실제 관할 정보가 준비된 뒤 별도 범위에서 켠다.

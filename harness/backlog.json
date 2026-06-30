@@ -402,6 +402,12 @@
       "title": "CCTV 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/쓰기 없음",
       "role": "Worker Runner/Check Worker",
       "status": "completed"
+    },
+    {
+      "id": "product-jurisdiction-statistics-empty-contract-001",
+      "title": "관할 통계 API/화면 빈 상태 계약 골격 추가 - 제품 DB 조회/쓰기 없음",
+      "role": "Worker Runner/Check Worker",
+      "status": "completed"
     }
   ]
 }
