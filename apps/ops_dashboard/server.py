@@ -2506,14 +2506,23 @@ def operator_list_html(section):
     return '<article><h2>{} 목록</h2><ul>{}</ul></article>'.format(html.escape(spec['label']), rows)
 
 PRODUCT_SECTION_LINKS=[
-    ('map','지도','CCTV와 이벤트 위치를 보는 화면'),
-    ('cctv','CCTV 관리','CCTV 등록, 목록, 상태 확인'),
-    ('events','이벤트','이벤트 접수, 상태, 추천 확인'),
-    ('action-logs','조치 로그','관제 조치 작성과 이력 확인'),
-    ('jurisdictions','관할/연락처','관할 기관과 연락처 관리'),
-    ('reports','보고서','보고서 요청, 통계, 내보내기'),
-    ('settings','설정','관제 화면 개인/팀 설정'),
+    ('dashboard','실시간 관제','지도 · 영상 · 이벤트를 한 화면에서 처리','/operator/dashboard'),
+    ('cctv','CCTV 관리','CCTV 등록, 목록, 상태 확인','/operator/cctv-management'),
+    ('events','이벤트 관리','이벤트 접수, 상태, 추천 확인','/operator/events'),
+    ('action-logs','조치 로그','관제 조치 작성과 이력 확인','/operator/actions'),
+    ('jurisdictions','관할/연락처','관할 기관과 연락처 관리','/operator/jurisdictions'),
+    ('reports','보고서','보고서 요청, 통계, 내보내기','/operator/reports'),
+    ('settings','설정','관제 화면 개인/팀 설정','/operator/settings'),
 ]
+OPERATOR_ROUTE_ALIASES={
+    '/operator/dashboard':'dashboard',
+    '/operator/cctv-management':'cctv',
+    '/operator/events':'events',
+    '/operator/actions':'action-logs',
+    '/operator/jurisdictions':'jurisdictions',
+    '/operator/reports':'reports',
+    '/operator/settings':'settings',
+}
 def operator_section_intro(section):
     if section=='map':
         return operator_list_html('map')
@@ -2521,18 +2530,39 @@ def operator_section_intro(section):
         return operator_form(section)+operator_list_html(section)
     return '<article><h2>없는 메뉴</h2><div class="empty">선택한 메뉴를 찾을 수 없습니다.</div></article>'
 
+
 def operator_shell(user, title, body):
-    nav=''.join('<a href="/operator/product/{0}">{1}</a>'.format(slug,label) for slug,label,_ in PRODUCT_SECTION_LINKS)
-    return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD {title}</title><style>{css}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {user}</span></div><nav><a href="/operator/product">메뉴</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>{title}</h1><p>메뉴를 눌러 필요한 화면으로 들어가는 구조입니다. 한 창에 모든 기능을 펼치지 않습니다.</p></section><nav aria-label="관제 메뉴">{nav}</nav>{body}</main></body></html>'.format(title=html.escape(title), css=CSS, user=html.escape(user['display_name']), nav=nav, body=body)
+    nav=''.join('<a href="{}">{}</a>'.format(href, label) for _,label,_,href in PRODUCT_SECTION_LINKS)
+    return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD {title}</title><style>{css}.operator-nav{{position:sticky;top:0;z-index:5;background:#10182d;border-bottom:1px solid #263250;padding:10px 24px}}.menu-compact{{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;padding:24px}}.menu-actions{{display:grid;grid-template-columns:repeat(2,minmax(160px,1fr));gap:10px}}.menu-actions a{{display:block;border:1px solid #334263;border-radius:14px;padding:14px;text-decoration:none;background:#101a34}}.control-room-layout{{display:grid;grid-template-columns:minmax(420px,1.6fr) minmax(320px,.9fr);gap:16px;padding:18px}}.map-pane{{min-height:560px}}.side-panel{{display:grid;gap:14px}}.action-dock{{margin:0 18px 18px}}.metric-row{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:18px}}@media(max-width:900px){{.control-room-layout,.menu-compact,.metric-row{{grid-template-columns:1fr}}}}</style></head><body><header><div><strong>ABC ROAD CCTV</strong><span>로그인: {user}</span></div><nav><a href="/operator/dashboard">실시간 관제</a><a href="/operator/product">메뉴</a><a href="/">작업 현황</a><a href="/logout">로그아웃</a></nav></header><nav class="operator-nav" aria-label="관제 메뉴">{nav}</nav><main>{body}</main></body></html>'.format(title=html.escape(title), css=CSS, user=html.escape(user['display_name']), nav=nav, body=body)
 
 def operator_product_menu_page(user):
     summary=operator_summary()['summary']
-    summary_card='<article><h2>운영 요약</h2><div class="empty">등록 CCTV {cctv}<br>정상 CCTV {active}<br>진행 중 이벤트 {open_events}<br>조치 로그 {actions}<br>관할/연락처 {jurisdictions}<br>보고서 {reports}</div></article>'.format(cctv=summary['registered_cctv_count'], active=summary['active_cctv_count'], open_events=summary['open_event_count'], actions=summary['action_count'], jurisdictions=summary['jurisdiction_count'], reports=summary['report_count'])
-    cards=''.join('<article><h2><a href="/operator/product/{0}">{1}</a></h2><div class="empty">{2}</div></article>'.format(slug,label,desc) for slug,label,desc in PRODUCT_SECTION_LINKS)
-    return operator_shell(user, '관제 메뉴', '<section class="grid" aria-label="관제 메뉴">'+summary_card+cards+'</section>')
+    summary_card='<article><h2>운영 요약</h2><div class="empty">등록 CCTV {cctv} · 정상 {active}<br>진행 중 이벤트 {open_events} · 조치 로그 {actions}<br>관할 {jurisdictions} · 보고서 {reports}</div></article>'.format(cctv=summary['registered_cctv_count'], active=summary['active_cctv_count'], open_events=summary['open_event_count'], actions=summary['action_count'], jurisdictions=summary['jurisdiction_count'], reports=summary['report_count'])
+    primary='<article><h2>실시간 관제</h2><p>지도 · 영상 · 이벤트를 한 화면에서 처리합니다.</p><p><a href="/operator/dashboard">실시간 관제 열기</a></p></article>'
+    links=''.join('<a href="{href}"><b>{label}</b><br><small>{desc}</small></a>'.format(href=href,label=label,desc=desc) for _,label,desc,href in PRODUCT_SECTION_LINKS if href!='/operator/dashboard')
+    menu='<article><h2>업무 메뉴</h2><div class="menu-actions">{}</div></article>'.format(links)
+    return operator_shell(user, '관제 메뉴', '<section class="hero"><h1>관제 메뉴</h1><p>계획한 와이어프레임 기준으로 첫 화면은 실시간 관제, 나머지는 필요한 업무만 짧게 들어갑니다.</p></section><section class="menu-compact">'+primary+summary_card+menu+'</section>')
+
+def operator_dashboard_page(user):
+    payload=operator_api('map')
+    cctv=operator_list('cctv')
+    events=operator_list('event')
+    actions=operator_list('action-log')
+    selected=cctv[0] if cctv else None
+    map_html=operator_fallback_map_html(payload['items'])
+    selected_html='<b>{}</b><br>{}<br>{}, {}'.format(html.escape(str(selected.get('title',''))), html.escape(str(selected.get('address_text','주소 없음'))), html.escape(str(selected.get('lat','-'))), html.escape(str(selected.get('lng','-')))) if selected else '등록된 CCTV가 없습니다. CCTV 관리에서 먼저 등록하세요.'
+    video_html='연결 참조가 없습니다.'
+    if selected and selected.get('source_ref'):
+        video_html='실시간 영상 연결 참조<br><b>{}</b><br><small>원본 영상 저장 없이 보기 연결 준비</small>'.format(html.escape(str(selected.get('source_ref'))))
+    event_rows=''.join('<li><b>{}</b> · {}</li>'.format(html.escape(str(e.get('title',''))), html.escape(str(e.get('status','')))) for e in events[:5]) or '<li>주변 이벤트 없음</li>'
+    action_rows=''.join('<li><b>{}</b> · {}</li>'.format(html.escape(str(a.get('title',''))), html.escape(str(a.get('updated_at_kst','')))) for a in actions[:5]) or '<li>운영자 조치 로그 없음</li>'
+    body='''<section class="hero"><h1>실시간 관제</h1><p>왼쪽 지도, 오른쪽 선택 CCTV/영상/이벤트/AI 추천, 하단 운영자 조치 로그 배치입니다.</p></section><section class="metric-row"><article><h2>CCTV</h2><p>{cctv_count}</p></article><article><h2>진행 이벤트</h2><p>{event_count}</p></article><article><h2>조치 로그</h2><p>{action_count}</p></article><article><h2>지도 상태</h2><p>Kakao 지도 + 좌표 fallback</p></article></section><section class="control-room-layout"><article class="map-pane"><h2>왼쪽 지도</h2><div id="operatorMap" style="position:relative;height:500px;border-radius:14px;border:1px solid #26415f;background:#0c1522;overflow:hidden">{map_html}</div><p><a href="/operator/cctv-management">CCTV 등록</a> · <a href="/operator/events">이벤트 관리</a> · <a href="/downloads/camera-sender.py">센더 받기</a></p></article><aside class="side-panel"><article><h2>선택 CCTV 정보</h2><div class="empty">{selected_html}</div></article><article><h2>실시간 영상</h2><div class="empty">{video_html}</div></article><article><h2>주변 이벤트</h2><ul>{event_rows}</ul><form method="post" action="/api/operator/events" class="empty"><label>이벤트 제목<input name="title" required></label><label>유형<input name="event_type" value="accident" required></label><label>상태<input name="event_status" value="open" required></label><button>이벤트 신고</button></form></article><article><h2>AI 추천</h2><div class="empty">카메라/GPU 게이트 통과 전입니다. 실제 추천 전에는 관제사가 직접 판단합니다.</div></article></aside></section><section class="action-dock"><article><h2>운영자 조치 로그</h2><ul>{action_rows}</ul><form method="post" action="/api/operator/action-logs" class="empty"><label>조치 제목<input name="title" required></label><label>조치 유형<input name="action_type" value="report" required></label><label>조치 내용<input name="operator_note" required></label><button>조치 기록</button></form></article></section>'''.format(cctv_count=len(cctv), event_count=len(events), action_count=len(actions), map_html=map_html, selected_html=selected_html, video_html=video_html, event_rows=event_rows, action_rows=action_rows)
+    return operator_shell(user, '실시간 관제', body)
 
 def operator_product_section_page(user, section):
-    labels={slug:label for slug,label,_ in PRODUCT_SECTION_LINKS}
+    labels={slug:label for slug,label,_,_ in PRODUCT_SECTION_LINKS}
+    if section=='dashboard':
+        return operator_dashboard_page(user)
     if section not in labels:
         return operator_shell(user, '관제 메뉴', '<section class="grid">'+operator_section_intro(section)+'</section>')
     return operator_shell(user, labels[section], '<section class="grid" aria-label="'+html.escape(labels[section])+'">'+operator_section_intro(section)+'</section>')
@@ -2590,6 +2620,10 @@ class Handler(BaseHTTPRequestHandler):
         if parsed_path=='/downloads/camera-sender.py':
             body=camera_sender_download_body().encode()
             self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
+        if parsed_path in OPERATOR_ROUTE_ALIASES:
+            section=OPERATOR_ROUTE_ALIASES[parsed_path]
+            if section=='dashboard': self.send_html(operator_dashboard_page(self.get_user())); return
+            self.send_html(operator_product_section_page(self.get_user(), section)); return
         if parsed_path=='/operator/product':
             self.send_html(operator_product_menu_page(self.get_user())); return
         if parsed_path.startswith('/operator/product/'):

@@ -3203,10 +3203,10 @@ def test_operator_product_visible_routes_are_split_by_menu():
     server = load_server_module()
     user = {'display_name': '관제 사용자'}
     menu = server.operator_product_menu_page(user)
-    assert '<a href="/operator/product/map">지도</a>' in menu
-    assert '<a href="/operator/product/cctv">CCTV 관리</a>' in menu
-    assert '<a href="/operator/product/events">이벤트</a>' in menu
-    assert menu.count('<article') <= 8
+    assert '<a href="/operator/dashboard">실시간 관제</a>' in menu
+    assert '/operator/cctv-management' in menu
+    assert '/operator/events' in menu
+    assert menu.count('<article') <= 4
     cctv = server.operator_product_section_page(user, 'cctv')
     assert 'CCTV 등록/조회 전용 화면입니다.' in cctv
     assert '실제 CCTV 저장' in cctv
@@ -3290,3 +3290,45 @@ def test_operator_map_has_visible_server_side_fallback_markers_when_sdk_blank():
             os.environ.pop('KAKAO_JAVASCRIPT_KEY', None)
         else:
             os.environ['KAKAO_JAVASCRIPT_KEY'] = old_key
+
+
+
+def test_operator_dashboard_uses_planned_control_room_wireframe():
+    server = load_server_module()
+    body = server.operator_dashboard_page({'display_name': '관제 사용자'})
+    for required in [
+        '실시간 관제',
+        '왼쪽 지도',
+        '선택 CCTV 정보',
+        '실시간 영상',
+        '주변 이벤트',
+        'AI 추천',
+        '운영자 조치 로그',
+        'control-room-layout',
+        'map-pane',
+        'side-panel',
+        'action-dock',
+    ]:
+        assert required in body
+    for forbidden in ['Worker', 'git', 'test', 'harness', 'processor', 'product_db', 'writes_enabled']:
+        assert forbidden not in body
+
+
+def test_operator_menu_is_simplified_to_planned_routes():
+    server = load_server_module()
+    body = server.operator_product_menu_page({'display_name': '관제 사용자'})
+    for required in [
+        '/operator/dashboard',
+        '/operator/cctv-management',
+        '/operator/events',
+        '/operator/actions',
+        '/operator/jurisdictions',
+        '/operator/reports',
+        '/operator/settings',
+        '실시간 관제',
+        '지도 · 영상 · 이벤트를 한 화면에서 처리',
+    ]:
+        assert required in body
+    assert body.count('<article') <= 4
+    for removed in ['한 창에 모든 기능을 펼치지 않습니다.', '서버 노드', '완료 기록']:
+        assert removed not in body
