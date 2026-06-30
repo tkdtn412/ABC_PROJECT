@@ -2382,6 +2382,15 @@ OPERATOR_FIELD_PLACEHOLDERS={
     'lng':'예: 127.4574',
     'source_ref':'예: webrtc://cctv-cbnu-main/live',
     'device_label':'예: 정문 노트북 카메라',
+    'title':'예: 교차로 낙하물 신고',
+    'operator_note':'예: 관제사가 확인 후 담당 기관에 전달',
+    'region':'예: 청주 서원구',
+    'contact_label':'예: 교통상황실 주간 담당',
+    'phone_ref':'예: 043-000-0000',
+    'setting_key':'예: 영상 표시 방식',
+    'setting_value':'예: 지도 우선 표시',
+    'period_start':'예: 2026-07-01',
+    'period_end':'예: 2026-07-31',
     'transport':'연결 방식을 선택하세요',
     'event_type':'이벤트 유형을 선택하세요',
     'event_status':'처리 상태를 선택하세요',
@@ -2893,7 +2902,10 @@ def operator_dashboard_page(user):
 
 def operator_map_page(user):
     body=operator_dashboard_page(user)
-    extra='<section class="card section-gap"><h2>주소 변환 후 CCTV로 저장</h2><p><a href="/downloads/camera-sender.py">센더 받기</a></p><form method="post" action="/api/operator/geocode-to-cctv" class="form-grid"><label>CCTV 이름<input name="operator_label" required></label><label>주소<input name="address_text" required></label><label>설치 위치 설명<input name="location_note" required></label><label>카메라/영상 연결 참조<input name="source_ref" required></label><label>상태<input name="status" value="active"></label><p><button class="btn">Kakao 주소 결과로 CCTV 저장</button></p></form></section><section class="card section-gap"><h2>지도에서 이벤트 신고</h2><form method="post" action="/api/operator/events" class="form-grid"><label>이벤트 제목<input name="title" required></label><label>유형<input name="event_type" value="accident" required></label><label>상태<input name="event_status" value="open" required></label><label>위치/주소<input name="address_text"></label><p><button class="btn">이벤트 신고</button></p></form></section><section class="card section-gap"><h2>지도에서 조치/신고 처리</h2><form method="post" action="/api/operator/action-logs" class="form-grid"><label>조치 제목<input name="title" required></label><label>조치 유형<input name="action_type" value="report" required></label><label>조치 내용<input name="operator_note" required></label><p><button class="btn">조치 기록</button></p></form></section>'
+    cctv_form='{}{}{}{}{}'.format(operator_field_html('operator_label','CCTV 이름',True), operator_field_html('address_text','주소',True), operator_field_html('location_note','설치 위치 설명',True), operator_field_html('source_ref','카메라/영상 연결 참조',True), operator_field_html('status','상태',True,'active'))
+    event_form='{}{}{}{}'.format(operator_field_html('title','이벤트 제목',True), operator_field_html('event_type','유형',True,'accident'), operator_field_html('event_status','상태',True,'open'), operator_field_html('address_text','위치/주소',False))
+    action_form='{}{}{}'.format(operator_field_html('title','조치 제목',True), operator_field_html('action_type','조치 유형',True,'report'), operator_field_html('operator_note','조치 내용',True))
+    extra='<section class="card section-gap"><h2>주소 변환 후 CCTV로 저장</h2><p><a href="/downloads/camera-sender.py">센더 받기</a></p><form method="post" action="/api/operator/geocode-to-cctv" class="form-grid">{}<p><button class="btn">Kakao 주소 결과로 CCTV 저장</button></p></form></section><section class="card section-gap"><h2>지도에서 이벤트 신고</h2><form method="post" action="/api/operator/events" class="form-grid">{}<p><button class="btn">이벤트 신고</button></p></form></section><section class="card section-gap"><h2>지도에서 조치/신고 처리</h2><form method="post" action="/api/operator/action-logs" class="form-grid">{}<p><button class="btn">조치 기록</button></p></form></section>'.format(cctv_form, event_form, action_form)
     return body.replace('</main>', extra+'</main>')
 
 def operator_product_menu_page(user):

@@ -3569,3 +3569,19 @@ def test_operator_save_rejects_invalid_dropdown_values_before_db_write():
     assert any(err['field'] == 'status' for err in result['errors'])
     assert result['db_storage_policy']['status_indexed_column'] is True
     assert result['db_storage_policy']['lat_lng_real_columns'] is True
+
+
+def test_operator_visible_text_inputs_have_placeholders_on_main_forms():
+    import re
+    server = load_server_module()
+    pages = [
+        server.operator_cctv_management_page({'display_name': '관제 사용자'}),
+        server.operator_map_page({'display_name': '관제 사용자'}),
+        server.operator_records_table_page({'display_name': '관제 사용자'}, 'events', 'events', '이벤트 조회'),
+        server.operator_records_table_page({'display_name': '관제 사용자'}, 'action-logs', 'action-logs', '조치 기록'),
+    ]
+    for body in pages:
+        inputs = re.findall(r'<input[^>]*>', body)
+        visible_inputs = [x for x in inputs if 'type="hidden"' not in x]
+        assert visible_inputs
+        assert all('placeholder=' in x or 'type="password"' in x for x in visible_inputs), visible_inputs
