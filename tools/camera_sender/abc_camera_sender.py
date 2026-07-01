@@ -9,6 +9,7 @@ import argparse
 import base64
 import json
 import threading
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -51,7 +52,27 @@ def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: 
 
 
 
-def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_height: int = 480):
+def _camera_backend_value(backend: str):
+    if cv2 is None:
+        return 0
+    normalized = (backend or "auto").lower()
+    if normalized == "dshow":
+        return getattr(cv2, "CAP_DSHOW", 700)
+    if normalized == "msmf":
+        return getattr(cv2, "CAP_MSMF", 1400)
+    return 0
+
+def _open_capture(index: int, backend: str):
+    api = _camera_backend_value(backend)
+    if api:
+        return cv2.VideoCapture(index, api)
+    return cv2.VideoCapture(index)
+
+def default_camera_backend():
+    return "dshow" if sys.platform.startswith("win") else "auto"
+
+
+def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_height: int = 480, backend: str = "auto"):
     """Return locally available camera choices without storing video.
 
     OpenCV does not expose stable human-readable USB camera names on every OS,
@@ -63,7 +84,7 @@ def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_h
         return []
     devices = []
     for index in range(max(0, int(max_index))):
-        cap = cv2.VideoCapture(index)
+        cap = _open_capture(index, backend)
         try:
             if hasattr(cap, "set"):
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, probe_width)
@@ -82,6 +103,7 @@ def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_h
                 devices.append({
                     "index": index,
                     "label": f"카메라 {index}",
+                    "backend": backend,
                     "description": "웹캠/장착 카메라 후보 - 미리보기로 원하는 카메라인지 확인",
                     "opened": opened,
                     "preview_read_ok": bool(ok),
@@ -93,7 +115,7 @@ def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_h
                 cap.release()
     return devices
 
-def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = ""):
+def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = "", backend: str = "auto"):
     global LATEST_JPEG
     if cv2 is None:
         with LOCK:
@@ -101,16 +123,23 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
         return
     if not gpu_ingest_url:
         print("GPU push disabled: --gpu-ingest-url not set")
-    cap = cv2.VideoCapture(camera_index)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     selected_label = camera_label or f"카메라 {camera_index}"
     with LOCK:
         LATEST.update({
+            "ok": False,
             "selected_camera_index": int(camera_index),
             "selected_camera_label": selected_label,
-            "message": f"opening {selected_label}",
+            "message": f"opening {selected_label} with {backend}",
         })
+    print(f"Opening camera index={camera_index} label={selected_label} backend={backend}", flush=True)
+    cap = _open_capture(camera_index, backend)
+    if hasattr(cap, "isOpened") and not cap.isOpened():
+        with LOCK:
+            LATEST.update({"ok": False, "message": f"camera open failed: index={camera_index} backend={backend}"})
+        print(f"Camera open failed: index={camera_index} backend={backend}", flush=True)
+        return
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     last = time.time()
     last_push = 0.0
     frames = 0
@@ -165,6 +194,7 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
                     "message": "streaming",
                     "selected_camera_index": int(camera_index),
                     "selected_camera_label": selected_label,
+                    "camera_backend": backend,
                     "width": int(frame.shape[1]),
                     "height": int(frame.shape[0]),
                     "fps": round(float(fps), 1),
@@ -221,6 +251,7 @@ def main():
     ap.add_argument("--camera-label", default="", help="operator label for the selected camera, e.g. Logitech C920 or notebook built-in")
     ap.add_argument("--list-cameras", action="store_true", help="list available local camera indexes, then exit without starting sender")
     ap.add_argument("--scan-limit", type=int, default=10, help="maximum camera index to probe for --list-cameras")
+    ap.add_argument("--camera-backend", choices=["auto", "dshow", "msmf"], default=default_camera_backend(), help="Windows usually works best with dshow; default is dshow on Windows")
     ap.add_argument("--host", default="127.0.0.1", help="127.0.0.1 for local test, 0.0.0.0 for same-LAN viewing")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--width", type=int, default=1920)
@@ -236,11 +267,12 @@ def main():
     ap.add_argument("--push-fps", type=float, default=5.0, help="frame push rate to GPU ingest endpoint")
     args = ap.parse_args()
     if args.list_cameras:
-        devices = discover_camera_devices(args.scan_limit)
+        devices = discover_camera_devices(args.scan_limit, backend=args.camera_backend)
         print(json.dumps({
             "raw_video_storage_enabled": raw_video_storage_enabled,
             "camera_attempted": False,
             "sender_started": False,
+            "camera_backend": args.camera_backend,
             "devices": devices,
             "next_step": "원하는 웹캠/장착 카메라의 index를 확인한 뒤 --camera 번호로 실행",
         }, ensure_ascii=False, indent=2))
@@ -256,12 +288,12 @@ def main():
     else:
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
-    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label), daemon=True).start()
-    print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))}")
-    print(f"abc_camera_sender.py serving http://{args.host}:{args.port}")
-    print(f"CCTV source_ref example: webrtc://{args.webrtc_room_id or args.camera_id}/live")
+    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend), daemon=True).start()
+    print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))} backend={args.camera_backend}", flush=True)
+    print(f"abc_camera_sender.py serving http://{args.host}:{args.port}", flush=True)
+    print(f"CCTV source_ref example: webrtc://{args.webrtc_room_id or args.camera_id}/live", flush=True)
     if gpu_ingest_url:
-        print(f"Legacy GPU ingest enabled: {gpu_ingest_url}")
+        print(f"Legacy GPU ingest enabled: {gpu_ingest_url}", flush=True)
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
 
 

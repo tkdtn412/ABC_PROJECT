@@ -3461,7 +3461,7 @@ def test_gpu_overlay_worker_forwards_analyzed_overlay_without_raw_storage():
 
 def test_camera_sender_exposes_gpu_push_options_without_starting_gpu():
     sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
-    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', '--list-cameras', '--camera-label', 'raw_video_storage_enabled = False']:
+    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', '--list-cameras', '--camera-label', '--camera-backend', 'CAP_DSHOW', 'raw_video_storage_enabled = False']:
         assert required in sender
     assert 'GPU push disabled: --gpu-ingest-url not set' in sender
 
@@ -3602,7 +3602,7 @@ def test_camera_sender_lists_and_labels_selectable_cameras_without_starting_send
     assert spec.loader is not None
     spec.loader.exec_module(sender)
     body = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
-    for required in ['discover_camera_devices', '--list-cameras', '--camera-label', 'selected_camera_index', 'selected_camera_label']:
+    for required in ['discover_camera_devices', '--list-cameras', '--camera-label', '--camera-backend', 'selected_camera_index', 'selected_camera_label']:
         assert required in body
     assert sender.raw_video_storage_enabled is False
 
