@@ -1528,7 +1528,9 @@ def test_product_schema_api_includes_runtime_config_contract():
     assert runtime_config['requires_user_supplied_values'] is True
 
 
-def test_product_db_readiness_api_reports_names_and_presence_only():
+def test_product_db_readiness_api_reports_names_and_presence_only(monkeypatch):
+    for name in ['PRODUCT_DB_DSN', 'PRODUCT_DB_SSLMODE', 'PRODUCT_DB_SCHEMA']:
+        monkeypatch.delenv(name, raising=False)
     server = load_server_module()
     payload = server.product_db_readiness_payload()
     assert payload['resource'] == 'product-db-readiness'
@@ -1567,7 +1569,9 @@ def test_kakao_runtime_config_contract_names_only_and_secret_free():
         assert forbidden_value_hint not in encoded
 
 
-def test_kakao_readiness_api_reports_names_and_presence_only():
+def test_kakao_readiness_api_reports_names_and_presence_only(monkeypatch):
+    for name in ['KAKAO_JAVASCRIPT_KEY', 'KAKAO_REST_API_KEY']:
+        monkeypatch.delenv(name, raising=False)
     server = load_server_module()
     payload = server.kakao_readiness_payload()
     assert payload['resource'] == 'kakao-readiness'
