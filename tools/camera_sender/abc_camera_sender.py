@@ -34,6 +34,9 @@ LATEST = {
     "last_gpu_push_ok": False,
 }
 LATEST_JPEG = None
+LATEST_FRAME = None
+LATEST_FRAME_ID = 0
+JPEG_QUALITY = 80
 LOCK = threading.Lock()
 PREVIEW_INTERVAL_SECONDS = 1.0 / 30.0
 TELEMETRY_CONFIG = {"url": "", "interval": 5.0, "node_id": "", "camera_id": ""}
@@ -149,14 +152,53 @@ def telemetry_loop():
             print(f"Telemetry post failed: {exc}", flush=True)
         time.sleep(interval)
 
-def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = "", backend: str = "auto", camera_fps: float = 30.0, jpeg_quality: int = 80):
+def _fourcc_to_text(value):
+    try:
+        value = int(value)
+        chars = [chr((value >> (8 * i)) & 0xFF) for i in range(4)]
+        return "".join(chars).strip()
+    except Exception:
+        return ""
+
+
+def jpeg_encode_loop():
     global LATEST_JPEG
+    last_encoded_frame_id = -1
+    encoded = 0
+    last = time.time()
+    while True:
+        with LOCK:
+            frame = None if LATEST_FRAME is None else LATEST_FRAME.copy()
+            frame_id = int(LATEST_FRAME_ID)
+            quality = int(JPEG_QUALITY)
+        if frame is not None and frame_id != last_encoded_frame_id:
+            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), max(40, min(95, quality))])
+            if ok:
+                jpg_bytes = bytes(buf)
+                encoded += 1
+                now = time.time()
+                encode_fps = 0.0
+                if now - last >= 1.0:
+                    encode_fps = encoded / (now - last)
+                    encoded = 0
+                    last = now
+                with LOCK:
+                    LATEST_JPEG = jpg_bytes
+                    if encode_fps:
+                        LATEST.update({"preview_encode_fps": round(float(encode_fps), 1)})
+                last_encoded_frame_id = frame_id
+        time.sleep(PREVIEW_INTERVAL_SECONDS)
+
+
+def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = "", backend: str = "auto", camera_fps: float = 30.0, jpeg_quality: int = 80):
+    global LATEST_FRAME, LATEST_FRAME_ID, JPEG_QUALITY
+    JPEG_QUALITY = max(40, min(95, int(jpeg_quality)))
     if cv2 is None:
         with LOCK:
             LATEST.update({"ok": False, "message": "opencv-python is required: python -m pip install opencv-python"})
         return
     if not gpu_ingest_url:
-        print("GPU push disabled: --gpu-ingest-url not set")
+        print("GPU push disabled: --gpu-ingest-url not set", flush=True)
     selected_label = camera_label or f"카메라 {camera_index}"
     with LOCK:
         LATEST.update({
@@ -173,47 +215,60 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
         print(f"Camera open failed: index={camera_index} backend={backend}", flush=True)
         return
     with LOCK:
-        LATEST.update({"ok": False, "message": f"camera opened, waiting for first frame: index={camera_index} backend={backend}"})
+        LATEST.update({"ok": False, "message": f"camera opened, configuring: index={camera_index} backend={backend}"})
     try:
-        cap.set(cv2.CAP_PROP_FOURCC, 1196444237)  # MJPG fourcc
+        # 1196444237 == 'MJPG'. Many Logitech C920 units need MJPG for 1080p/30 over USB.
+        cap.set(cv2.CAP_PROP_FOURCC, 1196444237)
     except Exception:
         pass
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     cap.set(cv2.CAP_PROP_FPS, float(camera_fps or 30.0))
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    reported = {
+        "camera_reported_width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0),
+        "camera_reported_height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0),
+        "camera_reported_fps": round(float(cap.get(cv2.CAP_PROP_FPS) or 0.0), 1),
+        "camera_reported_fourcc": _fourcc_to_text(cap.get(cv2.CAP_PROP_FOURCC) or 0),
+    }
+    with LOCK:
+        LATEST.update({"ok": False, "message": f"camera configured, waiting for first frame: index={camera_index} backend={backend}", **reported})
+    print(f"Camera reported: {reported}", flush=True)
+    threading.Thread(target=jpeg_encode_loop, daemon=True).start()
     last = time.time()
     last_push = 0.0
     frames = 0
+    total_frames = 0
     push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
     while True:
         ok, frame = cap.read()
         now = time.time()
-        if not ok:
+        if not ok or frame is None:
             with LOCK:
                 LATEST.update({"ok": False, "message": "camera read failed"})
-            time.sleep(0.5)
+            time.sleep(0.05)
             continue
         frames += 1
+        total_frames += 1
         if now - last >= 1.0:
             fps = frames / (now - last)
             frames = 0
             last = now
         else:
             fps = LATEST.get("fps", 0.0)
-        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), max(40, min(95, int(jpeg_quality)))])
-        if ok:
-            jpg_bytes = bytes(buf)
-            frame_count = int(LATEST.get("frames", 0)) + 1
-            push_ok = bool(LATEST.get("last_gpu_push_ok", False))
-            push_message = str(LATEST.get("last_gpu_push_message", ""))
-            if gpu_ingest_url and now - last_push >= push_interval:
-                last_push = now
+        jpg_for_push = None
+        push_ok = bool(LATEST.get("last_gpu_push_ok", False))
+        push_message = str(LATEST.get("last_gpu_push_message", ""))
+        if gpu_ingest_url and now - last_push >= push_interval:
+            last_push = now
+            ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY])
+            if ok_jpg:
+                jpg_for_push = bytes(buf)
                 payload = {
                     "camera_id": camera_id,
-                    "frame_id": f"{node_id}-{frame_count}",
+                    "frame_id": f"{node_id}-{total_frames}",
                     "source_node_id": node_id,
-                    "jpeg_base64": base64.b64encode(jpg_bytes).decode("ascii"),
+                    "jpeg_base64": base64.b64encode(jpg_for_push).decode("ascii"),
                     "metrics": {
                         "width": int(frame.shape[1]),
                         "height": int(frame.shape[0]),
@@ -229,25 +284,27 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
                 except (urllib.error.URLError, TimeoutError, OSError) as exc:
                     push_ok = False
                     push_message = str(exc)[:200]
-            with LOCK:
-                LATEST_JPEG = jpg_bytes
-                LATEST.update({
-                    "ok": True,
-                    "message": "streaming",
-                    "selected_camera_index": int(camera_index),
-                    "selected_camera_label": selected_label,
-                    "camera_backend": backend,
-                    "target_camera_fps": float(camera_fps or 30.0),
-                    "jpeg_quality": max(40, min(95, int(jpeg_quality))),
-                    "width": int(frame.shape[1]),
-                    "height": int(frame.shape[0]),
-                    "fps": round(float(fps), 1),
-                    "frames": frame_count,
-                    "gpu_push_enabled": bool(gpu_ingest_url),
-                    "last_gpu_push_ok": push_ok,
-                    "last_gpu_push_message": push_message,
-                    "raw_video_storage_enabled": raw_video_storage_enabled,
-                })
+        with LOCK:
+            LATEST_FRAME = frame
+            LATEST_FRAME_ID = total_frames
+            LATEST.update({
+                "ok": True,
+                "message": "streaming",
+                "selected_camera_index": int(camera_index),
+                "selected_camera_label": selected_label,
+                "camera_backend": backend,
+                "target_camera_fps": float(camera_fps or 30.0),
+                "jpeg_quality": JPEG_QUALITY,
+                "width": int(frame.shape[1]),
+                "height": int(frame.shape[0]),
+                "fps": round(float(fps), 1),
+                "frames": total_frames,
+                "gpu_push_enabled": bool(gpu_ingest_url),
+                "last_gpu_push_ok": push_ok,
+                "last_gpu_push_message": push_message,
+                "raw_video_storage_enabled": raw_video_storage_enabled,
+                **reported,
+            })
 
 
 class Handler(BaseHTTPRequestHandler):
