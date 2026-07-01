@@ -35,6 +35,7 @@ LATEST = {
 }
 LATEST_JPEG = None
 LOCK = threading.Lock()
+PREVIEW_INTERVAL_SECONDS = 1.0 / 30.0
 
 
 def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: float = 2.0):
@@ -115,7 +116,7 @@ def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_h
                 cap.release()
     return devices
 
-def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = "", backend: str = "auto"):
+def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = "", backend: str = "auto", camera_fps: float = 30.0, jpeg_quality: int = 80):
     global LATEST_JPEG
     if cv2 is None:
         with LOCK:
@@ -138,8 +139,16 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
             LATEST.update({"ok": False, "message": f"camera open failed: index={camera_index} backend={backend}"})
         print(f"Camera open failed: index={camera_index} backend={backend}", flush=True)
         return
+    with LOCK:
+        LATEST.update({"ok": False, "message": f"camera opened, waiting for first frame: index={camera_index} backend={backend}"})
+    try:
+        cap.set(cv2.CAP_PROP_FOURCC, 1196444237)  # MJPG fourcc
+    except Exception:
+        pass
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, float(camera_fps or 30.0))
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     last = time.time()
     last_push = 0.0
     frames = 0
@@ -159,7 +168,7 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
             last = now
         else:
             fps = LATEST.get("fps", 0.0)
-        ok, buf = cv2.imencode(".jpg", frame)
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), max(40, min(95, int(jpeg_quality)))])
         if ok:
             jpg_bytes = bytes(buf)
             frame_count = int(LATEST.get("frames", 0)) + 1
@@ -195,6 +204,8 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
                     "selected_camera_index": int(camera_index),
                     "selected_camera_label": selected_label,
                     "camera_backend": backend,
+                    "target_camera_fps": float(camera_fps or 30.0),
+                    "jpeg_quality": max(40, min(95, int(jpeg_quality))),
                     "width": int(frame.shape[1]),
                     "height": int(frame.shape[0]),
                     "fps": round(float(fps), 1),
@@ -231,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
                     jpg = LATEST_JPEG
                 if jpg:
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
-                time.sleep(0.05)
+                time.sleep(PREVIEW_INTERVAL_SECONDS)
             return
         body = ("ABC ROAD camera sender running\n"
                 "status: /status.json\n"
@@ -256,6 +267,9 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--width", type=int, default=1920)
     ap.add_argument("--height", type=int, default=1080)
+    ap.add_argument("--camera-fps", type=float, default=30.0, help="requested camera capture FPS")
+    ap.add_argument("--preview-fps", type=float, default=30.0, help="local MJPEG preview FPS cap")
+    ap.add_argument("--jpeg-quality", type=int, default=80, help="MJPEG/JPEG quality 40-95; lower can improve FPS")
     ap.add_argument("--transport", choices=['webrtc', 'mjpeg'], default="webrtc", help="final transport is webrtc; mjpeg is debug fallback only")
     ap.add_argument("--webrtc-signaling-url", default="", help="final WebRTC GPU signaling endpoint, e.g. http://GPU:8775/api/webrtc/camera-offer")
     ap.add_argument("--webrtc-room-id", default="", help="WebRTC room/session id for this camera")
@@ -266,6 +280,8 @@ def main():
     ap.add_argument("--camera-id", default="operator-camera", help="operator CCTV/camera id")
     ap.add_argument("--push-fps", type=float, default=5.0, help="frame push rate to GPU ingest endpoint")
     args = ap.parse_args()
+    global PREVIEW_INTERVAL_SECONDS
+    PREVIEW_INTERVAL_SECONDS = 1.0 / max(float(args.preview_fps or 30.0), 1.0)
     if args.list_cameras:
         devices = discover_camera_devices(args.scan_limit, backend=args.camera_backend)
         print(json.dumps({
@@ -288,8 +304,8 @@ def main():
     else:
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
-    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend), daemon=True).start()
-    print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))} backend={args.camera_backend}", flush=True)
+    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend, args.camera_fps, args.jpeg_quality), daemon=True).start()
+    print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))} backend={args.camera_backend} target_fps={args.camera_fps} preview_fps={args.preview_fps} jpeg_quality={args.jpeg_quality}", flush=True)
     print(f"abc_camera_sender.py serving http://{args.host}:{args.port}", flush=True)
     print(f"CCTV source_ref example: webrtc://{args.webrtc_room_id or args.camera_id}/live", flush=True)
     if gpu_ingest_url:
