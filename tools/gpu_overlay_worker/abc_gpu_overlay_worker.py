@@ -120,6 +120,25 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
     return jpeg_base64, analysis
 
 
+def build_passthrough_packet(frame_packet, gpu_node_id):
+    camera_id = _safe_text(frame_packet.get('camera_id'), 120)
+    frame_id = _safe_text(frame_packet.get('frame_id') or f"frame-{_now_ms()}", 120)
+    source_node_id = _safe_text(frame_packet.get('source_node_id'), 120)
+    jpeg_base64 = str(frame_packet.get('jpeg_base64') or '')
+    metrics = dict(frame_packet.get('metrics') or {})
+    return {
+        'camera_id': camera_id,
+        'frame_id': frame_id,
+        'source_node_id': source_node_id,
+        'gpu_node_id': _safe_text(gpu_node_id, 120),
+        'overlay_jpeg_base64': jpeg_base64,
+        'analysis': {'detections': [], 'model_status': MODEL_STATUS, 'overlay_generated': False, 'passthrough_live_frame': True},
+        'metrics': metrics,
+        'raw_video_storage_enabled': raw_video_storage_enabled,
+        'processed_at_epoch_ms': _now_ms(),
+    }
+
+
 def build_overlay_packet(frame_packet, gpu_node_id):
     camera_id = _safe_text(frame_packet.get('camera_id'), 120)
     frame_id = _safe_text(frame_packet.get('frame_id') or f"frame-{_now_ms()}", 120)
@@ -268,9 +287,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({'error': 'cpu_forward_url_not_configured', 'raw_video_storage_enabled': False}, 503)
             return
         if not FRAME_PROCESS_SEMAPHORE.acquire(blocking=False):
+            threading.Thread(
+                target=lambda: forward_to_cpu_dashboard(build_passthrough_packet(frame_packet, self.gpu_node_id), self.cpu_forward_url, self.cpu_token, timeout=1),
+                daemon=True,
+            ).start()
             self._send_json({
                 'accepted': True,
-                'reason': 'gpu_busy_drop_frame',
+                'reason': 'gpu_busy_passthrough_live_frame',
                 'queued_for_processing': False,
                 'raw_video_storage_enabled': raw_video_storage_enabled,
             }, 202)
