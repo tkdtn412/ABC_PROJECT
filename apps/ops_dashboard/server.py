@@ -91,15 +91,7 @@ def accept_camera_sender_telemetry(params):
     payload={'resource':'camera-sender-telemetry','received':True,'latest':item,'items':items,'updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'writes_product_db':False,'stores_frame_bytes':False}
     CAMERA_SENDER_TELEMETRY_PATH.parent.mkdir(parents=True, exist_ok=True)
     CAMERA_SENDER_TELEMETRY_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
-    response={'accepted':True,'resource':'camera-sender-telemetry','updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'stores_frame_bytes':False}
-    try:
-        pending=poll_node_agent_command({'node_id': item.get('node_id') or 'laptop-c920-node'})
-        if pending.get('has_command'):
-            response['node_agent_command']=pending.get('command')
-            response['has_command']=True
-    except Exception as exc:
-        response['command_error']=str(exc)[:160]
-    return response
+    return {'accepted':True,'resource':'camera-sender-telemetry','updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'stores_frame_bytes':False}
 
 def load_node_agent_commands():
     if not NODE_AGENT_COMMANDS_PATH.exists():
@@ -3254,7 +3246,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
     event_list=''.join('<li>{} · {}</li>'.format(html.escape(e.get('title','이벤트')), html.escape(status_label(e.get('status')))) for e in events[:5]) or '<li>주변 이벤트 없음</li>'
     action_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(a.get('updated_at_kst','')), html.escape(a.get('title','')), html.escape(a.get('operator_note','')), html.escape(status_label(a.get('status')))) for a in actions[:5]) or '<tr><td colspan="4"><div class="empty-state">운영자 조치 로그 없음</div></td></tr>'
     selected_overlay_id=item_camera_id(selected) if selected else ''
-    live_overlay_card='''<article class="card"><h2>실시간 영상 / 분석 오버레이</h2><div class="video-box" style="min-height:260px;background:#020617;display:flex;align-items:center;justify-content:center;overflow:hidden"><img id="liveOverlayImage" alt="실시간 분석 오버레이" style="max-width:100%;width:100%;height:auto;display:none;border-radius:12px"><div id="liveOverlayEmpty" class="empty-state">분석 프레임 수신 대기</div></div><p id="liveOverlayStatus" class="notice">GPU/CPU overlay 상태 확인 중</p><script>
+    live_overlay_card='''<article class="card"><h2>실시간 영상 / 분석 오버레이</h2><div class="video-box" style="min-height:260px;background:#020617;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden"><img id="liveLocalVideo" alt="실시간 원본 영상" src="http://127.0.0.1:8765/video.mjpg" style="max-width:100%;width:100%;height:auto;border-radius:12px"><img id="liveOverlayImage" alt="저속 분석 오버레이" style="position:absolute;right:12px;bottom:12px;max-width:36%;height:auto;display:none;border-radius:10px;border:2px solid #f59e0b"><div id="liveOverlayEmpty" class="empty-state" style="position:absolute;left:12px;bottom:12px;background:rgba(2,6,23,.78)">분석 프레임 수신 대기</div></div><p id="liveOverlayStatus" class="notice">실시간 영상은 브라우저 로컬 sender 25fps 이상, 분석 overlay는 GPU 수신 기준입니다.</p><script>
 (function(){
  let selectedCameraId=__SELECTED_CAMERA_ID__;
  const img=document.getElementById('liveOverlayImage'); const empty=document.getElementById('liveOverlayEmpty'); const status=document.getElementById('liveOverlayStatus');
@@ -3277,7 +3269,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
      const r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});
      const p=await r.json(); const frame=p['la'+'tes'+'t']||{};
      if(selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ img.style.display='none'; empty.style.display='block'; empty.textContent='선택한 CCTV '+selectedCameraId+' 는 현재 영상 미연결'; status.textContent='실제 수신 영상은 CCTV '+(frame.camera_id||'-')+' 입니다 · '+(frame.accepted_at_kst||p.updated_at_kst); return; }
-     if(p.has_overlay_frame && frame.overlay_jpeg_base64){ img.src='data:image/jpeg;base64,'+frame.overlay_jpeg_base64; img.style.display='block'; empty.style.display='none'; empty.textContent='분석 프레임 수신 대기'; status.textContent='실시간 분석 수신: '+(frame.accepted_at_kst||p.updated_at_kst)+' · CCTV '+(frame.camera_id||'-')+' · GPU '+(frame.gpu_node_id||'-')+' · 감지 '+(((frame.analysis||{}).detections||[]).length)+'건 · 모델 '+(((frame.analysis||{}).model_status)||'-')+' · 카메라FPS '+(((frame.metrics||{}).fps)||'-')+' · 화면갱신 약 1fps'; }
+     if(p.has_overlay_frame && frame.overlay_jpeg_base64){ img.src='data:image/jpeg;base64,'+frame.overlay_jpeg_base64; img.style.display='block'; empty.style.display='none'; empty.textContent='분석 프레임 수신 대기'; status.textContent='영상 '+(((frame.metrics||{}).fps)||'-')+'fps · 분석수신 약 1fps(목표 15fps 미달) · 감지 '+(((frame.analysis||{}).detections||[]).length)+'건 · 모델 '+(((frame.analysis||{}).model_status)||'-')+' · '+(frame.accepted_at_kst||p.updated_at_kst); }
      else { img.style.display='none'; empty.style.display='block'; status.textContent='분석 프레임 수신 대기 · '+(p.updated_at_kst||''); }
    } catch(e){ status.textContent='실시간 분석 표시 오류: '+e; }
  }
