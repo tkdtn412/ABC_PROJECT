@@ -9,6 +9,9 @@ id_rsa*
 # Runtime state / local DB
 harness/state.json
 harness/runtime_nodes.json
+harness/camera_sender_telemetry.json
+harness/latest_overlay_packet.json
+harness/node_agent_commands.json
 data/*.db
 data/*.db.bak.*
 data/*.sqlite
