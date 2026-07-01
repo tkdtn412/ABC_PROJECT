@@ -32,7 +32,15 @@ def load_local_env_for_server():
         if key and key not in os.environ:
             os.environ[key]=value
 
-def kst_now(): return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
+KST=datetime.timezone(datetime.timedelta(hours=9))
+def kst_now(): return datetime.datetime.now(KST).strftime('%Y-%m-%d %H:%M:%S KST')
+def kst_age_seconds(value):
+    try:
+        text=str(value or '').replace(' KST','')
+        dt=datetime.datetime.strptime(text,'%Y-%m-%d %H:%M:%S').replace(tzinfo=KST)
+        return max(0.0,(datetime.datetime.now(KST)-dt).total_seconds())
+    except Exception:
+        return None
 def load_json(path,fallback):
     try: return json.loads((path if path.exists() else fallback).read_text())
     except Exception as e: return {'error':str(e),'updated_at_kst':kst_now()}
@@ -185,7 +193,18 @@ def node_agent_status_payload():
     latest_sender=sender.get('latest') or {}
     latest_hb=hb.get('latest') or {}
     latest_overlay=(overlay.get('latest') or {})
-    return {'resource':'node-agent-status','updated_at_kst':kst_now(),'agent_heartbeat':latest_hb,'sender_telemetry':latest_sender,'latest_overlay':{'accepted_at_kst':latest_overlay.get('accepted_at_kst'),'frame_id':latest_overlay.get('frame_id'),'detections':len((latest_overlay.get('analysis') or {}).get('detections') or []),'camera_fps':(latest_overlay.get('metrics') or {}).get('fps')},'pending_or_running_commands':pending,'recent_commands':latest_cmds,'checks':{'agent_heartbeat_received':bool(hb.get('received')),'sender_telemetry_received':bool(sender.get('received')),'sender_ok':bool(latest_sender.get('ok')),'camera_fps_ok':float(latest_sender.get('fps') or 0)>=25,'gpu_push_ok':bool(latest_sender.get('last_gpu_push_ok'))},'raw_video_storage_enabled':False}
+    hb_age=kst_age_seconds(latest_hb.get('received_at_kst'))
+    sender_age=kst_age_seconds(latest_sender.get('received_at_kst'))
+    overlay_age=kst_age_seconds(latest_overlay.get('accepted_at_kst'))
+    sender_fps=float(latest_sender.get('fps') or 0)
+    camera_fps_ok=sender_fps>=25
+    checks={'agent_heartbeat_received':bool(hb.get('received')),'agent_heartbeat_fresh':hb_age is not None and hb_age<=15,'sender_telemetry_received':bool(sender.get('received')),'sender_telemetry_fresh':sender_age is not None and sender_age<=15,'sender_ok':bool(latest_sender.get('ok')),'camera_fps_ok':camera_fps_ok,'gpu_push_ok':bool(latest_sender.get('last_gpu_push_ok')),'overlay_fresh':overlay_age is not None and overlay_age<=15}
+    recommended=[]
+    if not checks['agent_heartbeat_fresh']: recommended.append('restart_notebook_agent_or_enable_heartbeat')
+    if checks['sender_telemetry_fresh'] and not checks['sender_ok']: recommended.append('restart_sender')
+    if checks['sender_ok'] and not checks['gpu_push_ok']: recommended.append('check_sender_gpu_push_async_update_or_gpu_endpoint')
+    if checks['sender_ok'] and not camera_fps_ok: recommended.append('reduce_sender_resolution_or_camera_load')
+    return {'resource':'node-agent-status','updated_at_kst':kst_now(),'agent_heartbeat':latest_hb,'sender_telemetry':latest_sender,'latest_overlay':{'accepted_at_kst':latest_overlay.get('accepted_at_kst'),'age_seconds':overlay_age,'frame_id':latest_overlay.get('frame_id'),'detections':len((latest_overlay.get('analysis') or {}).get('detections') or []),'camera_fps':(latest_overlay.get('metrics') or {}).get('fps')},'ages_seconds':{'agent_heartbeat':hb_age,'sender_telemetry':sender_age,'latest_overlay':overlay_age},'pending_or_running_commands':pending,'recent_commands':latest_cmds,'checks':checks,'recommended_actions':recommended,'raw_video_storage_enabled':False}
 
 def dashboard_page(user):
     payload=ops_status_payload(); state=payload['state']; nodes=payload['runtime_nodes']
