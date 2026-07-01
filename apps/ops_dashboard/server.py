@@ -2,7 +2,7 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import argparse, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, uuid, urllib.request, urllib.parse
+import argparse, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, uuid, urllib.request, urllib.parse, urllib.error
 ROOT=Path(__file__).resolve().parents[2]
 DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
 PRODUCT_DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_PRODUCT_DB_PATH','data/product.db')
@@ -2517,88 +2517,94 @@ def normalize_cctv_status_for_product_db(status):
     return 'active' if status in ('active','streaming','normal') else 'offline' if status in ('offline','disconnected') else 'inactive' if status=='inactive' else 'pending_review'
 
 
-def sync_cctv_to_product_db(data):
-    """Mirror operator CCTV metadata to the configured Supabase/Postgres product DB.
+def product_db_supabase_config():
+    base=(os.getenv('SUPABASE_REST_URL') or '').strip().rstrip('/')
+    if not base:
+        project_url=(os.getenv('SUPABASE_URL') or os.getenv('NEXT_PUBLIC_SUPABASE_URL') or '').strip().rstrip('/')
+        base=(project_url + '/rest/v1').rstrip('/') if project_url else ''
+    key=(os.getenv('SUPABASE_SERVICE_ROLE_KEY') or os.getenv('SUPABASE_SECRET_KEY') or '').strip()
+    return base, key
 
-    Stores metadata only: no frame bytes and no raw video.
-    """
-    if str(os.getenv('PRODUCT_DB_SYNC_ENABLED','')).strip().lower() not in ('1','true','yes','on'):
-        return {'enabled':False,'synced':False,'reason':'PRODUCT_DB_SYNC_ENABLED disabled'}
-    dsn=os.getenv('PRODUCT_DB_DSN','').strip()
-    if not dsn:
-        return {'enabled':False,'synced':False,'reason':'PRODUCT_DB_DSN missing'}
+
+def supabase_rest_json(method, path, payload=None, query='', prefer='return=representation'):
+    base,key=product_db_supabase_config()
+    if not base or not key:
+        return None, {'reason':'SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing'}
+    url=base.rstrip('/') + '/' + path.lstrip('/') + (('?' + query.lstrip('?')) if query else '')
+    body=json.dumps(payload, ensure_ascii=False).encode('utf-8') if payload is not None else None
+    headers={'apikey':key,'Authorization':'Bearer '+key,'Accept':'application/json'}
+    if payload is not None:
+        headers['Content-Type']='application/json; charset=utf-8'
+        headers['Prefer']=prefer
+    req=urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        import psycopg
+        with urllib.request.urlopen(req, timeout=int(os.getenv('SUPABASE_REST_TIMEOUT_SECONDS','10'))) as resp:
+            raw=resp.read().decode('utf-8','replace')
+            return json.loads(raw) if raw else None, None
+    except urllib.error.HTTPError as exc:
+        raw=exc.read().decode('utf-8','replace')[:500]
+        return None, {'reason':'supabase rest http error','status':exc.code,'body':raw}
     except Exception as exc:
-        return {'enabled':True,'synced':False,'reason':'psycopg unavailable','error':str(exc)[:160]}
+        return None, {'reason':'supabase rest request failed','error':str(exc)[:240]}
+
+
+def sync_cctv_to_product_db(data):
+    """Mirror operator CCTV metadata to Supabase/PostGIS product DB.
+
+    Stores metadata only: no frame bytes and no raw video. Uses server-side service-role
+    credentials from runtime env; the response never returns secret values.
+    """
     try:
         lat=float(data.get('lat'))
         lng=float(data.get('lng'))
     except Exception:
-        return {'enabled':True,'synced':False,'reason':'lat/lng invalid'}
+        return {'enabled':True,'synced':False,'reason':'lat/lng invalid','raw_video_storage_enabled':False}
     source_ref=str(data.get('source_ref') or data.get('camera_connection_id') or '').strip()
     if not source_ref:
-        return {'enabled':True,'synced':False,'reason':'source_ref missing'}
+        return {'enabled':True,'synced':False,'reason':'source_ref missing','raw_video_storage_enabled':False}
+    base,key=product_db_supabase_config()
+    if not base or not key:
+        return {'enabled':False,'synced':False,'reason':'SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing','raw_video_storage_enabled':False}
     operator_label=str(data.get('operator_label') or data.get('title') or 'CCTV').strip()
     address_text=str(data.get('address_text') or '').strip()
     location_note=str(data.get('location_note') or '').strip()
     status=normalize_cctv_status_for_product_db(str(data.get('status') or 'pending_review'))
     operator_note='camera_connection_id={}; camera_index={}; camera_label={}'.format(source_ref, str(data.get('camera_index') or ''), str(data.get('camera_label') or ''))
-    schema=os.getenv('PRODUCT_DB_SCHEMA','public').strip() or 'public'
-    try:
-        with psycopg.connect(dsn, connect_timeout=int(os.getenv('PRODUCT_DB_CONNECT_TIMEOUT_SECONDS','10'))) as conn:
-            with conn.cursor() as cur:
-                cur.execute(f"""
-                    select id from {schema}.cctv_cameras
-                    where source_ref=%s
-                    order by updated_at desc
-                    limit 1
-                """, (source_ref,))
-                row=cur.fetchone()
-                if row:
-                    camera_id=row[0]
-                    cur.execute(f"""
-                        update {schema}.cctv_cameras
-                        set operator_label=%s, status=%s, address_text=%s, location_note=%s,
-                            lat=%s, lng=%s, geom=ST_SetSRID(ST_MakePoint(%s,%s),4326),
-                            operator_note=%s, updated_at=now()
-                        where id=%s
-                    """, (operator_label,status,address_text,location_note,lat,lng,lng,lat,operator_note,camera_id))
-                else:
-                    cur.execute(f"""
-                        insert into {schema}.cctv_cameras
-                            (operator_label,status,address_text,location_note,lat,lng,geom,source_ref,operator_note)
-                        values (%s,%s,%s,%s,%s,%s,ST_SetSRID(ST_MakePoint(%s,%s),4326),%s,%s)
-                        returning id
-                    """, (operator_label,status,address_text,location_note,lat,lng,lng,lat,source_ref,operator_note))
-                    camera_id=cur.fetchone()[0]
-                cur.execute(f"""
-                    update {schema}.cctv_stream_endpoints
-                    set is_active=false, last_checked_at=now()
-                    where camera_id=%s and endpoint_ref<>%s
-                """, (camera_id, source_ref))
-                cur.execute(f"""
-                    select id from {schema}.cctv_stream_endpoints
-                    where camera_id=%s and endpoint_ref=%s and transport='webrtc'
-                    limit 1
-                """, (camera_id, source_ref))
-                endpoint=cur.fetchone()
-                if endpoint:
-                    cur.execute(f"""
-                        update {schema}.cctv_stream_endpoints
-                        set is_active=true, last_checked_at=now()
-                        where id=%s
-                    """, (endpoint[0],))
-                else:
-                    cur.execute(f"""
-                        insert into {schema}.cctv_stream_endpoints
-                            (camera_id,transport,endpoint_ref,is_active,last_checked_at)
-                        values (%s,'webrtc',%s,true,now())
-                    """, (camera_id, source_ref))
-                conn.commit()
-        return {'enabled':True,'synced':True,'camera_id':str(camera_id),'source_ref':source_ref,'raw_video_storage_enabled':False}
-    except Exception as exc:
-        return {'enabled':True,'synced':False,'reason':'product db sync failed','error':str(exc)[:240]}
+    camera_payload={
+        'operator_label':operator_label,
+        'status':status,
+        'address_text':address_text,
+        'location_note':location_note,
+        'lat':lat,
+        'lng':lng,
+        'geom':'POINT({} {})'.format(lng, lat),
+        'source_ref':source_ref,
+        'operator_note':operator_note,
+    }
+    query='source_ref=eq.{}&select=id,source_ref'.format(urllib.parse.quote(source_ref, safe=''))
+    existing,err=supabase_rest_json('GET','cctv_cameras',query=query)
+    if err:
+        return {'enabled':True,'synced':False,'reason':err.get('reason','supabase select failed'),'error':str(err)[:240],'raw_video_storage_enabled':False}
+    if existing:
+        camera_id=str(existing[0].get('id'))
+        patch_query='id=eq.{}&select=id,source_ref'.format(urllib.parse.quote(camera_id, safe=''))
+        saved,err=supabase_rest_json('PATCH','cctv_cameras',camera_payload,query=patch_query)
+    else:
+        saved,err=supabase_rest_json('POST','cctv_cameras',camera_payload)
+    if err:
+        return {'enabled':True,'synced':False,'reason':err.get('reason','supabase save failed'),'error':str(err)[:240],'raw_video_storage_enabled':False}
+    row=(saved or existing or [{}])[0]
+    camera_id=str(row.get('id') or '')
+    endpoint_sync={'attempted':False,'synced':False}
+    if camera_id:
+        endpoint_payload={'camera_id':camera_id,'transport':'webrtc','endpoint_ref':source_ref,'is_active':True}
+        endpoint_sync={'attempted':True,'synced':False}
+        _,endpoint_err=supabase_rest_json('POST','cctv_stream_endpoints',endpoint_payload)
+        if endpoint_err:
+            endpoint_sync['error']=str(endpoint_err)[:200]
+        else:
+            endpoint_sync['synced']=True
+    return {'enabled':True,'synced':True,'camera_id':camera_id,'source_ref':source_ref,'endpoint_sync':endpoint_sync,'raw_video_storage_enabled':False}
 
 def operator_save(section, params):
     if section not in OPERATOR_FEATURES:

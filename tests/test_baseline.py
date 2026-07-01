@@ -3722,7 +3722,7 @@ def test_camera_sender_includes_ffmpeg_engine_for_c920_mjpg_1080p30():
 def test_operator_cctv_save_syncs_metadata_to_product_db_when_configured():
     server = load_server_module()
     body = (ROOT / 'apps' / 'ops_dashboard' / 'server.py').read_text()
-    for required in ['sync_cctv_to_product_db', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'cctv_cameras', 'cctv_stream_endpoints', 'raw_video_storage_enabled']:
+    for required in ['sync_cctv_to_product_db', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'cctv_cameras', 'cctv_stream_endpoints', "'geom':'POINT({} {})'", 'raw_video_storage_enabled']:
         assert required in body
     sync_body = body[body.index('def sync_cctv_to_product_db'):body.index('def operator_save')]
     assert 'frame_bytes' not in sync_body
@@ -3738,17 +3738,24 @@ def test_operator_cctv_sync_uses_supabase_rest_without_exposing_secret(monkeypat
 
     class FakeResponse:
         status = 201
+        def __init__(self, body):
+            self.body = body
         def __enter__(self):
             return self
         def __exit__(self, exc_type, exc, tb):
             return False
         def read(self):
-            return b'[{"id":"unit-supabase-cctv-id","source_ref":"unit-camera-1"}]'
+            return self.body
 
     def fake_urlopen(request, timeout=0):
         calls.append(request)
-        return FakeResponse()
+        if request.get_method() == 'GET':
+            return FakeResponse(b'[]')
+        if request.full_url.endswith('/cctv_cameras'):
+            return FakeResponse(b'[{"id":"unit-supabase-cctv-id","source_ref":"unit-camera-1"}]')
+        return FakeResponse(b'[{"id":"unit-endpoint-id"}]')
 
+    monkeypatch.setenv('SUPABASE_REST_URL', 'https://unit-project.supabase.co/rest/v1')
     monkeypatch.setenv('SUPABASE_URL', 'https://unit-project.supabase.co')
     monkeypatch.setenv('SUPABASE_SERVICE_ROLE_KEY', 'unit-service-role-secret')
     monkeypatch.delenv('PRODUCT_DB_DSN', raising=False)
@@ -3770,8 +3777,9 @@ def test_operator_cctv_sync_uses_supabase_rest_without_exposing_secret(monkeypat
     assert result['camera_id'] == 'unit-supabase-cctv-id'
     assert result['raw_video_storage_enabled'] is False
     assert calls
-    assert calls[0].full_url == 'https://unit-project.supabase.co/rest/v1/cctv_cameras'
-    assert calls[0].headers['Authorization'] == 'Bearer unit-service-role-secret'
-    body = calls[0].data.decode('utf-8')
+    assert calls[0].full_url == 'https://unit-project.supabase.co/rest/v1/cctv_cameras?source_ref=eq.unit-camera-1&select=id,source_ref'
+    assert calls[1].full_url == 'https://unit-project.supabase.co/rest/v1/cctv_cameras'
+    assert calls[1].headers['Authorization'] == 'Bearer unit-service-role-secret'
+    body = calls[1].data.decode('utf-8')
     assert '실제 등록 CCTV' in body
     assert 'unit-service-role-secret' not in json.dumps(result, ensure_ascii=False)
