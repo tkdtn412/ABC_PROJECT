@@ -91,7 +91,15 @@ def accept_camera_sender_telemetry(params):
     payload={'resource':'camera-sender-telemetry','received':True,'latest':item,'items':items,'updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'writes_product_db':False,'stores_frame_bytes':False}
     CAMERA_SENDER_TELEMETRY_PATH.parent.mkdir(parents=True, exist_ok=True)
     CAMERA_SENDER_TELEMETRY_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
-    return {'accepted':True,'resource':'camera-sender-telemetry','updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'stores_frame_bytes':False}
+    response={'accepted':True,'resource':'camera-sender-telemetry','updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'stores_frame_bytes':False}
+    try:
+        pending=poll_node_agent_command({'node_id': item.get('node_id') or 'laptop-c920-node'})
+        if pending.get('has_command'):
+            response['node_agent_command']=pending.get('command')
+            response['has_command']=True
+    except Exception as exc:
+        response['command_error']=str(exc)[:160]
+    return response
 
 def load_node_agent_commands():
     if not NODE_AGENT_COMMANDS_PATH.exists():
