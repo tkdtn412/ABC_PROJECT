@@ -1968,7 +1968,7 @@ def test_camera_node_registration_save_contract_is_disabled_until_real_sender_re
     assert contract['updates_product_row'] is False
     assert contract['external_call_attempted'] is False
     assert contract['raw_video_storage_enabled'] is False
-    assert contract['required_fields'] == ['node_id', 'device_label', 'transport', 'source_ref']
+    assert contract['required_fields'] == ['node_id', 'device_label', 'camera_index', 'camera_label', 'transport', 'source_ref']
     assert contract['requires_before_enable'] == ['operator_registered_real_cctv', 'approved_camera_device', 'runtime_sender_configured']
     encoded = json.dumps(payload, ensure_ascii=False).lower()
     for forbidden in ['sample', 'fake', 'password', 'secret_value', 'api_key']:
@@ -1984,10 +1984,12 @@ def test_camera_node_registration_save_validation_never_calls_sender_or_writes()
     assert missing['updates_product_row'] is False
     assert missing['external_call_attempted'] is False
     assert missing['raw_video_storage_enabled'] is False
-    assert {err['field'] for err in missing['errors']} >= {'node_id', 'device_label', 'transport', 'source_ref'}
+    assert {err['field'] for err in missing['errors']} >= {'node_id', 'device_label', 'camera_index', 'camera_label', 'transport', 'source_ref'}
     valid = server.validate_camera_node_registration_save({
         'node_id': 'camera-laptop-real-01',
         'device_label': '관제 노트북 카메라 1',
+        'camera_index': '1',
+        'camera_label': 'USB 웹캠',
         'transport': 'webrtc',
         'source_ref': 'runtime-camera-device-ref',
     })
@@ -3457,7 +3459,7 @@ def test_gpu_overlay_worker_forwards_analyzed_overlay_without_raw_storage():
 
 def test_camera_sender_exposes_gpu_push_options_without_starting_gpu():
     sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
-    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', 'raw_video_storage_enabled = False']:
+    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', '--list-cameras', '--camera-label', 'raw_video_storage_enabled = False']:
         assert required in sender
     assert 'GPU push disabled: --gpu-ingest-url not set' in sender
 
@@ -3592,3 +3594,27 @@ def test_operator_visible_text_inputs_have_placeholders_on_main_forms():
         visible_inputs = [x for x in inputs if 'type="hidden"' not in x]
         assert visible_inputs
         assert all('placeholder=' in x or 'type="password"' in x for x in visible_inputs), visible_inputs
+
+
+def test_camera_sender_lists_and_labels_selectable_cameras_without_starting_sender():
+    spec = importlib.util.spec_from_file_location('abc_camera_sender', ROOT / 'tools/camera_sender/abc_camera_sender.py')
+    sender = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(sender)
+    body = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
+    for required in ['discover_camera_devices', '--list-cameras', '--camera-label', 'selected_camera_index', 'selected_camera_label']:
+        assert required in body
+    assert sender.raw_video_storage_enabled is False
+
+
+def test_operator_cctv_registration_explains_webcam_or_attached_camera_selection():
+    server = load_server_module()
+    body = server.operator_product_section_page({'display_name': '관제 사용자'}, 'cctv')
+    for required in ['선택한 카메라 번호', '선택한 카메라 이름', '노트북 내장 카메라', 'USB 웹캠', '원하는 화면이 보이는 번호']:
+        assert required in body
+
+
+def test_sender_user_guide_covers_download_list_select_run_flow():
+    body = (ROOT / '사용자용_docs' / '02_관제사_CCTV등록_센더사용법.md').read_text()
+    for required in ['센더 받기', 'python abc_camera_sender.py --list-cameras', '--camera 선택한_카메라번호', '--camera-label "선택한 카메라 이름"', '웹캠', '장착 카메라']:
+        assert required in body

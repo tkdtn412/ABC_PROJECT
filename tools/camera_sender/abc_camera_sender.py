@@ -23,6 +23,8 @@ raw_video_storage_enabled = False
 LATEST = {
     "ok": False,
     "message": "starting",
+    "selected_camera_index": None,
+    "selected_camera_label": "",
     "width": 0,
     "height": 0,
     "fps": 0.0,
@@ -48,7 +50,50 @@ def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: 
         return {"ok": True, "status_text": raw[:200]}
 
 
-def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0):
+
+def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_height: int = 480):
+    """Return locally available camera choices without storing video.
+
+    OpenCV does not expose stable human-readable USB camera names on every OS,
+    so the sender reports safe choices as index + operator label. The operator
+    picks the intended webcam/attached camera by checking the preview for that
+    index before starting the real sender.
+    """
+    if cv2 is None:
+        return []
+    devices = []
+    for index in range(max(0, int(max_index))):
+        cap = cv2.VideoCapture(index)
+        try:
+            if hasattr(cap, "set"):
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, probe_width)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, probe_height)
+            opened = bool(cap.isOpened()) if hasattr(cap, "isOpened") else True
+            ok = False
+            frame = None
+            if opened and hasattr(cap, "read"):
+                ok, frame = cap.read()
+            if opened or ok:
+                width = 0
+                height = 0
+                if frame is not None and hasattr(frame, "shape") and len(frame.shape) >= 2:
+                    height = int(frame.shape[0])
+                    width = int(frame.shape[1])
+                devices.append({
+                    "index": index,
+                    "label": f"카메라 {index}",
+                    "description": "웹캠/장착 카메라 후보 - 미리보기로 원하는 카메라인지 확인",
+                    "opened": opened,
+                    "preview_read_ok": bool(ok),
+                    "width": width,
+                    "height": height,
+                })
+        finally:
+            if hasattr(cap, "release"):
+                cap.release()
+    return devices
+
+def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = ""):
     global LATEST_JPEG
     if cv2 is None:
         with LOCK:
@@ -59,6 +104,13 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
     cap = cv2.VideoCapture(camera_index)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    selected_label = camera_label or f"카메라 {camera_index}"
+    with LOCK:
+        LATEST.update({
+            "selected_camera_index": int(camera_index),
+            "selected_camera_label": selected_label,
+            "message": f"opening {selected_label}",
+        })
     last = time.time()
     last_push = 0.0
     frames = 0
@@ -111,6 +163,8 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
                 LATEST.update({
                     "ok": True,
                     "message": "streaming",
+                    "selected_camera_index": int(camera_index),
+                    "selected_camera_label": selected_label,
                     "width": int(frame.shape[1]),
                     "height": int(frame.shape[0]),
                     "fps": round(float(fps), 1),
@@ -163,7 +217,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser(description="ABC ROAD CCTV laptop camera sender")
-    ap.add_argument("--camera", type=int, default=0, help="camera index, usually 0")
+    ap.add_argument("--camera", type=int, default=0, help="camera index selected by --list-cameras / 미리보기 확인 후 선택한 번호")
+    ap.add_argument("--camera-label", default="", help="operator label for the selected camera, e.g. Logitech C920 or notebook built-in")
+    ap.add_argument("--list-cameras", action="store_true", help="list available local camera indexes, then exit without starting sender")
+    ap.add_argument("--scan-limit", type=int, default=10, help="maximum camera index to probe for --list-cameras")
     ap.add_argument("--host", default="127.0.0.1", help="127.0.0.1 for local test, 0.0.0.0 for same-LAN viewing")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--width", type=int, default=1920)
@@ -178,6 +235,16 @@ def main():
     ap.add_argument("--camera-id", default="operator-camera", help="operator CCTV/camera id")
     ap.add_argument("--push-fps", type=float, default=5.0, help="frame push rate to GPU ingest endpoint")
     args = ap.parse_args()
+    if args.list_cameras:
+        devices = discover_camera_devices(args.scan_limit)
+        print(json.dumps({
+            "raw_video_storage_enabled": raw_video_storage_enabled,
+            "camera_attempted": False,
+            "sender_started": False,
+            "devices": devices,
+            "next_step": "원하는 웹캠/장착 카메라의 index를 확인한 뒤 --camera 번호로 실행",
+        }, ensure_ascii=False, indent=2))
+        return
     if args.transport == "webrtc" and not args.debug_mjpeg_fallback:
         print("Final transport: WebRTC")
         print("MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set")
@@ -189,7 +256,8 @@ def main():
     else:
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
-    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps), daemon=True).start()
+    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label), daemon=True).start()
+    print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))}")
     print(f"abc_camera_sender.py serving http://{args.host}:{args.port}")
     print(f"CCTV source_ref example: webrtc://{args.webrtc_room_id or args.camera_id}/live")
     if gpu_ingest_url:
