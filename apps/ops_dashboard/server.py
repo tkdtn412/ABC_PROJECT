@@ -2960,8 +2960,11 @@ def operator_fallback_map_html(markers):
         left=max(4,min(96,((lng-min_lng)/(max_lng-min_lng))*92+4))
         top=max(4,min(96,(1-((lat-min_lat)/(max_lat-min_lat)))*88+6))
         label=html.escape(str(m.get('label','좌표')))
-        coord=html.escape(str(m.get('lat'))+','+str(m.get('lng')))
-        dots.append('<div class="fallbackMarker" style="position:absolute;left:{:.1f}%;top:{:.1f}%;transform:translate(-50%,-50%);"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:#39bdf8;border:2px solid white;box-shadow:0 0 10px #39bdf8"></span><b style="display:block;margin-top:4px;background:#09111f;border:1px solid #3b6b9a;border-radius:8px;padding:3px 6px;white-space:nowrap">{}<br><small>{}</small></b></div>'.format(left,top,label,coord))
+        coord=html.escape(str(m.get('camera_id') or m.get('lat'))+','+str(m.get('lng')))
+        cls=str(m.get('status_class') or status_class(m.get('status')))
+        color={'ok':'#22c55e','danger':'#ef4444','warn':'#f59e0b','off':'#64748b'}.get(cls,'#64748b')
+        badge='LIVE' if m.get('live_connected') else ('이벤트 {}'.format(m.get('event_count')) if int(m.get('event_count') or 0)>0 else status_label(m.get('status')))
+        dots.append('<div class="fallbackMarker" style="position:absolute;left:{:.1f}%;top:{:.1f}%;transform:translate(-50%,-50%);"><span title="{}" style="display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;border-radius:999px;background:{};color:white;border:3px solid white;box-shadow:0 0 14px {};font-size:11px;font-weight:900">{}</span><b style="display:block;margin-top:4px;background:#09111f;border:1px solid {};border-radius:8px;padding:4px 7px;white-space:nowrap;color:white">{}<br><small>{} · {}</small></b></div>'.format(left,top,html.escape(str(badge)),color,color,html.escape(str(m.get('event_count') or '')),color,label,html.escape(str(badge)),coord))
     if not dots:
         dots.append('<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#8bd3ff">표시할 CCTV/이벤트 좌표가 없습니다.</div>')
     return '<div class="fallbackMap" style="position:absolute;inset:0;background:linear-gradient(135deg,#0b2336,#123b3a);overflow:hidden"><div style="position:absolute;left:12px;top:10px;background:#09111f;border:1px solid #3b6b9a;border-radius:10px;padding:6px 10px;color:#dbeafe">지도 로딩 전 좌표 표시</div>{}</div>'.format(''.join(dots))
@@ -3065,10 +3068,24 @@ def status_class(status):
 
 def operator_marker_payload():
     markers=[]
-    for item in operator_list('cctv') + operator_list('event'):
+    events=operator_list('event')
+    latest_id=latest_live_camera_id()
+    event_counts={}
+    for ev in events:
+        cid=event_camera_id(ev)
+        if cid:
+            event_counts[cid]=event_counts.get(cid,0)+1
+    for item in operator_list('cctv'):
         if item.get('lat') is None or item.get('lng') is None:
             continue
-        markers.append({'id':item['id'],'label':item.get('title') or item.get('operator_label') or '이름 없음','lat':item.get('lat'),'lng':item.get('lng'),'status':item.get('status'),'kind':item.get('kind'),'address':item.get('address_text') or ''})
+        cid=item_camera_id(item)
+        cls=status_class(item.get('status'))
+        live=(cid and cid==latest_id)
+        markers.append({'id':item['id'],'label':item.get('title') or item.get('operator_label') or '이름 없음','lat':item.get('lat'),'lng':item.get('lng'),'status':item.get('status'),'status_class':'ok' if live else cls,'kind':'cctv','camera_id':cid,'live_connected':bool(live),'event_count':event_counts.get(cid,0),'address':item.get('address_text') or ''})
+    for item in events:
+        if item.get('lat') is None or item.get('lng') is None:
+            continue
+        markers.append({'id':item['id'],'label':item.get('title') or '이벤트','lat':item.get('lat'),'lng':item.get('lng'),'status':item.get('status'),'status_class':'danger','kind':'event','camera_id':event_camera_id(item),'live_connected':False,'event_count':1,'address':item.get('address_text') or ''})
     return markers
 
 def operator_kakao_map_block(markers, height=520):
@@ -3088,9 +3105,12 @@ def operator_kakao_map_block(markers, height=520):
   const map=new kakao.maps.Map(el,{{center:new kakao.maps.LatLng(Number(center.lat),Number(center.lng)),level:6}});
   markers.forEach(m=>{{
     if(m.lat===null||m.lng===null) return;
-    const marker=new kakao.maps.Marker({{position:new kakao.maps.LatLng(Number(m.lat),Number(m.lng)),map}});
-    const iw=new kakao.maps.InfoWindow({{content:'<div style="padding:8px 10px;color:#0f172a;font-weight:700">'+String(m.label)+'<br><small>'+String(m.address||'')+'</small></div>'}});
-    kakao.maps.event.addListener(marker,'click',()=>iw.open(map,marker));
+    const cls=String(m.status_class||'off');
+    const color={{ok:'#22c55e',danger:'#ef4444',warn:'#f59e0b',off:'#64748b'}}[cls]||'#64748b';
+    const count=Number(m.event_count||0);
+    const badge=m.live_connected?'LIVE':(count>0?String(count):'');
+    const marker=new kakao.maps.CustomOverlay({{position:new kakao.maps.LatLng(Number(m.lat),Number(m.lng)),map,content:'<a href="/operator/dashboard?camera_id='+encodeURIComponent(m.camera_id||'')+'" style="text-decoration:none"><div style="position:relative;transform:translate(-50%,-50%);"><div style="min-width:28px;height:28px;border-radius:999px;background:'+color+';border:3px solid white;box-shadow:0 0 14px '+color+';color:white;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center">'+badge+'</div></div></a>'}});
+    const iw=new kakao.maps.InfoWindow({{content:'<div style="padding:8px 10px;color:#0f172a;font-weight:800">'+String(m.label)+'<br><small>상태 '+String(m.status||'')+' · 이벤트 '+count+'건</small></div>'}});
   }});
 }})();</script>'''.format(key=html.escape(js_key, quote=True), markers=markers_json)
     return container + script
@@ -3113,8 +3133,37 @@ def operator_shell(user, title, body, active='dashboard'):
 def status_counts(cctv):
     return {'all':len(cctv),'ok':sum(1 for x in cctv if status_class(x.get('status'))=='ok'),'danger':sum(1 for x in cctv if status_class(x.get('status'))=='danger'),'warn':sum(1 for x in cctv if status_class(x.get('status'))=='warn'),'off':sum(1 for x in cctv if status_class(x.get('status'))=='off')}
 
-def operator_dashboard_page(user):
-    cctv=operator_list('cctv'); events=operator_list('event'); actions=operator_list('action-log'); markers=operator_marker_payload(); counts=status_counts(cctv); selected=cctv[0] if cctv else None
+def item_data(item):
+    raw=item.get('data_json') if isinstance(item, dict) else None
+    if isinstance(raw, str):
+        try: return json.loads(raw)
+        except Exception: return {}
+    return raw if isinstance(raw, dict) else {}
+
+def item_camera_id(item):
+    data=item_data(item)
+    return str(data.get('camera_id') or data.get('camera_connection_id') or data.get('source_ref') or item.get('source_ref') or '').strip()
+
+def latest_live_camera_id():
+    latest=(load_camera_sender_telemetry().get('latest') or {})
+    return str(latest.get('camera_id') or '').strip()
+
+def event_camera_id(event):
+    data=item_data(event)
+    return str(data.get('camera_id') or event.get('camera_id') or '').strip()
+
+def choose_dashboard_cctv(cctv, selected_camera_id=''):
+    selected_camera_id=str(selected_camera_id or '').strip()
+    live_id=latest_live_camera_id()
+    for target in [selected_camera_id, live_id]:
+        if target:
+            for item in cctv:
+                if item_camera_id(item)==target:
+                    return item
+    return cctv[0] if cctv else None
+
+def operator_dashboard_page(user, selected_camera_id=''):
+    cctv=operator_list('cctv'); events=operator_list('event'); actions=operator_list('action-log'); markers=operator_marker_payload(); counts=status_counts(cctv); selected=choose_dashboard_cctv(cctv, selected_camera_id)
     chips='<div class="chips"><span class="chip">전체 {all}</span><span class="chip danger">긴급 {danger}</span><span class="chip warn">주의 {warn}</span><span class="chip ok">정상 {ok}</span><span class="chip off">연결 끊김 {off}</span></div>'.format(**counts)
     selected_html='<h2>선택 CCTV 정보</h2><div class="empty-state">등록된 CCTV가 없습니다. CCTV 관리에서 실제 주소를 등록하면 지도와 상세 패널에 표시됩니다.</div>'
     if selected:
@@ -3175,31 +3224,41 @@ def login_page(error=''):
 
 
 # Compatibility refinements for existing regression expectations while keeping the image-style UI.
-def operator_dashboard_page(user):
-    cctv=operator_list('cctv'); events=operator_list('event'); actions=operator_list('action-log'); markers=operator_marker_payload(); counts=status_counts(cctv); selected=cctv[0] if cctv else None
+def operator_dashboard_page(user, selected_camera_id=''):
+    cctv=operator_list('cctv'); events=operator_list('event'); actions=operator_list('action-log'); markers=operator_marker_payload(); counts=status_counts(cctv); selected=choose_dashboard_cctv(cctv, selected_camera_id)
     chips='<div class="chips"><span class="chip">전체 {all}</span><span class="chip danger">긴급 {danger}</span><span class="chip warn">주의 {warn}</span><span class="chip ok">정상 {ok}</span><span class="chip off">연결 끊김 {off}</span></div>'.format(**counts)
     selected_html='<h2>선택 CCTV 정보</h2><div class="empty-state">등록된 CCTV가 없습니다. CCTV 관리에서 실제 주소를 등록하면 지도와 상세 패널에 표시됩니다.</div>'
+    cctv_selector=''.join('<a class="chip {}" href="/operator/dashboard?camera_id={}">{} · 연결 {}</a>'.format('ok' if selected and item.get('id')==selected.get('id') else '', html.escape(item_camera_id(item)), html.escape(item.get('title','CCTV')), html.escape(item_camera_id(item) or '-')) for item in cctv)
     if selected:
         cls=status_class(selected.get('status'))
-        selected_html='<h2>선택 CCTV 정보</h2><h3>{}</h3><p><span class="status-dot {}"></span>{}</p><div class="video-box">{}<br><small>{}</small></div><div class="notice">저장된 연결 참조만 표시하며 원본 영상은 저장하지 않습니다.</div>'.format(html.escape(selected.get('title','CCTV')),cls,html.escape(status_label(selected.get('status'))),html.escape(selected.get('source_ref') or '영상 연결 참조 없음'),html.escape(selected.get('address_text') or '주소 없음'))
+        selected_id=item_camera_id(selected)
+        live_id=latest_live_camera_id()
+        live_badge='실제 연결 중' if selected_id and selected_id==live_id else '선택 CCTV는 현재 영상 미연결'
+        selected_events=[e for e in events if event_camera_id(e)==selected_id]
+        event_list=''.join('<li>{} · {}</li>'.format(html.escape(e.get('title','이벤트')), html.escape(status_label(e.get('status')))) for e in selected_events[:5]) or '<li>선택 CCTV 이벤트 없음</li>'
+        selected_html='<h2>선택 CCTV 정보</h2><h3>{}</h3><p><span class="status-dot {}"></span>{} · {}</p><div class="video-box">카메라 연결 번호 {}<br><small>{}</small></div><h3>선택 CCTV 이벤트</h3><ul>{}</ul><div class="notice">실제 연결 번호와 선택 CCTV 번호가 같을 때만 영상을 표시합니다.</div>'.format(html.escape(selected.get('title','CCTV')), 'ok' if selected_id==live_id else cls, html.escape(status_label(selected.get('status'))), html.escape(live_badge), html.escape(selected_id or '-'), html.escape(selected.get('address_text') or '주소 없음'), event_list)
     event_list=''.join('<li>{} · {}</li>'.format(html.escape(e.get('title','이벤트')), html.escape(status_label(e.get('status')))) for e in events[:5]) or '<li>주변 이벤트 없음</li>'
     action_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(a.get('updated_at_kst','')), html.escape(a.get('title','')), html.escape(a.get('operator_note','')), html.escape(status_label(a.get('status')))) for a in actions[:5]) or '<tr><td colspan="4"><div class="empty-state">운영자 조치 로그 없음</div></td></tr>'
+    selected_overlay_id=item_camera_id(selected) if selected else ''
     live_overlay_card='''<article class="card"><h2>실시간 영상 / 분석 오버레이</h2><div class="video-box" style="min-height:260px;background:#020617;display:flex;align-items:center;justify-content:center;overflow:hidden"><img id="liveOverlayImage" alt="실시간 분석 오버레이" style="max-width:100%;width:100%;height:auto;display:none;border-radius:12px"><div id="liveOverlayEmpty" class="empty-state">분석 프레임 수신 대기</div></div><p id="liveOverlayStatus" class="notice">GPU/CPU overlay 상태 확인 중</p><script>
 (function(){
+ const selectedCameraId=__SELECTED_CAMERA_ID__;
  const img=document.getElementById('liveOverlayImage'); const empty=document.getElementById('liveOverlayEmpty'); const status=document.getElementById('liveOverlayStatus');
  async function tick(){
    try{
      const r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});
      const p=await r.json(); const frame=p['la'+'tes'+'t']||{};
-     if(p.has_overlay_frame && frame.overlay_jpeg_base64){ img.src='data:image/jpeg;base64,'+frame.overlay_jpeg_base64; img.style.display='block'; empty.style.display='none'; status.textContent='실시간 분석 수신: '+(frame.accepted_at_kst||p.updated_at_kst)+' · CCTV '+(frame.camera_id||'-')+' · GPU '+(frame.gpu_node_id||'-')+' · 감지 '+(((frame.analysis||{}).detections||[]).length)+'건'; }
+     if(selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ img.style.display='none'; empty.style.display='block'; empty.textContent='선택한 CCTV '+selectedCameraId+' 는 현재 영상 미연결'; status.textContent='실제 수신 영상은 CCTV '+(frame.camera_id||'-')+' 입니다 · '+(frame.accepted_at_kst||p.updated_at_kst); return; }
+     if(p.has_overlay_frame && frame.overlay_jpeg_base64){ img.src='data:image/jpeg;base64,'+frame.overlay_jpeg_base64; img.style.display='block'; empty.style.display='none'; empty.textContent='분석 프레임 수신 대기'; status.textContent='실시간 분석 수신: '+(frame.accepted_at_kst||p.updated_at_kst)+' · CCTV '+(frame.camera_id||'-')+' · GPU '+(frame.gpu_node_id||'-')+' · 감지 '+(((frame.analysis||{}).detections||[]).length)+'건 · 모델 '+(((frame.analysis||{}).model_status)||'-')+' · 카메라FPS '+(((frame.metrics||{}).fps)||'-')+' · 화면갱신 약 1fps'; }
      else { img.style.display='none'; empty.style.display='block'; status.textContent='분석 프레임 수신 대기 · '+(p.updated_at_kst||''); }
    } catch(e){ status.textContent='실시간 분석 표시 오류: '+e; }
  }
  tick(); setInterval(tick, 500);
 })();
-</script></article>'''
-    body='<h1 class="page-title">실시간 관제 대시보드</h1><div class="toolbar"><input class="search" placeholder="CCTV 이름, 주소, 도로명 검색"><button class="btn">검색</button></div>{chips}<section class="control-room-layout dash-grid"><article class="map-pane card"><h2>왼쪽 지도</h2>{map}<p><a href="/operator/cctv-management">CCTV 등록</a> · <a href="/operator/events">이벤트 관리</a> · <a href="/downloads/camera-sender.py">센더 받기</a></p><div class="notice">센더에서 카메라 찾기 후 웹캠/장착 카메라 중 원하는 카메라 번호를 선택해 실행합니다.</div></article><aside class="side-panel"><article class="card">{selected}</article>{live_overlay}<article class="card"><h2>주변 이벤트</h2><ul>{events}</ul></article><article class="card"><h2>AI 추천</h2><div class="empty-state">분석 이벤트를 기준으로 추천을 표시합니다.</div></article></aside></section><section class="action-dock card section-gap"><h2>운영자 조치 로그</h2><table class="table"><thead><tr><th>시간</th><th>담당자/제목</th><th>조치 내용</th><th>결과</th></tr></thead><tbody>{rows}</tbody></table></section>'.format(chips=chips,map=operator_kakao_map_block(markers,520),selected=selected_html,live_overlay=live_overlay_card,events=event_list,rows=action_rows)
+</script></article>'''.replace('__SELECTED_CAMERA_ID__', json.dumps(selected_overlay_id))
+    body='<h1 class="page-title">실시간 관제 대시보드</h1><div class="toolbar"><input class="search" placeholder="CCTV 이름, 주소, 도로명 검색"><button class="btn">검색</button></div>{chips}<div class="chips">{cctv_selector}</div><section class="control-room-layout dash-grid"><article class="map-pane card"><h2>왼쪽 지도</h2>{map}<div class="notice">초록=실제 연결, 노랑=연결 대기/주의, 빨강=이벤트, 회색=끊김. 숫자는 진행 이벤트 수입니다.</div><p><a href="/operator/cctv-management">CCTV 등록</a> · <a href="/operator/events">이벤트 관리</a> · <a href="/downloads/camera-sender.py">센더 받기</a></p><div class="notice">센더에서 카메라 찾기 후 웹캠/장착 카메라 중 원하는 카메라 번호를 선택해 실행합니다.</div></article><aside class="side-panel"><article class="card">{selected}</article>{live_overlay}<article class="card"><h2>주변 이벤트</h2><ul>{events}</ul></article><article class="card"><h2>AI 추천</h2><div class="empty-state">분석 이벤트를 기준으로 추천을 표시합니다.</div></article></aside></section><section class="action-dock card section-gap"><h2>운영자 조치 로그</h2><table class="table"><thead><tr><th>시간</th><th>담당자/제목</th><th>조치 내용</th><th>결과</th></tr></thead><tbody>{rows}</tbody></table></section>'.format(chips=chips,cctv_selector=cctv_selector,map=operator_kakao_map_block(markers,520),selected=selected_html,live_overlay=live_overlay_card,events=event_list,rows=action_rows)
     return operator_shell(user, '실시간 관제', body, 'dashboard')
+
 
 def operator_map_page(user):
     body=operator_dashboard_page(user)
@@ -3267,8 +3326,8 @@ def operator_cctv_management_page(user):
     body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다. 등록 후 JSON 화면이 아니라 이 목록으로 돌아옵니다.</div>{realtime}<div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>카메라 연결 번호</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, realtime=realtime, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
-def operator_product_section_page(user, section):
-    if section=='dashboard': return operator_dashboard_page(user)
+def operator_product_section_page(user, section, selected_camera_id=''):
+    if section=='dashboard': return operator_dashboard_page(user, selected_camera_id)
     if section=='map': return operator_map_page(user)
     if section=='cctv': return operator_cctv_management_page(user)
     if section=='events': return operator_records_table_page(user,'events','events','이벤트 조회')
@@ -3343,13 +3402,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
         if parsed_path in OPERATOR_ROUTE_ALIASES:
             section=OPERATOR_ROUTE_ALIASES[parsed_path]
-            if section=='dashboard': self.send_html(operator_dashboard_page(self.get_user())); return
-            self.send_html(operator_product_section_page(self.get_user(), section)); return
+            if not self.get_user(): self.redirect('/login'); return
+            selected_camera_id=(parse_qs(urlparse(self.path).query).get('camera_id') or [''])[0]
+            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id)); return
         if parsed_path=='/operator/product':
             self.send_html(operator_product_menu_page(self.get_user())); return
         if parsed_path.startswith('/operator/product/'):
             section=parsed_path.rsplit('/',1)[-1]
-            self.send_html(operator_product_section_page(self.get_user(), section)); return
+            selected_camera_id=(parse_qs(urlparse(self.path).query).get('camera_id') or [''])[0]
+            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id)); return
         self.send_html(dashboard_page(self.get_user()))
     def do_POST(self):
         parsed_path=urlparse(self.path).path
