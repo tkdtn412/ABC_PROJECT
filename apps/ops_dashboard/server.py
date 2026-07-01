@@ -2554,6 +2554,8 @@ def sync_cctv_to_product_db(data):
     Stores metadata only: no frame bytes and no raw video. Uses server-side service-role
     credentials from runtime env; the response never returns secret values.
     """
+    if os.getenv('PYTEST_CURRENT_TEST') and os.getenv('ALLOW_PRODUCT_DB_SYNC_DURING_TESTS')!='1':
+        return {'enabled':False,'synced':False,'reason':'disabled during pytest','raw_video_storage_enabled':False}
     try:
         lat=float(data.get('lat'))
         lng=float(data.get('lng'))
@@ -2599,11 +2601,21 @@ def sync_cctv_to_product_db(data):
     if camera_id:
         endpoint_payload={'camera_id':camera_id,'transport':'webrtc','endpoint_ref':source_ref,'is_active':True}
         endpoint_sync={'attempted':True,'synced':False}
-        _,endpoint_err=supabase_rest_json('POST','cctv_stream_endpoints',endpoint_payload)
+        endpoint_query='camera_id=eq.{}&endpoint_ref=eq.{}&transport=eq.webrtc&select=id'.format(urllib.parse.quote(camera_id, safe=''), urllib.parse.quote(source_ref, safe=''))
+        endpoint_existing,endpoint_err=supabase_rest_json('GET','cctv_stream_endpoints',query=endpoint_query)
         if endpoint_err:
             endpoint_sync['error']=str(endpoint_err)[:200]
+        elif endpoint_existing:
+            endpoint_id=str(endpoint_existing[0].get('id'))
+            _,endpoint_err=supabase_rest_json('PATCH','cctv_stream_endpoints',endpoint_payload,query='id=eq.{}'.format(urllib.parse.quote(endpoint_id, safe='')))
+            endpoint_sync['synced']=not bool(endpoint_err)
+            if endpoint_err:
+                endpoint_sync['error']=str(endpoint_err)[:200]
         else:
-            endpoint_sync['synced']=True
+            _,endpoint_err=supabase_rest_json('POST','cctv_stream_endpoints',endpoint_payload)
+            endpoint_sync['synced']=not bool(endpoint_err)
+            if endpoint_err:
+                endpoint_sync['error']=str(endpoint_err)[:200]
     return {'enabled':True,'synced':True,'camera_id':camera_id,'source_ref':source_ref,'endpoint_sync':endpoint_sync,'raw_video_storage_enabled':False}
 
 def operator_save(section, params):

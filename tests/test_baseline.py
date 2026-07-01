@@ -3755,6 +3755,7 @@ def test_operator_cctv_sync_uses_supabase_rest_without_exposing_secret(monkeypat
             return FakeResponse(b'[{"id":"unit-supabase-cctv-id","source_ref":"unit-camera-1"}]')
         return FakeResponse(b'[{"id":"unit-endpoint-id"}]')
 
+    monkeypatch.setenv('ALLOW_PRODUCT_DB_SYNC_DURING_TESTS', '1')
     monkeypatch.setenv('SUPABASE_REST_URL', 'https://unit-project.supabase.co/rest/v1')
     monkeypatch.setenv('SUPABASE_URL', 'https://unit-project.supabase.co')
     monkeypatch.setenv('SUPABASE_SERVICE_ROLE_KEY', 'unit-service-role-secret')
