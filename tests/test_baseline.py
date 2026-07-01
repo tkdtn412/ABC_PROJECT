@@ -243,6 +243,8 @@ def test_operator_geocode_to_cctv_saves_first_kakao_result_without_raw_video(tmp
             assert item['address_text'] == '충청남도 천안시 서북구 번영로 156'
             assert item['lat'] == 36.8151
             assert item['lng'] == 127.1139
+            assert item['source_ref'] == 'operator-provided-camera-ref'
+            assert item['status'] == 'pending_connection'
             map_payload = server.operator_api('map')
             assert map_payload['items'][0]['label'] == '북문 실제 CCTV'
             assert map_payload['external_call_attempted'] is False
@@ -3534,17 +3536,15 @@ def test_operator_cctv_registration_uses_placeholders_and_dropdowns_for_storage_
         'placeholder="예: 충북대 정문 CCTV"',
         'placeholder="예: 충북 청주시 서원구 충대로 1"',
         'placeholder="예: 정문 앞 교차로 북측 폴대"',
-        'placeholder="예: webrtc://cctv-cbnu-main/live 또는 camera_sender_cbnu_main_01"',
-        '영상 연결값 / 카메라 연결 ID',
+        '카메라 연결 번호',
+        '자동 발급',
         '주소 확인으로 Kakao 좌표를 자동 저장합니다',
         '위도·경도는 운영자가 직접 입력하지 않습니다',
-        '<select name="status" required>',
-        '<option value="active" selected>정상</option>',
-        '<option value="offline">연결 끊김</option>',
-        '<option value="review">확인 필요</option>',
-        '<option value="inactive">사용 안 함</option>',
+        '상태</b>는 직접 고르지 않습니다',
+        '연결 대기',
     ]:
         assert required in body
+    assert '<select name="status" required>' not in body
     assert body.count('<h2>새 CCTV 등록</h2>') == 1
     assert 'Kakao 주소 확인 후 CCTV 저장' not in body
     assert '<label>위도' not in body
@@ -3618,3 +3618,61 @@ def test_sender_user_guide_covers_download_list_select_run_flow():
     body = (ROOT / '사용자용_docs' / '02_관제사_CCTV등록_센더사용법.md').read_text()
     for required in ['센더 받기', 'python abc_camera_sender.py --list-cameras', '--camera 선택한_카메라번호', '--camera-label "선택한 카메라 이름"', '웹캠', '장착 카메라']:
         assert required in body
+
+
+def test_operator_cctv_registration_uses_auto_numeric_connection_and_auto_status():
+    import os
+    import tempfile
+    server = load_server_module()
+    old_db_path = server.PRODUCT_DB_PATH
+    old_key = os.environ.get('KAKAO_REST_API_KEY')
+    old_urlopen = server.urllib.request.urlopen
+
+    class FakeResponse:
+        def __enter__(self): return self
+        def __exit__(self, exc_type, exc, tb): return False
+        def read(self):
+            return json.dumps({'documents': [{'address_name': '세종특별자치시 조치원읍 세종로 2511', 'x': '127.291', 'y': '36.610'}]}).encode()
+
+    def fake_urlopen(req, timeout=5):
+        return FakeResponse()
+
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            server.PRODUCT_DB_PATH = Path(td) / 'product.db'
+            os.environ['KAKAO_REST_API_KEY'] = 'unit-test-kakao-key'
+            server.urllib.request.urlopen = fake_urlopen
+            payload = server.operator_geocode_to_cctv({
+                'operator_label': '고려대 세종캠퍼스 CCTV',
+                'address_text': '세종특별자치시 조치원읍 세종로 2511',
+                'location_note': '학술정보원 앞',
+                'camera_index': '1',
+                'camera_label': 'USB 웹캠',
+            })
+            assert payload['valid'] is True
+            assert payload['item']['source_ref'] == '1'
+            assert payload['item']['status'] == 'pending_connection'
+            assert server.status_label(payload['item']['status']) == '연결 대기'
+        finally:
+            server.PRODUCT_DB_PATH = old_db_path
+            server.urllib.request.urlopen = old_urlopen
+            if old_key is None:
+                os.environ.pop('KAKAO_REST_API_KEY', None)
+            else:
+                os.environ['KAKAO_REST_API_KEY'] = old_key
+
+
+def test_operator_cctv_form_hides_manual_status_and_connection_value_fields():
+    import tempfile
+    server = load_server_module()
+    old_db_path = server.PRODUCT_DB_PATH
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            server.PRODUCT_DB_PATH = Path(td) / 'product.db'
+            body = server.operator_product_section_page({'display_name': '관제 사용자'}, 'cctv')
+    finally:
+        server.PRODUCT_DB_PATH = old_db_path
+    for required in ['카메라 연결 번호', '자동 발급', '상태</b>는 직접 고르지 않습니다', '연결 대기']:
+        assert required in body
+    assert 'name="source_ref"' not in body
+    assert 'name="status"' not in body

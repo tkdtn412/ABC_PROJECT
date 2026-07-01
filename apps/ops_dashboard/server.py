@@ -2412,7 +2412,7 @@ OPERATOR_FIELD_HELP={
     'status':'현재 운영 상태입니다. 직접 입력하지 말고 목록에서 선택합니다.',
 }
 OPERATOR_SELECT_OPTIONS={
-    'status':[('active','정상'),('offline','연결 끊김'),('review','확인 필요'),('inactive','사용 안 함'),('resolved','완료'),('reported','전달 완료')],
+    'status':[('pending_connection','연결 대기'),('active','정상'),('offline','연결 끊김'),('review','확인 필요'),('inactive','사용 안 함'),('resolved','완료'),('reported','전달 완료')],
     'transport':[('webrtc','WebRTC'),('mjpeg','MJPEG fallback')],
     'event_type':[('accident','사고'),('obstacle','장애물'),('congestion','정체'),('hazard','위험물'),('weather','기상'),('other','기타')],
     'event_status':[('open','미확인'),('assigned','담당 배정'),('resolved','완료'),('dismissed','오인')],
@@ -2619,6 +2619,14 @@ def operator_geocode(params):
     except Exception as e:
         return {'valid':False,'address_text':address,'items':[],'external_call_attempted':True,'error':str(e),'updated_at_kst':kst_now()}
 
+def next_camera_connection_id():
+    existing=[]
+    for item in operator_list('cctv'):
+        value=str(item.get('source_ref') or '').strip()
+        if value.isdigit():
+            existing.append(int(value))
+    return str(max(existing, default=0) + 1)
+
 def operator_geocode_to_cctv(params):
     """Convert an operator-entered address with Kakao and persist the chosen result as a real user-entered CCTV row.
 
@@ -2629,7 +2637,7 @@ def operator_geocode_to_cctv(params):
     lookup=operator_geocode(params)
     base={'resource':'operator-geocode-to-cctv','writes_enabled':True,'creates_product_row':False,'data_policy':'real_user_entered_data_only','seed_product_data_inserted':False,'raw_video_storage_enabled':False,'updated_at_kst':now,'geocode':lookup}
     errors=[]
-    for field,label in [('operator_label','CCTV 이름'),('location_note','설치 위치 설명'),('source_ref','카메라/영상 연결 참조')]:
+    for field,label in [('operator_label','CCTV 이름'),('location_note','설치 위치 설명')]:
         if not str(params.get(field,'')).strip():
             errors.append({'field':field,'message':label+' 입력이 필요합니다.'})
     if not lookup.get('valid'):
@@ -2651,8 +2659,8 @@ def operator_geocode_to_cctv(params):
         'lng':str(selected.get('lng','')),
         'camera_index':str(params.get('camera_index','')).strip(),
         'camera_label':str(params.get('camera_label','')).strip(),
-        'source_ref':str(params.get('source_ref','')).strip(),
-        'status':str(params.get('status','active')).strip() or 'active',
+        'source_ref':str(params.get('source_ref','')).strip() or next_camera_connection_id(),
+        'status':'pending_connection',
     }
     saved=operator_save('cctv', save_params)
     saved.update({'resource':'operator-geocode-to-cctv','geocode':lookup,'external_call_attempted':lookup.get('external_call_attempted',False),'address_save_flow':'kakao_result_saved_to_cctv','raw_video_storage_enabled':False,'seed_product_data_inserted':False})
@@ -2784,14 +2792,14 @@ def operator_product_section_page(user, section):
 
 # Image-based operator UI rebuild: light control-room layout backed only by real local DB rows.
 def status_label(status):
-    mapping={'active':'정상','normal':'정상','open':'미확인','pending':'처리 중','review':'확인 필요','resolved':'완료','reported':'전달 완료','offline':'연결 끊김','inactive':'사용 안 함','warning':'주의','urgent':'긴급','emergency':'긴급'}
+    mapping={'pending_connection':'연결 대기','active':'정상','normal':'정상','open':'미확인','pending':'처리 중','review':'확인 필요','resolved':'완료','reported':'전달 완료','offline':'연결 끊김','inactive':'사용 안 함','warning':'주의','urgent':'긴급','emergency':'긴급'}
     return mapping.get(str(status or '').lower(), str(status or '상태 없음'))
 
 def status_class(status):
     s=str(status or '').lower()
     if s in ('active','normal','resolved','reported'): return 'ok'
     if s in ('open','urgent','emergency'): return 'danger'
-    if s in ('warning','pending','review'): return 'warn'
+    if s in ('warning','pending','review','pending_connection'): return 'warn'
     if s in ('offline','inactive'): return 'off'
     return 'off'
 
@@ -2921,7 +2929,7 @@ def operator_dashboard_page(user):
 
 def operator_map_page(user):
     body=operator_dashboard_page(user)
-    cctv_form='{}{}{}{}{}{}{}'.format(operator_field_html('operator_label','CCTV 이름',True), operator_field_html('address_text','주소',True), operator_field_html('location_note','설치 위치 설명',True), operator_field_html('camera_index','선택한 카메라 번호',False,'0'), operator_field_html('camera_label','선택한 카메라 이름',False,'노트북 내장 카메라 또는 USB 웹캠'), operator_field_html('source_ref','카메라/영상 연결 참조',True), operator_field_html('status','상태',True,'active'))
+    cctv_form='{}{}{}{}{}'.format(operator_field_html('operator_label','CCTV 이름',True), operator_field_html('address_text','주소',True), operator_field_html('location_note','설치 위치 설명',True), operator_field_html('camera_index','선택한 카메라 번호',False,'0'), operator_field_html('camera_label','선택한 카메라 이름',False,'노트북 내장 카메라 또는 USB 웹캠'))
     event_form='{}{}{}{}'.format(operator_field_html('title','이벤트 제목',True), operator_field_html('event_type','유형',True,'accident'), operator_field_html('event_status','상태',True,'open'), operator_field_html('address_text','위치/주소',False))
     action_form='{}{}{}'.format(operator_field_html('title','조치 제목',True), operator_field_html('action_type','조치 유형',True,'report'), operator_field_html('operator_note','조치 내용',True))
     extra='<section class="card section-gap"><h2>주소 변환 후 CCTV로 저장</h2><p><a href="/downloads/camera-sender.py">센더 받기</a></p><form method="post" action="/api/operator/geocode-to-cctv" class="form-grid">{}<p><button class="btn">Kakao 주소 결과로 CCTV 저장</button></p></form></section><section class="card section-gap"><h2>지도에서 이벤트 신고</h2><form method="post" action="/api/operator/events" class="form-grid">{}<p><button class="btn">이벤트 신고</button></p></form></section><section class="card section-gap"><h2>지도에서 조치/신고 처리</h2><form method="post" action="/api/operator/action-logs" class="form-grid">{}<p><button class="btn">조치 기록</button></p></form></section>'.format(cctv_form, event_form, action_form)
@@ -2941,18 +2949,16 @@ def operator_cctv_management_page(user):
         controls='<form method="post" action="/api/operator/cctv/update">{}{}<button>수정 저장</button></form><form method="post" action="/api/operator/cctv/delete">{}<button>삭제</button></form>'.format(hidden, carried, hidden)
         return '<tr><td><span class="status-dot {}"></span>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}<br><small>{}</small></td><td>보기 | 수정 {}</td></tr>'.format(status_class(i.get('status')), html.escape(status_label(i.get('status'))), html.escape(i.get('title','')), html.escape(i.get('address_text') or ''), html.escape(i.get('source_ref') or ''), html.escape(status_label(i.get('status'))), html.escape(i.get('updated_at_kst','')), controls)
     rows=''.join(row(i) for i in cctv) or '<tr><td colspan="6"><div class="empty-state">등록된 실제 CCTV가 없습니다. 아래 양식으로 실제 주소/좌표를 저장하세요.</div></td></tr>'
-    cctv_inputs='{}{}{}{}{}{}{}'.format(
+    cctv_inputs='{}{}{}{}{}'.format(
         operator_field_html('operator_label','CCTV 이름',True),
         operator_field_html('address_text','주소',True),
         operator_field_html('location_note','설치 위치 설명',True),
         operator_field_html('camera_index','선택한 카메라 번호',False,'0'),
         operator_field_html('camera_label','선택한 카메라 이름',False,'노트북 내장 카메라 또는 USB 웹캠'),
-        operator_field_html('source_ref','영상 연결값 / 카메라 연결 ID',True),
-        operator_field_html('status','상태',True,'active'),
     )
-    guide='<div class="form-guide"><b>등록은 하나로 통합했습니다.</b><br>주소 확인으로 Kakao 좌표를 자동 저장합니다. 위도·경도는 운영자가 직접 입력하지 않습니다.<br><b>카메라 선택</b>은 센더 실행 전 카메라 찾기로 확인한 번호/이름을 적습니다. 노트북 내장 카메라와 USB 웹캠이 같이 있으면 원하는 화면이 보이는 번호를 선택합니다.<br><b>영상 연결값 / 카메라 연결 ID</b>는 이 CCTV가 어느 실시간 영상, RTSP/WebRTC 주소, 또는 카메라 송신기 ID와 연결되는지 적는 값입니다.</div>'
+    guide='<div class="form-guide"><b>등록은 하나로 통합했습니다.</b><br>주소 확인으로 Kakao 좌표를 자동 저장합니다. 위도·경도는 운영자가 직접 입력하지 않습니다.<br><b>카메라 연결 번호</b>는 저장할 때 1, 2, 3처럼 자동 발급됩니다. 관제사가 직접 만들거나 찾지 않습니다.<br><b>상태</b>는 직접 고르지 않습니다. 등록 직후에는 연결 대기, 센더 영상이 확인되면 정상, 끊기면 연결 끊김으로 자동 전환하는 구조입니다.<br><b>카메라 선택</b>은 센더 실행 전 카메라 찾기로 확인한 번호/이름을 적습니다. 노트북 내장 카메라와 USB 웹캠이 같이 있으면 원하는 화면이 보이는 번호를 선택합니다.</div>'
     form='<form method="post" action="/api/operator/geocode-to-cctv" class="card section-gap"><h2>새 CCTV 등록</h2>{}<div class="form-grid">{}</div><p><button class="btn dark">실제 CCTV 저장</button></p></form>'.format(guide, cctv_inputs)
-    body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다.</div><div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>영상 연결값</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, **counts)
+    body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다. 등록 후 JSON 화면이 아니라 이 목록으로 돌아옵니다.</div><div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>카메라 연결 번호</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
 def operator_product_section_page(user, section):
@@ -3064,7 +3070,10 @@ class Handler(BaseHTTPRequestHandler):
             if section=='geocode':
                 self.send_json(operator_geocode(params)); return
             if section=='geocode-to-cctv':
-                self.send_json(operator_geocode_to_cctv(params)); return
+                result=operator_geocode_to_cctv(params)
+                if not self.headers.get('Content-Type','').startswith('application/json') and result.get('valid'):
+                    self.redirect('/operator/cctv-management?registered=1'); return
+                self.send_json(result); return
             if section.endswith('/update'):
                 base_section=section.rsplit('/',1)[0]
                 self.send_json(operator_update(base_section, str(params.get('id','')).strip(), params), 404 if base_section not in OPERATOR_FEATURES else 200); return
