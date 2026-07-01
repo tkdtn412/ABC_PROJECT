@@ -3195,7 +3195,7 @@ def operator_dashboard_page(user):
      else { img.style.display='none'; empty.style.display='block'; status.textContent='분석 프레임 수신 대기 · '+(p.updated_at_kst||''); }
    } catch(e){ status.textContent='실시간 분석 표시 오류: '+e; }
  }
- tick(); setInterval(tick, 1000);
+ tick(); setInterval(tick, 500);
 })();
 </script></article>'''
     body='<h1 class="page-title">실시간 관제 대시보드</h1><div class="toolbar"><input class="search" placeholder="CCTV 이름, 주소, 도로명 검색"><button class="btn">검색</button></div>{chips}<section class="control-room-layout dash-grid"><article class="map-pane card"><h2>왼쪽 지도</h2>{map}<p><a href="/operator/cctv-management">CCTV 등록</a> · <a href="/operator/events">이벤트 관리</a> · <a href="/downloads/camera-sender.py">센더 받기</a></p><div class="notice">센더에서 카메라 찾기 후 웹캠/장착 카메라 중 원하는 카메라 번호를 선택해 실행합니다.</div></article><aside class="side-panel"><article class="card">{selected}</article>{live_overlay}<article class="card"><h2>주변 이벤트</h2><ul>{events}</ul></article><article class="card"><h2>AI 추천</h2><div class="empty-state">분석 이벤트를 기준으로 추천을 표시합니다.</div></article></aside></section><section class="action-dock card section-gap"><h2>운영자 조치 로그</h2><table class="table"><thead><tr><th>시간</th><th>담당자/제목</th><th>조치 내용</th><th>결과</th></tr></thead><tbody>{rows}</tbody></table></section>'.format(chips=chips,map=operator_kakao_map_block(markers,520),selected=selected_html,live_overlay=live_overlay_card,events=event_list,rows=action_rows)

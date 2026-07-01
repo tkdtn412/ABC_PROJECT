@@ -9,6 +9,7 @@ import argparse
 import base64
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -31,6 +32,23 @@ except Exception:  # pragma: no cover - optional approved GPU runtime
 MODEL = None
 MODEL_STATUS = 'not_loaded_until_gpu_open'
 ROAD_LABEL_ALLOWLIST = {'person','car','truck','bus','motorcycle','bicycle','traffic light','stop sign','parking meter','fire hydrant'}
+FRAME_PROCESS_SEMAPHORE = threading.BoundedSemaphore(int(os.getenv('GPU_FRAME_PROCESS_CONCURRENCY', '1')))
+
+
+def _process_camera_frame_background(frame_packet, gpu_node_id, cpu_forward_url, cpu_token):
+    try:
+        process_camera_frame(
+            frame_packet,
+            gpu_node_id,
+            lambda packet: forward_to_cpu_dashboard(packet, cpu_forward_url, cpu_token),
+        )
+    except Exception as exc:
+        print(f'background frame processing failed: {exc}', flush=True)
+    finally:
+        try:
+            FRAME_PROCESS_SEMAPHORE.release()
+        except Exception:
+            pass
 
 
 def _now_ms() -> int:
@@ -88,7 +106,11 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
         label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id} detections:{len(detections)}"
         cv2.rectangle(frame, (12, 12), (min(frame.shape[1] - 1, 980), 58), (0, 0, 0), -1)
         cv2.putText(frame, label, (22, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (57, 181, 255), 2, cv2.LINE_AA)
-        ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        max_width = int(os.getenv('OVERLAY_MAX_WIDTH', '960'))
+        if max_width > 0 and frame.shape[1] > max_width:
+            scale = max_width / float(frame.shape[1])
+            frame = cv2.resize(frame, (max_width, max(1, int(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(os.getenv('OVERLAY_JPEG_QUALITY', '70'))])
         analysis = {'detections': detections, 'model_status': MODEL_STATUS, 'overlay_generated': bool(ok), 'filtered_to_road_labels': True}
         if ok:
             return base64.b64encode(bytes(buf)).decode('ascii'), analysis
@@ -245,15 +267,27 @@ class Handler(BaseHTTPRequestHandler):
         if not self.cpu_forward_url:
             self._send_json({'error': 'cpu_forward_url_not_configured', 'raw_video_storage_enabled': False}, 503)
             return
-        try:
-            result = process_camera_frame(
-                frame_packet,
-                self.gpu_node_id,
-                lambda packet: forward_to_cpu_dashboard(packet, self.cpu_forward_url, self.cpu_token),
-            )
-            self._send_json(result)
-        except urllib.error.URLError as exc:
-            self._send_json({'error': 'cpu_forward_failed', 'detail': str(exc), 'raw_video_storage_enabled': False}, 502)
+        if not FRAME_PROCESS_SEMAPHORE.acquire(blocking=False):
+            self._send_json({
+                'accepted': True,
+                'reason': 'gpu_busy_drop_frame',
+                'queued_for_processing': False,
+                'raw_video_storage_enabled': raw_video_storage_enabled,
+            }, 202)
+            return
+        threading.Thread(
+            target=_process_camera_frame_background,
+            args=(frame_packet, self.gpu_node_id, self.cpu_forward_url, self.cpu_token),
+            daemon=True,
+        ).start()
+        self._send_json({
+            'accepted': True,
+            'queued_for_processing': True,
+            'frame_id': frame_packet.get('frame_id'),
+            'camera_id': frame_packet.get('camera_id'),
+            'model_status': MODEL_STATUS,
+            'raw_video_storage_enabled': raw_video_storage_enabled,
+        }, 202)
 
 
 def main():
