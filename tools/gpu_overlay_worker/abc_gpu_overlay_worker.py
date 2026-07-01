@@ -31,8 +31,30 @@ except Exception:  # pragma: no cover - optional approved GPU runtime
 
 MODEL = None
 MODEL_STATUS = 'not_loaded_until_gpu_open'
-ROAD_LABEL_ALLOWLIST = {'person','car','truck','bus','motorcycle','bicycle','traffic light','stop sign','parking meter','fire hydrant'}
+# Project target events are road anomalies: accident scene, pothole, obstacle,
+# wild animal appearance/carcass, and other road-inside hazards. Generic COCO
+# labels are mapped conservatively to those operator event types; pothole/carcass
+# need a custom model to be detected directly.
+ANIMAL_LABELS = {'bird','cat','dog','horse','sheep','cow','elephant','bear','zebra','giraffe'}
+OBSTACLE_LABELS = {'backpack','umbrella','handbag','tie','suitcase','frisbee','skis','snowboard','sports ball','kite','baseball bat','baseball glove','skateboard','surfboard','tennis racket','bottle','wine glass','cup','fork','knife','spoon','bowl','chair','couch','potted plant','bed','dining table'}
+ACCIDENT_CONTEXT_LABELS = {'person','car','truck','bus','motorcycle','bicycle'}
+ROAD_LABEL_ALLOWLIST = ANIMAL_LABELS | OBSTACLE_LABELS | ACCIDENT_CONTEXT_LABELS
 FRAME_PROCESS_SEMAPHORE = threading.BoundedSemaphore(int(os.getenv('GPU_FRAME_PROCESS_CONCURRENCY', '1')))
+
+
+def _project_event_type(label):
+    if label in ANIMAL_LABELS:
+        return 'animal_appearance'
+    if label in OBSTACLE_LABELS:
+        return 'obstacle'
+    if label in ACCIDENT_CONTEXT_LABELS:
+        return 'accident_candidate'
+    return 'other'
+
+
+def _project_display_label(label):
+    mapping={'animal_appearance':'야생동물 출몰 의심','obstacle':'장애물 의심','accident_candidate':'사고현장 후보','other':'기타 이상객체'}
+    return mapping.get(_project_event_type(label),'기타 이상객체')
 
 
 def _process_camera_frame_background(frame_packet, gpu_node_id, cpu_forward_url, cpu_token):
@@ -100,9 +122,12 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
                         continue
                     conf = float(box.conf[0].item())
                     x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
-                    detections.append({'label': label, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2]})
-                    cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 80, 255), 2)
-                    cv2.putText(frame, f'{label} {conf:.2f}', (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 80, 255), 2, cv2.LINE_AA)
+                    event_type = _project_event_type(label)
+                    display_label = _project_display_label(label)
+                    detections.append({'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2]})
+                    color=(0, 80, 255) if event_type=='accident_candidate' else ((0, 0, 255) if event_type=='animal_appearance' else (0, 180, 255))
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+                    cv2.putText(frame, f'{display_label} {conf:.2f}', (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
         label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id} detections:{len(detections)}"
         cv2.rectangle(frame, (12, 12), (min(frame.shape[1] - 1, 980), 58), (0, 0, 0), -1)
         cv2.putText(frame, label, (22, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (57, 181, 255), 2, cv2.LINE_AA)
@@ -111,7 +136,7 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
             scale = max_width / float(frame.shape[1])
             frame = cv2.resize(frame, (max_width, max(1, int(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(os.getenv('OVERLAY_JPEG_QUALITY', '70'))])
-        analysis = {'detections': detections, 'model_status': MODEL_STATUS, 'overlay_generated': bool(ok), 'filtered_to_road_labels': True}
+        analysis = {'detections': detections, 'model_status': MODEL_STATUS, 'overlay_generated': bool(ok), 'filtered_to_project_road_anomalies': True, 'target_event_types': ['accident_candidate','pothole_requires_custom_model','animal_appearance','animal_dead_requires_custom_model','obstacle','other']}
         if ok:
             return base64.b64encode(bytes(buf)).decode('ascii'), analysis
     except Exception as exc:

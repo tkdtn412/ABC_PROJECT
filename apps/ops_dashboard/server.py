@@ -1090,9 +1090,15 @@ def persist_overlay_detections_as_events(packet):
         for det in detections[:10]:
             event_id=str(uuid.uuid4())
             label=str(det.get('label') or 'object')
+            display_label=str(det.get('display_label') or label)
+            event_type=str(det.get('project_event_type') or 'other')
+            if event_type=='accident_candidate':
+                event_type='accident'
+            if event_type not in {'accident','pothole','animal_dead','animal_appearance','obstacle','other'}:
+                event_type='other'
             conf=det.get('confidence')
-            title=f'AI 감지: {label}'
-            data={'title':title,'event_type':label,'event_status':'open','camera_id':camera_id,'frame_id':frame_id,'confidence':conf,'bbox_xyxy':det.get('bbox_xyxy'),'metrics':metrics,'gpu_node_id':packet.get('gpu_node_id'),'raw_video_storage_enabled':False}
+            title=f'AI 감지: {display_label}'
+            data={'title':title,'event_type':event_type,'source_model_label':label,'display_label':display_label,'event_status':'open','camera_id':camera_id,'frame_id':frame_id,'confidence':conf,'bbox_xyxy':det.get('bbox_xyxy'),'metrics':metrics,'gpu_node_id':packet.get('gpu_node_id'),'raw_video_storage_enabled':False}
             conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (event_id,'event',title,'open',None,None,None,json.dumps(data,ensure_ascii=False),now,now))
             created.append(event_id)
         conn.commit(); conn.close()
