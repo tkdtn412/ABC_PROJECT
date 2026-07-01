@@ -334,7 +334,9 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
         "-hide_banner",
         "-loglevel", "warning",
         "-f", "dshow",
-        "-input_format", "mjpeg",
+        # Gyan ffmpeg 8.x DirectShow uses -vcodec here for MJPG camera mode.
+        # This was verified with C920 and keeps the camera in MJPG mode.
+        "-vcodec", "mjpeg",
         "-video_size", f"{int(width)}x{int(height)}",
         "-framerate", str(int(camera_fps or 30)),
         "-i", f"video={device}",

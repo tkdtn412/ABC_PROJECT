@@ -3707,6 +3707,7 @@ def test_camera_sender_telemetry_accepts_status_without_raw_video_storage(tmp_pa
 def test_camera_sender_includes_ffmpeg_engine_for_c920_mjpg_1080p30():
     sender = ROOT / 'tools' / 'camera_sender' / 'abc_camera_sender.py'
     body = sender.read_text()
-    for required in ['--capture-engine', 'ffmpeg_capture_loop', '-input_format', 'mjpeg', '-video_size', '-framerate', '-c:v', 'copy', 'MJPG(ffmpeg)']:
+    for required in ['--capture-engine', 'ffmpeg_capture_loop', '-vcodec', 'mjpeg', '-video_size', '-framerate', '-c:v', 'copy', 'MJPG(ffmpeg)']:
         assert required in body
+    assert '-input_format' not in body
     assert 'raw_video_storage_enabled = False' in body
