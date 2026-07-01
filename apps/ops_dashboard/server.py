@@ -16,6 +16,7 @@ LATEST_WEBRTC_OVERLAY_SESSION=None
 CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
 LATEST_OVERLAY_PACKET_PATH=ROOT/os.getenv('OPS_DASHBOARD_LATEST_OVERLAY_PACKET_PATH','harness/latest_overlay_packet.json')
 NODE_AGENT_COMMANDS_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_COMMANDS_PATH','harness/node_agent_commands.json')
+NODE_AGENT_HEARTBEAT_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_HEARTBEAT_PATH','harness/node_agent_heartbeat.json')
 NODE_AGENT_ALLOWED_COMMANDS={'start_sender','stop_sender','restart_sender','status_check','set_gpu_ingest_url','check_sender_update','download_sender_update','apply_sender_update','rollback_sender'}
 
 def load_local_env_for_server():
@@ -141,13 +142,50 @@ def poll_node_agent_command(query):
 def accept_node_agent_result(params):
     command_id=str(params.get('command_id') or params.get('id') or '').strip()
     data=load_node_agent_commands(); updated=False
+    requested_status=str(params.get('status') or '').strip().lower()
     for item in data.get('items',[]):
         if item.get('id')==command_id:
-            item['status']='completed' if params.get('ok', True) else 'failed'
-            item['result']={k:params.get(k) for k in ['ok','message','status','fps','frames','last_gpu_push_ok','last_gpu_push_message','gpu_push_enabled'] if k in params}
+            if requested_status in {'acknowledged','running','completed','failed','timeout'}:
+                item['status']=requested_status
+            else:
+                item['status']='completed' if params.get('ok', True) else 'failed'
+            item['result']={k:params.get(k) for k in ['ok','message','status','fps','frames','last_gpu_push_ok','last_gpu_push_message','gpu_push_enabled','sender_pid','ffmpeg_pid','agent_version','sender_sha256','agent_sha256','active_sender_command'] if k in params}
             item['result_at_kst']=kst_now(); updated=True; break
     if updated: save_node_agent_commands(data)
     return {'accepted':True,'updated':updated,'command_id':command_id,'raw_video_storage_enabled':False}
+
+def load_node_agent_heartbeat():
+    if not NODE_AGENT_HEARTBEAT_PATH.exists():
+        return {'resource':'node-agent-heartbeat','received':False,'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
+    try:
+        data=json.loads(NODE_AGENT_HEARTBEAT_PATH.read_text())
+        data.setdefault('resource','node-agent-heartbeat')
+        data.setdefault('raw_video_storage_enabled',False)
+        return data
+    except Exception as exc:
+        return {'resource':'node-agent-heartbeat','received':False,'error':str(exc),'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
+
+def accept_node_agent_heartbeat(params):
+    allowed={'node_id','agent_ok','agent_version','sender_running','sender_pid','ffmpeg_pid','last_poll_at','last_command_id','last_command_status','sender_sha256','agent_sha256','agent_config_sha256','active_sender_command','raw_video_storage_enabled'}
+    item={k:params.get(k) for k in allowed if k in params}
+    item['node_id']=str(item.get('node_id') or 'laptop-c920-node')[:120]
+    item['received_at_kst']=kst_now()
+    item['raw_video_storage_enabled']=False
+    existing=load_node_agent_heartbeat()
+    items=[item]+[x for x in existing.get('items',[]) if isinstance(x,dict)][:49]
+    payload={'resource':'node-agent-heartbeat','received':True,'latest':item,'items':items,'updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False}
+    NODE_AGENT_HEARTBEAT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    NODE_AGENT_HEARTBEAT_PATH.write_text(json.dumps(payload,ensure_ascii=False,indent=2))
+    return {'accepted':True,'resource':'node-agent-heartbeat','updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False}
+
+def node_agent_status_payload():
+    hb=load_node_agent_heartbeat(); sender=load_camera_sender_telemetry(); cmds=load_node_agent_commands(); overlay=latest_overlay_payload()
+    latest_cmds=[x for x in cmds.get('items',[]) if isinstance(x,dict)][:10]
+    pending=[x for x in latest_cmds if x.get('status') in {'queued','dispatched','acknowledged','running'}]
+    latest_sender=sender.get('latest') or {}
+    latest_hb=hb.get('latest') or {}
+    latest_overlay=(overlay.get('latest') or {})
+    return {'resource':'node-agent-status','updated_at_kst':kst_now(),'agent_heartbeat':latest_hb,'sender_telemetry':latest_sender,'latest_overlay':{'accepted_at_kst':latest_overlay.get('accepted_at_kst'),'frame_id':latest_overlay.get('frame_id'),'detections':len((latest_overlay.get('analysis') or {}).get('detections') or []),'camera_fps':(latest_overlay.get('metrics') or {}).get('fps')},'pending_or_running_commands':pending,'recent_commands':latest_cmds,'checks':{'agent_heartbeat_received':bool(hb.get('received')),'sender_telemetry_received':bool(sender.get('received')),'sender_ok':bool(latest_sender.get('ok')),'camera_fps_ok':float(latest_sender.get('fps') or 0)>=25,'gpu_push_ok':bool(latest_sender.get('last_gpu_push_ok'))},'raw_video_storage_enabled':False}
 
 def dashboard_page(user):
     payload=ops_status_payload(); state=payload['state']; nodes=payload['runtime_nodes']
@@ -3396,6 +3434,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(poll_node_agent_command(query)); return
         if self.path.startswith('/api/node-agent/commands'):
             self.send_json(load_node_agent_commands()); return
+        if self.path.startswith('/api/node-agent/heartbeat'):
+            self.send_json(load_node_agent_heartbeat()); return
+        if self.path.startswith('/api/node-agent/status'):
+            self.send_json(node_agent_status_payload()); return
         if self.path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)
@@ -3480,6 +3522,13 @@ class Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
             self.send_json(accept_node_agent_result(params)); return
+        if parsed_path=='/api/node-agent/heartbeat':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
+            self.send_json(accept_node_agent_heartbeat(params)); return
         if parsed_path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
