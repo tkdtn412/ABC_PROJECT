@@ -36,6 +36,7 @@ LATEST = {
 LATEST_JPEG = None
 LOCK = threading.Lock()
 PREVIEW_INTERVAL_SECONDS = 1.0 / 30.0
+TELEMETRY_CONFIG = {"url": "", "interval": 5.0, "node_id": "", "camera_id": ""}
 
 
 def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: float = 2.0):
@@ -115,6 +116,38 @@ def discover_camera_devices(max_index: int = 10, probe_width: int = 640, probe_h
             if hasattr(cap, "release"):
                 cap.release()
     return devices
+
+def _post_json(url: str, payload: dict, timeout: float = 2.0):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST")
+    req.add_header("Content-Type", "application/json; charset=utf-8")
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        raw = res.read().decode("utf-8")
+    try:
+        return json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {"ok": True, "status_text": raw[:200]}
+
+def telemetry_loop():
+    while True:
+        url = str(TELEMETRY_CONFIG.get("url") or "")
+        interval = max(float(TELEMETRY_CONFIG.get("interval") or 5.0), 1.0)
+        if not url:
+            time.sleep(interval)
+            continue
+        with LOCK:
+            payload = dict(LATEST)
+        payload.update({
+            "node_id": TELEMETRY_CONFIG.get("node_id") or "camera-notebook",
+            "camera_id": TELEMETRY_CONFIG.get("camera_id") or payload.get("selected_camera_index") or "",
+            "sent_at_epoch_ms": int(time.time() * 1000),
+            "raw_video_storage_enabled": False,
+        })
+        try:
+            _post_json(url, payload, timeout=2.0)
+        except Exception as exc:
+            print(f"Telemetry post failed: {exc}", flush=True)
+        time.sleep(interval)
 
 def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str = "", gpu_ingest_token: str = "", node_id: str = "camera-notebook", camera_id: str = "operator-camera", push_fps: float = 5.0, camera_label: str = "", backend: str = "auto", camera_fps: float = 30.0, jpeg_quality: int = 80):
     global LATEST_JPEG
@@ -270,6 +303,8 @@ def main():
     ap.add_argument("--camera-fps", type=float, default=30.0, help="requested camera capture FPS")
     ap.add_argument("--preview-fps", type=float, default=30.0, help="local MJPEG preview FPS cap")
     ap.add_argument("--jpeg-quality", type=int, default=80, help="MJPEG/JPEG quality 40-95; lower can improve FPS")
+    ap.add_argument("--telemetry-url", default="", help="optional dashboard URL to receive status only, e.g. https://HOST/api/camera-sender/telemetry")
+    ap.add_argument("--telemetry-interval", type=float, default=5.0, help="seconds between status-only telemetry posts")
     ap.add_argument("--transport", choices=['webrtc', 'mjpeg'], default="webrtc", help="final transport is webrtc; mjpeg is debug fallback only")
     ap.add_argument("--webrtc-signaling-url", default="", help="final WebRTC GPU signaling endpoint, e.g. http://GPU:8775/api/webrtc/camera-offer")
     ap.add_argument("--webrtc-room-id", default="", help="WebRTC room/session id for this camera")
@@ -282,6 +317,7 @@ def main():
     args = ap.parse_args()
     global PREVIEW_INTERVAL_SECONDS
     PREVIEW_INTERVAL_SECONDS = 1.0 / max(float(args.preview_fps or 30.0), 1.0)
+    TELEMETRY_CONFIG.update({"url": args.telemetry_url, "interval": args.telemetry_interval, "node_id": args.node_id, "camera_id": args.camera_id})
     if args.list_cameras:
         devices = discover_camera_devices(args.scan_limit, backend=args.camera_backend)
         print(json.dumps({
@@ -305,6 +341,9 @@ def main():
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
     threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend, args.camera_fps, args.jpeg_quality), daemon=True).start()
+    if args.telemetry_url:
+        threading.Thread(target=telemetry_loop, daemon=True).start()
+        print(f"Telemetry enabled: {args.telemetry_url} interval={args.telemetry_interval}s", flush=True)
     print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))} backend={args.camera_backend} target_fps={args.camera_fps} preview_fps={args.preview_fps} jpeg_quality={args.jpeg_quality}", flush=True)
     print(f"abc_camera_sender.py serving http://{args.host}:{args.port}", flush=True)
     print(f"CCTV source_ref example: webrtc://{args.webrtc_room_id or args.camera_id}/live", flush=True)

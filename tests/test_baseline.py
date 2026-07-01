@@ -3461,7 +3461,7 @@ def test_gpu_overlay_worker_forwards_analyzed_overlay_without_raw_storage():
 
 def test_camera_sender_exposes_gpu_push_options_without_starting_gpu():
     sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
-    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', '--list-cameras', '--camera-label', '--camera-backend', '--camera-fps', '--preview-fps', '--jpeg-quality', 'CAP_DSHOW', 'CAP_PROP_FOURCC', 'raw_video_storage_enabled = False']:
+    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', '--list-cameras', '--camera-label', '--camera-backend', '--camera-fps', '--preview-fps', '--jpeg-quality', '--telemetry-url', 'api/camera-sender/telemetry', 'CAP_DSHOW', 'CAP_PROP_FOURCC', 'raw_video_storage_enabled = False']:
         assert required in sender
     assert 'GPU push disabled: --gpu-ingest-url not set' in sender
 
@@ -3676,3 +3676,29 @@ def test_operator_cctv_form_hides_manual_status_and_connection_value_fields():
         assert required in body
     assert 'name="source_ref"' not in body
     assert 'name="status"' not in body
+
+
+def test_camera_sender_telemetry_accepts_status_without_raw_video_storage(tmp_path, monkeypatch):
+    server = load_server_module()
+    telemetry_path = tmp_path / 'camera_sender_telemetry.json'
+    monkeypatch.setattr(server, 'CAMERA_SENDER_TELEMETRY_PATH', telemetry_path)
+    result = server.accept_camera_sender_telemetry({
+        'ok': True,
+        'message': 'streaming',
+        'selected_camera_index': 1,
+        'selected_camera_label': 'C920',
+        'fps': 24.5,
+        'frames': 120,
+        'width': 1280,
+        'height': 720,
+        'node_id': 'laptop-1',
+        'camera_id': '1',
+    })
+    assert result['accepted'] is True
+    payload = server.load_camera_sender_telemetry()
+    assert payload['received'] is True
+    assert payload['latest']['selected_camera_label'] == 'C920'
+    assert payload['latest']['fps'] == 24.5
+    assert payload['raw_video_storage_enabled'] is False
+    assert payload['stores_frame_bytes'] is False
+    assert 'jpeg_base64' not in json.dumps(payload, ensure_ascii=False)

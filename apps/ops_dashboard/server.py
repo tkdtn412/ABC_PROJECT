@@ -13,6 +13,7 @@ RUNTIME_TEMPLATE=ROOT/'harness/runtime_nodes.template.json'
 SESSIONS={}
 LATEST_OVERLAY_PACKET=None
 LATEST_WEBRTC_OVERLAY_SESSION=None
+CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
 
 def load_local_env_for_server():
     env_path=ROOT/'.env.local'
@@ -62,6 +63,32 @@ def ops_status_payload():
     elif daemon.get('last_result'): headline='최근 작업 완료 후 다음 사이클 대기'
     else: headline='작업 상태 확인 필요'
     return {'now_kst':kst_now(),'headline':headline,'active_process_count':len(active),'active_processes':active,'state':state,'runtime_nodes':nodes,'last_completed':last_completed,'daemon_cycle':daemon}
+
+
+
+def load_camera_sender_telemetry():
+    if not CAMERA_SENDER_TELEMETRY_PATH.exists():
+        return {'resource':'camera-sender-telemetry','received':False,'items':[],'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
+    try:
+        payload=json.loads(CAMERA_SENDER_TELEMETRY_PATH.read_text())
+        payload.setdefault('resource','camera-sender-telemetry')
+        payload.setdefault('received',True)
+        payload.setdefault('raw_video_storage_enabled',False)
+        return payload
+    except Exception as exc:
+        return {'resource':'camera-sender-telemetry','received':False,'error':str(exc),'items':[],'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
+
+def accept_camera_sender_telemetry(params):
+    allowed={'ok','message','selected_camera_index','selected_camera_label','camera_backend','target_camera_fps','jpeg_quality','width','height','fps','frames','gpu_push_enabled','last_gpu_push_ok','last_gpu_push_message','raw_video_storage_enabled','node_id','camera_id','sent_at_epoch_ms'}
+    item={k:params.get(k) for k in allowed if k in params}
+    item['received_at_kst']=kst_now()
+    item['raw_video_storage_enabled']=False
+    existing=load_camera_sender_telemetry()
+    items=[item]+[x for x in existing.get('items',[]) if isinstance(x,dict)][:29]
+    payload={'resource':'camera-sender-telemetry','received':True,'latest':item,'items':items,'updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'writes_product_db':False,'stores_frame_bytes':False}
+    CAMERA_SENDER_TELEMETRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CAMERA_SENDER_TELEMETRY_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    return {'accepted':True,'resource':'camera-sender-telemetry','updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'stores_frame_bytes':False}
 
 def dashboard_page(user):
     payload=ops_status_payload(); state=payload['state']; nodes=payload['runtime_nodes']
@@ -2997,6 +3024,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/api/product-schema'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(product_schema_payload()); return
+        if self.path.startswith('/api/camera-sender/latest'):
+            self.send_json(load_camera_sender_telemetry()); return
         if self.path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)
@@ -3057,6 +3086,13 @@ class Handler(BaseHTTPRequestHandler):
             provided_token=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
             result=accept_webrtc_overlay_session(params, provided_token=provided_token)
             self.send_json(result,200 if result.get('accepted') else 403 if result.get('errors',[{}])[0].get('field')=='authorization' else 503 if result.get('needs_user_action') else 400); return
+        if parsed_path=='/api/camera-sender/telemetry':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
+            self.send_json(accept_camera_sender_telemetry(params)); return
         if parsed_path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
