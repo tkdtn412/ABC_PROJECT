@@ -3788,3 +3788,17 @@ def test_operator_cctv_sync_uses_supabase_rest_without_exposing_secret(monkeypat
     body = calls[1].data.decode('utf-8')
     assert '실제 등록 CCTV' in body
     assert 'unit-service-role-secret' not in json.dumps(result, ensure_ascii=False)
+
+
+def test_operator_cctv_page_includes_supabase_browser_realtime(monkeypatch):
+    server = load_server_module()
+    monkeypatch.setenv('NEXT_PUBLIC_SUPABASE_URL', 'https://example.supabase.co')
+    monkeypatch.setenv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public-anon-key')
+    body = server.operator_cctv_management_page({'display_name': '관제 사용자'})
+    assert 'Supabase 브라우저 실시간' in body
+    assert '@supabase/supabase-js@2' in body
+    assert 'postgres_changes' in body
+    assert 'cctv_cameras' in body
+    assert 'cctv_stream_endpoints' in body
+    assert 'SERVICE_ROLE' not in body
+    assert 'SUPABASE_SECRET_KEY' not in body

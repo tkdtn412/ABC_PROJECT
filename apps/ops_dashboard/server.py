@@ -3132,6 +3132,37 @@ def operator_product_menu_page(user):
     body='<h1 class="page-title">관제 메뉴</h1><section class="card"><h2>업무 메뉴</h2><div class="menu-actions">{}</div></section><section class="summary" aria-label="운영 요약"><div class="summary-card ok">등록 CCTV {}<br><b>{}</b></div><div class="summary-card danger">진행 중 이벤트 {}<br><b>{}</b></div><div class="summary-card warn">조치 로그 {}<br><b>{}</b></div><div class="summary-card off">관할 기관<br><b>{}</b></div></section>'.format(cards, summary['registered_cctv_count'], summary['registered_cctv_count'], summary['open_event_count'], summary['open_event_count'], summary['action_count'], summary['action_count'], summary['jurisdiction_count'])
     return operator_shell(user, '관제 메뉴', body, 'dashboard')
 
+
+def supabase_browser_realtime_html():
+    """Return browser-side Supabase Realtime wiring with public anon config only."""
+    project_url=(os.getenv('NEXT_PUBLIC_SUPABASE_URL') or os.getenv('SUPABASE_URL') or '').strip().rstrip('/')
+    anon_key=(os.getenv('NEXT_PUBLIC_SUPABASE_ANON_KEY') or os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('SUPABASE_ANON_KEY') or '').strip()
+    if not project_url or not anon_key:
+        return '<div class="empty-state" id="supabaseRealtimeStatus">Supabase 브라우저 실시간: 대기 - 공개 URL/anon key 필요</div>'
+    template = """<div class="empty-state" id="supabaseRealtimeStatus">Supabase 브라우저 실시간: 연결 시도 중</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function(){
+  const statusEl=document.getElementById('supabaseRealtimeStatus');
+  const supabaseUrl=__URL__;
+  const supabaseAnonKey=__KEY__;
+  if(!window.supabase||!supabaseUrl||!supabaseAnonKey){ if(statusEl) statusEl.textContent='Supabase 브라우저 실시간: SDK/설정 없음'; return; }
+  const client=window.supabase.createClient(supabaseUrl, supabaseAnonKey);
+  let reloadTimer=null;
+  function mark(text){ if(statusEl) statusEl.textContent=text; }
+  function scheduleRefresh(payload){
+    mark('Supabase 브라우저 실시간: 변경 수신 - 화면 갱신 중 ('+(payload.table||'table')+')');
+    if(reloadTimer) clearTimeout(reloadTimer);
+    reloadTimer=setTimeout(function(){ window.location.reload(); }, 1200);
+  }
+  client.channel('operator-cctv-browser-realtime')
+    .on('postgres_changes',{event:'*',schema:'public',table:'cctv_cameras'},scheduleRefresh)
+    .on('postgres_changes',{event:'*',schema:'public',table:'cctv_stream_endpoints'},scheduleRefresh)
+    .subscribe(function(status){ mark('Supabase 브라우저 실시간: '+status); });
+})();
+</script>"""
+    return template.replace('__URL__', json.dumps(project_url)).replace('__KEY__', json.dumps(anon_key))
+
 def operator_cctv_management_page(user):
     cctv=operator_list('cctv'); counts=status_counts(cctv)
     def row(i):
@@ -3149,7 +3180,8 @@ def operator_cctv_management_page(user):
     )
     guide='<div class="form-guide"><b>등록은 하나로 통합했습니다.</b><br>주소 확인으로 Kakao 좌표를 자동 저장합니다. 위도·경도는 운영자가 직접 입력하지 않습니다.<br><b>카메라 연결 번호</b>는 저장할 때 1, 2, 3처럼 자동 발급됩니다. 관제사가 직접 만들거나 찾지 않습니다.<br><b>상태</b>는 직접 고르지 않습니다. 등록 직후에는 연결 대기, 센더 영상이 확인되면 정상, 끊기면 연결 끊김으로 자동 전환하는 구조입니다.<br><b>카메라 선택</b>은 센더 실행 전 카메라 찾기로 확인한 번호/이름을 적습니다. 노트북 내장 카메라와 USB 웹캠이 같이 있으면 원하는 화면이 보이는 번호를 선택합니다.</div>'
     form='<form method="post" action="/api/operator/geocode-to-cctv" class="card section-gap"><h2>새 CCTV 등록</h2>{}<div class="form-grid">{}</div><p><button class="btn dark">실제 CCTV 저장</button></p></form>'.format(guide, cctv_inputs)
-    body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다. 등록 후 JSON 화면이 아니라 이 목록으로 돌아옵니다.</div><div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>카메라 연결 번호</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, **counts)
+    realtime=supabase_browser_realtime_html()
+    body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다. 등록 후 JSON 화면이 아니라 이 목록으로 돌아옵니다.</div>{realtime}<div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>카메라 연결 번호</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, realtime=realtime, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
 def operator_product_section_page(user, section):
