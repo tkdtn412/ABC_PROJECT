@@ -3802,3 +3802,37 @@ def test_operator_cctv_page_includes_supabase_browser_realtime(monkeypatch):
     assert 'cctv_stream_endpoints' in body
     assert 'SERVICE_ROLE' not in body
     assert 'SUPABASE_SECRET_KEY' not in body
+
+
+def test_operator_dashboard_applies_map_focus_mode_and_target_frame_work():
+    server = load_server_module()
+    body = server.operator_dashboard_page({'display_name': '관제 사용자'})
+    for required in [
+        '지도 중심 집중 모드',
+        'focus-map-layout',
+        '지도 도구',
+        '레이어',
+        'CCTV',
+        '이벤트',
+        '교통',
+        '지형',
+        '선택한 CCTV 상세 패널',
+        '실시간 이벤트 목록',
+        '목표 프레임',
+        '라이브 영상 목표 25fps 이상',
+        '분석 오버레이 목표 15fps 이상',
+        'analysis_overlay_target_fps',
+    ]:
+        assert required in body
+    assert body.index('지도 도구') < body.index('operatorMap') < body.index('선택한 CCTV 상세 패널') < body.index('실시간 이벤트 목록')
+
+
+def test_latest_overlay_payload_exposes_target_frame_policy_without_raw_storage():
+    server = load_server_module()
+    payload = server.latest_overlay_payload()
+    policy = payload['target_frame_policy']
+    assert policy['live_video_target_fps'] == 25
+    assert policy['analysis_overlay_target_fps'] == 15
+    assert policy['camera_capture_target_fps'] == 30
+    assert policy['raw_video_storage_enabled'] is False
+    assert payload['raw_video_storage_enabled'] is False
