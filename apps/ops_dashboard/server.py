@@ -14,6 +14,7 @@ SESSIONS={}
 LATEST_OVERLAY_PACKET=None
 LATEST_WEBRTC_OVERLAY_SESSION=None
 CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
+LATEST_OVERLAY_PACKET_PATH=ROOT/os.getenv('OPS_DASHBOARD_LATEST_OVERLAY_PACKET_PATH','harness/latest_overlay_packet.json')
 NODE_AGENT_COMMANDS_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_COMMANDS_PATH','harness/node_agent_commands.json')
 NODE_AGENT_ALLOWED_COMMANDS={'start_sender','stop_sender','restart_sender','status_check','set_gpu_ingest_url','check_sender_update','download_sender_update','apply_sender_update','rollback_sender'}
 
@@ -1067,6 +1068,11 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
     normalized['accepted_at_kst']=kst_now()
     normalized['raw_video_storage_enabled']=False
     LATEST_OVERLAY_PACKET=normalized
+    try:
+        LATEST_OVERLAY_PACKET_PATH.parent.mkdir(parents=True, exist_ok=True)
+        LATEST_OVERLAY_PACKET_PATH.write_text(json.dumps(normalized, ensure_ascii=False))
+    except Exception:
+        pass
     event_result=persist_overlay_detections_as_events(normalized)
     return {'accepted':True,'errors':[],'writes_product_db':bool(event_result.get('created_count')),'raw_video_storage_enabled':False,'latest':normalized,'event_persistence':event_result,'updated_at_kst':normalized['accepted_at_kst']}
 
@@ -1097,6 +1103,11 @@ def persist_overlay_detections_as_events(packet):
 
 def latest_overlay_payload():
     latest=LATEST_OVERLAY_PACKET
+    if latest is None and LATEST_OVERLAY_PACKET_PATH.exists():
+        try:
+            latest=json.loads(LATEST_OVERLAY_PACKET_PATH.read_text())
+        except Exception:
+            latest=None
     return {
         'resource':'dashboard-overlay-latest',
         'has_overlay_frame':bool(latest),
