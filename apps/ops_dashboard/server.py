@@ -1009,7 +1009,33 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
     normalized['accepted_at_kst']=kst_now()
     normalized['raw_video_storage_enabled']=False
     LATEST_OVERLAY_PACKET=normalized
-    return {'accepted':True,'errors':[],'writes_product_db':False,'raw_video_storage_enabled':False,'latest':normalized,'updated_at_kst':normalized['accepted_at_kst']}
+    event_result=persist_overlay_detections_as_events(normalized)
+    return {'accepted':True,'errors':[],'writes_product_db':bool(event_result.get('created_count')),'raw_video_storage_enabled':False,'latest':normalized,'event_persistence':event_result,'updated_at_kst':normalized['accepted_at_kst']}
+
+def persist_overlay_detections_as_events(packet):
+    analysis=packet.get('analysis') or {}
+    detections=analysis.get('detections') or []
+    if not detections:
+        return {'created_count':0,'reason':'no_detections'}
+    try:
+        conn=operator_db_conn()
+        now=kst_now(); created=[]
+        camera_id=str(packet.get('camera_id') or '')
+        frame_id=str(packet.get('frame_id') or '')
+        metrics=packet.get('metrics') or {}
+        for det in detections[:10]:
+            event_id=str(uuid.uuid4())
+            label=str(det.get('label') or 'object')
+            conf=det.get('confidence')
+            title=f'AI 감지: {label}'
+            data={'title':title,'event_type':label,'event_status':'open','camera_id':camera_id,'frame_id':frame_id,'confidence':conf,'bbox_xyxy':det.get('bbox_xyxy'),'metrics':metrics,'gpu_node_id':packet.get('gpu_node_id'),'raw_video_storage_enabled':False}
+            conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (event_id,'event',title,'open',None,None,None,json.dumps(data,ensure_ascii=False),now,now))
+            created.append(event_id)
+        conn.commit(); conn.close()
+        return {'created_count':len(created),'event_ids':created,'storage':'local_operator_records','supabase_road_events_synced':False,'raw_video_storage_enabled':False}
+    except Exception as exc:
+        return {'created_count':0,'error':str(exc)[:240],'raw_video_storage_enabled':False}
+
 
 def latest_overlay_payload():
     latest=LATEST_OVERLAY_PACKET

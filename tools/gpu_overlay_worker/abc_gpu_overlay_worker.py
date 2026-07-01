@@ -23,6 +23,15 @@ except Exception:  # pragma: no cover - optional runtime acceleration
     cv2 = None
     np = None
 
+try:
+    from ultralytics import YOLO  # type: ignore
+except Exception:  # pragma: no cover - optional approved GPU runtime
+    YOLO = None
+
+MODEL = None
+MODEL_STATUS = 'not_loaded_until_gpu_open'
+ROAD_LABEL_ALLOWLIST = {'person','car','truck','bus','motorcycle','bicycle','traffic light','stop sign','parking meter','fire hydrant'}
+
 
 def _now_ms() -> int:
     return int(time.time() * 1000)
@@ -32,32 +41,61 @@ def _safe_text(value, limit=160):
     return str(value or '').strip()[:limit]
 
 
-def _overlay_jpeg(jpeg_base64, camera_id, frame_id, gpu_node_id):
-    """Return an overlay JPEG base64 string.
+def _load_model():
+    global MODEL, MODEL_STATUS
+    if MODEL is not None or YOLO is None:
+        return MODEL
+    model_path = os.getenv('YOLO_MODEL_PATH', 'yolo11n.pt')
+    try:
+        MODEL = YOLO(model_path)
+        MODEL_STATUS = 'loaded'
+    except Exception as exc:
+        MODEL_STATUS = f'load_failed:{str(exc)[:120]}'
+        MODEL = None
+    return MODEL
 
-    If OpenCV/numpy are unavailable or the frame cannot be decoded, forward the
-    original JPEG bytes as the overlay payload and mark analysis as model-not-loaded.
-    This keeps the transport path testable before the paid GPU server/model is opened.
-    """
+
+def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
+    """Return (overlay_jpeg_base64, analysis) without storing raw video."""
+    analysis = {'detections': [], 'model_status': MODEL_STATUS, 'overlay_generated': False}
     if not jpeg_base64:
-        return ''
+        return '', analysis
     if cv2 is None or np is None:
-        return jpeg_base64
+        return jpeg_base64, analysis
     try:
         raw = base64.b64decode(jpeg_base64, validate=False)
         arr = np.frombuffer(raw, dtype=np.uint8)
         frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if frame is None:
-            return jpeg_base64
-        label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id}"
-        cv2.rectangle(frame, (12, 12), (min(frame.shape[1] - 1, 760), 58), (0, 0, 0), -1)
+            return jpeg_base64, analysis
+        model = _load_model()
+        detections = []
+        if model is not None:
+            results = model.predict(frame, imgsz=int(os.getenv('YOLO_IMGSZ', '640')), conf=float(os.getenv('YOLO_CONF', '0.35')), verbose=False, device=os.getenv('YOLO_DEVICE', '0'))
+            names = getattr(results[0], 'names', {}) if results else {}
+            boxes = getattr(results[0], 'boxes', None) if results else None
+            if boxes is not None:
+                for box in boxes:
+                    cls_id = int(box.cls[0].item())
+                    label = str(names.get(cls_id, cls_id))
+                    if label not in ROAD_LABEL_ALLOWLIST:
+                        continue
+                    conf = float(box.conf[0].item())
+                    x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
+                    detections.append({'label': label, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2]})
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 80, 255), 2)
+                    cv2.putText(frame, f'{label} {conf:.2f}', (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 80, 255), 2, cv2.LINE_AA)
+        label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id} detections:{len(detections)}"
+        cv2.rectangle(frame, (12, 12), (min(frame.shape[1] - 1, 980), 58), (0, 0, 0), -1)
         cv2.putText(frame, label, (22, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (57, 181, 255), 2, cv2.LINE_AA)
         ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        analysis = {'detections': detections, 'model_status': MODEL_STATUS, 'overlay_generated': bool(ok), 'filtered_to_road_labels': True}
         if ok:
-            return base64.b64encode(bytes(buf)).decode('ascii')
-    except Exception:
-        return jpeg_base64
-    return jpeg_base64
+            return base64.b64encode(bytes(buf)).decode('ascii'), analysis
+    except Exception as exc:
+        analysis['model_status'] = f'analysis_failed:{str(exc)[:120]}'
+        return jpeg_base64, analysis
+    return jpeg_base64, analysis
 
 
 def build_overlay_packet(frame_packet, gpu_node_id):
@@ -66,17 +104,14 @@ def build_overlay_packet(frame_packet, gpu_node_id):
     source_node_id = _safe_text(frame_packet.get('source_node_id'), 120)
     jpeg_base64 = str(frame_packet.get('jpeg_base64') or '')
     metrics = dict(frame_packet.get('metrics') or {})
+    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id)
     return {
         'camera_id': camera_id,
         'frame_id': frame_id,
         'source_node_id': source_node_id,
         'gpu_node_id': _safe_text(gpu_node_id, 120),
-        'overlay_jpeg_base64': _overlay_jpeg(jpeg_base64, camera_id, frame_id, gpu_node_id),
-        'analysis': {
-            'detections': [],
-            'model_status': 'not_loaded_until_gpu_open',
-            'overlay_generated': bool(jpeg_base64),
-        },
+        'overlay_jpeg_base64': overlay_jpeg_base64,
+        'analysis': analysis,
         'metrics': metrics,
         'raw_video_storage_enabled': raw_video_storage_enabled,
         'processed_at_epoch_ms': _now_ms(),
