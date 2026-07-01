@@ -244,6 +244,11 @@ def test_operator_geocode_to_cctv_saves_first_kakao_result_without_raw_video(tmp
             assert item['lat'] == 36.8151
             assert item['lng'] == 127.1139
             assert item['source_ref'] == 'operator-provided-camera-ref'
+            assert item['camera_connection_id'] == 'operator-provided-camera-ref'
+            assert item['camera_id'] == 'operator-provided-camera-ref'
+            assert item['webrtc_room_id'] == 'operator-provided-camera-ref'
+            assert item['sender_command_camera_id'] == 'operator-provided-camera-ref'
+            assert item['sender_command_webrtc_room_id'] == 'operator-provided-camera-ref'
             assert item['status'] == 'pending_connection'
             map_payload = server.operator_api('map')
             assert map_payload['items'][0]['label'] == '북문 실제 CCTV'

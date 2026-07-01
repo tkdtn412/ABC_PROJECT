@@ -2396,8 +2396,8 @@ def operator_product_page(user):
 # Real operator-facing local functionality. Existing /api/product/* contract endpoints stay
 # conservative for backwards-compatible safety tests; the menu pages below use /api/operator/*.
 OPERATOR_FEATURES={
-    'cctv': {'label':'CCTV 관리','kind':'cctv','required':['operator_label','address_text','location_note','lat','lng','source_ref','status'],'fields':[('operator_label','CCTV 이름'),('address_text','주소'),('location_note','설치 위치'),('lat','위도'),('lng','경도'),('camera_index','선택한 카메라 번호'),('camera_label','선택한 카메라 이름'),('source_ref','영상 연결값 / 카메라 연결 ID'),('status','상태')]},
-    'camera-nodes': {'label':'카메라 등록','kind':'camera-node','required':['device_label','camera_index','camera_label','source_ref','transport'],'fields':[('device_label','장치 이름'),('camera_index','선택한 카메라 번호'),('camera_label','선택한 카메라 이름'),('source_ref','영상 연결값 / 카메라 연결 ID'),('transport','연결 방식'),('location_note','설치 위치')]},
+    'cctv': {'label':'CCTV 관리','kind':'cctv','required':['operator_label','address_text','location_note','lat','lng','source_ref','status'],'fields':[('operator_label','CCTV 이름'),('address_text','주소'),('location_note','설치 위치'),('lat','위도'),('lng','경도'),('camera_index','선택한 카메라 번호'),('camera_label','선택한 카메라 이름'),('source_ref','카메라 연결 번호'),('status','상태')]},
+    'camera-nodes': {'label':'카메라 등록','kind':'camera-node','required':['device_label','camera_index','camera_label','source_ref','transport'],'fields':[('device_label','장치 이름'),('camera_index','선택한 카메라 번호'),('camera_label','선택한 카메라 이름'),('source_ref','카메라 연결 번호'),('transport','연결 방식'),('location_note','설치 위치')]},
     'events': {'label':'이벤트','kind':'event','required':['title','event_type','event_status'],'fields':[('title','이벤트 제목'),('event_type','유형'),('event_status','상태'),('address_text','위치/주소'),('operator_note','메모')]},
     'action-logs': {'label':'조치 로그','kind':'action-log','required':['title','action_type','operator_note'],'fields':[('title','조치 제목'),('action_type','조치 유형'),('operator_note','조치 내용'),('status','상태')]},
     'jurisdictions': {'label':'관할/연락처','kind':'jurisdiction','required':['title','jurisdiction_type','contact_label'],'fields':[('title','관할명'),('jurisdiction_type','관할 유형'),('region','담당 지역'),('address_text','주소'),('contact_label','연락처 표시명'),('phone_ref','연락처')]},
@@ -2410,7 +2410,7 @@ OPERATOR_FIELD_PLACEHOLDERS={
     'location_note':'예: 정문 앞 교차로 북측 폴대',
     'lat':'예: 36.6285',
     'lng':'예: 127.4574',
-    'source_ref':'예: webrtc://cctv-cbnu-main/live 또는 camera_sender_cbnu_main_01',
+    'source_ref':'예: 1  (등록 시 자동 발급되는 카메라 연결 번호)',
     'device_label':'예: 정문 노트북 카메라',
     'camera_index':'예: 0',
     'camera_label':'예: 노트북 내장 카메라 또는 C920 USB 카메라',
@@ -2433,7 +2433,7 @@ OPERATOR_FIELD_HELP={
     'operator_label':'목록과 지도에서 보이는 CCTV 이름입니다.',
     'address_text':'주소 확인 버튼을 누르면 Kakao 주소 결과로 위도·경도를 자동 저장합니다.',
     'location_note':'주소보다 더 구체적인 설치 지점입니다. 예: 정문 앞 교차로 북측 폴대.',
-    'source_ref':'이 CCTV가 어떤 실시간 영상/카메라 송신기와 연결되는지 가리키는 값입니다. WebRTC/RTSP 주소 또는 카메라 송신기 ID를 넣습니다.',
+    'source_ref':'관제 DB와 센더를 묶는 카메라 연결 번호입니다. 예: DB source_ref=1이면 센더도 --camera-id 1 --webrtc-room-id 1로 실행합니다.',
     'camera_index':'센더의 카메라 찾기 결과에서 원하는 화면이 보이는 번호입니다.',
     'camera_label':'관제사가 구분할 수 있는 이름입니다. 예: 노트북 내장 카메라, USB 웹캠, C920 USB 카메라.',
     'status':'현재 운영 상태입니다. 직접 입력하지 말고 목록에서 선택합니다.',
@@ -2485,6 +2485,14 @@ def operator_db_conn():
 
 def operator_row_to_item(row):
     data=json.loads(row['data_json']) if row['data_json'] else {}
+    if row['kind']=='cctv':
+        connection_id=str(data.get('source_ref') or '').strip()
+        if connection_id:
+            data.setdefault('camera_connection_id', connection_id)
+            data.setdefault('camera_id', connection_id)
+            data.setdefault('webrtc_room_id', connection_id)
+            data.setdefault('sender_command_camera_id', connection_id)
+            data.setdefault('sender_command_webrtc_room_id', connection_id)
     data.update({'id':row['id'],'kind':row['kind'],'title':row['title'],'status':row['status'],'lat':row['lat'],'lng':row['lng'],'address_text':row['address_text'],'created_at_kst':row['created_at_kst'],'updated_at_kst':row['updated_at_kst']})
     return data
 
@@ -2529,6 +2537,14 @@ def operator_save(section, params):
         return {'resource':'operator-'+section,'valid':False,'errors':errors,'writes_enabled':True,'creates_product_row':False,'items':operator_list(spec['kind']),'db_storage_policy':OPERATOR_DB_STORAGE_POLICY,'updated_at_kst':now}
     title=data.get('title') or data.get('operator_label') or data.get('device_label') or data.get('setting_key') or spec['label']
     status=data.get('status') or data.get('event_status') or 'active'
+    if section=='cctv':
+        connection_id=str(data.get('source_ref') or '').strip()
+        if connection_id:
+            data['camera_connection_id']=connection_id
+            data['camera_id']=connection_id
+            data['webrtc_room_id']=connection_id
+            data['sender_command_camera_id']=connection_id
+            data['sender_command_webrtc_room_id']=connection_id
     rec_id=str(uuid.uuid4())
     conn=operator_db_conn()
     try:
@@ -2689,6 +2705,9 @@ def operator_geocode_to_cctv(params):
         'source_ref':str(params.get('source_ref','')).strip() or next_camera_connection_id(),
         'status':'pending_connection',
     }
+    save_params['camera_connection_id']=save_params['source_ref']
+    save_params['camera_id']=save_params['source_ref']
+    save_params['webrtc_room_id']=save_params['source_ref']
     saved=operator_save('cctv', save_params)
     saved.update({'resource':'operator-geocode-to-cctv','geocode':lookup,'external_call_attempted':lookup.get('external_call_attempted',False),'address_save_flow':'kakao_result_saved_to_cctv','raw_video_storage_enabled':False,'seed_product_data_inserted':False})
     return saved
