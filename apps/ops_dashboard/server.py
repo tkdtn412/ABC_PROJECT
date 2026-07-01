@@ -2512,6 +2512,94 @@ def operator_get(record_id):
     finally:
         conn.close()
 
+
+def normalize_cctv_status_for_product_db(status):
+    return 'active' if status in ('active','streaming','normal') else 'offline' if status in ('offline','disconnected') else 'inactive' if status=='inactive' else 'pending_review'
+
+
+def sync_cctv_to_product_db(data):
+    """Mirror operator CCTV metadata to the configured Supabase/Postgres product DB.
+
+    Stores metadata only: no frame bytes and no raw video.
+    """
+    if str(os.getenv('PRODUCT_DB_SYNC_ENABLED','')).strip().lower() not in ('1','true','yes','on'):
+        return {'enabled':False,'synced':False,'reason':'PRODUCT_DB_SYNC_ENABLED disabled'}
+    dsn=os.getenv('PRODUCT_DB_DSN','').strip()
+    if not dsn:
+        return {'enabled':False,'synced':False,'reason':'PRODUCT_DB_DSN missing'}
+    try:
+        import psycopg
+    except Exception as exc:
+        return {'enabled':True,'synced':False,'reason':'psycopg unavailable','error':str(exc)[:160]}
+    try:
+        lat=float(data.get('lat'))
+        lng=float(data.get('lng'))
+    except Exception:
+        return {'enabled':True,'synced':False,'reason':'lat/lng invalid'}
+    source_ref=str(data.get('source_ref') or data.get('camera_connection_id') or '').strip()
+    if not source_ref:
+        return {'enabled':True,'synced':False,'reason':'source_ref missing'}
+    operator_label=str(data.get('operator_label') or data.get('title') or 'CCTV').strip()
+    address_text=str(data.get('address_text') or '').strip()
+    location_note=str(data.get('location_note') or '').strip()
+    status=normalize_cctv_status_for_product_db(str(data.get('status') or 'pending_review'))
+    operator_note='camera_connection_id={}; camera_index={}; camera_label={}'.format(source_ref, str(data.get('camera_index') or ''), str(data.get('camera_label') or ''))
+    schema=os.getenv('PRODUCT_DB_SCHEMA','public').strip() or 'public'
+    try:
+        with psycopg.connect(dsn, connect_timeout=int(os.getenv('PRODUCT_DB_CONNECT_TIMEOUT_SECONDS','10'))) as conn:
+            with conn.cursor() as cur:
+                cur.execute(f"""
+                    select id from {schema}.cctv_cameras
+                    where source_ref=%s
+                    order by updated_at desc
+                    limit 1
+                """, (source_ref,))
+                row=cur.fetchone()
+                if row:
+                    camera_id=row[0]
+                    cur.execute(f"""
+                        update {schema}.cctv_cameras
+                        set operator_label=%s, status=%s, address_text=%s, location_note=%s,
+                            lat=%s, lng=%s, geom=ST_SetSRID(ST_MakePoint(%s,%s),4326),
+                            operator_note=%s, updated_at=now()
+                        where id=%s
+                    """, (operator_label,status,address_text,location_note,lat,lng,lng,lat,operator_note,camera_id))
+                else:
+                    cur.execute(f"""
+                        insert into {schema}.cctv_cameras
+                            (operator_label,status,address_text,location_note,lat,lng,geom,source_ref,operator_note)
+                        values (%s,%s,%s,%s,%s,%s,ST_SetSRID(ST_MakePoint(%s,%s),4326),%s,%s)
+                        returning id
+                    """, (operator_label,status,address_text,location_note,lat,lng,lng,lat,source_ref,operator_note))
+                    camera_id=cur.fetchone()[0]
+                cur.execute(f"""
+                    update {schema}.cctv_stream_endpoints
+                    set is_active=false, last_checked_at=now()
+                    where camera_id=%s and endpoint_ref<>%s
+                """, (camera_id, source_ref))
+                cur.execute(f"""
+                    select id from {schema}.cctv_stream_endpoints
+                    where camera_id=%s and endpoint_ref=%s and transport='webrtc'
+                    limit 1
+                """, (camera_id, source_ref))
+                endpoint=cur.fetchone()
+                if endpoint:
+                    cur.execute(f"""
+                        update {schema}.cctv_stream_endpoints
+                        set is_active=true, last_checked_at=now()
+                        where id=%s
+                    """, (endpoint[0],))
+                else:
+                    cur.execute(f"""
+                        insert into {schema}.cctv_stream_endpoints
+                            (camera_id,transport,endpoint_ref,is_active,last_checked_at)
+                        values (%s,'webrtc',%s,true,now())
+                    """, (camera_id, source_ref))
+                conn.commit()
+        return {'enabled':True,'synced':True,'camera_id':str(camera_id),'source_ref':source_ref,'raw_video_storage_enabled':False}
+    except Exception as exc:
+        return {'enabled':True,'synced':False,'reason':'product db sync failed','error':str(exc)[:240]}
+
 def operator_save(section, params):
     if section not in OPERATOR_FEATURES:
         return {'error':'unknown operator section','section':section}
@@ -2548,6 +2636,10 @@ def operator_save(section, params):
     rec_id=str(uuid.uuid4())
     conn=operator_db_conn()
     try:
+        product_db_sync={'enabled':False,'synced':False}
+        if section=='cctv':
+            product_db_sync=sync_cctv_to_product_db(data)
+            data['product_db_sync']=product_db_sync
         conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (rec_id,spec['kind'],title,status,lat,lng,data.get('address_text'),json.dumps(data,ensure_ascii=False),now,now))
         conn.commit()
     finally:
@@ -2591,6 +2683,15 @@ def operator_update(section, record_id, params):
     status=data.get('status') or data.get('event_status') or 'active'
     conn=operator_db_conn()
     try:
+        if section=='cctv':
+            connection_id=str(data.get('source_ref') or '').strip()
+            if connection_id:
+                data['camera_connection_id']=connection_id
+                data['camera_id']=connection_id
+                data['webrtc_room_id']=connection_id
+                data['sender_command_camera_id']=connection_id
+                data['sender_command_webrtc_room_id']=connection_id
+                data['product_db_sync']=sync_cctv_to_product_db(data)
         cur=conn.execute('UPDATE operator_records SET title=?, status=?, lat=?, lng=?, address_text=?, data_json=?, updated_at_kst=? WHERE id=? AND kind=?', (title,status,lat,lng,data.get('address_text'),json.dumps(data,ensure_ascii=False),now,record_id,spec['kind']))
         conn.commit()
     finally:

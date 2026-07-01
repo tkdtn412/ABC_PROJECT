@@ -1644,6 +1644,7 @@ def test_env_example_declares_product_db_runtime_names_without_values():
     body = (ROOT / '.env.example').read_text()
     for required in ['PRODUCT_DB_DSN=', 'PRODUCT_DB_SSLMODE=', 'PRODUCT_DB_SCHEMA=public']:
         assert required in body
+    assert 'PRODUCT_DB_SYNC_ENABLED=false' in body
     for forbidden in ['postgres://user:', 'password=real-value', 'actual-secret-value']:
         assert forbidden not in body.lower()
 
@@ -3716,3 +3717,61 @@ def test_camera_sender_includes_ffmpeg_engine_for_c920_mjpg_1080p30():
         assert required in body
     assert '-input_format' not in body
     assert 'raw_video_storage_enabled = False' in body
+
+
+def test_operator_cctv_save_syncs_metadata_to_product_db_when_configured():
+    server = load_server_module()
+    body = (ROOT / 'apps' / 'ops_dashboard' / 'server.py').read_text()
+    for required in ['sync_cctv_to_product_db', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'cctv_cameras', 'cctv_stream_endpoints', 'raw_video_storage_enabled']:
+        assert required in body
+    sync_body = body[body.index('def sync_cctv_to_product_db'):body.index('def operator_save')]
+    assert 'frame_bytes' not in sync_body
+    assert 'raw_video' not in sync_body.lower().replace('raw_video_storage_enabled', '')
+    assert server.normalize_cctv_status_for_product_db('pending_connection') == 'pending_review'
+    assert server.normalize_cctv_status_for_product_db('active') == 'active'
+
+
+def test_operator_cctv_sync_uses_supabase_rest_without_exposing_secret(monkeypatch):
+    import io
+    server = load_server_module()
+    calls = []
+
+    class FakeResponse:
+        status = 201
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+        def read(self):
+            return b'[{"id":"unit-supabase-cctv-id","source_ref":"unit-camera-1"}]'
+
+    def fake_urlopen(request, timeout=0):
+        calls.append(request)
+        return FakeResponse()
+
+    monkeypatch.setenv('SUPABASE_URL', 'https://unit-project.supabase.co')
+    monkeypatch.setenv('SUPABASE_SERVICE_ROLE_KEY', 'unit-service-role-secret')
+    monkeypatch.delenv('PRODUCT_DB_DSN', raising=False)
+    monkeypatch.setattr(server.urllib.request, 'urlopen', fake_urlopen)
+
+    result = server.sync_cctv_to_product_db({
+        'operator_label': '실제 등록 CCTV',
+        'address_text': '세종 실제 주소',
+        'location_note': '정문 앞',
+        'lat': '36.6116',
+        'lng': '127.2910',
+        'source_ref': 'unit-camera-1',
+        'status': 'pending_connection',
+        'camera_index': '1',
+        'camera_label': 'C920 USB 카메라',
+    })
+
+    assert result['synced'] is True
+    assert result['camera_id'] == 'unit-supabase-cctv-id'
+    assert result['raw_video_storage_enabled'] is False
+    assert calls
+    assert calls[0].full_url == 'https://unit-project.supabase.co/rest/v1/cctv_cameras'
+    assert calls[0].headers['Authorization'] == 'Bearer unit-service-role-secret'
+    body = calls[0].data.decode('utf-8')
+    assert '실제 등록 CCTV' in body
+    assert 'unit-service-role-secret' not in json.dumps(result, ensure_ascii=False)
