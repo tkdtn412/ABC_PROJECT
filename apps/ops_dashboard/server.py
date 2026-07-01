@@ -3207,6 +3207,8 @@ class Handler(BaseHTTPRequestHandler):
         data=json.dumps(obj,ensure_ascii=False,indent=2).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
     def redirect(self,path): self.send_response(302); self.send_header('Location',path); self.end_headers()
     def do_GET(self):
+        if self.path.startswith('/api/health'):
+            self.send_json({'ok':True,'service':'abc_ops_dashboard','updated_at_kst':kst_now(),'raw_video_storage_enabled':False}); return
         if self.path.startswith('/api/status'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(ops_status_payload()); return
