@@ -59,6 +59,18 @@ def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: 
 
 
 
+def _post_gpu_frame_async(gpu_ingest_url: str, token: str, payload: dict, timeout: float = 0.35):
+    def worker():
+        try:
+            _post_frame_to_gpu(gpu_ingest_url, token, payload, timeout=timeout)
+            with LOCK:
+                LATEST.update({"last_gpu_push_ok": True, "last_gpu_push_message": "accepted", "last_gpu_push_at_epoch_ms": int(time.time() * 1000)})
+        except Exception as exc:
+            with LOCK:
+                LATEST.update({"last_gpu_push_ok": False, "last_gpu_push_message": str(exc)[:200]})
+    threading.Thread(target=worker, daemon=True).start()
+
+
 def _camera_backend_value(backend: str):
     if cv2 is None:
         return 0
@@ -325,7 +337,7 @@ def _read_ffmpeg_stderr(proc):
         print(f"ffmpeg stderr reader stopped: {exc}", flush=True)
 
 
-def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False):
+def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False, gpu_ingest_url: str = "", gpu_ingest_token: str = "", push_fps: float = 15.0):
     global LATEST_JPEG
     device = ffmpeg_device or camera_label or "HD Pro Webcam C920"
     binary = shutil.which(ffmpeg_bin) or ffmpeg_bin
@@ -372,6 +384,8 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
     frames = 0
     last = time.time()
     fps = 0.0
+    last_push = 0.0
+    push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
     while True:
         chunk = proc.stdout.read(65536) if proc.stdout else b""
         if not chunk:
@@ -405,6 +419,17 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
             with LOCK:
                 previous_total = int(LATEST.get("frames", 0) or 0) + 1
                 LATEST_JPEG = jpg
+                if gpu_ingest_url and now - last_push >= push_interval:
+                    last_push = now
+                    payload = {
+                        "camera_id": camera_id,
+                        "frame_id": f"{node_id}-{previous_total}",
+                        "source_node_id": node_id,
+                        "jpeg_base64": base64.b64encode(jpg).decode("ascii"),
+                        "metrics": {"width": int(width), "height": int(height), "fps": round(float(fps), 1), "captured_at_epoch_ms": int(now * 1000)},
+                        "raw_video_storage_enabled": raw_video_storage_enabled,
+                    }
+                    _post_gpu_frame_async(gpu_ingest_url, gpu_ingest_token, payload, timeout=0.35)
                 LATEST.update({
                     "ok": True,
                     "message": "streaming",
@@ -418,8 +443,9 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     "fps": round(float(fps), 1),
                     "preview_encode_fps": round(float(fps), 1),
                     "frames": previous_total,
-                    "gpu_push_enabled": False,
-                    "last_gpu_push_ok": False,
+                    "gpu_push_enabled": bool(gpu_ingest_url),
+                    "last_gpu_push_ok": bool(LATEST.get("last_gpu_push_ok", False)),
+                    "last_gpu_push_message": str(LATEST.get("last_gpu_push_message", "")),
                     "raw_video_storage_enabled": False,
                     "camera_reported_width": int(width),
                     "camera_reported_height": int(height),
@@ -523,7 +549,7 @@ def main():
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
     if args.capture_engine == "ffmpeg":
-        threading.Thread(target=ffmpeg_capture_loop, args=(args.width, args.height, args.camera_fps, args.camera_label, args.camera_id, args.node_id, args.ffmpeg_bin, args.ffmpeg_device), daemon=True).start()
+        threading.Thread(target=ffmpeg_capture_loop, args=(args.width, args.height, args.camera_fps, args.camera_label, args.camera_id, args.node_id, args.ffmpeg_bin, args.ffmpeg_device, False, gpu_ingest_url, args.gpu_ingest_token, args.push_fps), daemon=True).start()
     else:
         threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend, args.camera_fps, args.jpeg_quality), daemon=True).start()
     if args.telemetry_url:
