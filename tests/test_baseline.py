@@ -3532,16 +3532,23 @@ def test_operator_cctv_registration_uses_placeholders_and_dropdowns_for_storage_
         'placeholder="예: 충북대 정문 CCTV"',
         'placeholder="예: 충북 청주시 서원구 충대로 1"',
         'placeholder="예: 정문 앞 교차로 북측 폴대"',
-        'placeholder="예: 36.6285"',
-        'placeholder="예: 127.4574"',
-        'placeholder="예: webrtc://cctv-cbnu-main/live"',
+        'placeholder="예: webrtc://cctv-cbnu-main/live 또는 camera_sender_cbnu_main_01"',
+        '영상 연결값 / 카메라 연결 ID',
+        '주소 확인으로 Kakao 좌표를 자동 저장합니다',
+        '위도·경도는 운영자가 직접 입력하지 않습니다',
         '<select name="status" required>',
-        '<option value="active">정상</option>',
+        '<option value="active" selected>정상</option>',
         '<option value="offline">연결 끊김</option>',
         '<option value="review">확인 필요</option>',
         '<option value="inactive">사용 안 함</option>',
     ]:
         assert required in body
+    assert body.count('<h2>새 CCTV 등록</h2>') == 1
+    assert 'Kakao 주소 확인 후 CCTV 저장' not in body
+    assert '<label>위도' not in body
+    assert '<label>경도' not in body
+    assert 'placeholder="예: 36.6285"' not in body
+    assert 'placeholder="예: 127.4574"' not in body
     assert 'name="status" value="active"' not in body
 
 

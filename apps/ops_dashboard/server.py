@@ -2366,8 +2366,8 @@ def operator_product_page(user):
 # Real operator-facing local functionality. Existing /api/product/* contract endpoints stay
 # conservative for backwards-compatible safety tests; the menu pages below use /api/operator/*.
 OPERATOR_FEATURES={
-    'cctv': {'label':'CCTV 관리','kind':'cctv','required':['operator_label','address_text','location_note','lat','lng','source_ref','status'],'fields':[('operator_label','CCTV 이름'),('address_text','주소'),('location_note','설치 위치'),('lat','위도'),('lng','경도'),('source_ref','카메라/영상 연결 참조'),('status','상태')]},
-    'camera-nodes': {'label':'카메라 등록','kind':'camera-node','required':['device_label','source_ref','transport'],'fields':[('device_label','장치 이름'),('source_ref','카메라 연결 참조'),('transport','연결 방식'),('location_note','설치 위치')]},
+    'cctv': {'label':'CCTV 관리','kind':'cctv','required':['operator_label','address_text','location_note','lat','lng','source_ref','status'],'fields':[('operator_label','CCTV 이름'),('address_text','주소'),('location_note','설치 위치'),('lat','위도'),('lng','경도'),('source_ref','영상 연결값 / 카메라 연결 ID'),('status','상태')]},
+    'camera-nodes': {'label':'카메라 등록','kind':'camera-node','required':['device_label','source_ref','transport'],'fields':[('device_label','장치 이름'),('source_ref','영상 연결값 / 카메라 연결 ID'),('transport','연결 방식'),('location_note','설치 위치')]},
     'events': {'label':'이벤트','kind':'event','required':['title','event_type','event_status'],'fields':[('title','이벤트 제목'),('event_type','유형'),('event_status','상태'),('address_text','위치/주소'),('operator_note','메모')]},
     'action-logs': {'label':'조치 로그','kind':'action-log','required':['title','action_type','operator_note'],'fields':[('title','조치 제목'),('action_type','조치 유형'),('operator_note','조치 내용'),('status','상태')]},
     'jurisdictions': {'label':'관할/연락처','kind':'jurisdiction','required':['title','jurisdiction_type','contact_label'],'fields':[('title','관할명'),('jurisdiction_type','관할 유형'),('region','담당 지역'),('address_text','주소'),('contact_label','연락처 표시명'),('phone_ref','연락처')]},
@@ -2380,7 +2380,7 @@ OPERATOR_FIELD_PLACEHOLDERS={
     'location_note':'예: 정문 앞 교차로 북측 폴대',
     'lat':'예: 36.6285',
     'lng':'예: 127.4574',
-    'source_ref':'예: webrtc://cctv-cbnu-main/live',
+    'source_ref':'예: webrtc://cctv-cbnu-main/live 또는 camera_sender_cbnu_main_01',
     'device_label':'예: 정문 노트북 카메라',
     'title':'예: 교차로 낙하물 신고',
     'operator_note':'예: 관제사가 확인 후 담당 기관에 전달',
@@ -2396,6 +2396,13 @@ OPERATOR_FIELD_PLACEHOLDERS={
     'event_status':'처리 상태를 선택하세요',
     'action_type':'조치 유형을 선택하세요',
     'status':'상태를 선택하세요',
+}
+OPERATOR_FIELD_HELP={
+    'operator_label':'목록과 지도에서 보이는 CCTV 이름입니다.',
+    'address_text':'주소 확인 버튼을 누르면 Kakao 주소 결과로 위도·경도를 자동 저장합니다.',
+    'location_note':'주소보다 더 구체적인 설치 지점입니다. 예: 정문 앞 교차로 북측 폴대.',
+    'source_ref':'이 CCTV가 어떤 실시간 영상/카메라 송신기와 연결되는지 가리키는 값입니다. WebRTC/RTSP 주소 또는 카메라 송신기 ID를 넣습니다.',
+    'status':'현재 운영 상태입니다. 직접 입력하지 말고 목록에서 선택합니다.',
 }
 OPERATOR_SELECT_OPTIONS={
     'status':[('active','정상'),('offline','연결 끊김'),('review','확인 필요'),('inactive','사용 안 함'),('resolved','완료'),('reported','전달 완료')],
@@ -2418,17 +2425,19 @@ OPERATOR_DB_STORAGE_POLICY={
 def operator_field_html(name, label, required=False, value=''):
     req=' required' if required else ''
     placeholder=OPERATOR_FIELD_PLACEHOLDERS.get(name,'')
+    help_text=OPERATOR_FIELD_HELP.get(name,'')
+    help_html='<small class="field-help">{}</small>'.format(html.escape(help_text)) if help_text else ''
     if name in OPERATOR_SELECT_OPTIONS:
         opts=[]
         for opt_value,opt_label in OPERATOR_SELECT_OPTIONS[name]:
             selected=' selected' if str(value or '')==opt_value else ''
             opts.append('<option value="{}"{}>{}</option>'.format(html.escape(opt_value), selected, html.escape(opt_label)))
         prompt='<option value="">{}</option>'.format(html.escape(placeholder or '선택하세요'))
-        return '<label>{}<select name="{}"{}>{}{}</select></label>'.format(html.escape(label), html.escape(name), req, prompt, ''.join(opts))
+        return '<label>{}<select name="{}"{}>{}{}</select>{}</label>'.format(html.escape(label), html.escape(name), req, prompt, ''.join(opts), help_html)
     inputmode=' inputmode="decimal"' if name in ('lat','lng') else ''
     ph=' placeholder="{}"'.format(html.escape(placeholder, quote=True)) if placeholder else ''
     val=' value="{}"'.format(html.escape(str(value), quote=True)) if value else ''
-    return '<label>{}<input name="{}"{}{}{}{}></label>'.format(html.escape(label), html.escape(name), req, ph, inputmode, val)
+    return '<label>{}<input name="{}"{}{}{}{}>{}</label>'.format(html.escape(label), html.escape(name), req, ph, inputmode, val, help_html)
 
 def operator_db_conn():
     PRODUCT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -2821,7 +2830,8 @@ def operator_sidebar(active):
 
 def operator_shell(user, title, body, active='dashboard'):
     top='<div class="topbar"><div>{}</div><div style="display:flex;gap:14px;align-items:center"><span class="pill">{} 관제요원</span><span class="pill alert-pill">알림 {}</span><a class="logout" href="/logout">로그아웃</a></div></div>'.format(kst_now().replace(' KST',''), html.escape(user.get('display_name','관제 사용자')), operator_summary()['summary']['open_event_count'])
-    return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC Road CCTV {}</title><style>{}</style></head><body class="operator-light"><div class="app">{}<div>{}<main class="content">{}</main></div></div></body></html>'.format(html.escape(title), OPERATOR_LIGHT_CSS, operator_sidebar(active), top, body)
+    field_help_css='.field-help{display:block;margin-top:7px;color:#64748b;font-size:12px;line-height:1.45;font-weight:600}.form-guide{margin:14px 0 20px;padding:14px 16px;border-radius:14px;background:#eef6ff;color:#0f3f8f;font-weight:700;line-height:1.55}.form-guide b{color:#0f172a}'
+    return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC Road CCTV {}</title><style>{}{}</style></head><body class="operator-light"><div class="app">{}<div>{}<main class="content">{}</main></div></div></body></html>'.format(html.escape(title), OPERATOR_LIGHT_CSS, field_help_css, operator_sidebar(active), top, body)
 
 def status_counts(cctv):
     return {'all':len(cctv),'ok':sum(1 for x in cctv if status_class(x.get('status'))=='ok'),'danger':sum(1 for x in cctv if status_class(x.get('status'))=='danger'),'warn':sum(1 for x in cctv if status_class(x.get('status'))=='warn'),'off':sum(1 for x in cctv if status_class(x.get('status'))=='off')}
@@ -2922,10 +2932,16 @@ def operator_cctv_management_page(user):
         controls='<form method="post" action="/api/operator/cctv/update">{}{}<button>수정 저장</button></form><form method="post" action="/api/operator/cctv/delete">{}<button>삭제</button></form>'.format(hidden, carried, hidden)
         return '<tr><td><span class="status-dot {}"></span>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}<br><small>{}</small></td><td>보기 | 수정 {}</td></tr>'.format(status_class(i.get('status')), html.escape(status_label(i.get('status'))), html.escape(i.get('title','')), html.escape(i.get('address_text') or ''), html.escape(i.get('source_ref') or ''), html.escape(status_label(i.get('status'))), html.escape(i.get('updated_at_kst','')), controls)
     rows=''.join(row(i) for i in cctv) or '<tr><td colspan="6"><div class="empty-state">등록된 실제 CCTV가 없습니다. 아래 양식으로 실제 주소/좌표를 저장하세요.</div></td></tr>'
-    cctv_inputs=''.join(operator_field_html(name, label, name in OPERATOR_FEATURES['cctv']['required']) for name,label in OPERATOR_FEATURES['cctv']['fields'])
-    form='<form method="post" action="/api/operator/cctv" class="card section-gap"><h2>새 CCTV 등록</h2><div class="form-grid">{}</div><p><button class="btn">실제 CCTV 저장</button></p></form>'.format(cctv_inputs)
-    geo='<form method="post" action="/api/operator/geocode-to-cctv" class="card section-gap"><h2>Kakao 주소 확인 후 CCTV 저장</h2><div class="form-grid">{}{}{}{}{}</div><p><button class="btn dark">Kakao 주소 결과로 CCTV 저장</button></p></form>'.format(operator_field_html('operator_label','CCTV 이름',True), operator_field_html('address_text','주소',True), operator_field_html('location_note','설치 위치 설명',True), operator_field_html('source_ref','카메라/영상 연결 참조',True), operator_field_html('status','상태',True,'active'))
-    body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다.</div><div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>연결 참조</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}{geo}</div>'.format(rows=rows, form=form, geo=geo, **counts)
+    cctv_inputs='{}{}{}{}{}'.format(
+        operator_field_html('operator_label','CCTV 이름',True),
+        operator_field_html('address_text','주소',True),
+        operator_field_html('location_note','설치 위치 설명',True),
+        operator_field_html('source_ref','영상 연결값 / 카메라 연결 ID',True),
+        operator_field_html('status','상태',True,'active'),
+    )
+    guide='<div class="form-guide"><b>등록은 하나로 통합했습니다.</b><br>주소 확인으로 Kakao 좌표를 자동 저장합니다. 위도·경도는 운영자가 직접 입력하지 않습니다.<br><b>영상 연결값 / 카메라 연결 ID</b>는 이 CCTV가 어느 실시간 영상, RTSP/WebRTC 주소, 또는 카메라 송신기 ID와 연결되는지 적는 값입니다.</div>'
+    form='<form method="post" action="/api/operator/geocode-to-cctv" class="card section-gap"><h2>새 CCTV 등록</h2>{}<div class="form-grid">{}</div><p><button class="btn dark">주소 확인 후 CCTV 저장</button></p></form>'.format(guide, cctv_inputs)
+    body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다.</div><div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>영상 연결값</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
 def operator_product_section_page(user, section):
