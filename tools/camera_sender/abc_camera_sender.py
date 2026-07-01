@@ -10,6 +10,8 @@ import base64
 import json
 import threading
 import sys
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -307,6 +309,124 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
             })
 
 
+def _read_ffmpeg_stderr(proc):
+    last = ""
+    try:
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            last = line[:300]
+            print(f"ffmpeg: {last}", flush=True)
+            with LOCK:
+                if not LATEST.get("ok"):
+                    LATEST.update({"last_ffmpeg_message": last})
+    except Exception as exc:
+        print(f"ffmpeg stderr reader stopped: {exc}", flush=True)
+
+
+def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False):
+    global LATEST_JPEG
+    device = ffmpeg_device or camera_label or "HD Pro Webcam C920"
+    binary = shutil.which(ffmpeg_bin) or ffmpeg_bin
+    cmd = [
+        binary,
+        "-hide_banner",
+        "-loglevel", "warning",
+        "-f", "dshow",
+        "-input_format", "mjpeg",
+        "-video_size", f"{int(width)}x{int(height)}",
+        "-framerate", str(int(camera_fps or 30)),
+        "-i", f"video={device}",
+        "-an",
+        "-map", "0:v:0",
+        "-c:v", "copy",
+        "-f", "mjpeg",
+        "pipe:1",
+    ]
+    with LOCK:
+        LATEST.update({
+            "ok": False,
+            "message": f"starting ffmpeg MJPG capture: {device}",
+            "capture_engine": "ffmpeg",
+            "selected_camera_label": camera_label or device,
+            "selected_camera_index": None,
+            "width": int(width),
+            "height": int(height),
+            "target_camera_fps": float(camera_fps or 30.0),
+            "camera_reported_fourcc": "MJPG(ffmpeg requested)",
+            "raw_video_storage_enabled": False,
+        })
+    print("Starting ffmpeg capture:", " ".join(cmd), flush=True)
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    except Exception as exc:
+        with LOCK:
+            LATEST.update({"ok": False, "message": f"ffmpeg start failed: {exc}"})
+        print(f"ffmpeg start failed: {exc}", flush=True)
+        return
+    threading.Thread(target=_read_ffmpeg_stderr, args=(proc,), daemon=True).start()
+    buf = bytearray()
+    frames = 0
+    last = time.time()
+    fps = 0.0
+    while True:
+        chunk = proc.stdout.read(65536) if proc.stdout else b""
+        if not chunk:
+            code = proc.poll()
+            if code is not None:
+                with LOCK:
+                    LATEST.update({"ok": False, "message": f"ffmpeg exited: {code}"})
+                return
+            time.sleep(0.01)
+            continue
+        buf.extend(chunk)
+        while True:
+            start = buf.find(b"\xff\xd8")
+            if start < 0:
+                if len(buf) > 2_000_000:
+                    del buf[:-2]
+                break
+            end = buf.find(b"\xff\xd9", start + 2)
+            if end < 0:
+                if start > 0:
+                    del buf[:start]
+                break
+            jpg = bytes(buf[start:end + 2])
+            del buf[:end + 2]
+            frames += 1
+            now = time.time()
+            if now - last >= 1.0:
+                fps = frames / (now - last)
+                frames = 0
+                last = now
+            with LOCK:
+                previous_total = int(LATEST.get("frames", 0) or 0) + 1
+                LATEST_JPEG = jpg
+                LATEST.update({
+                    "ok": True,
+                    "message": "streaming",
+                    "capture_engine": "ffmpeg",
+                    "selected_camera_label": camera_label or device,
+                    "selected_camera_index": None,
+                    "camera_id": camera_id,
+                    "node_id": node_id,
+                    "width": int(width),
+                    "height": int(height),
+                    "fps": round(float(fps), 1),
+                    "preview_encode_fps": round(float(fps), 1),
+                    "frames": previous_total,
+                    "gpu_push_enabled": False,
+                    "last_gpu_push_ok": False,
+                    "raw_video_storage_enabled": False,
+                    "camera_reported_width": int(width),
+                    "camera_reported_height": int(height),
+                    "camera_reported_fps": float(camera_fps or 30.0),
+                    "camera_reported_fourcc": "MJPG(ffmpeg)",
+                    "jpeg_size_bytes": len(jpg),
+                })
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         print(format % args)
@@ -353,6 +473,9 @@ def main():
     ap.add_argument("--list-cameras", action="store_true", help="list available local camera indexes, then exit without starting sender")
     ap.add_argument("--scan-limit", type=int, default=10, help="maximum camera index to probe for --list-cameras")
     ap.add_argument("--camera-backend", choices=["auto", "dshow", "msmf"], default=default_camera_backend(), help="Windows usually works best with dshow; default is dshow on Windows")
+    ap.add_argument("--capture-engine", choices=["opencv", "ffmpeg"], default="opencv", help="opencv is simple debug mode; ffmpeg is recommended for C920 1080p30 MJPG")
+    ap.add_argument("--ffmpeg-bin", default="ffmpeg", help="ffmpeg executable path/name for --capture-engine ffmpeg")
+    ap.add_argument("--ffmpeg-device", default="", help="Windows DirectShow video device name, e.g. HD Pro Webcam C920")
     ap.add_argument("--host", default="127.0.0.1", help="127.0.0.1 for local test, 0.0.0.0 for same-LAN viewing")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--width", type=int, default=1920)
@@ -397,11 +520,14 @@ def main():
     else:
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
-    threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend, args.camera_fps, args.jpeg_quality), daemon=True).start()
+    if args.capture_engine == "ffmpeg":
+        threading.Thread(target=ffmpeg_capture_loop, args=(args.width, args.height, args.camera_fps, args.camera_label, args.camera_id, args.node_id, args.ffmpeg_bin, args.ffmpeg_device), daemon=True).start()
+    else:
+        threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend, args.camera_fps, args.jpeg_quality), daemon=True).start()
     if args.telemetry_url:
         threading.Thread(target=telemetry_loop, daemon=True).start()
         print(f"Telemetry enabled: {args.telemetry_url} interval={args.telemetry_interval}s", flush=True)
-    print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))} backend={args.camera_backend} target_fps={args.camera_fps} preview_fps={args.preview_fps} jpeg_quality={args.jpeg_quality}", flush=True)
+    print(f"Selected camera: index={args.camera} label={args.camera_label or ('카메라 ' + str(args.camera))} backend={args.camera_backend} engine={args.capture_engine} target_fps={args.camera_fps} preview_fps={args.preview_fps} jpeg_quality={args.jpeg_quality}", flush=True)
     print(f"abc_camera_sender.py serving http://{args.host}:{args.port}", flush=True)
     print(f"CCTV source_ref example: webrtc://{args.webrtc_room_id or args.camera_id}/live", flush=True)
     if gpu_ingest_url:

@@ -3461,7 +3461,7 @@ def test_gpu_overlay_worker_forwards_analyzed_overlay_without_raw_storage():
 
 def test_camera_sender_exposes_gpu_push_options_without_starting_gpu():
     sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
-    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', '--list-cameras', '--camera-label', '--camera-backend', '--camera-fps', '--preview-fps', '--jpeg-quality', '--telemetry-url', 'api/camera-sender/telemetry', 'CAP_DSHOW', 'CAP_PROP_FOURCC', 'raw_video_storage_enabled = False']:
+    for required in ['--gpu-ingest-url', '--node-id', '--camera-id', '--push-fps', '--list-cameras', '--camera-label', '--camera-backend', '--camera-fps', '--preview-fps', '--jpeg-quality', '--telemetry-url', 'api/camera-sender/telemetry', '--capture-engine', '--ffmpeg-device', 'ffmpeg_capture_loop', 'CAP_DSHOW', 'CAP_PROP_FOURCC', 'raw_video_storage_enabled = False']:
         assert required in sender
     assert 'GPU push disabled: --gpu-ingest-url not set' in sender
 
@@ -3702,3 +3702,11 @@ def test_camera_sender_telemetry_accepts_status_without_raw_video_storage(tmp_pa
     assert payload['raw_video_storage_enabled'] is False
     assert payload['stores_frame_bytes'] is False
     assert 'jpeg_base64' not in json.dumps(payload, ensure_ascii=False)
+
+
+def test_camera_sender_includes_ffmpeg_engine_for_c920_mjpg_1080p30():
+    sender = ROOT / 'tools' / 'camera_sender' / 'abc_camera_sender.py'
+    body = sender.read_text()
+    for required in ['--capture-engine', 'ffmpeg_capture_loop', '-input_format', 'mjpeg', '-video_size', '-framerate', '-c:v', 'copy', 'MJPG(ffmpeg)']:
+        assert required in body
+    assert 'raw_video_storage_enabled = False' in body
