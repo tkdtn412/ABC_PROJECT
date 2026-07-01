@@ -14,6 +14,8 @@ SESSIONS={}
 LATEST_OVERLAY_PACKET=None
 LATEST_WEBRTC_OVERLAY_SESSION=None
 CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
+NODE_AGENT_COMMANDS_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_COMMANDS_PATH','harness/node_agent_commands.json')
+NODE_AGENT_ALLOWED_COMMANDS={'start_sender','stop_sender','restart_sender','status_check','set_gpu_ingest_url','check_sender_update','download_sender_update','apply_sender_update','rollback_sender'}
 
 def load_local_env_for_server():
     env_path=ROOT/'.env.local'
@@ -89,6 +91,62 @@ def accept_camera_sender_telemetry(params):
     CAMERA_SENDER_TELEMETRY_PATH.parent.mkdir(parents=True, exist_ok=True)
     CAMERA_SENDER_TELEMETRY_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
     return {'accepted':True,'resource':'camera-sender-telemetry','updated_at_kst':item['received_at_kst'],'raw_video_storage_enabled':False,'stores_frame_bytes':False}
+
+def load_node_agent_commands():
+    if not NODE_AGENT_COMMANDS_PATH.exists():
+        return {'resource':'node-agent-commands','items':[],'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
+    try:
+        data=json.loads(NODE_AGENT_COMMANDS_PATH.read_text())
+        data.setdefault('resource','node-agent-commands')
+        data.setdefault('items',[])
+        data.setdefault('raw_video_storage_enabled',False)
+        return data
+    except Exception as exc:
+        return {'resource':'node-agent-commands','items':[],'error':str(exc),'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
+
+def save_node_agent_commands(data):
+    NODE_AGENT_COMMANDS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    data['updated_at_kst']=kst_now()
+    data['raw_video_storage_enabled']=False
+    NODE_AGENT_COMMANDS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+
+def enqueue_node_agent_command(params):
+    node_id=str(params.get('node_id') or 'laptop-c920-node').strip()[:120]
+    command=str(params.get('command') or '').strip()
+    if command not in NODE_AGENT_ALLOWED_COMMANDS:
+        return {'accepted':False,'error':'command_not_allowed','allowed_commands':sorted(NODE_AGENT_ALLOWED_COMMANDS),'raw_video_storage_enabled':False}
+    args=params.get('args') if isinstance(params.get('args'),dict) else {}
+    if command=='set_gpu_ingest_url':
+        url=str(args.get('gpu_ingest_url') or params.get('gpu_ingest_url') or '').strip()
+        if url and not url.startswith(('http://','https://')):
+            return {'accepted':False,'error':'invalid_gpu_ingest_url','raw_video_storage_enabled':False}
+        args={'gpu_ingest_url':url}
+    item={'id':str(uuid.uuid4()),'node_id':node_id,'command':command,'args':args,'status':'queued','created_at_kst':kst_now(),'raw_video_storage_enabled':False}
+    data=load_node_agent_commands()
+    data['items']=[item]+[x for x in data.get('items',[]) if isinstance(x,dict)][:99]
+    save_node_agent_commands(data)
+    return {'accepted':True,'resource':'node-agent-command','command':item,'raw_video_storage_enabled':False}
+
+def poll_node_agent_command(query):
+    node_id=str(query.get('node_id') or 'laptop-c920-node').strip()[:120]
+    data=load_node_agent_commands()
+    for item in data.get('items',[]):
+        if item.get('node_id')==node_id and item.get('status')=='queued':
+            item['status']='dispatched'; item['dispatched_at_kst']=kst_now()
+            save_node_agent_commands(data)
+            return {'resource':'node-agent-command','has_command':True,'command':item,'raw_video_storage_enabled':False}
+    return {'resource':'node-agent-command','has_command':False,'node_id':node_id,'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
+
+def accept_node_agent_result(params):
+    command_id=str(params.get('command_id') or params.get('id') or '').strip()
+    data=load_node_agent_commands(); updated=False
+    for item in data.get('items',[]):
+        if item.get('id')==command_id:
+            item['status']='completed' if params.get('ok', True) else 'failed'
+            item['result']={k:params.get(k) for k in ['ok','message','status','fps','frames','last_gpu_push_ok','last_gpu_push_message','gpu_push_enabled'] if k in params}
+            item['result_at_kst']=kst_now(); updated=True; break
+    if updated: save_node_agent_commands(data)
+    return {'accepted':True,'updated':updated,'command_id':command_id,'raw_video_storage_enabled':False}
 
 def dashboard_page(user):
     payload=ops_status_payload(); state=payload['state']; nodes=payload['runtime_nodes']
@@ -3224,6 +3282,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(product_schema_payload()); return
         if self.path.startswith('/api/camera-sender/latest'):
             self.send_json(load_camera_sender_telemetry()); return
+        if self.path.startswith('/api/node-agent/poll'):
+            parsed_url=urlparse(self.path)
+            query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
+            self.send_json(poll_node_agent_command(query)); return
+        if self.path.startswith('/api/node-agent/commands'):
+            self.send_json(load_node_agent_commands()); return
         if self.path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)
@@ -3291,6 +3355,21 @@ class Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
             self.send_json(accept_camera_sender_telemetry(params)); return
+        if parsed_path=='/api/node-agent/command':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
+            result=enqueue_node_agent_command(params)
+            self.send_json(result,200 if result.get('accepted') else 400); return
+        if parsed_path=='/api/node-agent/result':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
+            self.send_json(accept_node_agent_result(params)); return
         if parsed_path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
