@@ -2045,12 +2045,13 @@ def test_product_db_schema_doc_mentions_camera_connection_preview_contract():
         assert required in body
 
 
-def test_login_default_dashboard_remains_work_status_page():
+def test_login_default_dashboard_goes_straight_to_realtime_control_room():
     server = load_server_module()
-    body = server.dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})
-    assert '현재 작업 현황' in body
-    assert '관제사 제품 화면이 아닙니다.' in body
-    assert '/operator/product' in body
+    body = server.operator_dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})
+    assert '지도 중심 집중 모드' in body
+    assert '실시간 영상 / 분석 오버레이' in body
+    assert '현재 작업 현황' not in body
+    assert '작업 현황' not in body
 
 
 def test_ai_recommendations_contract_returns_empty_without_gpu_or_fake_data():
@@ -3258,11 +3259,15 @@ def test_ops_dashboard_exposes_real_implementation_status_fields():
     assert 'headline' in payload
     assert 'active_process_count' in payload
     assert 'last_completed' in payload
-    body = server.dashboard_page({'display_name': '관리자', 'role': 'admin'})
-    for required in ['지금 실제로 하는 일', '최근 완료', '작업자 상태', 'GPU/실제 카메라/비용/외부 공개가 필요하면 즉시 요청']:
-        assert required in body
     for required in ['headline', 'active_process_count', 'last_completed', 'daemon_cycle']:
         assert required in payload
+
+
+def test_operator_shell_has_no_work_status_nav_link():
+    server = load_server_module()
+    body = server.operator_dashboard_page({'display_name': '관제 사용자'})
+    assert '작업 현황' not in body
+    assert 'href="/">' not in body
 
 
 def test_daemon_prompt_forbids_skeleton_only_and_requests_gpu_camera_immediately():
