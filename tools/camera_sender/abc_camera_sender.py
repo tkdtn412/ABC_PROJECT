@@ -378,7 +378,7 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
                 "frames": total_frames,
                 "gpu_push_enabled": bool(gpu_ingest_url),
                 "legacy_jpeg_ingest_enabled": bool(gpu_ingest_url),
-                "transport": "mjpeg" if gpu_ingest_url else "webrtc",
+                "transport": str(LATEST.get("transport") or ("mjpeg" if gpu_ingest_url else "webrtc")),
                 "last_gpu_push_ok": push_ok,
                 "last_gpu_push_message": push_message,
                 "raw_video_storage_enabled": raw_video_storage_enabled,
@@ -512,7 +512,7 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     "frames": previous_total,
                     "gpu_push_enabled": bool(gpu_ingest_url),
                     "legacy_jpeg_ingest_enabled": bool(gpu_ingest_url),
-                    "transport": "mjpeg" if gpu_ingest_url else "webrtc",
+                    "transport": str(LATEST.get("transport") or ("mjpeg" if gpu_ingest_url else "webrtc")),
                     "last_gpu_push_ok": bool(LATEST.get("last_gpu_push_ok", False)),
                     "last_gpu_push_message": str(LATEST.get("last_gpu_push_message", "")),
                     "raw_video_storage_enabled": False,
@@ -632,6 +632,12 @@ def main():
     else:
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
+        with LOCK:
+            LATEST.update({
+                "transport": "mjpeg",
+                "legacy_jpeg_ingest_enabled": bool(gpu_ingest_url),
+                "gpu_push_enabled": bool(gpu_ingest_url),
+            })
     if args.capture_engine == "ffmpeg":
         threading.Thread(target=ffmpeg_capture_loop, args=(args.width, args.height, args.camera_fps, args.camera_label, args.camera_id, args.node_id, args.ffmpeg_bin, args.ffmpeg_device, False, gpu_ingest_url, args.gpu_ingest_token, args.push_fps), daemon=True).start()
     else:
