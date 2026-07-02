@@ -9,8 +9,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_server_module():
     spec = importlib.util.spec_from_file_location('ops_dashboard_server', ROOT / 'apps/ops_dashboard/server.py')
-    module = importlib.util.module_from_spec(spec)
+    assert spec is not None
     assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_gpu_overlay_worker_module():
+    spec = importlib.util.spec_from_file_location(
+        'abc_gpu_overlay_worker', ROOT / 'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py'
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
@@ -58,6 +70,24 @@ def test_final_webrtc_preflight_uses_cpu_signaling_and_blocks_legacy_mjpeg():
     assert payload['websocket_or_polling_signaling_ready'] is True
     assert payload['gpu_server_started'] is False
     assert payload['raw_video_storage_enabled'] is False
+
+
+def test_gpu_webrtc_overlay_session_defaults_camera_identity_for_cpu_acceptance():
+    server = load_server_module()
+    gpu_worker = load_gpu_overlay_worker_module()
+    assert gpu_worker.default_webrtc_forward_url(
+        'http://127.0.0.1:8000/api/pipeline/overlay-ingest'
+    ) == 'http://127.0.0.1:8000/api/pipeline/webrtc-overlay-session'
+    session = gpu_worker.build_webrtc_overlay_session({
+        'room_id': '1',
+        'node_id': 'laptop-c920-node',
+        'metrics': {'target_width': 1920, 'target_height': 1080, 'target_fps': 30},
+    }, 'cpu-local-overlay-worker')
+    assert session['camera_id'] == '1'
+    assert session['room_id'] == '1'
+    assert session['source_node_id'] == 'laptop-c920-node'
+    assert server.validate_webrtc_overlay_session(session) == []
+    assert session['raw_video_storage_enabled'] is False
 
 
 def test_cpu_webrtc_signaling_broker_round_trip_without_video_storage(tmp_path):

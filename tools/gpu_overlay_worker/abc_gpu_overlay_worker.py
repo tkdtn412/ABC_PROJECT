@@ -198,6 +198,13 @@ def forward_to_cpu_dashboard(packet, forward_url, token='', timeout=5):
         return {'ok': True, 'status_text': data[:200]}
 
 
+def default_webrtc_forward_url(forward_url):
+    text = _safe_text(forward_url, 500)
+    if text.endswith('/api/pipeline/overlay-ingest'):
+        return text.rsplit('/api/pipeline/overlay-ingest', 1)[0] + '/api/pipeline/webrtc-overlay-session'
+    return text
+
+
 def process_camera_frame(frame_packet, gpu_node_id, forwarder):
     packet = build_overlay_packet(frame_packet, gpu_node_id)
     result = forwarder(packet)
@@ -210,9 +217,9 @@ def process_camera_frame(frame_packet, gpu_node_id, forwarder):
 
 
 def build_webrtc_overlay_session(offer, gpu_node_id):
-    room_id = _safe_text(offer.get('room_id') or f"room-{_now_ms()}", 120)
-    camera_id = _safe_text(offer.get('camera_id'), 120)
-    source_node_id = _safe_text(offer.get('source_node_id'), 120)
+    room_id = _safe_text(offer.get('room_id') or offer.get('webrtc_room_id') or offer.get('camera_id') or f"room-{_now_ms()}", 120)
+    camera_id = _safe_text(offer.get('camera_id') or offer.get('source_ref') or room_id, 120)
+    source_node_id = _safe_text(offer.get('source_node_id') or offer.get('node_id') or 'camera-sender', 120)
     return {
         'transport': 'webrtc',
         'camera_id': camera_id,
@@ -252,6 +259,7 @@ def process_webrtc_offer(offer, gpu_node_id, forwarder):
 class Handler(BaseHTTPRequestHandler):
     gpu_node_id = 'gpu-node'
     cpu_forward_url = ''
+    cpu_webrtc_forward_url = ''
     cpu_token = ''
 
     def log_message(self, format, *args):
@@ -293,7 +301,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = process_webrtc_offer(
                     offer,
                     self.gpu_node_id,
-                    lambda session: forward_to_cpu_dashboard(session, self.cpu_forward_url, self.cpu_token),
+                    lambda session: forward_to_cpu_dashboard(session, self.cpu_webrtc_forward_url or default_webrtc_forward_url(self.cpu_forward_url), self.cpu_token),
                 )
                 self._send_json(result)
             except urllib.error.URLError as exc:
@@ -344,10 +352,12 @@ def main():
     ap.add_argument('--port', type=int, default=8775)
     ap.add_argument('--gpu-node-id', default=os.getenv('GPU_NODE_ID', 'gpu-node'))
     ap.add_argument('--cpu-forward-url', default=os.getenv('GPU_WEBRTC_CPU_FORWARD_URL', os.getenv('GPU_OVERLAY_FORWARD_URL', '')))
+    ap.add_argument('--cpu-webrtc-forward-url', default=os.getenv('GPU_WEBRTC_SESSION_FORWARD_URL', ''))
     ap.add_argument('--cpu-token', default=os.getenv('CPU_PIPELINE_INGEST_TOKEN', ''))
     args = ap.parse_args()
     Handler.gpu_node_id = args.gpu_node_id
     Handler.cpu_forward_url = args.cpu_forward_url
+    Handler.cpu_webrtc_forward_url = args.cpu_webrtc_forward_url or default_webrtc_forward_url(args.cpu_forward_url)
     Handler.cpu_token = args.cpu_token
     print(f'abc_gpu_overlay_worker.py serving http://{args.host}:{args.port}/api/gpu/frame')
     print('raw video storage: disabled')
