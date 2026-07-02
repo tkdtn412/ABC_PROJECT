@@ -483,6 +483,7 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                 fps = frames / (now - last)
                 frames = 0
                 last = now
+            payload = None
             with LOCK:
                 previous_total = int(LATEST.get("frames", 0) or 0) + 1
                 LATEST_JPEG = jpg
@@ -496,7 +497,6 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                         "metrics": {"width": int(width), "height": int(height), "fps": round(float(fps), 1), "captured_at_epoch_ms": int(now * 1000)},
                         "raw_video_storage_enabled": raw_video_storage_enabled,
                     }
-                    gpu_worker.submit(payload)
                 LATEST.update({
                     "ok": True,
                     "message": "streaming",
@@ -522,6 +522,8 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     "camera_reported_fourcc": "MJPG(ffmpeg)",
                     "jpeg_size_bytes": len(jpg),
                 })
+            if payload is not None:
+                gpu_worker.submit(payload)
 
 
 class Handler(BaseHTTPRequestHandler):
