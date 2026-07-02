@@ -404,21 +404,23 @@ def _read_ffmpeg_stderr(proc):
         print(f"ffmpeg stderr reader stopped: {exc}", flush=True)
 
 
-def _prepare_analysis_jpeg(jpg: bytes, width: int, analysis_width: int, quality: int) -> bytes:
+def _prepare_analysis_jpeg(jpg: bytes, width: int, height: int, analysis_width: int, quality: int) -> tuple[bytes, int, int]:
     """Downscale only the GPU analysis upload; local preview keeps the camera JPEG."""
     if analysis_width <= 0 or width <= analysis_width or cv2 is None or np is None:
-        return jpg
+        return jpg, int(width), int(height)
     try:
         arr = np.frombuffer(jpg, dtype=np.uint8)
         frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if frame is None:
-            return jpg
+            return jpg, int(width), int(height)
         scale = float(analysis_width) / float(frame.shape[1])
-        resized = cv2.resize(frame, (int(analysis_width), max(1, int(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
+        resized_width = int(analysis_width)
+        resized_height = max(1, int(frame.shape[0] * scale))
+        resized = cv2.resize(frame, (resized_width, resized_height), interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode(".jpg", resized, [int(cv2.IMWRITE_JPEG_QUALITY), max(35, min(95, int(quality)))])
-        return bytes(buf) if ok else jpg
+        return (bytes(buf), resized_width, resized_height) if ok else (jpg, int(width), int(height))
     except Exception:
-        return jpg
+        return jpg, int(width), int(height)
 
 
 def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False, gpu_ingest_url: str = "", gpu_ingest_token: str = "", push_fps: float = 15.0, analysis_width: int = 960, analysis_jpeg_quality: int = 65):
@@ -515,13 +517,13 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     or (now - last_push >= push_interval * 2)
                 ):
                     last_push = now
-                    analysis_jpg = _prepare_analysis_jpeg(jpg, int(width), int(analysis_width), int(analysis_jpeg_quality))
+                    analysis_jpg, analysis_actual_width, analysis_actual_height = _prepare_analysis_jpeg(jpg, int(width), int(height), int(analysis_width), int(analysis_jpeg_quality))
                     payload = {
                         "camera_id": camera_id,
                         "frame_id": f"{node_id}-{previous_total}",
                         "source_node_id": node_id,
                         "jpeg_base64": base64.b64encode(analysis_jpg).decode("ascii"),
-                        "metrics": {"width": int(width), "height": int(height), "fps": round(float(fps), 1), "captured_at_epoch_ms": int(now * 1000), "analysis_upload_width": int(analysis_width), "analysis_upload_jpeg_bytes": len(analysis_jpg)},
+                        "metrics": {"width": int(analysis_actual_width), "height": int(analysis_actual_height), "source_width": int(width), "source_height": int(height), "video_fps": round(float(fps), 1), "analysis_fps": round(float(push_fps or 0), 1), "push_fps": round(float(push_fps or 0), 1), "captured_at_epoch_ms": int(now * 1000), "analysis_upload_width": int(analysis_actual_width), "analysis_upload_height": int(analysis_actual_height), "analysis_upload_jpeg_bytes": len(analysis_jpg)},
                         "raw_video_storage_enabled": raw_video_storage_enabled,
                     }
                 LATEST.update({

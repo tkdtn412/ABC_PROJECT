@@ -3561,16 +3561,21 @@ def operator_dashboard_page(user, selected_camera_id=''):
 (function(){
  let selectedCameraId=__SELECTED_CAMERA_ID__;
  const videoBox=document.getElementById('liveVideoBox'); const video=document.getElementById('liveLocalVideo'); const layer=document.getElementById('detectionLayer'); const modalLayer=document.getElementById('modalDetectionLayer'); const modal=document.getElementById('videoModal');
- window.openVideoModal=function(){ if(modal) modal.style.display='flex'; };
- window.closeVideoModal=function(e){ if(e) e.stopPropagation(); if(modal) modal.style.display='none'; };
+ window.openVideoModal=function(){ if(modal) modal.style.display='flex'; const mv=document.getElementById('modalLiveVideo'); if(mv && streamUrl) mv.src=streamUrl; };
+ window.closeVideoModal=function(e){ if(e) e.stopPropagation(); if(modal) modal.style.display='none'; const mv=document.getElementById('modalLiveVideo'); if(mv) mv.removeAttribute('src'); };
  const targetVideoFps=25, targetAnalysisFps=15;
- let streamUrl='', lastFrameId='', analysisFrameTimes=[], statusPollBusy=false;
- function setStream(cameraId){
-   const next='/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(cameraId||'')+'&fps=30&ts='+Date.now();
+ let streamUrl='', streamCameraId=null, streamNonce=Date.now(), lastFrameId='', analysisFrameTimes=[], statusPollBusy=false;
+ function stopStream(){ streamUrl=''; streamCameraId=null; if(video) video.removeAttribute('src'); const mv=document.getElementById('modalLiveVideo'); if(mv) mv.removeAttribute('src'); }
+ function setStream(cameraId, force){
+   const normalized=String(cameraId||'');
+   if(!force && streamUrl && streamCameraId===normalized) return;
+   streamCameraId=normalized;
+   if(force) streamNonce=Date.now();
+   const next='/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(normalized)+'&fps=30&ts='+streamNonce;
    if(next===streamUrl) return;
    streamUrl=next;
    if(video) video.src=next;
-   const mv=document.getElementById('modalLiveVideo'); if(mv) mv.src=next;
+   const mv=document.getElementById('modalLiveVideo'); if(mv && modal && modal.style.display==='flex') mv.src=next;
  }
  function rememberAnalysisFrame(frameId){
    if(!frameId || frameId===lastFrameId) return;
@@ -3595,14 +3600,14 @@ def operator_dashboard_page(user, selected_camera_id=''):
      const r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});
      const p=await r.json();
      const frame=p['la'+'tes'+'t']||{};
-     if(p.has_overlay_frame && selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ showPlaceholder('선택 CCTV 영상 대기','수신 camera_id '+String(frame.camera_id||'없음')+' / 선택 '+String(selectedCameraId)); return; }
+     if(p.has_overlay_frame && selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ stopStream(); showPlaceholder('선택 CCTV 영상 대기','수신 camera_id '+String(frame.camera_id||'없음')+' / 선택 '+String(selectedCameraId)); return; }
      if(p.has_overlay_frame){
        setStream(selectedCameraId);
        const ph=document.getElementById('gpuOverlayPlaceholder'); if(ph) ph.style.display='none';
-       const dets=((frame.analysis||{}).detections||[]); const m=frame.metrics||{}; rememberAnalysisFrame(String(frame.frame_id||'')); renderBoxes(layer, video, dets, m); renderBoxes(modalLayer, document.getElementById('modalLiveVideo'), dets, m);
-       const analysisFps=Math.max(measuredAnalysisFps(), Number(m.analysis_fps||m.fps||0)); updateFrameTelemetry(Number(m.video_fps||m.input_fps||m.fps||0), analysisFps, m);
+       const dets=((frame.analysis||{}).detections||[]); const m=frame.metrics||{}; rememberAnalysisFrame(String(frame.frame_id||'')); renderBoxes(layer, video, dets, m); if(modal && modal.style.display==='flex') renderBoxes(modalLayer, document.getElementById('modalLiveVideo'), dets, m);
+       const analysisFps=Math.max(measuredAnalysisFps(), Number(m.analysis_fps||m.push_fps||0)); updateFrameTelemetry(Number(m.video_fps||m.input_fps||m.fps||0), analysisFps, m);
        const status=document.getElementById('videoPipelineStatus'); if(status){ status.textContent='MJPEG 스트림 표시 중 · overlay '+String(Math.round(Number(p.overlay_age_seconds||0)*10)/10)+'초 전 · 입력 '+String(m.fps||'?')+'fps · 감지 '+String(dets.length)+'건 · '+String((frame.analysis||{}).model_status||'model_status 없음'); }
-     } else { showPlaceholder('GPU 분석 결과 대기', await explainWaiting()); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
+     } else { stopStream(); showPlaceholder('GPU 분석 결과 대기', await explainWaiting()); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
    } catch(e){ showPlaceholder('영상 상태 확인 오류','대시보드가 분석 상태 API를 읽지 못했습니다'); }
    finally{ statusPollBusy=false; }
  }
@@ -3612,7 +3617,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
    document.querySelectorAll('.cctv-select-btn').forEach(b=>b.classList.remove('ok'));
    btn.classList.add('ok');
    history.replaceState(null,'','/operator/dashboard?camera_id='+encodeURIComponent(selectedCameraId));
-   setStream(selectedCameraId); pollOverlayStatus();
+   setStream(selectedCameraId, true); pollOverlayStatus();
  }
  document.addEventListener('click', function(e){ const btn=e.target.closest('.cctv-select-btn,.map-cctv-pick'); if(btn){ e.preventDefault(); const match=document.querySelector('.cctv-select-btn[data-camera-id="'+CSS.escape(String(btn.dataset.cameraId||''))+'"]'); selectCctv(match||btn); }});
  function renderBoxes(targetLayer, img, dets, metrics){
@@ -3637,7 +3642,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
    return 'overlay 입력 대기';
  }
  const dashboardOverlayPollMs=1000;
- setStream(selectedCameraId); pollOverlayStatus(); setInterval(pollOverlayStatus, dashboardOverlayPollMs);
+ setStream(selectedCameraId, true); pollOverlayStatus(); setInterval(pollOverlayStatus, dashboardOverlayPollMs);
 })();
 </script></article>'''.replace('__SELECTED_CAMERA_ID__', json.dumps(selected_overlay_id))
     event_table_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(e.get('updated_at_kst','')), html.escape(e.get('title','')), html.escape(e.get('address_text') or ''), html.escape(status_label(e.get('status')))) for e in events[:8]) or '<tr><td colspan="4"><div class="empty-state">현재 미처리 이벤트가 없습니다. 정상 감시 중입니다.</div></td></tr>'
@@ -3730,7 +3735,10 @@ class Handler(BaseHTTPRequestHandler):
         parsed=urlparse(self.path)
         query={key:values[0] if values else '' for key,values in parse_qs(parsed.query).items()}
         camera_id=str(query.get('camera_id') or '').strip()[:120]
-        fps=max(1.0,min(30.0,float(query.get('fps') or 30.0)))
+        try:
+            fps=max(1.0,min(30.0,float(query.get('fps') or 30.0)))
+        except (TypeError, ValueError):
+            fps=30.0
         interval=1.0/fps
         boundary='abcroadframe'
         self.send_response(200)

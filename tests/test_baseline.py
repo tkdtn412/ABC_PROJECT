@@ -208,6 +208,16 @@ def test_camera_sender_derives_cpu_frame_relay_from_camera_offer_url():
     ) == 'http://54.87.186.216:8001/api/gpu/frame'
 
 
+def test_camera_sender_analysis_upload_reports_analysis_coordinate_metrics():
+    body = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
+    assert 'analysis_jpg, analysis_actual_width, analysis_actual_height' in body
+    assert '"width": int(analysis_actual_width)' in body
+    assert '"height": int(analysis_actual_height)' in body
+    assert '"source_width": int(width)' in body
+    assert '"source_height": int(height)' in body
+    assert '"analysis_fps": round(float(push_fps or 0), 1)' in body
+
+
 def test_operator_dashboard_does_not_bypass_gpu_with_direct_sender_mjpeg():
     server = load_server_module()
     html = server.operator_dashboard_page({'display_name': '검증', 'role': 'supervisor'})
@@ -224,6 +234,10 @@ def test_operator_dashboard_streams_overlay_video_and_shows_analysis_status():
     assert 'const targetVideoFps=25, targetAnalysisFps=15' in html
     assert 'liveFrameTelemetry' in html
     assert 'setInterval(tick, 1000)' not in html
+    assert "streamNonce=Date.now()" in html
+    assert "setStream(selectedCameraId);" in html
+    assert "const next='/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(normalized)+'&fps=30&ts='+streamNonce" in html
+    assert "Number(m.analysis_fps||m.push_fps||0)" in html
     assert 'model_status' in html
     assert "감지 '+String(dets.length)+'건" in html
 
