@@ -1180,6 +1180,51 @@ def save_webrtc_signaling_messages(data):
     data['raw_video_storage_enabled']=False
     WEBRTC_SIGNALING_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2))
 
+
+def forward_camera_offer_to_gpu(offer):
+    """CPU public ingress for notebook camera offers; forwards metadata-only WebRTC offer to GPU worker."""
+    target=os.getenv('GPU_CAMERA_OFFER_FORWARD_URL','http://127.0.0.1:8775/api/webrtc/camera-offer')
+    if not target.startswith(('http://','https://')):
+        return {'accepted':False,'transport':'webrtc','error':'invalid_gpu_camera_offer_forward_url','raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    body=json.dumps(offer, ensure_ascii=False).encode('utf-8')
+    req=urllib.request.Request(target, data=body, method='POST')
+    req.add_header('Content-Type','application/json; charset=utf-8')
+    try:
+        with urllib.request.urlopen(req, timeout=float(os.getenv('GPU_CAMERA_OFFER_FORWARD_TIMEOUT','3'))) as res:
+            response_body=res.read().decode('utf-8')
+        try:
+            payload=json.loads(response_body)
+        except json.JSONDecodeError:
+            payload={'accepted':True,'response_text':response_body[:300]}
+        return {'accepted':bool(payload.get('accepted', True)),'transport':'webrtc','forward_url_configured':True,'forward_target':'gpu_worker_camera_offer','forward_result':payload,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    except urllib.error.HTTPError as exc:
+        detail=exc.read().decode('utf-8', errors='replace')[:500]
+        return {'accepted':False,'transport':'webrtc','error':'gpu_camera_offer_http_error','status':exc.code,'detail':detail,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    except Exception as exc:
+        return {'accepted':False,'transport':'webrtc','error':'gpu_camera_offer_forward_failed','detail':str(exc)[:300],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+
+
+def forward_gpu_frame_to_worker(frame_packet):
+    """CPU public frame ingress for the notebook; forwards latest JPEG packet to GPU worker without storing raw video."""
+    target=os.getenv('GPU_FRAME_FORWARD_URL','http://127.0.0.1:8775/api/gpu/frame')
+    if not target.startswith(('http://','https://')):
+        return {'accepted':False,'error':'invalid_gpu_frame_forward_url','raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    body=json.dumps(frame_packet, ensure_ascii=False).encode('utf-8')
+    req=urllib.request.Request(target, data=body, method='POST')
+    req.add_header('Content-Type','application/json; charset=utf-8')
+    try:
+        with urllib.request.urlopen(req, timeout=float(os.getenv('GPU_FRAME_FORWARD_TIMEOUT','1'))) as res:
+            response_body=res.read().decode('utf-8')
+        try:
+            payload=json.loads(response_body)
+        except json.JSONDecodeError:
+            payload={'accepted':True,'response_text':response_body[:300]}
+        return {'accepted':bool(payload.get('accepted', True)),'forward_target':'gpu_worker_frame','forward_result':payload,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    except urllib.error.HTTPError as exc:
+        return {'accepted':False,'error':'gpu_frame_http_error','status':exc.code,'detail':exc.read().decode('utf-8', errors='replace')[:500],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    except Exception as exc:
+        return {'accepted':False,'error':'gpu_frame_forward_failed','detail':str(exc)[:300],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+
 def accept_webrtc_signal(params):
     room_id=str(params.get('room_id') or params.get('camera_id') or '').strip()[:120]
     role=str(params.get('role') or '').strip()[:80]
@@ -3729,6 +3774,22 @@ class Handler(BaseHTTPRequestHandler):
             provided_token=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
             result=accept_webrtc_overlay_session(params, provided_token=provided_token)
             self.send_json(result,200 if result.get('accepted') else 403 if result.get('errors',[{}])[0].get('field')=='authorization' else 503 if result.get('needs_user_action') else 400); return
+        if parsed_path=='/api/gpu/frame':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
+            result=forward_gpu_frame_to_worker(params)
+            self.send_json(result,200 if result.get('accepted') else 502); return
+        if parsed_path=='/api/webrtc/camera-offer':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'transport':'webrtc','error':'invalid json','raw_video_storage_enabled':False},400); return
+            result=forward_camera_offer_to_gpu(params)
+            self.send_json(result,200 if result.get('accepted') else 502); return
         if parsed_path=='/api/webrtc/signal':
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
             try:

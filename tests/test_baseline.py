@@ -90,6 +90,56 @@ def test_gpu_webrtc_overlay_session_defaults_camera_identity_for_cpu_acceptance(
     assert session['raw_video_storage_enabled'] is False
 
 
+def test_cpu_webrtc_camera_offer_public_ingress_forwards_to_gpu(monkeypatch):
+    server = load_server_module()
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return json.dumps({'accepted': True, 'transport': 'webrtc'}).encode('utf-8')
+
+    def fake_urlopen(req, timeout=0):
+        captured['url'] = req.full_url
+        captured['body'] = json.loads(req.data.decode('utf-8'))
+        captured['timeout'] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(server.urllib.request, 'urlopen', fake_urlopen)
+    result = server.forward_camera_offer_to_gpu({'room_id': '1', 'node_id': 'camera-notebook'})
+    assert result['accepted'] is True
+    assert result['forward_target'] == 'gpu_worker_camera_offer'
+    assert captured['url'] == 'http://127.0.0.1:8775/api/webrtc/camera-offer'
+    assert captured['body']['room_id'] == '1'
+    assert result['raw_video_storage_enabled'] is False
+
+
+def test_cpu_gpu_frame_public_ingress_forwards_to_gpu_worker(monkeypatch):
+    server = load_server_module()
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return json.dumps({'accepted': True, 'queued_for_processing': True}).encode('utf-8')
+
+    def fake_urlopen(req, timeout=0):
+        captured['url'] = req.full_url
+        captured['body'] = json.loads(req.data.decode('utf-8'))
+        return FakeResponse()
+
+    monkeypatch.setattr(server.urllib.request, 'urlopen', fake_urlopen)
+    result = server.forward_gpu_frame_to_worker({'camera_id': '1', 'frame_id': 'f1', 'jpeg_base64': 'abc'})
+    assert result['accepted'] is True
+    assert result['forward_target'] == 'gpu_worker_frame'
+    assert captured['url'] == 'http://127.0.0.1:8775/api/gpu/frame'
+    assert captured['body']['camera_id'] == '1'
+    assert result['raw_video_storage_enabled'] is False
+
+
 def test_cpu_webrtc_signaling_broker_round_trip_without_video_storage(tmp_path):
     server = load_server_module()
     old_path = server.WEBRTC_SIGNALING_PATH
@@ -127,9 +177,22 @@ def test_downloaded_sender_defaults_to_webrtc_and_no_direct_dashboard_mjpeg():
     body = server.camera_sender_download_body()
     assert '--transport' in body
     assert 'default="webrtc"' in body
-    assert 'MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set' in body
+    assert 'analysis frame relay enabled through cpu /api/gpu/frame' in body.lower()
     assert 'legacy_jpeg_ingest_enabled' in body
     assert 'source_ref example: webrtc://' in body
+
+
+def test_camera_sender_derives_cpu_frame_relay_from_camera_offer_url():
+    sender_spec = importlib.util.spec_from_file_location(
+        'abc_camera_sender', ROOT / 'tools/camera_sender/abc_camera_sender.py'
+    )
+    assert sender_spec is not None
+    assert sender_spec.loader is not None
+    sender = importlib.util.module_from_spec(sender_spec)
+    sender_spec.loader.exec_module(sender)
+    assert sender._derived_frame_push_url(
+        'http://54.87.186.216:8001/api/webrtc/camera-offer'
+    ) == 'http://54.87.186.216:8001/api/gpu/frame'
 
 
 def test_operator_dashboard_does_not_bypass_gpu_with_direct_sender_mjpeg():

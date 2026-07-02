@@ -131,6 +131,13 @@ def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: 
         return {"ok": True, "status_text": raw[:200]}
 
 
+def _derived_frame_push_url(webrtc_signaling_url: str) -> str:
+    url = str(webrtc_signaling_url or "").strip()
+    if url.endswith("/api/webrtc/camera-offer"):
+        return url[: -len("/api/webrtc/camera-offer")] + "/api/gpu/frame"
+    return ""
+
+
 
 
 def _camera_backend_value(backend: str):
@@ -601,21 +608,25 @@ def main():
         return
     if args.transport == "webrtc" and not args.debug_mjpeg_fallback:
         print("Final transport: WebRTC")
-        print("MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set")
+        gpu_ingest_url = _derived_frame_push_url(args.webrtc_signaling_url)
+        if gpu_ingest_url:
+            print("Analysis frame relay enabled through CPU /api/gpu/frame while WebRTC control remains primary")
+        else:
+            print("MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set")
         with LOCK:
             LATEST.update({
                 "transport": "webrtc",
-                "legacy_jpeg_ingest_enabled": False,
-                "gpu_push_enabled": False,
+                "legacy_jpeg_ingest_enabled": bool(gpu_ingest_url),
+                "gpu_push_enabled": bool(gpu_ingest_url),
                 "webrtc_ready": bool(args.webrtc_signaling_url and (args.webrtc_room_id or args.camera_id)),
                 "webrtc_room_id": args.webrtc_room_id or args.camera_id,
                 "webrtc_signaling_url": args.webrtc_signaling_url,
+                "analysis_frame_relay_url": gpu_ingest_url,
             })
         if args.webrtc_signaling_url:
             print(f"WebRTC signaling target: {args.webrtc_signaling_url}")
         else:
-            print("WebRTC signaling URL not set: use --webrtc-signaling-url http://CPU:8001/api/webrtc/signal")
-        gpu_ingest_url = ""
+            print("WebRTC signaling URL not set: use --webrtc-signaling-url http://CPU:8001/api/webrtc/camera-offer")
     else:
         gpu_ingest_url = args.gpu_ingest_url
         print("Debug fallback transport: MJPEG/JPEG")
