@@ -1181,10 +1181,15 @@ def latest_overlay_payload():
             latest=json.loads(LATEST_OVERLAY_PACKET_PATH.read_text())
         except Exception:
             latest=None
+    overlay_age=kst_age_seconds((latest or {}).get('accepted_at_kst') if isinstance(latest, dict) else None)
+    overlay_fresh=overlay_age is not None and overlay_age<=15
     return {
         'resource':'dashboard-overlay-latest',
-        'has_overlay_frame':bool(latest),
-        'latest':latest,
+        'has_overlay_frame':bool(latest) and overlay_fresh,
+        'overlay_fresh':overlay_fresh,
+        'overlay_age_seconds':overlay_age,
+        'latest':latest if overlay_fresh else None,
+        'stale_latest':latest if latest and not overlay_fresh else None,
         'writes_product_db':False,
         'raw_video_storage_enabled':False,
         'target_frame_policy':target_frame_policy(),
@@ -3316,7 +3321,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
     action_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(a.get('updated_at_kst','')), html.escape(a.get('title','')), html.escape(a.get('operator_note','')), html.escape(status_label(a.get('status')))) for a in actions[:5]) or '<tr><td colspan="4"><div class="empty-state">운영자 조치 로그 없음</div></td></tr>'
     selected_overlay_id=item_camera_id(selected) if selected else ''
     policy=target_frame_policy()
-    live_overlay_card='''<article class="card live-video-card"><h2>실시간 영상</h2><div class="video-box live-video-large" onclick="openVideoModal()" title="영상을 클릭하면 크게 봅니다" style="height:560px;background:#020617;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in"><img id="liveLocalVideo" class="live-video-img" alt="" src="http://127.0.0.1:8765/video.mjpg" style="width:100%;height:100%;object-fit:contain;border-radius:12px;color:transparent;font-size:0"><div id="detectionLayer" style="position:absolute;inset:0;pointer-events:none"></div></div><div id="videoModal" style="display:none;position:fixed;z-index:9999;inset:0;background:rgba(2,6,23,.92);align-items:center;justify-content:center;padding:28px" onclick="closeVideoModal(event)"><button type="button" onclick="closeVideoModal(event)" style="position:absolute;top:18px;right:22px;border:0;border-radius:999px;background:white;color:#0f172a;font-weight:900;padding:10px 16px;cursor:pointer">닫기</button><div class="modal-dashboard-shell"><div class="modal-video-frame" style="position:relative"><img id="modalLiveVideo" alt="" src="http://127.0.0.1:8765/video.mjpg" style="width:100%;height:100%;object-fit:contain;color:transparent;font-size:0"><div id="modalDetectionLayer" style="position:absolute;inset:0;pointer-events:none"></div></div><aside class="modal-event-panel"><h2>이벤트 처리</h2><p class="notice">현재 확대 영상 위치 기준으로 조치합니다.</p><div class="modal-event-actions"><button type="button">관할 신고</button><button type="button">긴급 출동</button><button type="button">오탐 처리</button><button type="button">해결 완료</button></div><form method="post" action="/api/operator/action-logs"><input type="hidden" name="action_type" value="dashboard_modal"><input type="hidden" name="title" value="확대 영상 이벤트 처리"><label>조치 메모<textarea name="operator_note" placeholder="처리 내용 입력"></textarea></label><button class="modal-save" type="submit">처리 기록 저장</button></form></aside></div></div><script>
+    live_overlay_card='''<article class="card live-video-card"><h2>실시간 영상</h2><div class="video-box live-video-large" onclick="openVideoModal()" title="영상을 클릭하면 크게 봅니다" style="height:560px;background:#020617;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in"><img id="liveLocalVideo" class="live-video-img" alt="" data-gpu-overlay-only="true" style="width:100%;height:100%;object-fit:contain;border-radius:12px;color:transparent;font-size:0"><div id="detectionLayer" style="position:absolute;inset:0;pointer-events:none"></div><div id="gpuOverlayPlaceholder" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#e5e7eb;font-weight:900;background:rgba(2,6,23,.86)">GPU 분석 결과 대기</div></div><div id="videoModal" style="display:none;position:fixed;z-index:9999;inset:0;background:rgba(2,6,23,.92);align-items:center;justify-content:center;padding:28px" onclick="closeVideoModal(event)"><button type="button" onclick="closeVideoModal(event)" style="position:absolute;top:18px;right:22px;border:0;border-radius:999px;background:white;color:#0f172a;font-weight:900;padding:10px 16px;cursor:pointer">닫기</button><div class="modal-dashboard-shell"><div class="modal-video-frame" style="position:relative"><img id="modalLiveVideo" alt="" data-gpu-overlay-only="true" style="width:100%;height:100%;object-fit:contain;color:transparent;font-size:0"><div id="modalDetectionLayer" style="position:absolute;inset:0;pointer-events:none"></div></div><aside class="modal-event-panel"><h2>이벤트 처리</h2><p class="notice">현재 확대 영상 위치 기준으로 조치합니다.</p><div class="modal-event-actions"><button type="button">관할 신고</button><button type="button">긴급 출동</button><button type="button">오탐 처리</button><button type="button">해결 완료</button></div><form method="post" action="/api/operator/action-logs"><input type="hidden" name="action_type" value="dashboard_modal"><input type="hidden" name="title" value="확대 영상 이벤트 처리"><label>조치 메모<textarea name="operator_note" placeholder="처리 내용 입력"></textarea></label><button class="modal-save" type="submit">처리 기록 저장</button></form></aside></div></div><script>
 (function(){
  let selectedCameraId=__SELECTED_CAMERA_ID__;
  const videoBox=document.getElementById('liveVideoBox'); const video=document.getElementById('liveLocalVideo'); const layer=document.getElementById('detectionLayer'); const modalLayer=document.getElementById('modalDetectionLayer'); const modal=document.getElementById('videoModal');
@@ -3343,9 +3348,12 @@ def operator_dashboard_page(user, selected_camera_id=''):
      const p=await r.json(); const frame=p['la'+'tes'+'t']||{};
      if(selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; return; }
      if(p.has_overlay_frame){
+       const overlaySrc=frame.overlay_jpeg_base64 ? ('data:image/jpeg;base64,'+frame.overlay_jpeg_base64) : '';
+       if(overlaySrc){ video.src=overlaySrc; const modalVideo=document.getElementById('modalLiveVideo'); if(modalVideo) modalVideo.src=overlaySrc; }
+       const ph=document.getElementById('gpuOverlayPlaceholder'); if(ph) ph.style.display='none';
        const dets=((frame.analysis||{}).detections||[]); const m=frame.metrics||{}; renderBoxes(layer, video, dets, m); renderBoxes(modalLayer, document.getElementById('modalLiveVideo'), dets, m);
      }
-     else { layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
+     else { video.removeAttribute('src'); const modalVideo=document.getElementById('modalLiveVideo'); if(modalVideo) modalVideo.removeAttribute('src'); const ph=document.getElementById('gpuOverlayPlaceholder'); if(ph) ph.style.display='flex'; layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
    } catch(e){ layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
  }
  tick(); setInterval(tick, 500);

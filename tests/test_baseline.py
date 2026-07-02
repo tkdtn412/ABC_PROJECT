@@ -46,6 +46,40 @@ def load_slack_gateway_module():
                 sys.modules[name] = old_module
 
 
+def test_operator_dashboard_does_not_bypass_gpu_with_direct_sender_mjpeg():
+    server = load_server_module()
+    html = server.operator_dashboard_page({'display_name': '검증', 'role': 'supervisor'})
+    assert '127.0.0.1:8765/video.mjpg' not in html
+    assert '/video.mjpg' not in html
+    assert 'GPU 분석 결과 대기' in html
+
+
+def test_stale_overlay_is_not_reported_as_live_frame(tmp_path):
+    server = load_server_module()
+    old_path = server.LATEST_OVERLAY_PACKET_PATH
+    old_latest = server.LATEST_OVERLAY_PACKET
+    try:
+        server.LATEST_OVERLAY_PACKET = None
+        server.LATEST_OVERLAY_PACKET_PATH = tmp_path / 'latest_overlay_packet.json'
+        server.LATEST_OVERLAY_PACKET_PATH.write_text(json.dumps({
+            'camera_id': '1',
+            'frame_id': 'old-frame',
+            'source_node_id': 'notebook-a',
+            'gpu_node_id': 'gpu-a',
+            'overlay_jpeg_base64': 'abc',
+            'analysis': {'detections': []},
+            'metrics': {'width': 1920, 'height': 1080, 'fps': 30},
+            'accepted_at_kst': '2026-01-01 00:00:00 KST',
+            'raw_video_storage_enabled': False,
+        }), encoding='utf-8')
+        payload = server.latest_overlay_payload()
+        assert payload['has_overlay_frame'] is False
+        assert payload['overlay_fresh'] is False
+    finally:
+        server.LATEST_OVERLAY_PACKET_PATH = old_path
+        server.LATEST_OVERLAY_PACKET = old_latest
+
+
 def test_required_files_exist():
     for rel in [
         'README.md',
