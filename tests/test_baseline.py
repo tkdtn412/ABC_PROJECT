@@ -216,6 +216,15 @@ def test_operator_dashboard_does_not_bypass_gpu_with_direct_sender_mjpeg():
     assert 'GPU 분석 결과 대기' in html
 
 
+def test_operator_dashboard_polls_overlay_faster_than_one_fps_and_shows_analysis_status():
+    server = load_server_module()
+    html = server.operator_dashboard_page({'display_name': '검증', 'role': 'supervisor'})
+    assert 'const dashboardOverlayPollMs=200' in html
+    assert 'setInterval(tick, 1000)' not in html
+    assert 'model_status' in html
+    assert "감지 '+String(dets.length)+'건" in html
+
+
 def test_stale_overlay_is_not_reported_as_live_frame(tmp_path):
     server = load_server_module()
     old_path = server.LATEST_OVERLAY_PACKET_PATH

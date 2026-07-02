@@ -3574,21 +3574,29 @@ def operator_dashboard_page(user, selected_camera_id=''):
    }catch(e){}
    return 'overlay 입력 대기';
  }
+ const dashboardOverlayPollMs=200;
+ let overlayPollSeq=0;
  async function tick(){
+   const pollSeq=++overlayPollSeq;
    try{
      const r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});
-     const p=await r.json(); const frame=p['la'+'tes'+'t']||{};
+     const p=await r.json();
+     if(pollSeq!==overlayPollSeq) return;
+     const frame=p['la'+'tes'+'t']||{};
      if(p.has_overlay_frame && selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ video.removeAttribute('src'); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; showPlaceholder('선택 CCTV 영상 대기','수신 camera_id '+String(frame.camera_id||'없음')+' / 선택 '+String(selectedCameraId)); return; }
      if(p.has_overlay_frame){
        const overlaySrc=frame.overlay_jpeg_base64 ? ('data:image/jpeg;base64,'+frame.overlay_jpeg_base64) : '';
        if(overlaySrc){ video.src=overlaySrc; const modalVideo=document.getElementById('modalLiveVideo'); if(modalVideo) modalVideo.src=overlaySrc; }
        const ph=document.getElementById('gpuOverlayPlaceholder'); if(ph) ph.style.display='none';
        const dets=((frame.analysis||{}).detections||[]); const m=frame.metrics||{}; renderBoxes(layer, video, dets, m); renderBoxes(modalLayer, document.getElementById('modalLiveVideo'), dets, m);
+       const status=document.getElementById('videoPipelineStatus');
+       if(status){ status.textContent='overlay 수신 '+String(Math.round(Number(p.overlay_age_seconds||0)*10)/10)+'초 전 · 입력 '+String(m.fps||'?')+'fps · 감지 '+String(dets.length)+'건 · '+String((frame.analysis||{}).model_status||'model_status 없음'); }
      }
      else { video.removeAttribute('src'); const modalVideo=document.getElementById('modalLiveVideo'); if(modalVideo) modalVideo.removeAttribute('src'); showPlaceholder('GPU 분석 결과 대기', await explainWaiting()); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
    } catch(e){ showPlaceholder('영상 상태 확인 오류','대시보드가 분석 상태 API를 읽지 못했습니다'); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
+   finally { setTimeout(tick, dashboardOverlayPollMs); }
  }
- tick(); setInterval(tick, 1000);
+ tick();
 })();
 </script></article>'''.replace('__SELECTED_CAMERA_ID__', json.dumps(selected_overlay_id))
     event_table_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(e.get('updated_at_kst','')), html.escape(e.get('title','')), html.escape(e.get('address_text') or ''), html.escape(status_label(e.get('status')))) for e in events[:8]) or '<tr><td colspan="4"><div class="empty-state">현재 미처리 이벤트가 없습니다. 정상 감시 중입니다.</div></td></tr>'
