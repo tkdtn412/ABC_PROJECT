@@ -323,7 +323,7 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
     frames = 0
     total_frames = 0
     push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
-    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=0.35)
+    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=2.0)
     gpu_worker.start()
     while True:
         ok, frame = cap.read()
@@ -451,7 +451,7 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
     fps = 0.0
     last_push = 0.0
     push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
-    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=0.35)
+    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=2.0)
     gpu_worker.start()
     while True:
         chunk = proc.stdout.read(65536) if proc.stdout else b""
