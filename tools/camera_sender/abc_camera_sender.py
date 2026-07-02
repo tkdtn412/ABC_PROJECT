@@ -8,6 +8,7 @@ an approved GPU ingest endpoint. It does not write raw video to disk.
 import argparse
 import base64
 import json
+import queue
 import threading
 import sys
 import shutil
@@ -49,6 +50,73 @@ PREVIEW_INTERVAL_SECONDS = 1.0 / 30.0
 TELEMETRY_CONFIG = {"url": "", "interval": 5.0, "node_id": "", "camera_id": ""}
 
 
+class LatestGpuPushWorker:
+    """Single-flight latest-frame GPU pusher.
+
+    Network timeouts must never block camera capture. The worker keeps only the
+    newest pending frame/JPEG and drops stale work when the GPU endpoint is slow.
+    """
+
+    def __init__(self, gpu_ingest_url: str, token: str, timeout: float = 0.35):
+        self.gpu_ingest_url = gpu_ingest_url
+        self.token = token
+        self.timeout = timeout
+        self.pending: queue.Queue[dict] = queue.Queue(maxsize=1)
+        self.dropped_frames = 0
+        self.started = False
+        self.lock = threading.Lock()
+
+    def start(self):
+        if self.gpu_ingest_url and not self.started:
+            self.started = True
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def submit(self, payload: dict):
+        if not self.gpu_ingest_url:
+            return
+        self.start()
+        try:
+            self.pending.put_nowait(payload)
+        except queue.Full:
+            try:
+                self.pending.get_nowait()
+                with self.lock:
+                    self.dropped_frames += 1
+            except queue.Empty:
+                pass
+            try:
+                self.pending.put_nowait(payload)
+            except queue.Full:
+                with self.lock:
+                    self.dropped_frames += 1
+        with LOCK:
+            LATEST.update({
+                "gpu_push_queue_size": self.pending.qsize(),
+                "gpu_push_dropped_frames": self.dropped_frames,
+                "gpu_push_timeout_seconds": self.timeout,
+            })
+
+    def _run(self):
+        while True:
+            payload = self.pending.get()
+            try:
+                result = _post_frame_to_gpu(self.gpu_ingest_url, self.token, payload, timeout=self.timeout)
+                ok = True
+                message = str(result.get("status_text") or result.get("error") or "forwarded")[:200]
+            except Exception as exc:
+                ok = False
+                message = str(exc)[:200]
+            with LOCK:
+                LATEST.update({
+                    "last_gpu_push_ok": ok,
+                    "last_gpu_push_message": message,
+                    "last_gpu_push_at_epoch_ms": int(time.time() * 1000),
+                    "gpu_push_queue_size": self.pending.qsize(),
+                    "gpu_push_dropped_frames": self.dropped_frames,
+                    "gpu_push_timeout_seconds": self.timeout,
+                })
+
+
 def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: float = 2.0):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(gpu_ingest_url, data=body, method="POST")
@@ -63,17 +131,6 @@ def _post_frame_to_gpu(gpu_ingest_url: str, token: str, payload: dict, timeout: 
         return {"ok": True, "status_text": raw[:200]}
 
 
-
-def _post_gpu_frame_async(gpu_ingest_url: str, token: str, payload: dict, timeout: float = 0.35):
-    def worker():
-        try:
-            _post_frame_to_gpu(gpu_ingest_url, token, payload, timeout=timeout)
-            with LOCK:
-                LATEST.update({"last_gpu_push_ok": True, "last_gpu_push_message": "accepted", "last_gpu_push_at_epoch_ms": int(time.time() * 1000)})
-        except Exception as exc:
-            with LOCK:
-                LATEST.update({"last_gpu_push_ok": False, "last_gpu_push_message": str(exc)[:200]})
-    threading.Thread(target=worker, daemon=True).start()
 
 
 def _camera_backend_value(backend: str):
@@ -259,6 +316,8 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
     frames = 0
     total_frames = 0
     push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
+    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=0.35)
+    gpu_worker.start()
     while True:
         ok, frame = cap.read()
         now = time.time()
@@ -275,19 +334,17 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
             last = now
         else:
             fps = LATEST.get("fps", 0.0)
-        jpg_for_push = None
         push_ok = bool(LATEST.get("last_gpu_push_ok", False))
         push_message = str(LATEST.get("last_gpu_push_message", ""))
         if gpu_ingest_url and now - last_push >= push_interval:
             last_push = now
             ok_jpg, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY])
             if ok_jpg:
-                jpg_for_push = bytes(buf)
                 payload = {
                     "camera_id": camera_id,
                     "frame_id": f"{node_id}-{total_frames}",
                     "source_node_id": node_id,
-                    "jpeg_base64": base64.b64encode(jpg_for_push).decode("ascii"),
+                    "jpeg_base64": base64.b64encode(bytes(buf)).decode("ascii"),
                     "metrics": {
                         "width": int(frame.shape[1]),
                         "height": int(frame.shape[0]),
@@ -296,13 +353,7 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
                     },
                     "raw_video_storage_enabled": raw_video_storage_enabled,
                 }
-                try:
-                    result = _post_frame_to_gpu(gpu_ingest_url, gpu_ingest_token, payload)
-                    push_ok = True
-                    push_message = str(result.get("status_text") or result.get("error") or "forwarded")[:200]
-                except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                    push_ok = False
-                    push_message = str(exc)[:200]
+                gpu_worker.submit(payload)
         with LOCK:
             LATEST_FRAME = frame
             LATEST_FRAME_ID = total_frames
@@ -393,6 +444,8 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
     fps = 0.0
     last_push = 0.0
     push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
+    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=0.35)
+    gpu_worker.start()
     while True:
         chunk = proc.stdout.read(65536) if proc.stdout else b""
         if not chunk:
@@ -436,7 +489,7 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                         "metrics": {"width": int(width), "height": int(height), "fps": round(float(fps), 1), "captured_at_epoch_ms": int(now * 1000)},
                         "raw_video_storage_enabled": raw_video_storage_enabled,
                     }
-                    _post_gpu_frame_async(gpu_ingest_url, gpu_ingest_token, payload, timeout=0.35)
+                    gpu_worker.submit(payload)
                 LATEST.update({
                     "ok": True,
                     "message": "streaming",
@@ -583,3 +636,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

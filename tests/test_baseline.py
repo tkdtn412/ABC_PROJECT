@@ -3641,6 +3641,16 @@ def test_camera_sender_exposes_gpu_push_options_without_starting_gpu():
     assert 'GPU push disabled: --gpu-ingest-url not set' in sender
 
 
+def test_camera_sender_gpu_push_uses_latest_frame_worker_not_capture_loop_network():
+    sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
+    assert 'class LatestGpuPushWorker' in sender
+    assert 'queue.Queue(maxsize=1)' in sender
+    assert 'gpu_push_dropped_frames' in sender
+    capture_body = sender.split('def capture_loop(', 1)[1].split('\ndef _read_ffmpeg_stderr', 1)[0]
+    assert '_post_frame_to_gpu(' not in capture_body
+    assert 'gpu_worker.submit(payload)' in capture_body
+
+
 def test_final_video_pipeline_uses_webrtc_as_primary_transport():
     server = load_server_module()
     payload = server.video_pipeline_readiness_payload()
