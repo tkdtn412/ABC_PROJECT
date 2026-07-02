@@ -33,6 +33,11 @@ LATEST = {
     "fps": 0.0,
     "frames": 0,
     "gpu_push_enabled": False,
+    "legacy_jpeg_ingest_enabled": False,
+    "transport": "webrtc",
+    "webrtc_ready": False,
+    "webrtc_room_id": "",
+    "webrtc_signaling_url": "",
     "last_gpu_push_ok": False,
 }
 LATEST_JPEG = None
@@ -314,6 +319,8 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
                 "fps": round(float(fps), 1),
                 "frames": total_frames,
                 "gpu_push_enabled": bool(gpu_ingest_url),
+                "legacy_jpeg_ingest_enabled": bool(gpu_ingest_url),
+                "transport": "mjpeg" if gpu_ingest_url else "webrtc",
                 "last_gpu_push_ok": push_ok,
                 "last_gpu_push_message": push_message,
                 "raw_video_storage_enabled": raw_video_storage_enabled,
@@ -444,6 +451,8 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     "preview_encode_fps": round(float(fps), 1),
                     "frames": previous_total,
                     "gpu_push_enabled": bool(gpu_ingest_url),
+                    "legacy_jpeg_ingest_enabled": bool(gpu_ingest_url),
+                    "transport": "mjpeg" if gpu_ingest_url else "webrtc",
                     "last_gpu_push_ok": bool(LATEST.get("last_gpu_push_ok", False)),
                     "last_gpu_push_message": str(LATEST.get("last_gpu_push_message", "")),
                     "raw_video_storage_enabled": False,
@@ -540,10 +549,19 @@ def main():
     if args.transport == "webrtc" and not args.debug_mjpeg_fallback:
         print("Final transport: WebRTC")
         print("MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set")
+        with LOCK:
+            LATEST.update({
+                "transport": "webrtc",
+                "legacy_jpeg_ingest_enabled": False,
+                "gpu_push_enabled": False,
+                "webrtc_ready": bool(args.webrtc_signaling_url and (args.webrtc_room_id or args.camera_id)),
+                "webrtc_room_id": args.webrtc_room_id or args.camera_id,
+                "webrtc_signaling_url": args.webrtc_signaling_url,
+            })
         if args.webrtc_signaling_url:
             print(f"WebRTC signaling target: {args.webrtc_signaling_url}")
         else:
-            print("WebRTC signaling URL not set: use --webrtc-signaling-url http://GPU:8775/api/webrtc/camera-offer")
+            print("WebRTC signaling URL not set: use --webrtc-signaling-url http://CPU:8001/api/webrtc/signal")
         gpu_ingest_url = ""
     else:
         gpu_ingest_url = args.gpu_ingest_url

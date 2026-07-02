@@ -17,6 +17,7 @@ CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMET
 LATEST_OVERLAY_PACKET_PATH=ROOT/os.getenv('OPS_DASHBOARD_LATEST_OVERLAY_PACKET_PATH','harness/latest_overlay_packet.json')
 NODE_AGENT_COMMANDS_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_COMMANDS_PATH','harness/node_agent_commands.json')
 NODE_AGENT_HEARTBEAT_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_HEARTBEAT_PATH','harness/node_agent_heartbeat.json')
+WEBRTC_SIGNALING_PATH=ROOT/os.getenv('OPS_DASHBOARD_WEBRTC_SIGNALING_PATH','harness/webrtc_signaling_messages.json')
 NODE_AGENT_ALLOWED_COMMANDS={'start_sender','stop_sender','restart_sender','status_check','set_gpu_ingest_url','check_sender_update','download_sender_update','apply_sender_update','rollback_sender'}
 
 def load_local_env_for_server():
@@ -1065,6 +1066,8 @@ def video_pipeline_readiness_payload():
         'transport_primary':'webrtc',
         'debug_fallback':'mjpeg',
         'debug_fallback_enabled_by_default':False,
+        'legacy_jpeg_ingest_enabled':False,
+        'websocket_or_polling_signaling_ready':True,
         'flow':['camera_notebook_sender_webrtc','gpu_webrtc_overlay_processor','cpu_dashboard_webrtc_overlay_view'],
         'required_runtime_env':[{'name':name,'present':bool(os.getenv(name))} for name in required],
         'optional_runtime_env':[{'name':name,'present':bool(os.getenv(name))} for name in optional],
@@ -1076,15 +1079,84 @@ def video_pipeline_readiness_payload():
         'writes_product_db':False,
         'latest_overlay':latest_overlay_payload(),
         'latest_webrtc_session':latest_webrtc_overlay_session_payload(),
+        'webrtc_signal_post_endpoint':'/api/webrtc/signal',
+        'webrtc_signal_poll_endpoint':'/api/webrtc/poll?room_id=1&role=gpu_worker',
         'download_sender_path':'/downloads/camera-sender.py',
         'gpu_worker_script':'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py',
         'camera_to_gpu_endpoint':'/api/webrtc/camera-offer',
         'gpu_to_cpu_endpoint':'/api/pipeline/webrtc-overlay-session',
+        'gpu_to_dashboard_endpoint':'/api/webrtc/dashboard-offer',
         'legacy_jpeg_ingest_endpoint':'/api/gpu/frame',
         'allowed_current_behavior':'webrtc_final_structure_ready_no_gpu_server_start_no_camera_open',
         'next_required_step':'open_gpu_server_then_run_webrtc_signaling_and_real_camera_sender',
         'updated_at_kst':kst_now(),
     }
+
+def load_webrtc_signaling_messages():
+    if not WEBRTC_SIGNALING_PATH.exists():
+        return {'resource':'webrtc-signaling-messages','items':[],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    try:
+        data=json.loads(WEBRTC_SIGNALING_PATH.read_text())
+        data.setdefault('resource','webrtc-signaling-messages')
+        data.setdefault('items',[])
+        data.setdefault('raw_video_storage_enabled',False)
+        return data
+    except Exception as exc:
+        return {'resource':'webrtc-signaling-messages','items':[],'error':str(exc),'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+
+def save_webrtc_signaling_messages(data):
+    WEBRTC_SIGNALING_PATH.parent.mkdir(parents=True, exist_ok=True)
+    data['updated_at_kst']=kst_now()
+    data['raw_video_storage_enabled']=False
+    WEBRTC_SIGNALING_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+
+def accept_webrtc_signal(params):
+    room_id=str(params.get('room_id') or params.get('camera_id') or '').strip()[:120]
+    role=str(params.get('role') or '').strip()[:80]
+    message_type=str(params.get('message_type') or params.get('type') or '').strip()[:80]
+    allowed_roles={'camera_sender','gpu_worker','dashboard_viewer'}
+    allowed_types={'offer','answer','candidate','status','bye'}
+    if not room_id or role not in allowed_roles or message_type not in allowed_types:
+        return {'accepted':False,'error':'invalid_webrtc_signal_fields','allowed_roles':sorted(allowed_roles),'allowed_message_types':sorted(allowed_types),'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    item={
+        'id':str(uuid.uuid4()),
+        'room_id':room_id,
+        'role':role,
+        'message_type':message_type,
+        'sdp':str(params.get('sdp') or '')[:200000],
+        'candidate':params.get('candidate') if isinstance(params.get('candidate'),dict) else None,
+        'target_role':str(params.get('target_role') or '')[:80],
+        'created_at_kst':kst_now(),
+        'raw_video_storage_enabled':False,
+    }
+    data=load_webrtc_signaling_messages()
+    data['items']=[item]+[x for x in data.get('items',[]) if isinstance(x,dict)][:199]
+    save_webrtc_signaling_messages(data)
+    return {'accepted':True,'resource':'webrtc-signal','signal':item,'raw_video_storage_enabled':False,'updated_at_kst':item['created_at_kst']}
+
+def poll_webrtc_signal(query):
+    room_id=str(query.get('room_id') or query.get('camera_id') or '').strip()[:120]
+    role=str(query.get('role') or '').strip()[:80]
+    since_id=str(query.get('since_id') or '').strip()
+    data=load_webrtc_signaling_messages()
+    messages=[]
+    seen_since=not bool(since_id)
+    for item in reversed([x for x in data.get('items',[]) if isinstance(x,dict)]):
+        if item.get('id')==since_id:
+            seen_since=True
+            continue
+        if not seen_since:
+            continue
+        if room_id and item.get('room_id')!=room_id:
+            continue
+        if role and item.get('role')==role:
+            continue
+        target=item.get('target_role') or ''
+        if target and role and target!=role:
+            continue
+        messages.append(item)
+    return {'resource':'webrtc-signal-poll','room_id':room_id,'role':role,'has_messages':bool(messages),'messages':messages[-20:],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+
 
 def _overlay_packet_error(field, message):
     return {'field':field,'message':message}
@@ -3009,6 +3081,21 @@ def camera_sender_download_body():
     sender_path=ROOT/'tools/camera_sender/abc_camera_sender.py'
     return sender_path.read_text()
 
+def camera_sender_update_manifest_payload():
+    body=camera_sender_download_body().encode('utf-8')
+    return {
+        'resource':'camera-sender-update-manifest',
+        'filename':'abc_camera_sender.py',
+        'download_url':'/downloads/node-agent/camera-sender.py',
+        'sha256':hashlib.sha256(body).hexdigest(),
+        'bytes':len(body),
+        'transport_primary':'webrtc',
+        'legacy_jpeg_ingest_enabled':False,
+        'raw_video_storage_enabled':False,
+        'updated_at_kst':kst_now(),
+    }
+
+
 def operator_form(section):
     spec=OPERATOR_FEATURES[section]
     if section=='cctv':
@@ -3455,6 +3542,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/health'):
             self.send_json({'ok':True,'service':'abc_ops_dashboard','updated_at_kst':kst_now(),'raw_video_storage_enabled':False}); return
+        if self.path.startswith('/api/node-agent/camera-sender-update-manifest'):
+            self.send_json(camera_sender_update_manifest_payload()); return
+        if urlparse(self.path).path=='/downloads/node-agent/camera-sender.py':
+            body=camera_sender_download_body().encode()
+            self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
         if self.path.startswith('/api/status'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(ops_status_payload()); return
@@ -3480,6 +3572,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(load_node_agent_heartbeat()); return
         if self.path.startswith('/api/node-agent/status'):
             self.send_json(node_agent_status_payload()); return
+        if self.path.startswith('/api/webrtc/poll'):
+            parsed_url=urlparse(self.path)
+            query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
+            self.send_json(poll_webrtc_signal(query)); return
+        if self.path.startswith('/api/webrtc/messages'):
+            self.send_json(load_webrtc_signaling_messages()); return
         if self.path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)
@@ -3542,6 +3640,14 @@ class Handler(BaseHTTPRequestHandler):
             provided_token=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
             result=accept_webrtc_overlay_session(params, provided_token=provided_token)
             self.send_json(result,200 if result.get('accepted') else 403 if result.get('errors',[{}])[0].get('field')=='authorization' else 503 if result.get('needs_user_action') else 400); return
+        if parsed_path=='/api/webrtc/signal':
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
+            result=accept_webrtc_signal(params)
+            self.send_json(result,200 if result.get('accepted') else 400); return
         if parsed_path=='/api/camera-sender/telemetry':
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
             try:

@@ -46,6 +46,62 @@ def load_slack_gateway_module():
                 sys.modules[name] = old_module
 
 
+def test_final_webrtc_preflight_uses_cpu_signaling_and_blocks_legacy_mjpeg():
+    server = load_server_module()
+    payload = server.video_pipeline_readiness_payload()
+    assert payload['transport_primary'] == 'webrtc'
+    assert payload['debug_fallback_enabled_by_default'] is False
+    assert payload['camera_to_gpu_endpoint'] == '/api/webrtc/camera-offer'
+    assert payload['gpu_to_dashboard_endpoint'] == '/api/webrtc/dashboard-offer'
+    assert payload['legacy_jpeg_ingest_endpoint'] == '/api/gpu/frame'
+    assert payload['legacy_jpeg_ingest_enabled'] is False
+    assert payload['websocket_or_polling_signaling_ready'] is True
+    assert payload['gpu_server_started'] is False
+    assert payload['raw_video_storage_enabled'] is False
+
+
+def test_cpu_webrtc_signaling_broker_round_trip_without_video_storage(tmp_path):
+    server = load_server_module()
+    old_path = server.WEBRTC_SIGNALING_PATH
+    server.WEBRTC_SIGNALING_PATH = tmp_path / 'webrtc_signaling_messages.json'
+    room_id = '1'
+    try:
+        camera_offer = server.accept_webrtc_signal({
+            'room_id': room_id,
+            'role': 'camera_sender',
+            'message_type': 'offer',
+            'sdp': 'v=0 webrtc camera offer',
+        })
+        assert camera_offer['accepted'] is True
+        assert camera_offer['raw_video_storage_enabled'] is False
+        gpu_poll = server.poll_webrtc_signal({'room_id': room_id, 'role': 'gpu_worker'})
+        assert gpu_poll['has_messages'] is True
+        assert gpu_poll['messages'][0]['role'] == 'camera_sender'
+        assert gpu_poll['messages'][0]['message_type'] == 'offer'
+        gpu_answer = server.accept_webrtc_signal({
+            'room_id': room_id,
+            'role': 'gpu_worker',
+            'message_type': 'answer',
+            'sdp': 'v=0 webrtc gpu answer',
+        })
+        assert gpu_answer['accepted'] is True
+        camera_poll = server.poll_webrtc_signal({'room_id': room_id, 'role': 'camera_sender'})
+        assert camera_poll['has_messages'] is True
+        assert camera_poll['messages'][0]['role'] == 'gpu_worker'
+    finally:
+        server.WEBRTC_SIGNALING_PATH = old_path
+
+
+def test_downloaded_sender_defaults_to_webrtc_and_no_direct_dashboard_mjpeg():
+    server = load_server_module()
+    body = server.camera_sender_download_body()
+    assert '--transport' in body
+    assert 'default="webrtc"' in body
+    assert 'MJPEG debug fallback disabled unless --debug-mjpeg-fallback is set' in body
+    assert 'legacy_jpeg_ingest_enabled' in body
+    assert 'source_ref example: webrtc://' in body
+
+
 def test_operator_dashboard_does_not_bypass_gpu_with_direct_sender_mjpeg():
     server = load_server_module()
     html = server.operator_dashboard_page({'display_name': '검증', 'role': 'supervisor'})
