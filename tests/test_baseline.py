@@ -211,8 +211,8 @@ def test_camera_sender_derives_cpu_frame_relay_from_camera_offer_url():
 def test_camera_sender_analysis_upload_reports_analysis_coordinate_metrics():
     body = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
     assert 'analysis_jpg, analysis_actual_width, analysis_actual_height' in body
-    assert '"width": int(analysis_actual_width)' in body
-    assert '"height": int(analysis_actual_height)' in body
+    assert '"fps": round(float(fps), 1)' in body
+    assert '"video_fps": round(float(fps), 1)' in body
     assert '"source_width": int(width)' in body
     assert '"source_height": int(height)' in body
     assert '"analysis_fps": round(float(push_fps or 0), 1)' in body

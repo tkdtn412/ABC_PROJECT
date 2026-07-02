@@ -523,7 +523,7 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                         "frame_id": f"{node_id}-{previous_total}",
                         "source_node_id": node_id,
                         "jpeg_base64": base64.b64encode(analysis_jpg).decode("ascii"),
-                        "metrics": {"width": int(analysis_actual_width), "height": int(analysis_actual_height), "source_width": int(width), "source_height": int(height), "video_fps": round(float(fps), 1), "analysis_fps": round(float(push_fps or 0), 1), "push_fps": round(float(push_fps or 0), 1), "captured_at_epoch_ms": int(now * 1000), "analysis_upload_width": int(analysis_actual_width), "analysis_upload_height": int(analysis_actual_height), "analysis_upload_jpeg_bytes": len(analysis_jpg)},
+                        "metrics": {"width": int(analysis_actual_width), "height": int(analysis_actual_height), "source_width": int(width), "source_height": int(height), "fps": round(float(fps), 1), "video_fps": round(float(fps), 1), "analysis_fps": round(float(push_fps or 0), 1), "push_fps": round(float(push_fps or 0), 1), "captured_at_epoch_ms": int(now * 1000), "analysis_upload_width": int(analysis_actual_width), "analysis_upload_height": int(analysis_actual_height), "analysis_upload_jpeg_bytes": len(analysis_jpg)}, 
                         "raw_video_storage_enabled": raw_video_storage_enabled,
                     }
                 LATEST.update({
