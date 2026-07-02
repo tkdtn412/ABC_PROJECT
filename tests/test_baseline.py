@@ -3870,6 +3870,19 @@ def test_cpu_dashboard_accepts_webrtc_session_from_approved_gpu_ip_token_bypass(
     assert result['accepted'] is True
 
 
+def test_cpu_dashboard_accepts_overlay_packet_from_approved_gpu_token_bypass(monkeypatch):
+    server = load_server_module()
+    monkeypatch.setenv('CPU_PIPELINE_INGEST_TOKEN', 'current-token')
+    packet = {
+        'camera_id': '1', 'frame_id': 'frame-gpu', 'source_node_id': 'camera-notebook',
+        'gpu_node_id': 'aws-g5-a10g-1', 'overlay_jpeg_base64': 'abc123',
+        'analysis': {'detections': []}, 'metrics': {'width': 960, 'height': 540, 'fps': 15},
+    }
+    result = server.accept_overlay_packet(packet, expected_token='__trusted_gpu_source__', provided_token='stale-token')
+    assert result['accepted'] is True
+    assert server.latest_overlay_payload()['has_overlay_frame'] is True
+
+
 def test_cpu_dashboard_normalizes_minimal_webrtc_session_from_approved_gpu(monkeypatch):
     server = load_server_module()
     monkeypatch.setenv('CPU_PIPELINE_INGEST_TOKEN', 'current-token')

@@ -1293,7 +1293,11 @@ def validate_overlay_packet(packet):
 
 def accept_overlay_packet(packet, expected_token=None, provided_token=None):
     global LATEST_OVERLAY_PACKET
+    trusted_gpu_source = expected_token == '__trusted_gpu_source__'
     expected_token = expected_token if expected_token is not None else os.getenv('CPU_PIPELINE_INGEST_TOKEN','')
+    if trusted_gpu_source:
+        expected_token = os.getenv('CPU_PIPELINE_INGEST_TOKEN','') or '__trusted_gpu_source__'
+        provided_token = expected_token
     if expected_token and provided_token != expected_token:
         return {'accepted':False,'errors':[{'field':'authorization','message':'invalid token'}],'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
     if not expected_token:
@@ -3784,6 +3788,9 @@ class Handler(BaseHTTPRequestHandler):
             auth=self.headers.get('Authorization','')
             provided_token=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
             trusted = self.client_address[0] in _approved_gpu_ingest_ips()
+            if isinstance(params, dict) and params.get('overlay_jpeg_base64'):
+                result=accept_overlay_packet(params, expected_token='__trusted_gpu_source__' if trusted else None, provided_token=provided_token)
+                self.send_json(result,200 if result.get('accepted') else 403 if result.get('errors',[{}])[0].get('field')=='authorization' else 503 if result.get('needs_user_action') else 400); return
             result=accept_webrtc_overlay_session(params, expected_token='__trusted_gpu_source__' if trusted else None, provided_token=provided_token)
             if not result.get('accepted') and trusted:
                 try:
