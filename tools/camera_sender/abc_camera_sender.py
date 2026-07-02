@@ -20,8 +20,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
     import cv2
+    import numpy as np
 except ImportError:  # pragma: no cover - user-facing runtime message
     cv2 = None
+    np = None
 
 raw_video_storage_enabled = False
 LATEST = {
@@ -402,7 +404,24 @@ def _read_ffmpeg_stderr(proc):
         print(f"ffmpeg stderr reader stopped: {exc}", flush=True)
 
 
-def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False, gpu_ingest_url: str = "", gpu_ingest_token: str = "", push_fps: float = 15.0):
+def _prepare_analysis_jpeg(jpg: bytes, width: int, analysis_width: int, quality: int) -> bytes:
+    """Downscale only the GPU analysis upload; local preview keeps the camera JPEG."""
+    if analysis_width <= 0 or width <= analysis_width or cv2 is None or np is None:
+        return jpg
+    try:
+        arr = np.frombuffer(jpg, dtype=np.uint8)
+        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if frame is None:
+            return jpg
+        scale = float(analysis_width) / float(frame.shape[1])
+        resized = cv2.resize(frame, (int(analysis_width), max(1, int(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode(".jpg", resized, [int(cv2.IMWRITE_JPEG_QUALITY), max(35, min(95, int(quality)))])
+        return bytes(buf) if ok else jpg
+    except Exception:
+        return jpg
+
+
+def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False, gpu_ingest_url: str = "", gpu_ingest_token: str = "", push_fps: float = 15.0, analysis_width: int = 960, analysis_jpeg_quality: int = 65):
     global LATEST_JPEG
     device = ffmpeg_device or camera_label or "HD Pro Webcam C920"
     binary = shutil.which(ffmpeg_bin) or ffmpeg_bin
@@ -496,12 +515,13 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     or (now - last_push >= push_interval * 2)
                 ):
                     last_push = now
+                    analysis_jpg = _prepare_analysis_jpeg(jpg, int(width), int(analysis_width), int(analysis_jpeg_quality))
                     payload = {
                         "camera_id": camera_id,
                         "frame_id": f"{node_id}-{previous_total}",
                         "source_node_id": node_id,
-                        "jpeg_base64": base64.b64encode(jpg).decode("ascii"),
-                        "metrics": {"width": int(width), "height": int(height), "fps": round(float(fps), 1), "captured_at_epoch_ms": int(now * 1000)},
+                        "jpeg_base64": base64.b64encode(analysis_jpg).decode("ascii"),
+                        "metrics": {"width": int(width), "height": int(height), "fps": round(float(fps), 1), "captured_at_epoch_ms": int(now * 1000), "analysis_upload_width": int(analysis_width), "analysis_upload_jpeg_bytes": len(analysis_jpg)},
                         "raw_video_storage_enabled": raw_video_storage_enabled,
                     }
                 LATEST.update({
@@ -600,6 +620,8 @@ def main():
     ap.add_argument("--node-id", default="camera-notebook", help="camera notebook node id")
     ap.add_argument("--camera-id", default="operator-camera", help="operator CCTV/camera id")
     ap.add_argument("--push-fps", type=float, default=15.0, help="frame push rate to GPU ingest endpoint")
+    ap.add_argument("--analysis-width", type=int, default=960, help="downscale GPU analysis upload width; local preview remains full size")
+    ap.add_argument("--analysis-jpeg-quality", type=int, default=65, help="JPEG quality for GPU analysis upload")
     args = ap.parse_args()
     global PREVIEW_INTERVAL_SECONDS
     PREVIEW_INTERVAL_SECONDS = 1.0 / max(float(args.preview_fps or 30.0), 1.0)
@@ -646,7 +668,7 @@ def main():
                 "gpu_push_enabled": bool(gpu_ingest_url),
             })
     if args.capture_engine == "ffmpeg":
-        threading.Thread(target=ffmpeg_capture_loop, args=(args.width, args.height, args.camera_fps, args.camera_label, args.camera_id, args.node_id, args.ffmpeg_bin, args.ffmpeg_device, False, gpu_ingest_url, args.gpu_ingest_token, args.push_fps), daemon=True).start()
+        threading.Thread(target=ffmpeg_capture_loop, args=(args.width, args.height, args.camera_fps, args.camera_label, args.camera_id, args.node_id, args.ffmpeg_bin, args.ffmpeg_device, False, gpu_ingest_url, args.gpu_ingest_token, args.push_fps, args.analysis_width, args.analysis_jpeg_quality), daemon=True).start()
     else:
         threading.Thread(target=capture_loop, args=(args.camera, args.width, args.height, gpu_ingest_url, args.gpu_ingest_token, args.node_id, args.camera_id, args.push_fps, args.camera_label, args.camera_backend, args.camera_fps, args.jpeg_quality), daemon=True).start()
     if args.telemetry_url:

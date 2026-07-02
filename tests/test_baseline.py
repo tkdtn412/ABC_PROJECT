@@ -216,13 +216,43 @@ def test_operator_dashboard_does_not_bypass_gpu_with_direct_sender_mjpeg():
     assert 'GPU 분석 결과 대기' in html
 
 
-def test_operator_dashboard_polls_overlay_faster_than_one_fps_and_shows_analysis_status():
+def test_operator_dashboard_streams_overlay_video_and_shows_analysis_status():
     server = load_server_module()
     html = server.operator_dashboard_page({'display_name': '검증', 'role': 'supervisor'})
-    assert 'const dashboardOverlayPollMs=200' in html
+    assert '/stream/dashboard-overlay.mjpg' in html
+    assert 'data-streaming-overlay="mjpeg"' in html
+    assert 'const targetVideoFps=25, targetAnalysisFps=15' in html
+    assert 'liveFrameTelemetry' in html
     assert 'setInterval(tick, 1000)' not in html
     assert 'model_status' in html
     assert "감지 '+String(dets.length)+'건" in html
+
+
+def test_overlay_stream_decodes_latest_overlay_frame(tmp_path):
+    server = load_server_module()
+    old_path = server.LATEST_OVERLAY_PACKET_PATH
+    old_latest = server.LATEST_OVERLAY_PACKET
+    try:
+        server.LATEST_OVERLAY_PACKET = None
+        server.LATEST_OVERLAY_PACKET_PATH = tmp_path / 'latest_overlay_packet.json'
+        server.LATEST_OVERLAY_PACKET_PATH.write_text(json.dumps({
+            'camera_id': '1',
+            'frame_id': 'frame-stream',
+            'source_node_id': 'notebook-a',
+            'gpu_node_id': 'gpu-a',
+            'overlay_jpeg_base64': 'YWJjMTIz',
+            'analysis': {'detections': [], 'model_status': 'ready'},
+            'metrics': {'width': 960, 'height': 540, 'fps': 16, 'video_fps': 26, 'analysis_fps': 16},
+            'accepted_at_kst': server.kst_now(),
+            'raw_video_storage_enabled': False,
+        }), encoding='utf-8')
+        data, payload = server.latest_overlay_frame_for_stream('1')
+        assert data == b'abc123'
+        assert payload['has_overlay_frame'] is True
+        assert server.latest_overlay_frame_for_stream('2')[0] is None
+    finally:
+        server.LATEST_OVERLAY_PACKET_PATH = old_path
+        server.LATEST_OVERLAY_PACKET = old_latest
 
 
 def test_stale_overlay_is_not_reported_as_live_frame(tmp_path):

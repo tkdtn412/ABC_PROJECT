@@ -2,7 +2,7 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import argparse, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, uuid, urllib.request, urllib.parse, urllib.error
+import argparse, base64, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, time, uuid, urllib.request, urllib.parse, urllib.error
 ROOT=Path(__file__).resolve().parents[2]
 DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
 PRODUCT_DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_PRODUCT_DB_PATH','data/product.db')
@@ -1357,6 +1357,25 @@ def target_frame_policy():
         'raw_video_storage_enabled': False,
     }
 
+
+
+def latest_overlay_frame_for_stream(camera_id=''):
+    payload=latest_overlay_payload()
+    frame=payload.get('latest') or {}
+    if not payload.get('has_overlay_frame') or not isinstance(frame, dict):
+        return None, payload
+    if camera_id and str(frame.get('camera_id') or '') != str(camera_id):
+        return None, payload
+    encoded=str(frame.get('overlay_jpeg_base64') or '')
+    if not encoded:
+        return None, payload
+    try:
+        data=base64.b64decode(encoded, validate=False)
+    except Exception:
+        return None, payload
+    if not data:
+        return None, payload
+    return data, payload
 
 def latest_overlay_payload():
     latest=LATEST_OVERLAY_PACKET
@@ -3538,19 +3557,62 @@ def operator_dashboard_page(user, selected_camera_id=''):
     action_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(a.get('updated_at_kst','')), html.escape(a.get('title','')), html.escape(a.get('operator_note','')), html.escape(status_label(a.get('status')))) for a in actions[:5]) or '<tr><td colspan="4"><div class="empty-state">운영자 조치 로그 없음</div></td></tr>'
     selected_overlay_id=item_camera_id(selected) if selected else ''
     policy=target_frame_policy()
-    live_overlay_card='''<article class="card live-video-card"><h2>실시간 영상</h2><div class="video-box live-video-large" onclick="openVideoModal()" title="영상을 클릭하면 크게 봅니다" style="height:560px;background:#020617;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in"><img id="liveLocalVideo" class="live-video-img" alt="" data-gpu-overlay-only="true" style="width:100%;height:100%;object-fit:contain;border-radius:12px;color:transparent;font-size:0"><div id="detectionLayer" style="position:absolute;inset:0;pointer-events:none"></div><div id="gpuOverlayPlaceholder" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#e5e7eb;font-weight:900;background:rgba(2,6,23,.86);text-align:center;padding:24px;line-height:1.55"><div><div id="gpuOverlayPlaceholderTitle">GPU 분석 결과 대기</div><small id="videoPipelineStatus" style="display:block;margin-top:10px;color:#cbd5e1;font-weight:700">상태 확인 중</small></div></div></div><div id="videoModal" style="display:none;position:fixed;z-index:9999;inset:0;background:rgba(2,6,23,.92);align-items:center;justify-content:center;padding:28px" onclick="closeVideoModal(event)"><button type="button" onclick="closeVideoModal(event)" style="position:absolute;top:18px;right:22px;border:0;border-radius:999px;background:white;color:#0f172a;font-weight:900;padding:10px 16px;cursor:pointer">닫기</button><div class="modal-dashboard-shell"><div class="modal-video-frame" style="position:relative"><img id="modalLiveVideo" alt="" data-gpu-overlay-only="true" style="width:100%;height:100%;object-fit:contain;color:transparent;font-size:0"><div id="modalDetectionLayer" style="position:absolute;inset:0;pointer-events:none"></div></div><aside class="modal-event-panel"><h2>이벤트 처리</h2><p class="notice">현재 확대 영상 위치 기준으로 조치합니다.</p><div class="modal-event-actions"><button type="button">관할 신고</button><button type="button">긴급 출동</button><button type="button">오탐 처리</button><button type="button">해결 완료</button></div><form method="post" action="/api/operator/action-logs"><input type="hidden" name="action_type" value="dashboard_modal"><input type="hidden" name="title" value="확대 영상 이벤트 처리"><label>조치 메모<textarea name="operator_note" placeholder="처리 내용 입력"></textarea></label><button class="modal-save" type="submit">처리 기록 저장</button></form></aside></div></div><script>
+    live_overlay_card='''<article class="card live-video-card"><h2>실시간 영상</h2><div class="video-box live-video-large" onclick="openVideoModal()" title="영상을 클릭하면 크게 봅니다" style="height:560px;background:#020617;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in"><img id="liveLocalVideo" class="live-video-img" alt="" data-gpu-overlay-only="true" data-streaming-overlay="mjpeg" style="width:100%;height:100%;object-fit:contain;border-radius:12px;color:transparent;font-size:0"><div id="detectionLayer" style="position:absolute;inset:0;pointer-events:none"></div><div id="gpuOverlayPlaceholder" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#e5e7eb;font-weight:900;background:rgba(2,6,23,.86);text-align:center;padding:24px;line-height:1.55"><div><div id="gpuOverlayPlaceholderTitle">GPU 분석 결과 대기</div><small id="videoPipelineStatus" style="display:block;margin-top:10px;color:#cbd5e1;font-weight:700">상태 확인 중</small></div></div><div id="liveFrameTelemetry" style="position:absolute;left:12px;bottom:12px;background:rgba(15,23,42,.78);color:#e5f2ff;border:1px solid rgba(148,163,184,.45);border-radius:12px;padding:8px 10px;font-weight:900;font-size:12px;line-height:1.45">영상 --fps · 분석 --fps</div></div><div id="videoModal" style="display:none;position:fixed;z-index:9999;inset:0;background:rgba(2,6,23,.92);align-items:center;justify-content:center;padding:28px" onclick="closeVideoModal(event)"><button type="button" onclick="closeVideoModal(event)" style="position:absolute;top:18px;right:22px;border:0;border-radius:999px;background:white;color:#0f172a;font-weight:900;padding:10px 16px;cursor:pointer">닫기</button><div class="modal-dashboard-shell"><div class="modal-video-frame" style="position:relative"><img id="modalLiveVideo" alt="" data-gpu-overlay-only="true" style="width:100%;height:100%;object-fit:contain;color:transparent;font-size:0"><div id="modalDetectionLayer" style="position:absolute;inset:0;pointer-events:none"></div></div><aside class="modal-event-panel"><h2>이벤트 처리</h2><p class="notice">현재 확대 영상 위치 기준으로 조치합니다.</p><div class="modal-event-actions"><button type="button">관할 신고</button><button type="button">긴급 출동</button><button type="button">오탐 처리</button><button type="button">해결 완료</button></div><form method="post" action="/api/operator/action-logs"><input type="hidden" name="action_type" value="dashboard_modal"><input type="hidden" name="title" value="확대 영상 이벤트 처리"><label>조치 메모<textarea name="operator_note" placeholder="처리 내용 입력"></textarea></label><button class="modal-save" type="submit">처리 기록 저장</button></form></aside></div></div><script>
 (function(){
  let selectedCameraId=__SELECTED_CAMERA_ID__;
  const videoBox=document.getElementById('liveVideoBox'); const video=document.getElementById('liveLocalVideo'); const layer=document.getElementById('detectionLayer'); const modalLayer=document.getElementById('modalDetectionLayer'); const modal=document.getElementById('videoModal');
  window.openVideoModal=function(){ if(modal) modal.style.display='flex'; };
  window.closeVideoModal=function(e){ if(e) e.stopPropagation(); if(modal) modal.style.display='none'; };
+ const targetVideoFps=25, targetAnalysisFps=15;
+ let streamUrl='', lastFrameId='', analysisFrameTimes=[], statusPollBusy=false;
+ function setStream(cameraId){
+   const next='/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(cameraId||'')+'&fps=30&ts='+Date.now();
+   if(next===streamUrl) return;
+   streamUrl=next;
+   if(video) video.src=next;
+   const mv=document.getElementById('modalLiveVideo'); if(mv) mv.src=next;
+ }
+ function rememberAnalysisFrame(frameId){
+   if(!frameId || frameId===lastFrameId) return;
+   lastFrameId=frameId;
+   const now=performance.now(); analysisFrameTimes.push(now);
+   analysisFrameTimes=analysisFrameTimes.filter(t=>now-t<=3000);
+ }
+ function measuredAnalysisFps(){
+   if(analysisFrameTimes.length<2) return 0;
+   return (analysisFrameTimes.length-1)*1000/(analysisFrameTimes[analysisFrameTimes.length-1]-analysisFrameTimes[0]);
+ }
+ function updateFrameTelemetry(videoFps, analysisFps, m){
+   const el=document.getElementById('liveFrameTelemetry'); if(!el) return;
+   const vf=Number(videoFps||0), af=Number(analysisFps||0);
+   const vOk=vf>=targetVideoFps, aOk=af>=targetAnalysisFps;
+   el.textContent='영상 '+(vf?Math.round(vf*10)/10:'--')+'fps '+(vOk?'통과':'대기')+' · 분석 '+(af?Math.round(af*10)/10:'--')+'fps '+(aOk?'통과':'대기')+' · 목표 25/15';
+   el.style.borderColor=(vOk&&aOk)?'rgba(34,197,94,.9)':'rgba(245,158,11,.9)';
+ }
+ async function pollOverlayStatus(){
+   if(statusPollBusy) return; statusPollBusy=true;
+   try{
+     const r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});
+     const p=await r.json();
+     const frame=p['la'+'tes'+'t']||{};
+     if(p.has_overlay_frame && selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ showPlaceholder('선택 CCTV 영상 대기','수신 camera_id '+String(frame.camera_id||'없음')+' / 선택 '+String(selectedCameraId)); return; }
+     if(p.has_overlay_frame){
+       setStream(selectedCameraId);
+       const ph=document.getElementById('gpuOverlayPlaceholder'); if(ph) ph.style.display='none';
+       const dets=((frame.analysis||{}).detections||[]); const m=frame.metrics||{}; rememberAnalysisFrame(String(frame.frame_id||'')); renderBoxes(layer, video, dets, m); renderBoxes(modalLayer, document.getElementById('modalLiveVideo'), dets, m);
+       const analysisFps=Math.max(measuredAnalysisFps(), Number(m.analysis_fps||m.fps||0)); updateFrameTelemetry(Number(m.video_fps||m.input_fps||m.fps||0), analysisFps, m);
+       const status=document.getElementById('videoPipelineStatus'); if(status){ status.textContent='MJPEG 스트림 표시 중 · overlay '+String(Math.round(Number(p.overlay_age_seconds||0)*10)/10)+'초 전 · 입력 '+String(m.fps||'?')+'fps · 감지 '+String(dets.length)+'건 · '+String((frame.analysis||{}).model_status||'model_status 없음'); }
+     } else { showPlaceholder('GPU 분석 결과 대기', await explainWaiting()); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
+   } catch(e){ showPlaceholder('영상 상태 확인 오류','대시보드가 분석 상태 API를 읽지 못했습니다'); }
+   finally{ statusPollBusy=false; }
+ }
  function selectCctv(btn){
    if(!btn) return;
    selectedCameraId=String(btn.dataset.cameraId||'');
    document.querySelectorAll('.cctv-select-btn').forEach(b=>b.classList.remove('ok'));
    btn.classList.add('ok');
    history.replaceState(null,'','/operator/dashboard?camera_id='+encodeURIComponent(selectedCameraId));
-   tick();
+   setStream(selectedCameraId); pollOverlayStatus();
  }
  document.addEventListener('click', function(e){ const btn=e.target.closest('.cctv-select-btn,.map-cctv-pick'); if(btn){ e.preventDefault(); const match=document.querySelector('.cctv-select-btn[data-camera-id="'+CSS.escape(String(btn.dataset.cameraId||''))+'"]'); selectCctv(match||btn); }});
  function renderBoxes(targetLayer, img, dets, metrics){
@@ -3574,29 +3636,8 @@ def operator_dashboard_page(user, selected_camera_id=''):
    }catch(e){}
    return 'overlay 입력 대기';
  }
- const dashboardOverlayPollMs=200;
- let overlayPollSeq=0;
- async function tick(){
-   const pollSeq=++overlayPollSeq;
-   try{
-     const r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});
-     const p=await r.json();
-     if(pollSeq!==overlayPollSeq) return;
-     const frame=p['la'+'tes'+'t']||{};
-     if(p.has_overlay_frame && selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ video.removeAttribute('src'); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; showPlaceholder('선택 CCTV 영상 대기','수신 camera_id '+String(frame.camera_id||'없음')+' / 선택 '+String(selectedCameraId)); return; }
-     if(p.has_overlay_frame){
-       const overlaySrc=frame.overlay_jpeg_base64 ? ('data:image/jpeg;base64,'+frame.overlay_jpeg_base64) : '';
-       if(overlaySrc){ video.src=overlaySrc; const modalVideo=document.getElementById('modalLiveVideo'); if(modalVideo) modalVideo.src=overlaySrc; }
-       const ph=document.getElementById('gpuOverlayPlaceholder'); if(ph) ph.style.display='none';
-       const dets=((frame.analysis||{}).detections||[]); const m=frame.metrics||{}; renderBoxes(layer, video, dets, m); renderBoxes(modalLayer, document.getElementById('modalLiveVideo'), dets, m);
-       const status=document.getElementById('videoPipelineStatus');
-       if(status){ status.textContent='overlay 수신 '+String(Math.round(Number(p.overlay_age_seconds||0)*10)/10)+'초 전 · 입력 '+String(m.fps||'?')+'fps · 감지 '+String(dets.length)+'건 · '+String((frame.analysis||{}).model_status||'model_status 없음'); }
-     }
-     else { video.removeAttribute('src'); const modalVideo=document.getElementById('modalLiveVideo'); if(modalVideo) modalVideo.removeAttribute('src'); showPlaceholder('GPU 분석 결과 대기', await explainWaiting()); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
-   } catch(e){ showPlaceholder('영상 상태 확인 오류','대시보드가 분석 상태 API를 읽지 못했습니다'); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
-   finally { setTimeout(tick, dashboardOverlayPollMs); }
- }
- tick();
+ const dashboardOverlayPollMs=1000;
+ setStream(selectedCameraId); pollOverlayStatus(); setInterval(pollOverlayStatus, dashboardOverlayPollMs);
 })();
 </script></article>'''.replace('__SELECTED_CAMERA_ID__', json.dumps(selected_overlay_id))
     event_table_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(e.get('updated_at_kst','')), html.escape(e.get('title','')), html.escape(e.get('address_text') or ''), html.escape(status_label(e.get('status')))) for e in events[:8]) or '<tr><td colspan="4"><div class="empty-state">현재 미처리 이벤트가 없습니다. 정상 감시 중입니다.</div></td></tr>'
@@ -3683,6 +3724,41 @@ def operator_product_section_page(user, section, selected_camera_id=''):
 
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
+    def stream_dashboard_overlay(self):
+        if not self.get_user():
+            self.send_json({'error':'login required'},401); return
+        parsed=urlparse(self.path)
+        query={key:values[0] if values else '' for key,values in parse_qs(parsed.query).items()}
+        camera_id=str(query.get('camera_id') or '').strip()[:120]
+        fps=max(1.0,min(30.0,float(query.get('fps') or 30.0)))
+        interval=1.0/fps
+        boundary='abcroadframe'
+        self.send_response(200)
+        self.send_header('Content-Type','multipart/x-mixed-replace; boundary='+boundary)
+        self.send_header('Cache-Control','no-store, no-cache, must-revalidate')
+        self.send_header('Pragma','no-cache')
+        self.end_headers()
+        last_sent_id=''
+        idle_deadline=time.time()+float(os.getenv('OPS_DASHBOARD_STREAM_MAX_SECONDS','120'))
+        while time.time()<idle_deadline:
+            payload=latest_overlay_payload()
+            frame=payload.get('latest') or {}
+            if payload.get('has_overlay_frame') and (not camera_id or str(frame.get('camera_id') or '')==camera_id):
+                frame_id=str(frame.get('frame_id') or '')
+                data,_=latest_overlay_frame_for_stream(camera_id)
+                if data and frame_id!=last_sent_id:
+                    header=(f'--{boundary}\r\nContent-Type: image/jpeg\r\nX-Frame-Id: {frame_id}\r\nContent-Length: {len(data)}\r\n\r\n').encode('ascii', errors='ignore')
+                    try:
+                        self.wfile.write(header); self.wfile.write(data); self.wfile.write(b'\r\n'); self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
+                    last_sent_id=frame_id
+            time.sleep(interval)
+        try:
+            self.wfile.write(f'--{boundary}--\r\n'.encode('ascii')); self.wfile.flush()
+        except Exception:
+            pass
+
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")
     def get_user(self):
         token=extract_session_token(self.headers.get('Cookie',''))
@@ -3695,6 +3771,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/health'):
             self.send_json({'ok':True,'service':'abc_ops_dashboard','updated_at_kst':kst_now(),'raw_video_storage_enabled':False}); return
+        if self.path.startswith('/stream/dashboard-overlay.mjpg'):
+            self.stream_dashboard_overlay(); return
         if self.path.startswith('/api/node-agent/camera-sender-update-manifest'):
             self.send_json(camera_sender_update_manifest_payload()); return
         if urlparse(self.path).path=='/downloads/node-agent/camera-sender.py':
