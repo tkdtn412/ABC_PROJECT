@@ -136,6 +136,60 @@ def test_stale_overlay_is_not_reported_as_live_frame(tmp_path):
         server.LATEST_OVERLAY_PACKET = old_latest
 
 
+def test_server_comm_channel_exposes_mutual_node_agent_replies(tmp_path):
+    server = load_server_module()
+    old_commands = getattr(server, 'NODE_AGENT_COMMANDS_PATH')
+    old_heartbeat = getattr(server, 'NODE_AGENT_HEARTBEAT_PATH')
+    old_sender = getattr(server, 'CAMERA_SENDER_TELEMETRY_PATH')
+    try:
+        setattr(server, 'NODE_AGENT_COMMANDS_PATH', tmp_path / 'node_agent_commands.json')
+        setattr(server, 'NODE_AGENT_HEARTBEAT_PATH', tmp_path / 'node_agent_heartbeat.json')
+        setattr(server, 'CAMERA_SENDER_TELEMETRY_PATH', tmp_path / 'camera_sender_telemetry.json')
+        getattr(server, 'NODE_AGENT_COMMANDS_PATH').write_text(json.dumps({
+            'resource': 'node-agent-commands',
+            'items': [{
+                'id': 'cmd-1',
+                'node_id': 'laptop-c920-node',
+                'command': 'status_check',
+                'status': 'completed',
+                'created_at_kst': '2026-07-02 10:00:00 KST',
+                'dispatched_at_kst': '2026-07-02 10:00:01 KST',
+                'result_at_kst': '2026-07-02 10:00:03 KST',
+                'result': {'ok': True, 'message': 'ok', 'fps': 29.4, 'last_gpu_push_ok': False},
+                'raw_video_storage_enabled': False,
+            }],
+            'raw_video_storage_enabled': False,
+        }), encoding='utf-8')
+        getattr(server, 'NODE_AGENT_HEARTBEAT_PATH').write_text(json.dumps({
+            'resource': 'node-agent-heartbeat',
+            'received': True,
+            'latest': {'node_id': 'laptop-c920-node', 'agent_ok': True, 'sender_running': True, 'received_at_kst': '2026-07-02 10:00:04 KST', 'raw_video_storage_enabled': False},
+            'raw_video_storage_enabled': False,
+        }), encoding='utf-8')
+        getattr(server, 'CAMERA_SENDER_TELEMETRY_PATH').write_text(json.dumps({
+            'resource': 'camera-sender-telemetry',
+            'received': True,
+            'latest': {'node_id': 'laptop-c920-node', 'camera_id': '1', 'width': 1920, 'height': 1080, 'fps': 29.8, 'frames': 100, 'ok': True, 'message': 'streaming', 'received_at_kst': '2026-07-02 10:00:05 KST', 'raw_video_storage_enabled': False},
+            'raw_video_storage_enabled': False,
+        }), encoding='utf-8')
+        payload = server.server_comm_channel_payload()
+        assert payload['resource'] == 'server-comm-channel'
+        assert payload['viewer_url'] == '/server-comm'
+        labels = [item['label'] for item in payload['timeline']]
+        assert '서버 → Notebook Agent 명령' in labels
+        assert 'Notebook Agent → 서버 heartbeat' in labels
+        assert 'Notebook/Sender → 서버 송출 텔레메트리' in labels
+        assert any(item.get('reply_summary', {}).get('message') == 'ok' for item in payload['timeline'])
+        html = server.server_comm_channel_page({'display_name': '검증', 'role': 'supervisor'})
+        assert '서버간 통신 채널' in html
+        assert '서로간 답변 타임라인' in html
+        assert '원본 영상' in html
+    finally:
+        setattr(server, 'NODE_AGENT_COMMANDS_PATH', old_commands)
+        setattr(server, 'NODE_AGENT_HEARTBEAT_PATH', old_heartbeat)
+        setattr(server, 'CAMERA_SENDER_TELEMETRY_PATH', old_sender)
+
+
 def test_required_files_exist():
     for rel in [
         'README.md',

@@ -207,6 +207,76 @@ def node_agent_status_payload():
     if checks['sender_ok'] and not camera_fps_ok: recommended.append('reduce_sender_resolution_or_camera_load')
     return {'resource':'node-agent-status','updated_at_kst':kst_now(),'agent_heartbeat':latest_hb,'sender_telemetry':latest_sender,'latest_overlay':{'accepted_at_kst':latest_overlay.get('accepted_at_kst'),'age_seconds':overlay_age,'frame_id':latest_overlay.get('frame_id'),'detections':len((latest_overlay.get('analysis') or {}).get('detections') or []),'camera_fps':(latest_overlay.get('metrics') or {}).get('fps')},'ages_seconds':{'agent_heartbeat':hb_age,'sender_telemetry':sender_age,'latest_overlay':overlay_age},'pending_or_running_commands':pending,'recent_commands':latest_cmds,'checks':checks,'recommended_actions':recommended,'raw_video_storage_enabled':False}
 
+def server_comm_channel_payload():
+    """Human-visible server↔notebook communication timeline.
+
+    This is intentionally metadata-only: commands, ACK/result summaries, heartbeat,
+    and sender telemetry. It never stores or exposes raw video bytes.
+    """
+    status=node_agent_status_payload()
+    timeline=[]
+    for cmd in status.get('recent_commands') or []:
+        result=cmd.get('result') or {}
+        timeline.append({
+            'direction':'server_to_notebook',
+            'label':'서버 → Notebook Agent 명령',
+            'at_kst':cmd.get('created_at_kst'),
+            'node_id':cmd.get('node_id'),
+            'message':cmd.get('command'),
+            'status':cmd.get('status'),
+            'dispatched_at_kst':cmd.get('dispatched_at_kst'),
+            'reply_at_kst':cmd.get('result_at_kst'),
+            'reply_summary':{k:result.get(k) for k in ['ok','message','fps','frames','last_gpu_push_ok','last_gpu_push_message','gpu_push_enabled'] if k in result},
+            'raw_video_storage_enabled':False,
+        })
+    hb=status.get('agent_heartbeat') or {}
+    if hb:
+        timeline.append({
+            'direction':'notebook_to_server',
+            'label':'Notebook Agent → 서버 heartbeat',
+            'at_kst':hb.get('received_at_kst'),
+            'node_id':hb.get('node_id'),
+            'message':'agent heartbeat',
+            'status':'fresh' if status.get('checks',{}).get('agent_heartbeat_fresh') else 'stale',
+            'reply_summary':{k:hb.get(k) for k in ['agent_ok','sender_running','last_command_id','last_command_status','agent_version','sender_pid','ffmpeg_pid'] if k in hb},
+            'raw_video_storage_enabled':False,
+        })
+    sender=status.get('sender_telemetry') or {}
+    if sender:
+        timeline.append({
+            'direction':'notebook_to_server',
+            'label':'Notebook/Sender → 서버 송출 텔레메트리',
+            'at_kst':sender.get('received_at_kst'),
+            'node_id':sender.get('node_id'),
+            'message':'camera sender telemetry',
+            'status':'fresh' if status.get('checks',{}).get('sender_telemetry_fresh') else 'stale',
+            'reply_summary':{k:sender.get(k) for k in ['camera_id','width','height','fps','frames','ok','message','last_gpu_push_ok','last_gpu_push_message'] if k in sender},
+            'raw_video_storage_enabled':False,
+        })
+    timeline=[x for x in timeline if x.get('at_kst')]
+    timeline.sort(key=lambda x: x.get('at_kst') or '', reverse=True)
+    return {'resource':'server-comm-channel','title':'서버간 통신 채널','updated_at_kst':kst_now(),'viewer_url':'/server-comm','node_id':(status.get('sender_telemetry') or status.get('agent_heartbeat') or {}).get('node_id','laptop-c920-node'),'checks':status.get('checks',{}),'recommended_actions':status.get('recommended_actions',[]),'timeline':timeline[:30],'raw_video_storage_enabled':False}
+
+def server_comm_channel_page(user):
+    payload=server_comm_channel_payload()
+    rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td><b>{}</b><br><small>{}</small></td><td><pre>{}</pre></td></tr>'.format(
+        html.escape(str(item.get('at_kst') or '시간 정보 없음')),
+        html.escape(str(item.get('label') or '')),
+        html.escape(str(item.get('node_id') or '')),
+        html.escape(str(item.get('message') or '')),
+        html.escape('상태: {} / dispatch: {} / reply: {}'.format(item.get('status') or '-', item.get('dispatched_at_kst') or '-', item.get('reply_at_kst') or '-')),
+        html.escape(json.dumps(item.get('reply_summary') or {}, ensure_ascii=False, indent=2)),
+    ) for item in payload.get('timeline',[])) or '<tr><td colspan="5"><div class="empty-state">아직 표시할 서버간 통신 기록이 없습니다.</div></td></tr>'
+    body='<h1 class="page-title">서버간 통신 채널</h1><div class="empty-state">Manager 서버와 ABC Notebook Agent가 주고받은 명령·ACK·결과·heartbeat를 운영자가 같이 확인하는 화면입니다. 원본 영상은 저장/표시하지 않습니다.</div><section class="summary"><div class="summary-card {}">Agent heartbeat<br><b>{}</b></div><div class="summary-card {}">Sender telemetry<br><b>{}</b></div><div class="summary-card {}">카메라 FPS<br><b>{}</b></div><div class="summary-card {}">GPU push<br><b>{}</b></div></section><section class="card section-gap"><h2>서로간 답변 타임라인</h2><table class="table"><thead><tr><th>시간</th><th>방향</th><th>노드</th><th>명령/메시지</th><th>답변 내용</th></tr></thead><tbody>{}</tbody></table></section><section class="card section-gap"><h2>현재 판정</h2><pre>{}</pre></section>'.format(
+        'ok' if payload['checks'].get('agent_heartbeat_fresh') else 'danger', '정상' if payload['checks'].get('agent_heartbeat_fresh') else 'stale',
+        'ok' if payload['checks'].get('sender_telemetry_fresh') else 'danger', '정상' if payload['checks'].get('sender_telemetry_fresh') else 'stale',
+        'ok' if payload['checks'].get('camera_fps_ok') else 'warn', '통과' if payload['checks'].get('camera_fps_ok') else '미통과',
+        'ok' if payload['checks'].get('gpu_push_ok') else 'warn', '정상' if payload['checks'].get('gpu_push_ok') else '실패/대기',
+        rows,
+        html.escape(json.dumps({'checks':payload.get('checks'), 'recommended_actions':payload.get('recommended_actions'), 'updated_at_kst':payload.get('updated_at_kst')}, ensure_ascii=False, indent=2)),
+    )
+    return operator_shell(user, '서버간 통신 채널', body, 'server-comm')
+
 def dashboard_page(user):
     payload=ops_status_payload(); state=payload['state']; nodes=payload['runtime_nodes']
     last_completed=payload['last_completed'][0] if payload['last_completed'] else {}
@@ -3287,7 +3357,7 @@ body.operator-light{margin:0;background:var(--bg);color:var(--text);font-family:
 '''
 
 def operator_sidebar(active):
-    items=[('dashboard','실시간 관제','/operator/dashboard'),('cctv','CCTV 관리','/operator/cctv-management'),('events','이벤트 조회','/operator/events'),('action-logs','조치 기록','/operator/actions'),('jurisdictions','관할 기관','/operator/jurisdictions'),('reports','보고서','/operator/reports'),('settings','설정','/operator/settings')]
+    items=[('dashboard','실시간 관제','/operator/dashboard'),('cctv','CCTV 관리','/operator/cctv-management'),('events','이벤트 조회','/operator/events'),('action-logs','조치 기록','/operator/actions'),('jurisdictions','관할 기관','/operator/jurisdictions'),('reports','보고서','/operator/reports'),('server-comm','서버 통신','/server-comm'),('settings','설정','/operator/settings')]
     links=''.join('<a class="side-link {}" href="{}"><span class="side-dot">●</span><span class="side-text">{}</span></a>'.format('active' if key==active else '', href, label) for key,label,href in items)
     return '<aside class="sidebar"><button id="sidebarToggle" class="sidebar-toggle" type="button" onclick="toggleSidebar()" aria-label="Operations 메뉴 최소화">☰</button><div class="brand">ABC Road CCTV<br><small>관제 시스템</small></div><div class="side-caption">OPERATIONS</div>{}</aside>'.format(links)
 
@@ -3572,6 +3642,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(load_node_agent_heartbeat()); return
         if self.path.startswith('/api/node-agent/status'):
             self.send_json(node_agent_status_payload()); return
+        if self.path.startswith('/api/server-comm/channel'):
+            self.send_json(server_comm_channel_payload()); return
         if self.path.startswith('/api/webrtc/poll'):
             parsed_url=urlparse(self.path)
             query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
@@ -3613,6 +3685,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id)); return
         if parsed_path=='/operator/product':
             self.send_html(operator_product_menu_page(self.get_user())); return
+        if parsed_path in {'/server-comm','/operator/server-comm'}:
+            self.send_html(server_comm_channel_page(self.get_user())); return
         if parsed_path.startswith('/operator/product/'):
             section=parsed_path.rsplit('/',1)[-1]
             selected_camera_id=(parse_qs(urlparse(self.path).query).get('camera_id') or [''])[0]
