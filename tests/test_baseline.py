@@ -2050,7 +2050,7 @@ def test_login_default_dashboard_goes_straight_to_realtime_control_room():
     body = server.operator_dashboard_page({'display_name': '초기 관리자', 'role': 'supervisor'})
     assert '지도 중심 집중 모드' in body
     assert '실시간 영상' in body
-    assert '객체 분석 오버레이' in body
+    assert '객체 분석 오버레이' not in body
     assert '현재 작업 현황' not in body
     assert '작업 현황' not in body
 
@@ -3388,7 +3388,6 @@ def test_operator_dashboard_uses_planned_control_room_wireframe():
         '실시간 관제',
         '왼쪽 지도',
         '실시간 영상',
-        '객체 분석 오버레이',
         '운영자 조치 로그',
         'control-room-layout',
         'map-pane',
@@ -3396,12 +3395,23 @@ def test_operator_dashboard_uses_planned_control_room_wireframe():
         'live-video-large',
         'videoModal',
         'openVideoModal',
+        'sidebarToggle',
+        'toggleSidebar',
+        'sidebar-collapsed',
+        'transition:grid-template-columns',
+        'modal-dashboard-shell',
+        'modal-event-panel',
+        '이벤트 처리',
+        '관할 신고',
+        '오탐 처리',
+        '해결 완료',
+        '조치 메모',
     ]:
         assert required in body
     for forbidden in [
         'Worker', 'git', 'test', 'harness', 'processor', 'product_db', 'writes_enabled',
         '지도 도구', '선택한 CCTV 상세 패널', '주변 이벤트', 'AI 추천',
-        '현재 영상 미연결', '미연결', '분석 프레임 수신 대기', '분석 중',
+        '현재 영상 미연결', '미연결', '분석 프레임 수신 대기', '분석 중', '객체 분석 오버레이',
         'liveOverlayStatus', 'liveOverlayEmpty',
     ]:
         assert forbidden not in body
@@ -3824,14 +3834,13 @@ def test_operator_dashboard_applies_map_focus_mode_and_target_frame_work():
         'CCTV',
         '이벤트',
         '실시간 영상',
-        '객체 분석 오버레이',
         'live-video-large',
         'videoModal',
         'openVideoModal',
         '실시간 이벤트 목록',
     ]:
         assert required in body
-    for removed in ['지도 도구', '레이어', '교통', '지형', '선택한 CCTV 상세 패널', '목표 프레임', '분석 프레임 수신 대기', '현재 영상 미연결']:
+    for removed in ['지도 도구', '레이어', '교통', '지형', '선택한 CCTV 상세 패널', '목표 프레임', '분석 프레임 수신 대기', '현재 영상 미연결', '객체 분석 오버레이']:
         assert removed not in body
     assert body.index('operatorMap') < body.index('실시간 영상') < body.index('실시간 이벤트 목록')
 
