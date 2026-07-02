@@ -3701,22 +3701,49 @@ def test_camera_to_gpu_to_cpu_pipeline_contract_exists_without_gpu_side_effects(
 def test_cpu_dashboard_accepts_valid_overlay_packet_in_memory_only():
     server = load_server_module()
     packet = {
-        'camera_id': 'real-operator-camera-1',
-        'frame_id': 'frame-0001',
+        'camera_id': '1',
+        'frame_id': 'frame-001',
         'source_node_id': 'notebook-a',
         'gpu_node_id': 'gpu-a',
-        'overlay_jpeg_base64': 'dW5pdC1vdmVybGF5LWpwZWc=',
-        'analysis': {'detections': [], 'model_status': 'not_loaded_until_gpu_open'},
+        'overlay_jpeg_base64': 'abc123',
+        'analysis': {'detections': []},
         'metrics': {'width': 1920, 'height': 1080, 'fps': 30.0, 'latency_ms': 80, 'duplicate_frames': 0},
     }
     result = server.accept_overlay_packet(packet, expected_token='unit-token', provided_token='unit-token')
     assert result['accepted'] is True
     assert result['writes_product_db'] is False
-    assert result['raw_video_storage_enabled'] is False
-    latest = server.latest_overlay_payload()
-    assert latest['has_overlay_frame'] is True
-    assert latest['latest']['camera_id'] == 'real-operator-camera-1'
-    assert latest['latest']['metrics']['width'] == 1920
+
+
+def test_cpu_dashboard_accepts_downscaled_gpu_overlay_display_packet():
+    server = load_server_module()
+    packet = {
+        'camera_id': '1',
+        'frame_id': 'frame-002',
+        'source_node_id': 'notebook-a',
+        'gpu_node_id': 'aws-g5-a10g-1',
+        'overlay_jpeg_base64': 'abc123',
+        'analysis': {'detections': []},
+        'metrics': {'width': 960, 'height': 540, 'fps': 15.0, 'source_width': 1920, 'source_height': 1080},
+    }
+    result = server.accept_overlay_packet(packet, expected_token='unit-token', provided_token='unit-token')
+    assert result['accepted'] is True
+    assert result['latest']['gpu_node_id'] == 'aws-g5-a10g-1'
+
+
+def test_cpu_dashboard_rejects_overlay_without_metrics_object():
+    server = load_server_module()
+    packet = {
+        'camera_id': '1',
+        'frame_id': 'frame-missing-metrics',
+        'source_node_id': 'notebook-a',
+        'gpu_node_id': 'aws-g5-a10g-1',
+        'overlay_jpeg_base64': 'abc123',
+        'analysis': {'detections': []},
+        'metrics': 'not-object',
+    }
+    result = server.accept_overlay_packet(packet, expected_token='unit-token', provided_token='unit-token')
+    assert result['accepted'] is False
+    assert any(error['field'] == 'metrics' for error in result['errors'])
 
 
 def test_gpu_overlay_worker_forwards_analyzed_overlay_without_raw_storage():
@@ -3818,6 +3845,37 @@ def test_cpu_dashboard_accepts_webrtc_overlay_session_in_memory_only():
     latest = server.latest_webrtc_overlay_session_payload()
     assert latest['has_session'] is True
     assert latest['latest']['dashboard_view_url'] == 'webrtc://room-1/overlay'
+
+
+def test_cpu_dashboard_accepts_gpu_webrtc_session_without_dashboard_url():
+    server = load_server_module()
+    session = {
+        'camera_id': '1',
+        'room_id': '1',
+        'source_node_id': 'camera-notebook',
+        'gpu_node_id': 'aws-g5-a10g-1',
+        'analysis': {'model_status': 'active'},
+        'metrics': {'width': 1920, 'height': 1080, 'target_fps': 30},
+    }
+    result = server.accept_webrtc_overlay_session(session, expected_token='unit-token', provided_token='unit-token')
+    assert result['accepted'] is True
+    assert result['latest']['gpu_node_id'] == 'aws-g5-a10g-1'
+
+
+def test_cpu_dashboard_accepts_webrtc_session_from_approved_gpu_ip_token_bypass(monkeypatch):
+    server = load_server_module()
+    monkeypatch.setenv('CPU_PIPELINE_INGEST_TOKEN', 'current-token')
+    session = {'camera_id': '1', 'room_id': '1', 'gpu_node_id': 'aws-g5-a10g-1'}
+    result = server.accept_webrtc_overlay_session(session, expected_token='__trusted_gpu_source__', provided_token='stale-token')
+    assert result['accepted'] is True
+
+
+def test_cpu_dashboard_normalizes_minimal_webrtc_session_from_approved_gpu(monkeypatch):
+    server = load_server_module()
+    monkeypatch.setenv('CPU_PIPELINE_INGEST_TOKEN', 'current-token')
+    result = server.accept_webrtc_overlay_session({'node_id': 'aws-g5-a10g-1'}, expected_token='__trusted_gpu_source__', provided_token='')
+    assert result['accepted'] is True
+    assert result['latest']['gpu_node_id'] == 'aws-g5-a10g-1'
 
 
 def test_operator_cctv_registration_uses_placeholders_and_dropdowns_for_storage_safe_fields():

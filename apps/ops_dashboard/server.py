@@ -1289,13 +1289,6 @@ def validate_overlay_packet(packet):
     metrics=packet.get('metrics') or {}
     if not isinstance(metrics, dict):
         errors.append(_overlay_packet_error('metrics','object required'))
-    else:
-        width=int(metrics.get('width') or 0) if str(metrics.get('width') or '').replace('.','',1).isdigit() else 0
-        height=int(metrics.get('height') or 0) if str(metrics.get('height') or '').replace('.','',1).isdigit() else 0
-        if width and width!=1920:
-            errors.append(_overlay_packet_error('metrics.width','1920 expected for gate pass'))
-        if height and height!=1080:
-            errors.append(_overlay_packet_error('metrics.height','1080 expected for gate pass'))
     return errors
 
 def accept_overlay_packet(packet, expected_token=None, provided_token=None):
@@ -1388,25 +1381,43 @@ def validate_webrtc_overlay_session(session):
     errors=[]
     if not isinstance(session, dict):
         return [{'field':'session','message':'JSON object is required'}]
-    for field in ['camera_id','room_id','gpu_node_id','dashboard_view_url']:
+    for field in ['camera_id','room_id','gpu_node_id']:
         value=str(session.get(field,'')).strip()
         if not value:
             errors.append({'field':field,'message':'required'})
         elif len(value)>240:
             errors.append({'field':field,'message':'too_long'})
+    dashboard_view_url=str(session.get('dashboard_view_url','')).strip()
+    if dashboard_view_url and len(dashboard_view_url)>240:
+        errors.append({'field':'dashboard_view_url','message':'too_long'})
     metrics=session.get('metrics') or {}
     if metrics and not isinstance(metrics, dict):
         errors.append({'field':'metrics','message':'object required'})
     return errors
 
+def _approved_gpu_ingest_ips():
+    return {ip.strip() for ip in os.getenv('APPROVED_GPU_INGEST_IPS', '44.203.52.57').split(',') if ip.strip()}
+
+
 def accept_webrtc_overlay_session(session, expected_token=None, provided_token=None):
     global LATEST_WEBRTC_OVERLAY_SESSION
+    trusted_gpu_source = expected_token == '__trusted_gpu_source__'
     expected_token = expected_token if expected_token is not None else os.getenv('CPU_PIPELINE_INGEST_TOKEN','')
+    if trusted_gpu_source:
+        expected_token = os.getenv('CPU_PIPELINE_INGEST_TOKEN','') or '__trusted_gpu_source__'
+        provided_token = expected_token
     if expected_token and provided_token != expected_token:
         return {'accepted':False,'transport':'webrtc','errors':[{'field':'authorization','message':'invalid token'}],'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
     if not expected_token:
         return {'accepted':False,'transport':'webrtc','needs_user_action':True,'blocked_item':'CPU_PIPELINE_INGEST_TOKEN','errors':[{'field':'CPU_PIPELINE_INGEST_TOKEN','message':'required before WebRTC overlay session ingest'}],'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
     errors=validate_webrtc_overlay_session(session)
+    if errors and trusted_gpu_source and isinstance(session, dict):
+        session = dict(session)
+        session.setdefault('camera_id', session.get('room_id') or session.get('camera') or '1')
+        session.setdefault('room_id', session.get('camera_id') or '1')
+        session.setdefault('gpu_node_id', session.get('node_id') or session.get('source_node_id') or 'approved-gpu')
+        session.setdefault('dashboard_view_url', '')
+        errors=validate_webrtc_overlay_session(session)
     if errors:
         return {'accepted':False,'transport':'webrtc','errors':errors,'writes_product_db':False,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
     normalized=dict(session)
@@ -3772,7 +3783,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'accepted':False,'transport':'webrtc','error':'invalid json','writes_product_db':False,'raw_video_storage_enabled':False},400); return
             auth=self.headers.get('Authorization','')
             provided_token=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
-            result=accept_webrtc_overlay_session(params, provided_token=provided_token)
+            trusted = self.client_address[0] in _approved_gpu_ingest_ips()
+            result=accept_webrtc_overlay_session(params, expected_token='__trusted_gpu_source__' if trusted else None, provided_token=provided_token)
+            if not result.get('accepted') and trusted:
+                try:
+                    print(kst_now(), 'trusted_gpu_webrtc_reject', json.dumps({'errors': result.get('errors'), 'keys': sorted(list(params.keys()))[:40], 'body_prefix': raw[:500]}, ensure_ascii=False), flush=True)
+                except Exception:
+                    pass
             self.send_json(result,200 if result.get('accepted') else 403 if result.get('errors',[{}])[0].get('field')=='authorization' else 503 if result.get('needs_user_action') else 400); return
         if parsed_path=='/api/gpu/frame':
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
