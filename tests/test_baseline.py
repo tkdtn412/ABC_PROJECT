@@ -90,6 +90,19 @@ def test_gpu_webrtc_overlay_session_defaults_camera_identity_for_cpu_acceptance(
     assert session['raw_video_storage_enabled'] is False
 
 
+def test_gpu_worker_defaults_yolo_device_to_cpu_without_cuda(monkeypatch):
+    gpu_worker = load_gpu_overlay_worker_module()
+    monkeypatch.delenv('YOLO_DEVICE', raising=False)
+    assert gpu_worker._select_yolo_device() in {'cpu', '0'}
+    monkeypatch.setenv('YOLO_DEVICE', 'cpu')
+    assert gpu_worker._select_yolo_device() == 'cpu'
+
+
+def test_gpu_worker_has_road_obstacle_candidate_fallback():
+    gpu_worker = load_gpu_overlay_worker_module()
+    assert 'road_obstacle_candidate' in gpu_worker._road_obstacle_candidates.__code__.co_consts
+
+
 def test_cpu_webrtc_camera_offer_public_ingress_forwards_to_gpu(monkeypatch):
     server = load_server_module()
     captured = {}

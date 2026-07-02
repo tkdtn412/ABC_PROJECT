@@ -95,6 +95,90 @@ def _load_model():
     return MODEL
 
 
+def _select_yolo_device():
+    requested = os.getenv('YOLO_DEVICE', 'auto').strip().lower()
+    if requested and requested != 'auto':
+        return requested
+    try:
+        import torch  # type: ignore
+        return '0' if torch.cuda.is_available() else 'cpu'
+    except Exception:
+        return 'cpu'
+
+
+def _road_obstacle_candidates(frame):
+    """Conservative local fallback for road-obstruction scenes (pallets/cardboard/debris)."""
+    if cv2 is None or np is None or frame is None:
+        return []
+    height, width = frame.shape[:2]
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    road_roi = np.zeros((height, width), np.uint8)
+    polygon = np.array([
+        [0, int(height * 0.18)],
+        [int(width * 0.74), int(height * 0.18)],
+        [int(width * 0.64), height],
+        [0, height],
+    ], np.int32)
+    cv2.fillPoly(road_roi, [polygon], 255)
+    cardboard_or_wood = cv2.inRange(hsv, np.array([5, 12, 55]), np.array([38, 190, 235]))
+    mask = cv2.bitwise_and(cardboard_or_wood, road_roi)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (13, 13)), iterations=2)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)), iterations=1)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    rects = []
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        area = float(cv2.contourArea(contour))
+        if area < float(os.getenv('OBSTACLE_HEURISTIC_MIN_AREA', '5000')) or w < 50 or h < 40:
+            continue
+        if w * h > width * height * 0.22:
+            continue
+        rects.append([x, y, x + w, y + h, area])
+    # Merge nearby cardboard/pallet pieces into a single obstruction cluster.
+    changed = True
+    while changed:
+        changed = False
+        merged = []
+        used = [False] * len(rects)
+        for idx, rect in enumerate(rects):
+            if used[idx]:
+                continue
+            x1, y1, x2, y2, area = rect
+            used[idx] = True
+            for jdx, other in enumerate(rects):
+                if used[jdx]:
+                    continue
+                ox1, oy1, ox2, oy2, oarea = other
+                if not (x2 + 35 < ox1 or ox2 + 35 < x1 or y2 + 35 < oy1 or oy2 + 35 < y1):
+                    x1, y1, x2, y2 = min(x1, ox1), min(y1, oy1), max(x2, ox2), max(y2, oy2)
+                    area += oarea
+                    used[jdx] = True
+                    changed = True
+            merged.append([x1, y1, x2, y2, area])
+        rects = merged
+    detections = []
+    for x1, y1, x2, y2, area in rects:
+        detections.append({
+            'label': 'road_obstacle_candidate',
+            'display_label': '도로 장애물 후보',
+            'project_event_type': 'obstacle',
+            'confidence': 0.55,
+            'bbox_xyxy': [int(x1), int(y1), int(x2), int(y2)],
+            'source': 'color_shape_heuristic',
+            'candidate_area': round(float(area), 1),
+        })
+    return detections
+
+
+def _draw_detection(frame, detection):
+    x1, y1, x2, y2 = [int(v) for v in detection.get('bbox_xyxy', [0, 0, 0, 0])]
+    event_type = detection.get('project_event_type') or _project_event_type(str(detection.get('label', '')))
+    color = (0, 80, 255) if event_type == 'accident_candidate' else ((0, 0, 255) if event_type == 'animal_appearance' else (0, 180, 255))
+    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
+    text = f"{detection.get('display_label') or detection.get('label')} {float(detection.get('confidence', 0)):.2f}"
+    cv2.putText(frame, text, (x1, max(24, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.75, color, 2, cv2.LINE_AA)
+
+
 def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
     """Return (overlay_jpeg_base64, analysis) without storing raw video."""
     analysis = {'detections': [], 'model_status': MODEL_STATUS, 'overlay_generated': False}
@@ -110,24 +194,32 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
             return jpeg_base64, analysis
         model = _load_model()
         detections = []
+        model_status = MODEL_STATUS
         if model is not None:
-            results = model.predict(frame, imgsz=int(os.getenv('YOLO_IMGSZ', '640')), conf=float(os.getenv('YOLO_CONF', '0.35')), verbose=False, device=os.getenv('YOLO_DEVICE', '0'))
-            names = getattr(results[0], 'names', {}) if results else {}
-            boxes = getattr(results[0], 'boxes', None) if results else None
-            if boxes is not None:
-                for box in boxes:
-                    cls_id = int(box.cls[0].item())
-                    label = str(names.get(cls_id, cls_id))
-                    if label not in ROAD_LABEL_ALLOWLIST:
-                        continue
-                    conf = float(box.conf[0].item())
-                    x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
-                    event_type = _project_event_type(label)
-                    display_label = _project_display_label(label)
-                    detections.append({'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2]})
-                    color=(0, 80, 255) if event_type=='accident_candidate' else ((0, 0, 255) if event_type=='animal_appearance' else (0, 180, 255))
-                    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-                    cv2.putText(frame, f'{display_label} {conf:.2f}', (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2, cv2.LINE_AA)
+            try:
+                results = model.predict(frame, imgsz=int(os.getenv('YOLO_IMGSZ', '640')), conf=float(os.getenv('YOLO_CONF', '0.35')), verbose=False, device=_select_yolo_device())
+                names = getattr(results[0], 'names', {}) if results else {}
+                boxes = getattr(results[0], 'boxes', None) if results else None
+                if boxes is not None:
+                    for box in boxes:
+                        cls_id = int(box.cls[0].item())
+                        label = str(names.get(cls_id, cls_id))
+                        if label not in ROAD_LABEL_ALLOWLIST:
+                            continue
+                        conf = float(box.conf[0].item())
+                        x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
+                        event_type = _project_event_type(label)
+                        display_label = _project_display_label(label)
+                        detections.append({'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2], 'source': 'yolo'})
+                model_status = MODEL_STATUS
+            except Exception as exc:
+                model_status = f'analysis_failed:{str(exc)[:120]}'
+        if not detections and os.getenv('OBSTACLE_HEURISTIC_ENABLED', '1') == '1':
+            detections = _road_obstacle_candidates(frame)
+            if detections and (model_status == 'loaded' or model_status.startswith('analysis_failed')):
+                model_status = f'{model_status};heuristic_obstacle_candidates'
+        for detection in detections:
+            _draw_detection(frame, detection)
         label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id} detections:{len(detections)}"
         cv2.rectangle(frame, (12, 12), (min(frame.shape[1] - 1, 980), 58), (0, 0, 0), -1)
         cv2.putText(frame, label, (22, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (57, 181, 255), 2, cv2.LINE_AA)
@@ -136,7 +228,7 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
             scale = max_width / float(frame.shape[1])
             frame = cv2.resize(frame, (max_width, max(1, int(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
         ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(os.getenv('OVERLAY_JPEG_QUALITY', '70'))])
-        analysis = {'detections': detections, 'model_status': MODEL_STATUS, 'overlay_generated': bool(ok), 'filtered_to_project_road_anomalies': True, 'target_event_types': ['accident_candidate','pothole_requires_custom_model','animal_appearance','animal_dead_requires_custom_model','obstacle','other']}
+        analysis = {'detections': detections, 'model_status': model_status, 'overlay_generated': bool(ok), 'filtered_to_project_road_anomalies': True, 'target_event_types': ['accident_candidate','pothole_requires_custom_model','animal_appearance','animal_dead_requires_custom_model','obstacle','other']}
         if ok:
             return base64.b64encode(bytes(buf)).decode('ascii'), analysis
     except Exception as exc:
