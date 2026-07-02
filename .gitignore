@@ -14,6 +14,9 @@ harness/latest_overlay_packet.json
 harness/node_agent_commands.json
 harness/node_agent_heartbeat.json
 harness/webrtc_signaling_messages.json
+harness/tmp_*.db
+harness/tmp_*.json
+harness/.last_*_path
 data/*.db
 data/*.db.bak.*
 data/*.sqlite
@@ -30,6 +33,15 @@ logs/
 *.avi
 *.mov
 *.mkv
+
+# Local/private model artifacts
+models/
+*.pt
+*.pth
+*.onnx
+*.engine
+*.weights
+*.tflite
 
 # Python / Node
 .venv/
