@@ -423,10 +423,15 @@ def _prepare_analysis_jpeg(jpg: bytes, width: int, height: int, analysis_width: 
         return jpg, int(width), int(height)
 
 
-def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False, gpu_ingest_url: str = "", gpu_ingest_token: str = "", push_fps: float = 15.0, analysis_width: int = 960, analysis_jpeg_quality: int = 65):
+def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label: str, camera_id: str, node_id: str, ffmpeg_bin: str = "ffmpeg", ffmpeg_device: str = "", telemetry_only: bool = False, gpu_ingest_url: str = "", gpu_ingest_token: str = "", push_fps: float = 30.0, analysis_width: int = 960, analysis_jpeg_quality: int = 65):
     global LATEST_JPEG
     device = ffmpeg_device or camera_label or "HD Pro Webcam C920"
     binary = shutil.which(ffmpeg_bin) or ffmpeg_bin
+    output_width = int(width)
+    output_height = int(height)
+    if gpu_ingest_url and int(analysis_width or 0) > 0 and int(width) > int(analysis_width):
+        output_width = int(analysis_width)
+        output_height = max(2, int(round(int(height) * (output_width / float(width)) / 2) * 2))
     cmd = [
         binary,
         "-hide_banner",
@@ -440,10 +445,12 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
         "-i", f"video={device}",
         "-an",
         "-map", "0:v:0",
-        "-c:v", "copy",
-        "-f", "mjpeg",
-        "pipe:1",
     ]
+    if output_width != int(width):
+        cmd += ["-vf", f"scale={output_width}:{output_height}", "-q:v", str(max(3, min(12, int(round((100 - int(analysis_jpeg_quality)) / 5)))))]
+    else:
+        cmd += ["-c:v", "copy"]
+    cmd += ["-f", "mjpeg", "pipe:1"]
     with LOCK:
         LATEST.update({
             "ok": False,
@@ -451,8 +458,8 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
             "capture_engine": "ffmpeg",
             "selected_camera_label": camera_label or device,
             "selected_camera_index": None,
-            "width": int(width),
-            "height": int(height),
+            "width": int(output_width),
+            "height": int(output_height),
             "target_camera_fps": float(camera_fps or 30.0),
             "camera_reported_fourcc": "MJPG(ffmpeg requested)",
             "raw_video_storage_enabled": False,
@@ -517,7 +524,7 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     or (now - last_push >= push_interval * 2)
                 ):
                     last_push = now
-                    analysis_jpg, analysis_actual_width, analysis_actual_height = _prepare_analysis_jpeg(jpg, int(width), int(height), int(analysis_width), int(analysis_jpeg_quality))
+                    analysis_jpg, analysis_actual_width, analysis_actual_height = _prepare_analysis_jpeg(jpg, int(output_width), int(output_height), int(analysis_width), int(analysis_jpeg_quality))
                     payload = {
                         "camera_id": camera_id,
                         "frame_id": f"{node_id}-{previous_total}",
@@ -534,8 +541,8 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
                     "selected_camera_index": None,
                     "camera_id": camera_id,
                     "node_id": node_id,
-                    "width": int(width),
-                    "height": int(height),
+                    "width": int(output_width),
+                    "height": int(output_height),
                     "fps": round(float(fps), 1),
                     "preview_encode_fps": round(float(fps), 1),
                     "frames": previous_total,
@@ -621,7 +628,7 @@ def main():
     ap.add_argument("--gpu-ingest-token", default="", help="optional bearer token for the GPU ingest endpoint")
     ap.add_argument("--node-id", default="camera-notebook", help="camera notebook node id")
     ap.add_argument("--camera-id", default="operator-camera", help="operator CCTV/camera id")
-    ap.add_argument("--push-fps", type=float, default=15.0, help="frame push rate to GPU ingest endpoint")
+    ap.add_argument("--push-fps", type=float, default=30.0, help="frame push rate to GPU ingest endpoint")
     ap.add_argument("--analysis-width", type=int, default=960, help="downscale GPU analysis upload width; local preview remains full size")
     ap.add_argument("--analysis-jpeg-quality", type=int, default=65, help="JPEG quality for GPU analysis upload")
     args = ap.parse_args()

@@ -216,6 +216,8 @@ def test_camera_sender_analysis_upload_reports_analysis_coordinate_metrics():
     assert '"source_width": int(width)' in body
     assert '"source_height": int(height)' in body
     assert '"analysis_fps": round(float(push_fps or 0), 1)' in body
+    assert 'push_fps: float = 30.0' in body
+    assert 'scale={output_width}:{output_height}' in body
 
 
 def test_operator_dashboard_does_not_bypass_gpu_with_direct_sender_mjpeg():
