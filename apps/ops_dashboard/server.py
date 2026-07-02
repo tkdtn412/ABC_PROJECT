@@ -2,7 +2,7 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import argparse, base64, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, time, uuid, urllib.request, urllib.parse, urllib.error
+import argparse, base64, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, threading, time, uuid, urllib.request, urllib.parse, urllib.error
 ROOT=Path(__file__).resolve().parents[2]
 DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
 PRODUCT_DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_PRODUCT_DB_PATH','data/product.db')
@@ -13,6 +13,8 @@ RUNTIME_TEMPLATE=ROOT/'harness/runtime_nodes.template.json'
 SESSIONS={}
 LATEST_OVERLAY_PACKET=None
 LATEST_WEBRTC_OVERLAY_SESSION=None
+LATEST_LIVE_FRAME_PACKET=None
+LIVE_FRAME_LOCK=threading.Lock()
 CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
 LATEST_OVERLAY_PACKET_PATH=ROOT/os.getenv('OPS_DASHBOARD_LATEST_OVERLAY_PACKET_PATH','harness/latest_overlay_packet.json')
 NODE_AGENT_COMMANDS_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_COMMANDS_PATH','harness/node_agent_commands.json')
@@ -1204,8 +1206,57 @@ def forward_camera_offer_to_gpu(offer):
         return {'accepted':False,'transport':'webrtc','error':'gpu_camera_offer_forward_failed','detail':str(exc)[:300],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
 
 
+def accept_live_frame_packet(frame_packet):
+    """Keep only the newest sender JPEG in memory for the dashboard stream; never write raw video to disk."""
+    global LATEST_LIVE_FRAME_PACKET
+    if not isinstance(frame_packet, dict):
+        return {'accepted':False,'error':'frame_packet_object_required','raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    encoded=str(frame_packet.get('jpeg_base64') or '')
+    if not encoded:
+        return {'accepted':False,'error':'jpeg_base64_required','raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+    normalized={
+        'camera_id':str(frame_packet.get('camera_id') or '')[:120],
+        'frame_id':str(frame_packet.get('frame_id') or '')[:160],
+        'source_node_id':str(frame_packet.get('source_node_id') or '')[:120],
+        'jpeg_base64':encoded,
+        'metrics':frame_packet.get('metrics') if isinstance(frame_packet.get('metrics'),dict) else {},
+        'accepted_at_epoch_ms':int(time.time()*1000),
+        'accepted_at_kst':kst_now(),
+        'raw_video_storage_enabled':False,
+    }
+    with LIVE_FRAME_LOCK:
+        LATEST_LIVE_FRAME_PACKET=normalized
+    return {'accepted':True,'resource':'live-video-frame','frame_id':normalized['frame_id'],'camera_id':normalized['camera_id'],'raw_video_storage_enabled':False,'updated_at_kst':normalized['accepted_at_kst']}
+
+def latest_live_frame_for_stream(camera_id=''):
+    with LIVE_FRAME_LOCK:
+        frame=dict(LATEST_LIVE_FRAME_PACKET or {})
+    if not frame:
+        return None, None
+    if camera_id and str(frame.get('camera_id') or '') != str(camera_id):
+        return None, frame
+    encoded=str(frame.get('jpeg_base64') or '')
+    if not encoded:
+        return None, frame
+    try:
+        data=base64.b64decode(encoded, validate=False)
+    except Exception:
+        return None, frame
+    return (data if data else None), frame
+
+def live_video_stats_payload():
+    with LIVE_FRAME_LOCK:
+        latest=dict(LATEST_LIVE_FRAME_PACKET or {})
+    age=None
+    if latest.get('accepted_at_epoch_ms'):
+        age=max(0.0, time.time()-(float(latest.get('accepted_at_epoch_ms'))/1000.0))
+    return {'resource':'live-video-frame','has_live_frame':bool(latest),'latest':{k:latest.get(k) for k in ['camera_id','frame_id','source_node_id','metrics','accepted_at_kst','raw_video_storage_enabled']} if latest else None,'live_frame_age_seconds':age,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+
 def forward_gpu_frame_to_worker(frame_packet):
-    """CPU public frame ingress for the notebook; forwards latest JPEG packet to GPU worker without storing raw video."""
+    """CPU public frame ingress for the notebook; updates live dashboard memory, then forwards to GPU without storing raw video."""
+    live_result=accept_live_frame_packet(frame_packet)
+    if not live_result.get('accepted'):
+        return live_result
     target=os.getenv('GPU_FRAME_FORWARD_URL','http://127.0.0.1:8775/api/gpu/frame')
     if not target.startswith(('http://','https://')):
         return {'accepted':False,'error':'invalid_gpu_frame_forward_url','raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
@@ -1219,7 +1270,7 @@ def forward_gpu_frame_to_worker(frame_packet):
             payload=json.loads(response_body)
         except json.JSONDecodeError:
             payload={'accepted':True,'response_text':response_body[:300]}
-        return {'accepted':bool(payload.get('accepted', True)),'forward_target':'gpu_worker_frame','forward_result':payload,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+        return {'accepted':bool(payload.get('accepted', True)),'forward_target':'gpu_worker_frame','live_frame':live_result,'forward_result':payload,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
     except urllib.error.HTTPError as exc:
         return {'accepted':False,'error':'gpu_frame_http_error','status':exc.code,'detail':exc.read().decode('utf-8', errors='replace')[:500],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
     except Exception as exc:
@@ -3746,21 +3797,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store, no-cache, must-revalidate')
         self.send_header('Pragma','no-cache')
         self.end_headers()
-        last_sent_id=''
         idle_deadline=time.time()+float(os.getenv('OPS_DASHBOARD_STREAM_MAX_SECONDS','120'))
+        sequence=0
         while time.time()<idle_deadline:
-            payload=latest_overlay_payload()
-            frame=payload.get('latest') or {}
-            if payload.get('has_overlay_frame') and (not camera_id or str(frame.get('camera_id') or '')==camera_id):
-                frame_id=str(frame.get('frame_id') or '')
-                data,_=latest_overlay_frame_for_stream(camera_id)
-                if data and frame_id!=last_sent_id:
-                    header=(f'--{boundary}\r\nContent-Type: image/jpeg\r\nX-Frame-Id: {frame_id}\r\nContent-Length: {len(data)}\r\n\r\n').encode('ascii', errors='ignore')
-                    try:
-                        self.wfile.write(header); self.wfile.write(data); self.wfile.write(b'\r\n'); self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
-                        return
-                    last_sent_id=frame_id
+            data, frame=latest_live_frame_for_stream(camera_id)
+            source='live'
+            if not data:
+                data,payload=latest_overlay_frame_for_stream(camera_id)
+                frame=(payload.get('latest') or {}) if isinstance(payload, dict) else {}
+                source='overlay'
+            if data:
+                frame_id=str((frame or {}).get('frame_id') or '')
+                sequence+=1
+                header=(f'--{boundary}\r\nContent-Type: image/jpeg\r\nX-Frame-Id: {frame_id}\r\nX-Frame-Sequence: {sequence}\r\nX-Frame-Source: {source}\r\nContent-Length: {len(data)}\r\n\r\n').encode('ascii', errors='ignore')
+                try:
+                    self.wfile.write(header); self.wfile.write(data); self.wfile.write(b'\r\n'); self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    return
             time.sleep(interval)
         try:
             self.wfile.write(f'--{boundary}--\r\n'.encode('ascii')); self.wfile.flush()
@@ -3781,6 +3834,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'ok':True,'service':'abc_ops_dashboard','updated_at_kst':kst_now(),'raw_video_storage_enabled':False}); return
         if self.path.startswith('/stream/dashboard-overlay.mjpg'):
             self.stream_dashboard_overlay(); return
+        if self.path.startswith('/api/live-video/stats'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            self.send_json(live_video_stats_payload()); return
         if self.path.startswith('/api/node-agent/camera-sender-update-manifest'):
             self.send_json(camera_sender_update_manifest_payload()); return
         if urlparse(self.path).path=='/downloads/node-agent/camera-sender.py':

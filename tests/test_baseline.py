@@ -269,6 +269,29 @@ def test_overlay_stream_decodes_latest_overlay_frame(tmp_path):
         server.LATEST_OVERLAY_PACKET = old_latest
 
 
+def test_dashboard_stream_prefers_latest_live_sender_frame_in_memory():
+    server = load_server_module()
+    old_live = getattr(server, 'LATEST_LIVE_FRAME_PACKET', None)
+    try:
+        result = server.accept_live_frame_packet({
+            'camera_id': '1',
+            'frame_id': 'live-1',
+            'source_node_id': 'notebook-a',
+            'jpeg_base64': 'bGl2ZTEyMw==',
+            'metrics': {'width': 1920, 'height': 1080, 'fps': 28.5},
+        })
+        assert result['accepted'] is True
+        data, frame = server.latest_live_frame_for_stream('1')
+        assert data == b'live123'
+        assert frame['frame_id'] == 'live-1'
+        assert server.latest_live_frame_for_stream('2')[0] is None
+        stats = server.live_video_stats_payload()
+        assert stats['has_live_frame'] is True
+        assert stats['raw_video_storage_enabled'] is False
+    finally:
+        setattr(server, 'LATEST_LIVE_FRAME_PACKET', old_live)
+
+
 def test_stale_overlay_is_not_reported_as_live_frame(tmp_path):
     server = load_server_module()
     old_path = server.LATEST_OVERLAY_PACKET_PATH
