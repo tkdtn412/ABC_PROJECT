@@ -30,6 +30,8 @@ logs/
 *.avi
 *.mov
 *.mkv
+*.pt
+harness/*.jpg
 
 # Python / Node
 .venv/
