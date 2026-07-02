@@ -451,6 +451,10 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
     fps = 0.0
     last_push = 0.0
     push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
+    # ffmpeg stdout can deliver several JPEG frames in a burst. Wall-clock
+    # throttling inside that burst collapses GPU pushes to ~1 FPS, so also use
+    # a frame-count cadence derived from the requested camera/push rates.
+    push_every_frames = max(1, int(round(float(camera_fps or 30.0) / max(float(push_fps or 1.0), 0.1))))
     gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=2.0)
     gpu_worker.start()
     while True:
@@ -487,7 +491,10 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
             with LOCK:
                 previous_total = int(LATEST.get("frames", 0) or 0) + 1
                 LATEST_JPEG = jpg
-                if gpu_ingest_url and now - last_push >= push_interval:
+                if gpu_ingest_url and (
+                    (previous_total % push_every_frames == 0)
+                    or (now - last_push >= push_interval * 2)
+                ):
                     last_push = now
                     payload = {
                         "camera_id": camera_id,
@@ -592,7 +599,7 @@ def main():
     ap.add_argument("--gpu-ingest-token", default="", help="optional bearer token for the GPU ingest endpoint")
     ap.add_argument("--node-id", default="camera-notebook", help="camera notebook node id")
     ap.add_argument("--camera-id", default="operator-camera", help="operator CCTV/camera id")
-    ap.add_argument("--push-fps", type=float, default=5.0, help="frame push rate to GPU ingest endpoint")
+    ap.add_argument("--push-fps", type=float, default=15.0, help="frame push rate to GPU ingest endpoint")
     args = ap.parse_args()
     global PREVIEW_INTERVAL_SECONDS
     PREVIEW_INTERVAL_SECONDS = 1.0 / max(float(args.preview_fps or 30.0), 1.0)
