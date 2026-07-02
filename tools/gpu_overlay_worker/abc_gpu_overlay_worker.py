@@ -85,7 +85,7 @@ def _load_model():
     global MODEL, MODEL_STATUS
     if MODEL is not None or YOLO is None:
         return MODEL
-    model_path = os.getenv('ABC_DETECTOR_MODEL_PATH') or os.getenv('YOLO_MODEL_PATH', 'yolo11n.pt')
+    model_path = os.getenv('YOLO_MODEL_PATH', 'yolo11n.pt')
     try:
         MODEL = YOLO(model_path)
         MODEL_STATUS = 'loaded'
@@ -111,8 +111,7 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
         model = _load_model()
         detections = []
         if model is not None:
-            device = os.getenv('YOLO_DEVICE') or os.getenv('ABC_DETECTOR_DEVICE', 'cpu')
-            results = model.predict(frame, imgsz=int(os.getenv('ABC_DETECTOR_IMGSZ', os.getenv('YOLO_IMGSZ', '640'))), conf=float(os.getenv('ABC_DETECTOR_THRESHOLD', os.getenv('YOLO_CONF', '0.35'))), verbose=False, device=device)
+            results = model.predict(frame, imgsz=int(os.getenv('YOLO_IMGSZ', '640')), conf=float(os.getenv('YOLO_CONF', '0.35')), verbose=False, device=os.getenv('YOLO_DEVICE', '0'))
             names = getattr(results[0], 'names', {}) if results else {}
             boxes = getattr(results[0], 'boxes', None) if results else None
             if boxes is not None:
