@@ -1,10 +1,12 @@
 # ver0.4 제품 DB 마이그레이션
 
-이 디렉터리는 관제사용 제품 DB의 스키마 골격만 관리한다.
+> 현황 (2026-07-03): 아래 PostgreSQL+PostGIS 마이그레이션은 **아직 적용되지 않은 목표 스키마**다. 현재 런타임 저장소는 로컬 **SQLite** (`data/product.db`, `operator_records` 단일 테이블)이며, **DB 방향은 Supabase(관리형 PostgreSQL/PostGIS)로 통일**한다. 자체 호스팅 Postgres 서술은 Supabase 기준으로 읽는다.
+
+이 디렉터리는 관제사용 제품 DB의 (목표) 스키마 골격만 관리한다.
 
 ## 현재 파일
 
-- `migrations/001_initial_empty_product_schema.sql`: PostgreSQL + PostGIS용 초기 빈 DB 스키마
+- `migrations/001_initial_empty_product_schema.sql`: (목표) PostgreSQL + PostGIS용 초기 빈 DB 스키마 — 미적용, Supabase 이관 시 참고용
 - `scripts/validate_product_migration.py`: DB 접속 없이 migration 정적 안전 검사를 수행한다.
 
 ## Migration 안전 검사 현재 범위

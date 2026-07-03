@@ -6,7 +6,7 @@
 - 작업 영역: `/home/ubuntu/ABC_ROAD_CCTV_PROJECT_ver_0.4`
 - CPU/background server + GitHub가 source-of-truth입니다.
 - 노트북/GPU 서버는 실행 노드이며 직접 코드/제품 DB를 수정하지 않습니다.
-- 제품 DB는 초기 빈 DB입니다. 테스트/가상 운영 데이터는 제품 DB에 넣지 않습니다.
+- 제품 DB는 초기 빈 DB 정책으로 시작했습니다. (현황 2026-07-03: 실제 저장소는 로컬 **SQLite** `data/product.db`이며 DB 방향은 **Supabase**로 통일. CPU fallback이 만든 이벤트 **827행**이 있어 완전한 빈 상태는 아닙니다 — 운영자 입력 아님, Supabase 실시간 관리로 이관 예정. 영상 전송은 현재 **JPEG-over-HTTP**, WebRTC는 목표. GPU는 **RunPod**. 서버 제어는 **Claude 사용자지시**(`~/abc_control.sh`). 자세한 내용은 `사용자용_docs/00_...계획서.md` 상단 배너 참조.)
 - 현재 관제 메뉴는 관제사가 직접 입력한 로컬 제품 데이터 기준으로 CCTV/이벤트/조치/관할/보고서 요약 수를 표시합니다.
 
 ## 빠른 실행

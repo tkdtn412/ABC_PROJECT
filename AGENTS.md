@@ -6,7 +6,7 @@ Canonical plan: `사용자용_docs/00_ver0.4_통합_한눈에_계획서.md`
 
 Do not read old ver0.2/ver0.3 harness docs, logs, runtime files, or dashboards as current implementation instructions. They are backups only.
 
-Roles: Manager selects safe next work; Worker Runner modifies files; Check Worker verifies; Watcher monitors; Auditor accepts/rejects.
+Control model (2026-07-03): 구현/서버 제어는 **Claude가 사용자 지시형**으로 수행한다 — 노트북에서 코드 작성 → GitHub push → 서버가 pull. 서버 프로세스/포트 제어는 SSH + `~/abc_control.sh`. 자동 크론/데몬은 두지 않는다. (폐기됨: 기존 Hermes 다중 에이전트 하네스 Manager/Worker Runner/Check Worker/Watcher/Auditor 자동 루프.)
 
 Hard gates: no GPU, no unauthenticated public access, no raw video storage, no fake product DB data, no secrets in git. GPU/cost/external-public actions require explicit user approval.
 
