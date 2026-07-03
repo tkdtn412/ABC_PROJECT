@@ -62,7 +62,7 @@ DEFAULT_CONFIG = {
     "push_fps": 15.0,
     "transport": "webrtc",
     "webrtc_room_id": "1",
-    "webrtc_signaling_url": "http://54.87.186.216:8001/api/webrtc/camera-offer",
+    "webrtc_signaling_url": "",  # 비우면 cpu_base_url에서 파생(호스트 중복 제거)
     "gpu_ingest_url": "",
     "debug_mjpeg_fallback": False,
 }
@@ -84,6 +84,17 @@ def load_config() -> dict[str, Any]:
                 cfg.update(data)
         except Exception as exc:
             log(f"config_load_error {exc}")
+    # 서버/리전 이전을 env 한 줄로: ABC_CPU_BASE_URL 이 있으면 CPU 호스트를 덮고
+    # 파생 URL(webrtc)도 함께 갱신한다.
+    env_base = os.getenv("ABC_CPU_BASE_URL")
+    if env_base:
+        cfg["cpu_base_url"] = env_base
+        cfg["webrtc_signaling_url"] = ""
+    # webrtc_signaling_url 미설정 시 cpu_base_url 에서 파생(호스트 하드코딩 중복 제거)
+    if not cfg.get("webrtc_signaling_url"):
+        cfg["webrtc_signaling_url"] = urllib.parse.urljoin(
+            str(cfg["cpu_base_url"]).rstrip("/") + "/", "api/webrtc/camera-offer"
+        )
     save_config(cfg)
     return cfg
 
