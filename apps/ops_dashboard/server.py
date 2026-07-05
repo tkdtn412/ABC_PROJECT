@@ -4111,6 +4111,8 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     .rc-fullbtn:hover{background:#155ec9}
     .rc-ctl{border:1px solid #d7deea;background:#fff;color:#586479;font-size:12px;font-weight:700;padding:6px 10px;border-radius:8px;cursor:pointer;margin-left:auto}
     .rc-wall{padding:12px;display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;overflow:auto}
+    .rc-wall.fit{align-content:stretch;overflow:hidden}
+    .rc-wall.fit .rc-cam{aspect-ratio:auto;min-height:0}
     .rc-cam{aspect-ratio:16/9;background:#0a0f1a;border:2px solid #1c2634;border-radius:11px;position:relative;overflow:hidden;cursor:pointer}
     .rc-cam[data-has-event="1"]{border-color:#e0353c;box-shadow:0 0 0 3px rgba(224,53,61,.22)}
     .rc-stream{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#0a0f1a;color:transparent;font-size:0}
@@ -4235,9 +4237,9 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
         if(v.canPlayType('application/vnd.apple.mpegurl')){v.dataset.native='1';v.src=url;v.addEventListener('loadeddata',function(){ready(c);});v.play().catch(function(){});return;}
         if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:6,liveSyncDurationCount:2,manifestLoadingTimeOut:12000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});h.on(Hls.Events.ERROR,function(e,d){if(d&&d.fatal){var ph=c.querySelector('.rc-ph');if(ph){ph.style.display='flex';ph.textContent='영상 로드 실패';}}});v.play().catch(function(){});c._hls=h;}}
       function destroyCell(c){var v=c.querySelector('.rc-vid');var ph=c.querySelector('.rc-ph');if(c._hls){try{c._hls.destroy();}catch(e){}c._hls=null;}if(c._mjt){clearInterval(c._mjt);c._mjt=null;}var img=c.querySelector('.rc-stream');if(img){img.onload=null;img.removeAttribute('src');}if(v){v.removeAttribute('src');try{v.load();}catch(e){}v.dataset.native='';}if(ph){ph.style.display='flex';ph.textContent='영상 대기';}}
-      function fit(n){var cols=(n<=1)?1:Math.min(5,Math.ceil(Math.sqrt(n)));wall.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))';}
+      function fit(n){var cols=(n<=1)?1:Math.min(5,Math.ceil(Math.sqrt(n)));var rows=Math.max(1,Math.ceil(n/cols));wall.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))';wall.style.gridTemplateRows='repeat('+rows+',minmax(0,1fr))';wall.classList.add('fit');}
       function only(cells,doPlay){var s=new Set(cells);wall.querySelectorAll('.rc-cam').forEach(function(c){if(s.has(c)){c.style.display='';}else{c.style.display='none';destroyCell(c);}});fit(cells.length);if(doPlay)cells.forEach(initCell);}
-      window.rcAll=function(){var all=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam'));all.forEach(function(c){c.style.display='';destroyCell(c);});wall.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';scope('전체 '+all.length+'대 · 구역/카메라 선택 시 재생');back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
+      window.rcAll=function(){var all=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam'));all.forEach(function(c){c.style.display='';destroyCell(c);});wall.classList.remove('fit');wall.style.gridTemplateRows='';wall.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';scope('전체 '+all.length+'대 · 구역/카메라 선택 시 재생');back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
       function regionByName(name){var cells=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam[data-region="'+esc(name)+'"]'));only(cells,true);scope(name+' · '+cells.length+'대');back(false);fullBtn(false);currentRegion=name;currentSingle=null;selCli(null);};
       window.rcRegion=function(btn){regionByName(btn.getAttribute('data-region'));};
       window.rcCamera=function(id){var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;only([c],true);var nm=c.getAttribute('data-name')||id;scope('단일 · '+nm);back(true);fullBtn(true);currentSingle=id;selCli(id);if(window.bcSend)bcSend({type:'camera-selected',camera_id:String(id)});};
@@ -4309,7 +4311,7 @@ __PANEL_QUEUE_JS__
     map_block=('<div class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</div>')
     realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
     base_css=('<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}'
-      + '.rc-rt{position:fixed;right:14px;bottom:12px;z-index:60;max-width:340px}.rc-rt .empty-state{margin:0;background:#fff;border:1px solid #d7deea;border-radius:10px;padding:7px 11px;font-size:11.5px;font-weight:700;color:#586479;box-shadow:0 8px 24px rgba(15,23,42,.14)}'
+      + '.rc-rt{display:none}'
       + '.rc-wrap.cols2{grid-template-columns:236px minmax(0,1fr)}'
       + '.rc-console{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1.25fr);gap:10px;height:calc(100vh - 20px)}'
       + '.rc-console .rc-eqwrap{max-height:none;flex:1}'
