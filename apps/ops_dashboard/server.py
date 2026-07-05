@@ -3166,6 +3166,186 @@ def delete_road_event_from_product_db(record_id):
     return {'enabled':True,'synced':True,'raw_video_storage_enabled':False}
 
 
+def sync_action_log_to_product_db(event_id, operator_id, action_type, note):
+    """Mirror one operator action log row to Supabase (append-only audit trail)."""
+    base,key=product_db_supabase_config()
+    if not base or not key:
+        return {'enabled':False,'synced':False,'reason':'SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing'}
+    if os.getenv('PYTEST_CURRENT_TEST') and os.getenv('ALLOW_PRODUCT_DB_SYNC_DURING_TESTS')!='1':
+        return {'enabled':False,'synced':False,'reason':'disabled during pytest'}
+    payload={'event_id':str(event_id),'operator_id':str(operator_id or 'operator'),'action_type':str(action_type),'action_note':str(note or '')}
+    _,err=supabase_rest_json('POST','operator_action_logs',payload)
+    if err:
+        return {'enabled':True,'synced':False,'reason':err.get('reason','supabase save failed'),'error':str(err)[:240]}
+    return {'enabled':True,'synced':True}
+
+
+# ── 이벤트 유형 → 관할 추천 규칙 (실무 전파 체계 매핑, 데이터로 유지) ──
+EVENT_TYPE_LABELS={'accident':'사고','obstacle':'장애물','congestion':'정체','hazard':'위험물','weather':'기상','pothole':'포트홀','animal_dead':'로드킬','animal_appearance':'동물 출현','other':'기타'}
+EVENT_JURISDICTION_ROUTING={
+    'accident':['police','fire'],
+    'congestion':['police'],
+    'obstacle':['local_gov','police'],
+    'pothole':['local_gov'],
+    'animal_dead':['local_gov'],
+    'weather':['local_gov','fire'],
+    'animal_appearance':['fire','local_gov'],
+    'hazard':['fire','police'],
+    'other':[],
+}
+JURISDICTION_TYPE_LABELS={'police':'경찰','fire':'소방','road':'도로관리','local_gov':'지자체(도로관리)','other':'기타'}
+# 조치 버튼 → 이벤트 상태 (memo는 상태 불변, 기록만 추가)
+EVENT_ACTION_STATUS={'self_handle':'assigned','report':'assigned','dismiss':'dismissed','resolve':'resolved','memo':None}
+EVENT_ACTION_LABELS={'self_handle':'자체 처리','report':'신고 전달','dismiss':'오탐 처리','resolve':'해결 완료','memo':'메모'}
+EVENT_ACTION_LOG_TYPE={'self_handle':'dispatch','report':'report','dismiss':'close','resolve':'close','memo':'monitor'}
+
+
+def flat_camera_id(item):
+    """Camera connection id from a flattened operator_list item (data_json merged to top level)."""
+    return str(item.get('camera_connection_id') or item.get('camera_id') or item.get('source_ref') or '').strip()
+
+
+def recommended_jurisdictions_for_event(event_type, lat=None, lng=None):
+    """Return registered jurisdictions ordered by routing priority (nearest first within a type)."""
+    routing=EVENT_JURISDICTION_ROUTING.get(str(event_type or 'other'), [])
+    if not routing:
+        return []
+    pool=operator_list('jurisdiction')
+    def dist(item):
+        try:
+            return (float(item.get('lat'))-float(lat))**2 + (float(item.get('lng'))-float(lng))**2
+        except Exception:
+            return 1e9
+    out=[]
+    for jtype in routing:
+        matches=[j for j in pool if str(j.get('jurisdiction_type') or '')==jtype]
+        if lat is not None and lng is not None:
+            matches.sort(key=dist)
+        for j in matches[:1]:
+            out.append({'name':j.get('title',''),'jurisdiction_type':jtype,
+                'type_label':JURISDICTION_TYPE_LABELS.get(jtype,jtype),
+                'phone_ref':str(j.get('phone_ref') or ''),'contact_label':str(j.get('contact_label') or ''),
+                'recommended':not out})
+    return out
+
+
+def event_summary_for_panel(event):
+    etype=str(event.get('event_type') or 'other')
+    return {'id':event.get('id'),'title':event.get('title',''),'event_type':etype,
+        'event_type_label':EVENT_TYPE_LABELS.get(etype,etype),
+        'event_status':str(event.get('event_status') or event.get('status') or 'open'),
+        'confidence':event.get('confidence'),'source':str(event.get('source') or ('manual_operator' if event.get('operator_id') else 'ai_detection')),
+        'created_at_kst':event.get('created_at_kst',''),'updated_at_kst':event.get('updated_at_kst','')}
+
+
+def operator_camera_panel_payload(camera_id):
+    """Everything the fullscreen viewer side panel needs, in one call."""
+    camera_id=str(camera_id or '').strip()
+    cams=operator_list('cctv')
+    cam=next((c for c in cams if flat_camera_id(c)==camera_id), None)
+    if not cam:
+        return {'error':'camera not found','camera_id':camera_id}
+    events=[e for e in operator_list('event') if str(e.get('camera_id') or '').strip()==camera_id]
+    events.sort(key=lambda e: e.get('created_at_kst',''), reverse=True)
+    open_events=[e for e in events if str(e.get('event_status') or e.get('status')) in ('open','assigned')]
+    active=open_events[0] if open_events else None
+    payload={
+        'resource':'operator-camera-panel',
+        'camera':{'camera_id':camera_id,'title':cam.get('title',''),'status':cam.get('status',''),
+            'status_label':status_label(cam.get('status')),'region':str(cam.get('emd') or ''),
+            'address_text':cam.get('address_text') or '','transport':'hls' if cam.get('hls_url') else 'webrtc',
+            'lat':cam.get('lat'),'lng':cam.get('lng')},
+        'open_event_count':len(open_events),
+        'active_event':event_summary_for_panel(active) if active else None,
+        'recent_events':[event_summary_for_panel(e) for e in events[:5]],
+        'recommendations':[],
+        'action_logs':[],
+        'event_type_options':[{'value':k,'label':v} for k,v in EVENT_TYPE_LABELS.items()],
+        'updated_at_kst':kst_now(),
+    }
+    if active:
+        payload['recommendations']=recommended_jurisdictions_for_event(active.get('event_type'), cam.get('lat'), cam.get('lng'))
+        logs=[l for l in operator_list('action-log') if str(l.get('event_id') or '')==str(active.get('id'))]
+        logs.sort(key=lambda l: l.get('created_at_kst',''), reverse=True)
+        payload['action_logs']=[{'title':l.get('title',''),'note':str(l.get('operator_note') or ''),
+            'created_at_kst':l.get('created_at_kst','')} for l in logs[:6]]
+    return payload
+
+
+def operator_event_action(params, user):
+    """Apply an operator action to an event: status transition + append-only action log + Supabase mirror."""
+    now=kst_now()
+    event_id=str(params.get('event_id') or '').strip()
+    action=str(params.get('action') or '').strip()
+    memo=str(params.get('memo') or '').strip()[:500]
+    if action not in EVENT_ACTION_STATUS:
+        return {'resource':'operator-event-action','valid':False,'errors':[{'field':'action','message':'허용되지 않는 조치입니다.'}],'updated_at_kst':now}
+    if action=='memo' and not memo:
+        return {'resource':'operator-event-action','valid':False,'errors':[{'field':'memo','message':'메모 내용을 입력하세요.'}],'updated_at_kst':now}
+    conn=operator_db_conn()
+    try:
+        row=conn.execute("SELECT title, data_json FROM operator_records WHERE id=? AND kind='event'",(event_id,)).fetchone()
+        if not row:
+            return {'resource':'operator-event-action','valid':False,'errors':[{'field':'event_id','message':'이벤트를 찾을 수 없습니다.'}],'updated_at_kst':now}
+        event_title=row['title']
+        data=json.loads(row['data_json']) if row['data_json'] else {}
+        new_status=EVENT_ACTION_STATUS[action]
+        if new_status:
+            data['event_status']=new_status
+            conn.execute('UPDATE operator_records SET status=?, data_json=?, updated_at_kst=? WHERE id=? AND kind=?',
+                (new_status, json.dumps(data, ensure_ascii=False), now, event_id, 'event'))
+            conn.commit()
+    finally:
+        conn.close()
+    operator_id=str((user or {}).get('display_name') or (user or {}).get('employee_id') or 'operator')
+    action_label=EVENT_ACTION_LABELS[action]
+    log_id=str(uuid.uuid4())
+    log_data={'title':'{}: {}'.format(action_label, event_title or '이벤트'),'action_type':EVENT_ACTION_LOG_TYPE[action],
+        'operator_note':memo,'event_id':event_id,'operator_id':operator_id,'event_action':action}
+    conn=operator_db_conn()
+    try:
+        conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            (log_id,'action-log',log_data['title'],'reported',None,None,None,json.dumps(log_data,ensure_ascii=False),now,now))
+        conn.commit()
+    finally:
+        conn.close()
+    event_sync={'enabled':False,'synced':False}
+    if new_status:
+        event_sync=update_road_event_in_product_db(event_id, {'event_type':data.get('event_type'),'event_status':new_status})
+    log_sync=sync_action_log_to_product_db(event_id, operator_id, action, memo or action_label)
+    return {'resource':'operator-event-action','valid':True,'event_id':event_id,'action':action,
+        'event_status':new_status or str(data.get('event_status') or 'open'),
+        'action_log_id':log_id,'product_db_sync':{'event':event_sync,'action_log':log_sync},'updated_at_kst':now}
+
+
+def operator_manual_event(params, user):
+    """Operator registers an event manually while watching the camera; camera/time/position auto-filled."""
+    now=kst_now()
+    camera_id=str(params.get('camera_id') or '').strip()
+    event_type=str(params.get('event_type') or '').strip()
+    note=str(params.get('operator_note') or '').strip()[:500]
+    if event_type not in EVENT_TYPE_LABELS:
+        return {'resource':'operator-manual-event','valid':False,'errors':[{'field':'event_type','message':'이벤트 유형을 선택하세요.'}],'updated_at_kst':now}
+    cam=next((c for c in operator_list('cctv') if flat_camera_id(c)==camera_id), None)
+    if not cam:
+        return {'resource':'operator-manual-event','valid':False,'errors':[{'field':'camera_id','message':'카메라를 찾을 수 없습니다.'}],'updated_at_kst':now}
+    operator_id=str((user or {}).get('display_name') or (user or {}).get('employee_id') or 'operator')
+    event_id=str(uuid.uuid4())
+    title='수동 접수: {}'.format(EVENT_TYPE_LABELS[event_type])
+    data={'title':title,'event_type':event_type,'event_status':'open','camera_id':camera_id,
+        'operator_note':note,'operator_id':operator_id,'source':'manual_operator','raw_video_storage_enabled':False}
+    conn=operator_db_conn()
+    try:
+        conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            (event_id,'event',title,'open',cam.get('lat'),cam.get('lng'),cam.get('address_text'),json.dumps(data,ensure_ascii=False),now,now))
+        conn.commit()
+    finally:
+        conn.close()
+    sync=sync_road_events_to_product_db([road_event_payload_from_record(event_id, data, occurred_at_kst=now, lat=cam.get('lat'), lng=cam.get('lng'))])
+    return {'resource':'operator-manual-event','valid':True,'event_id':event_id,'title':title,
+        'event_status':'open','product_db_sync':sync,'updated_at_kst':now}
+
+
 def operator_save(section, params):
     if section not in OPERATOR_FEATURES:
         return {'error':'unknown operator section','section':section}
@@ -3834,9 +4014,57 @@ def operator_dashboard_page(user, selected_camera_id=''):
     .rc-fszoom{font-size:11.5px;color:#cdd8e8;font-weight:800;font-variant-numeric:tabular-nums;background:#141d2e;border:1px solid #33415a;border-radius:7px;padding:4px 9px}
     .rc-fsclose{margin-left:auto;border:1px solid #33415a;background:#141d2e;color:#eef3fb;font-size:13px;font-weight:800;padding:8px 16px;border-radius:9px;cursor:pointer}
     .rc-fsclose:hover{background:#1c2942}
+    .rc-fsmain{flex:1;display:flex;min-height:0}
     .rc-fsbody{flex:1;position:relative;min-height:0;overflow:hidden}
     .rc-fsstage{position:absolute;inset:0;transform-origin:0 0;cursor:grab}
     .rc-fsstage.drag{cursor:grabbing}
+    .rc-fspanel{width:344px;flex:none;background:#141d2e;border-left:1px solid #1c2634;color:#e7eef9;display:flex;flex-direction:column;min-height:0;overflow-y:auto}
+    @media (max-width:900px){.rc-fsmain{flex-direction:column}.rc-fspanel{width:auto;border-left:0;border-top:1px solid #1c2634;max-height:46vh}}
+    .fsp-sec{padding:13px 15px;border-bottom:1px solid #1c2634}
+    .fsp-eyebrow{font-size:10.5px;font-weight:800;letter-spacing:.08em;color:#5f7191;text-transform:uppercase;margin:0 0 8px}
+    .fsp-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .fsp-type{font-size:15px;font-weight:900}
+    .fsp-chip{font-size:10.5px;font-weight:800;border-radius:6px;padding:2px 8px}
+    .fsp-chip.open{background:rgba(224,53,60,.16);color:#ff8a8e;border:1px solid rgba(224,53,60,.45)}
+    .fsp-chip.assigned{background:rgba(192,125,12,.16);color:#f0b45a;border:1px solid rgba(192,125,12,.5)}
+    .fsp-chip.resolved,.fsp-chip.ok{background:rgba(27,148,89,.16);color:#57cf95;border:1px solid rgba(27,148,89,.5)}
+    .fsp-chip.dismissed,.fsp-chip.off{background:rgba(135,146,164,.16);color:#aab6c8;border:1px solid rgba(135,146,164,.5)}
+    .fsp-meta{margin:7px 0 0;font-size:12px;color:#93a3bc;line-height:1.7}
+    .fsp-meta b{color:#e7eef9;font-weight:700;font-variant-numeric:tabular-nums}
+    .fsp-note{margin:9px 0 0;padding:9px 11px;border-radius:9px;background:#0f1726;border:1px solid #1c2634;font-size:12px;color:#93a3bc;line-height:1.65}
+    .fsp-note b{color:#f0c464}
+    .fsp-juri{display:flex;flex-direction:column;gap:8px}
+    .fsp-jrow{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:9px;background:#0f1726;border:1px solid #1c2634}
+    .fsp-jrow.rec{border-color:rgba(31,111,235,.55);box-shadow:0 0 0 1px rgba(31,111,235,.25)}
+    .fsp-jname{font-size:12.5px;font-weight:800}
+    .fsp-jsub{font-size:11px;color:#93a3bc;font-variant-numeric:tabular-nums}
+    .fsp-jtag{margin-left:auto;font-size:10px;font-weight:900;color:#7fb0ff;border:1px solid rgba(31,111,235,.55);border-radius:5px;padding:1px 6px;flex:none}
+    .fsp-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .fsp-act{border:1px solid #33415a;border-radius:10px;padding:10px 8px;cursor:pointer;background:#0f1726;color:#e7eef9;font-weight:800;font-size:12.5px;display:flex;flex-direction:column;align-items:center;gap:3px;font-family:inherit}
+    .fsp-act small{font-weight:600;font-size:10px;color:#5f7191}
+    .fsp-act:hover{border-color:#5f7191}
+    .fsp-act.primary{background:#1f6feb;border-color:#1f6feb}
+    .fsp-act.primary small{color:#cfe1ff}
+    .fsp-act.primary:hover{background:#155ec9}
+    .fsp-act.done{background:rgba(27,148,89,.14);border-color:rgba(27,148,89,.5)}
+    .fsp-act[disabled]{opacity:.45;cursor:not-allowed}
+    .fsp-memo{display:flex;gap:8px;margin-top:10px}
+    .fsp-memo input,.fsp-select{background:#0f1726;border:1px solid #33415a;border-radius:9px;color:#e7eef9;padding:9px 11px;font-size:12.5px;font-family:inherit}
+    .fsp-memo input{flex:1;min-width:0}
+    .fsp-memo input::placeholder{color:#5f7191}
+    .fsp-memo button{border:1px solid #33415a;background:#0f1726;color:#e7eef9;border-radius:9px;padding:0 14px;font-weight:800;font-size:12px;cursor:pointer;font-family:inherit}
+    .fsp-memo button:hover{border-color:#1f6feb;color:#7fb0ff}
+    .fsp-select{width:100%;margin-bottom:8px}
+    .fsp-log{list-style:none;margin:0;padding:0}
+    .fsp-log li{position:relative;padding:0 0 11px 17px;font-size:11.5px;color:#93a3bc;line-height:1.55}
+    .fsp-log li:before{content:"";position:absolute;left:4px;top:5px;width:7px;height:7px;border-radius:50%;background:#5f7191}
+    .fsp-log li:after{content:"";position:absolute;left:7px;top:14px;bottom:-2px;width:1px;background:#1c2634}
+    .fsp-log li:last-child:after{display:none}
+    .fsp-log b{color:#e7eef9;font-weight:700}
+    .fsp-log time{color:#5f7191;font-variant-numeric:tabular-nums;margin-left:5px;font-size:10.5px}
+    .fsp-empty{padding:22px 14px;text-align:center;color:#5f7191;font-size:12.5px;font-weight:600}
+    .fsp-msg{margin-top:8px;font-size:11.5px;font-weight:700;color:#57cf95;min-height:15px}
+    .fsp-msg.err{color:#ff8a8e}
     .rc-fsvid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05070d}
     .rc-fsboxes{position:absolute;inset:0;pointer-events:none}
     @media (max-width:1180px){.rc-wrap{grid-template-columns:1fr minmax(300px,.9fr)}.rc-camlist{display:none}}
@@ -3874,8 +4102,71 @@ def operator_dashboard_page(user, selected_camera_id=''):
         var url=c.getAttribute('data-hls');fsStop();
         if(url&&fsVid){if(fsVid.canPlayType('application/vnd.apple.mpegurl')){fsVid.dataset.native='1';fsVid.src=url;fsVid.play().catch(function(){});}
           else if(window.Hls&&Hls.isSupported()){fsHls=new Hls({maxBufferLength:6,liveSyncDurationCount:2});fsHls.loadSource(url);fsHls.attachMedia(fsVid);fsVid.play().catch(function(){});}}
-        fs.classList.add('on');document.body.style.overflow='hidden';};
-      window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';};
+        fs.classList.add('on');document.body.style.overflow='hidden';fsPanelLoad(id);};
+      window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';var pn=document.getElementById('rcFsPanel');if(pn)pn.innerHTML='';};
+      /* ── 조치 패널 ── */
+      var fsPanel=document.getElementById('rcFsPanel');
+      function hEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
+      function statusChip(st){var lab={open:'미확인',assigned:'담당 배정',resolved:'완료',dismissed:'오탐'}[st]||st;return '<span class="fsp-chip '+hEsc(st)+'">'+hEsc(lab)+'</span>';}
+      function fsPanelLoad(id){if(!fsPanel)return;fsPanel.innerHTML='<div class="fsp-empty">불러오는 중…</div>';
+        fetch('/api/operator/camera-panel?camera_id='+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin'})
+          .then(function(r){return r.json();})
+          .then(function(p){if(fsCam===id)fsPanelRender(p);})
+          .catch(function(){if(fsCam===id)fsPanel.innerHTML='<div class="fsp-empty">패널을 불러오지 못했습니다</div>';});}
+      function fsPanelRender(p){
+        if(p.error){fsPanel.innerHTML='<div class="fsp-empty">'+hEsc(p.error)+'</div>';return;}
+        var cam=p.camera||{},ev=p.active_event,html='';
+        if(ev){
+          var closed=(ev.event_status==='resolved'||ev.event_status==='dismissed');
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">이벤트</p><div class="fsp-head"><span class="fsp-type">🟡 '+hEsc(ev.event_type_label)+'</span>'+statusChip(ev.event_status)+'</div>'
+            +'<p class="fsp-meta">접수 <b>'+hEsc(ev.created_at_kst)+'</b><br>'
+            +(ev.confidence?('AI 신뢰도 <b>'+hEsc(Number(ev.confidence).toFixed(2))+'</b> · '):'')
+            +(ev.source==='manual_operator'?'수동 접수':'AI 감지')+' · 카메라 <b>'+hEsc(cam.title)+'</b></p></div>';
+          if((p.recommendations||[]).length){
+            html+='<div class="fsp-sec"><p class="fsp-eyebrow">추천 관할 · 연락처</p><div class="fsp-juri">'
+              +p.recommendations.map(function(j){return '<div class="fsp-jrow'+(j.recommended?' rec':'')+'"><span><span class="fsp-jname">'+hEsc(j.name)+'</span><br><span class="fsp-jsub">'+hEsc(j.type_label)+' · '+hEsc(j.phone_ref)+(j.contact_label?(' ('+hEsc(j.contact_label)+')'):'')+'</span></span>'+(j.recommended?'<span class="fsp-jtag">추천</span>':'')+'</div>';}).join('')
+              +'</div></div>';}
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">조치</p><div class="fsp-acts">'
+            +'<button type="button" class="fsp-act primary" data-evt-action="self_handle" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>🛠 자체 처리<small>순찰·보수반 요청</small></button>'
+            +'<button type="button" class="fsp-act" data-evt-action="report" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>🚨 신고 전달<small>추천 관할 통보</small></button>'
+            +'<button type="button" class="fsp-act" data-evt-action="dismiss" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>❌ 오탐<small>AI 학습 피드백</small></button>'
+            +'<button type="button" class="fsp-act done" data-evt-action="resolve" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>✅ 해결<small>상황 종료</small></button>'
+            +'</div><div class="fsp-memo"><input type="text" id="fspMemo" placeholder="조치 메모 (선택)" maxlength="500"><button type="button" data-evt-action="memo" data-evt-id="'+hEsc(ev.id)+'">메모 저장</button></div><div class="fsp-msg" id="fspMsg"></div></div>';
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">조치 기록 — 수정 불가, 시간순</p>'
+            +((p.action_logs||[]).length?('<ul class="fsp-log">'+p.action_logs.map(function(l){return '<li><b>'+hEsc(l.title)+'</b>'+(l.note?(' — '+hEsc(l.note)):'')+'<time>'+hEsc(l.created_at_kst.slice(11,19))+'</time></li>';}).join('')+'</ul>'):'<div class="fsp-empty" style="padding:8px">아직 조치 기록이 없습니다</div>')+'</div>';
+        }else{
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">카메라 정보</p><div class="fsp-head"><span class="fsp-type">'+hEsc(cam.title)+'</span>'+statusChip(cam.status==='active'?'ok':'off')+'</div>'
+            +'<p class="fsp-meta">구역 <b>'+hEsc(cam.region||'-')+'</b> · 연결 번호 <b>'+hEsc(cam.camera_id)+'</b><br>전송 <b>'+hEsc((cam.transport||'').toUpperCase())+'</b> · 상태 <b>'+hEsc(cam.status_label||cam.status)+'</b><br>'+hEsc(cam.address_text||'')+'</p></div>';
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">이 카메라의 최근 이벤트</p>'
+            +((p.recent_events||[]).length?('<ul class="fsp-log">'+p.recent_events.map(function(e){return '<li><b>'+hEsc(e.event_type_label)+'</b> · '+statusChip(e.event_status)+'<time>'+hEsc(e.created_at_kst)+'</time></li>';}).join('')+'</ul>')
+              :'<div class="fsp-note" style="text-align:center;padding:18px 12px">🟢 최근 이벤트 없음<br><span style="color:#5f7191">정상 감시 중입니다</span></div>')+'</div>';
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">수동 접수</p>'
+            +'<select class="fsp-select" id="fspType">'+(p.event_type_options||[]).map(function(o){return '<option value="'+hEsc(o.value)+'">'+hEsc(o.label)+'</option>';}).join('')+'</select>'
+            +'<div class="fsp-memo"><input type="text" id="fspManualNote" placeholder="상황 설명 (선택)" maxlength="500"><button type="button" id="fspManualBtn">이벤트 등록</button></div>'
+            +'<p style="margin:9px 0 0;font-size:11px;color:#5f7191;line-height:1.6">카메라·시각·위치는 자동으로 채워집니다.<br>AI가 감지하지 못한 상황을 직접 접수하세요.</p><div class="fsp-msg" id="fspMsg"></div></div>';
+        }
+        fsPanel.innerHTML=html;
+      }
+      function fspSay(t,err){var m=document.getElementById('fspMsg');if(m){m.textContent=t;m.classList.toggle('err',!!err);}}
+      function fspPost(url,body,okText){
+        fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)})
+          .then(function(r){return r.json();})
+          .then(function(res){
+            if(res&&res.valid){fspSay(okText);setTimeout(function(){if(fsCam)fsPanelLoad(fsCam);},600);}
+            else{fspSay((res&&res.errors&&res.errors[0]&&res.errors[0].message)||'요청이 거부되었습니다',true);}
+          }).catch(function(){fspSay('서버 통신 실패',true);});}
+      fsPanel.addEventListener('click',function(e){
+        var act=e.target.closest('[data-evt-action]');
+        if(act&&!act.disabled){
+          var memoEl=document.getElementById('fspMemo');
+          var labels={self_handle:'자체 처리 지시됨',report:'신고 전달 기록됨',dismiss:'오탐 처리됨',resolve:'해결 완료됨',memo:'메모 저장됨'};
+          fspPost('/api/operator/events/action',{event_id:act.getAttribute('data-evt-id'),action:act.getAttribute('data-evt-action'),memo:memoEl?memoEl.value.trim():''},labels[act.getAttribute('data-evt-action')]||'처리됨');
+          return;}
+        if(e.target.closest('#fspManualBtn')){
+          var t=document.getElementById('fspType'),n=document.getElementById('fspManualNote');
+          fspPost('/api/operator/events/manual',{camera_id:fsCam,event_type:t?t.value:'other',operator_note:n?n.value.trim():''},'이벤트가 접수되었습니다');
+          return;}
+      });
       fsBody.addEventListener('wheel',function(e){e.preventDefault();var b=fsBody.getBoundingClientRect();var px=e.clientX-b.left,py=e.clientY-b.top;var d=e.deltaY<0?1.15:1/1.15;var nz=Math.min(8,Math.max(1,fz*d));var k=nz/fz;fx=px-(px-fx)*k;fy=py-(py-fy)*k;fz=nz;if(fz<=1.001){fx=0;fy=0;fz=1;}fsApply();},{passive:false});
       var dg=false,lx=0,ly=0;
       fsBody.addEventListener('mousedown',function(e){if(fz<=1)return;dg=true;lx=e.clientX;ly=e.clientY;fsStage.classList.add('drag');});
@@ -3916,7 +4207,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
       +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button></div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
       +   '<aside class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</aside>'
       + '</div>'
-      + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div></div>')
+      + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsmain"><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div><aside class="rc-fspanel" id="rcFsPanel" aria-label="카메라 정보 · 이벤트 조치"></aside></div></div>')
     realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
     page=('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 실시간 관제</title>'
       + '<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}'
@@ -4121,6 +4412,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(poll_webrtc_signal(query)); return
         if self.path.startswith('/api/webrtc/messages'):
             self.send_json(load_webrtc_signaling_messages()); return
+        if self.path.startswith('/api/operator/camera-panel'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            parsed_url=urlparse(self.path)
+            query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
+            payload=operator_camera_panel_payload(query.get('camera_id',''))
+            self.send_json(payload,404 if 'error' in payload else 200); return
         if self.path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)
@@ -4257,6 +4554,12 @@ class Handler(BaseHTTPRequestHandler):
                 parsed=parse_qs(raw)
                 params={key:values[0] if values else '' for key,values in parsed.items()}
             section=parsed_path.split('/api/operator/',1)[1]
+            if section=='events/action':
+                result=operator_event_action(params, self.get_user())
+                self.send_json(result, 200 if result.get('valid') else 400); return
+            if section=='events/manual':
+                result=operator_manual_event(params, self.get_user())
+                self.send_json(result, 200 if result.get('valid') else 400); return
             if section=='geocode':
                 self.send_json(operator_geocode(params)); return
             if section=='geocode-to-cctv':

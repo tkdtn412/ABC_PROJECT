@@ -222,6 +222,85 @@ class CctvBackfillScriptTest(unittest.TestCase):
         self.assertNotRegex(sql.lower(), r'\binsert\s+into\b')
 
 
+class EventActionFlowTest(unittest.TestCase):
+    """수동 접수 → 조치(상태 전환+기록) → 패널 반영까지의 관제사 동선."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmpdir = tempfile.TemporaryDirectory()
+        with EnvSandbox():
+            cls.server = load_server_module(cls.tmpdir.name)
+        import json as _json
+        import uuid as _uuid
+        conn = cls.server.operator_db_conn()
+        conn.execute(
+            "INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (str(_uuid.uuid4()), 'cctv', '너비뜰교차로', 'active', 36.5, 127.25, '세종 고운동',
+             _json.dumps({'camera_connection_id': '23', 'emd': '고운동', 'hls_url': 'https://x/i.m3u8'}, ensure_ascii=False),
+             cls.server.kst_now(), cls.server.kst_now()))
+        conn.execute(
+            "INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (str(_uuid.uuid4()), 'jurisdiction', '세종특별자치시청', 'active', 36.48, 127.289, '세종 한누리대로 2130',
+             _json.dumps({'jurisdiction_type': 'local_gov', 'phone_ref': '010-0000-0000', 'contact_label': '테스트'}, ensure_ascii=False),
+             cls.server.kst_now(), cls.server.kst_now()))
+        conn.commit()
+        conn.close()
+        cls.user = {'display_name': '테스트 관제'}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmpdir.cleanup()
+
+    def test_routing_covers_every_event_type(self):
+        for etype in self.server.EVENT_TYPE_LABELS:
+            self.assertIn(etype, self.server.EVENT_JURISDICTION_ROUTING)
+
+    def test_unknown_camera_returns_error(self):
+        payload = self.server.operator_camera_panel_payload('no-such-cam')
+        self.assertIn('error', payload)
+
+    def test_manual_event_then_actions_flow(self):
+        with EnvSandbox():
+            idle = self.server.operator_camera_panel_payload('23')
+            self.assertIsNone(idle['active_event'])
+            self.assertEqual(idle['camera']['transport'], 'hls')
+
+            created = self.server.operator_manual_event(
+                {'camera_id': '23', 'event_type': 'obstacle', 'operator_note': '차로에 상자'}, self.user)
+            self.assertTrue(created['valid'])
+
+            panel = self.server.operator_camera_panel_payload('23')
+            self.assertEqual(panel['active_event']['event_status'], 'open')
+            self.assertEqual(panel['active_event']['source'], 'manual_operator')
+            self.assertTrue(panel['recommendations'])
+            self.assertEqual(panel['recommendations'][0]['name'], '세종특별자치시청')  # obstacle → local_gov 우선
+
+            eid = panel['active_event']['id']
+            acted = self.server.operator_event_action({'event_id': eid, 'action': 'self_handle', 'memo': '보수반'}, self.user)
+            self.assertEqual(acted['event_status'], 'assigned')
+            panel = self.server.operator_camera_panel_payload('23')
+            self.assertIsNotNone(panel['active_event'])  # 배정 상태도 패널에 남아 종결 가능해야 함
+            self.assertEqual(len(panel['action_logs']), 1)
+
+            done = self.server.operator_event_action({'event_id': eid, 'action': 'resolve'}, self.user)
+            self.assertEqual(done['event_status'], 'resolved')
+            panel = self.server.operator_camera_panel_payload('23')
+            self.assertIsNone(panel['active_event'])
+            self.assertTrue(panel['recent_events'])
+
+    def test_invalid_inputs_rejected(self):
+        with EnvSandbox():
+            self.assertFalse(self.server.operator_event_action({'event_id': 'x', 'action': 'hack'}, self.user)['valid'])
+            self.assertFalse(self.server.operator_event_action({'event_id': 'no-such', 'action': 'resolve'}, self.user)['valid'])
+            self.assertFalse(self.server.operator_manual_event({'camera_id': '23', 'event_type': 'bogus'}, self.user)['valid'])
+
+    def test_dashboard_page_includes_panel_container(self):
+        with EnvSandbox():
+            page = self.server.operator_dashboard_page({'display_name': '테스트'})
+        self.assertIn('rcFsPanel', page)
+        self.assertIn('camera-panel', page)
+
+
 class BrowserRealtimeHtmlTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
