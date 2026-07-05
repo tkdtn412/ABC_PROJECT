@@ -7,6 +7,7 @@ an approved GPU ingest endpoint. It does not write raw video to disk.
 """
 import argparse
 import base64
+import http.client
 import json
 import queue
 import threading
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -50,28 +52,45 @@ JPEG_QUALITY = 80
 LOCK = threading.Lock()
 PREVIEW_INTERVAL_SECONDS = 1.0 / 30.0
 TELEMETRY_CONFIG = {"url": "", "interval": 5.0, "node_id": "", "camera_id": ""}
+PUSH_CONFIG = {"workers": 3}
 
 
 class LatestGpuPushWorker:
-    """Single-flight latest-frame GPU pusher.
+    """Latest-frame pusher with keep-alive connections and parallel workers.
 
     Network timeouts must never block camera capture. The worker keeps only the
-    newest pending frame/JPEG and drops stale work when the GPU endpoint is slow.
+    newest pending frames and drops stale work when the endpoint is slow.
+    Each worker thread owns one persistent HTTP(S) connection: over a
+    high-latency path (cloudflare tunnel -> overseas CPU) a fresh TLS handshake
+    per frame caps throughput at 1-2 FPS, while keep-alive plus a few parallel
+    in-flight requests recovers most of the requested push rate.
     """
 
-    def __init__(self, gpu_ingest_url: str, token: str, timeout: float = 0.35):
+    def __init__(self, gpu_ingest_url: str, token: str, timeout: float = 0.35, workers: int = 3):
         self.gpu_ingest_url = gpu_ingest_url
         self.token = token
         self.timeout = timeout
-        self.pending: queue.Queue[dict] = queue.Queue(maxsize=1)
+        self.workers = max(1, int(workers or 1))
+        self.pending: queue.Queue[dict] = queue.Queue(maxsize=self.workers)
         self.dropped_frames = 0
         self.started = False
         self.lock = threading.Lock()
+        parts = urllib.parse.urlsplit(gpu_ingest_url) if gpu_ingest_url else None
+        self._secure = bool(parts and parts.scheme == "https")
+        self._host = parts.hostname if parts else ""
+        self._port = (parts.port or (443 if self._secure else 80)) if parts else 0
+        self._path = (parts.path + ("?" + parts.query if parts.query else "")) if parts else ""
+
+    def _connect(self):
+        if self._secure:
+            return http.client.HTTPSConnection(self._host, self._port, timeout=max(self.timeout, 3.0))
+        return http.client.HTTPConnection(self._host, self._port, timeout=max(self.timeout, 3.0))
 
     def start(self):
         if self.gpu_ingest_url and not self.started:
             self.started = True
-            threading.Thread(target=self._run, daemon=True).start()
+            for _ in range(self.workers):
+                threading.Thread(target=self._run, daemon=True).start()
 
     def submit(self, payload: dict):
         if not self.gpu_ingest_url:
@@ -99,15 +118,34 @@ class LatestGpuPushWorker:
             })
 
     def _run(self):
+        conn = None
+        headers = {"Content-Type": "application/json; charset=utf-8", "Connection": "keep-alive"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
         while True:
             payload = self.pending.get()
-            try:
-                result = _post_frame_to_gpu(self.gpu_ingest_url, self.token, payload, timeout=self.timeout)
-                ok = True
-                message = str(result.get("status_text") or result.get("error") or "forwarded")[:200]
-            except Exception as exc:
-                ok = False
-                message = str(exc)[:200]
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            ok = False
+            message = ""
+            for attempt in range(2):  # 재시도 1회: 죽은 keep-alive 연결 교체용
+                try:
+                    if conn is None:
+                        conn = self._connect()
+                    conn.request("POST", self._path, body=body, headers=headers)
+                    res = conn.getresponse()
+                    raw = res.read().decode("utf-8", "replace")  # 연결 재사용을 위해 응답을 끝까지 읽는다
+                    ok = 200 <= res.status < 300
+                    message = (raw or f"http {res.status}")[:200]
+                    break
+                except Exception as exc:
+                    try:
+                        if conn is not None:
+                            conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+                    ok = False
+                    message = str(exc)[:200]
             with LOCK:
                 LATEST.update({
                     "last_gpu_push_ok": ok,
@@ -325,7 +363,7 @@ def capture_loop(camera_index: int, width: int, height: int, gpu_ingest_url: str
     frames = 0
     total_frames = 0
     push_interval = 1.0 / max(float(push_fps or 1.0), 0.1)
-    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=2.0)
+    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=4.0, workers=int(PUSH_CONFIG.get('workers') or 3))
     gpu_worker.start()
     while True:
         ok, frame = cap.read()
@@ -483,7 +521,7 @@ def ffmpeg_capture_loop(width: int, height: int, camera_fps: float, camera_label
     # throttling inside that burst collapses GPU pushes to ~1 FPS, so also use
     # a frame-count cadence derived from the requested camera/push rates.
     push_every_frames = max(1, int(round(float(camera_fps or 30.0) / max(float(push_fps or 1.0), 0.1))))
-    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=2.0)
+    gpu_worker = LatestGpuPushWorker(gpu_ingest_url, gpu_ingest_token, timeout=4.0, workers=int(PUSH_CONFIG.get('workers') or 3))
     gpu_worker.start()
     while True:
         chunk = proc.stdout.read(65536) if proc.stdout else b""
@@ -629,12 +667,14 @@ def main():
     ap.add_argument("--node-id", default="camera-notebook", help="camera notebook node id")
     ap.add_argument("--camera-id", default="operator-camera", help="operator CCTV/camera id")
     ap.add_argument("--push-fps", type=float, default=30.0, help="frame push rate to GPU ingest endpoint")
+    ap.add_argument("--push-workers", type=int, default=3, help="parallel keep-alive push connections (high-latency links benefit from 2-4)")
     ap.add_argument("--analysis-width", type=int, default=960, help="downscale GPU analysis upload width; local preview remains full size")
     ap.add_argument("--analysis-jpeg-quality", type=int, default=65, help="JPEG quality for GPU analysis upload")
     args = ap.parse_args()
     global PREVIEW_INTERVAL_SECONDS
     PREVIEW_INTERVAL_SECONDS = 1.0 / max(float(args.preview_fps or 30.0), 1.0)
     TELEMETRY_CONFIG.update({"url": args.telemetry_url, "interval": args.telemetry_interval, "node_id": args.node_id, "camera_id": args.camera_id})
+    PUSH_CONFIG.update({"workers": max(1, int(args.push_workers or 3))})
     if args.list_cameras:
         devices = discover_camera_devices(args.scan_limit, backend=args.camera_backend)
         print(json.dumps({
