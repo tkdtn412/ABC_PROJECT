@@ -3914,7 +3914,112 @@ def login_page(error=''):
 
 
 # Compatibility refinements for existing regression expectations while keeping the image-style UI.
-def operator_dashboard_page(user, selected_camera_id=''):
+DASHBOARD_PANEL_QUEUE_JS=r'''
+      /* ── 조치 패널 ── */
+      var fsPanel=document.getElementById('rcFsPanel');
+      function hEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
+      function statusChip(st){var lab={open:'미확인',assigned:'담당 배정',resolved:'완료',dismissed:'오탐'}[st]||st;return '<span class="fsp-chip '+hEsc(st)+'">'+hEsc(lab)+'</span>';}
+      function fsPanelLoad(id){if(!fsPanel)return;window.__panelCam=id;fsPanel.innerHTML='<div class="fsp-empty">불러오는 중…</div>';
+        fetch('/api/operator/camera-panel?camera_id='+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin'})
+          .then(function(r){return r.json();})
+          .then(function(p){if(window.__panelCam===id)fsPanelRender(p);})
+          .catch(function(){if(window.__panelCam===id)fsPanel.innerHTML='<div class="fsp-empty">패널을 불러오지 못했습니다</div>';});}
+      function fsPanelRender(p){
+        if(p.error){fsPanel.innerHTML='<div class="fsp-empty">'+hEsc(p.error)+'</div>';return;}
+        var cam=p.camera||{},ev=p.active_event,html='';
+        if(ev){
+          var closed=(ev.event_status==='resolved'||ev.event_status==='dismissed');
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">이벤트</p><div class="fsp-head"><span class="fsp-type">🟡 '+hEsc(ev.event_type_label)+'</span>'+statusChip(ev.event_status)+'</div>'
+            +'<p class="fsp-meta">접수 <b>'+hEsc(ev.created_at_kst)+'</b><br>'
+            +(ev.confidence?('AI 신뢰도 <b>'+hEsc(Number(ev.confidence).toFixed(2))+'</b> · '):'')
+            +(ev.source==='manual_operator'?'수동 접수':'AI 감지')+' · 카메라 <b>'+hEsc(cam.title)+'</b></p></div>';
+          if((p.recommendations||[]).length){
+            html+='<div class="fsp-sec"><p class="fsp-eyebrow">추천 관할 · 연락처</p><div class="fsp-juri">'
+              +p.recommendations.map(function(j){return '<div class="fsp-jrow'+(j.recommended?' rec':'')+'"><span><span class="fsp-jname">'+hEsc(j.name)+'</span><br><span class="fsp-jsub">'+hEsc(j.type_label)+' · '+hEsc(j.phone_ref)+(j.contact_label?(' ('+hEsc(j.contact_label)+')'):'')+'</span></span>'+(j.recommended?'<span class="fsp-jtag">추천</span>':'')+'</div>';}).join('')
+              +'</div></div>';}
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">조치</p><div class="fsp-acts">'
+            +'<button type="button" class="fsp-act primary" data-evt-action="self_handle" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>🛠 자체 처리<small>순찰·보수반 요청</small></button>'
+            +'<button type="button" class="fsp-act" data-evt-action="report" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>🚨 신고 전달<small>추천 관할 통보</small></button>'
+            +'<button type="button" class="fsp-act" data-evt-action="dismiss" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>❌ 오탐<small>AI 학습 피드백</small></button>'
+            +'<button type="button" class="fsp-act done" data-evt-action="resolve" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>✅ 해결<small>상황 종료</small></button>'
+            +'</div><div class="fsp-memo"><input type="text" id="fspMemo" placeholder="조치 메모 (선택)" maxlength="500"><button type="button" data-evt-action="memo" data-evt-id="'+hEsc(ev.id)+'">메모 저장</button></div><div class="fsp-msg" id="fspMsg"></div></div>';
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">조치 기록 — 수정 불가, 시간순</p>'
+            +((p.action_logs||[]).length?('<ul class="fsp-log">'+p.action_logs.map(function(l){return '<li><b>'+hEsc(l.title)+'</b>'+(l.note?(' — '+hEsc(l.note)):'')+'<time>'+hEsc(l.created_at_kst.slice(11,19))+'</time></li>';}).join('')+'</ul>'):'<div class="fsp-empty" style="padding:8px">아직 조치 기록이 없습니다</div>')+'</div>';
+        }else{
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">카메라 정보</p><div class="fsp-head"><span class="fsp-type">'+hEsc(cam.title)+'</span>'+statusChip(cam.status==='active'?'ok':'off')+'</div>'
+            +'<p class="fsp-meta">구역 <b>'+hEsc(cam.region||'-')+'</b> · 연결 번호 <b>'+hEsc(cam.camera_id)+'</b><br>전송 <b>'+hEsc((cam.transport||'').toUpperCase())+'</b> · 상태 <b>'+hEsc(cam.status_label||cam.status)+'</b><br>'+hEsc(cam.address_text||'')+'</p></div>';
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">이 카메라의 최근 이벤트</p>'
+            +((p.recent_events||[]).length?('<ul class="fsp-log">'+p.recent_events.map(function(e){return '<li><b>'+hEsc(e.event_type_label)+'</b> · '+statusChip(e.event_status)+'<time>'+hEsc(e.created_at_kst)+'</time></li>';}).join('')+'</ul>')
+              :'<div class="fsp-note" style="text-align:center;padding:18px 12px">🟢 최근 이벤트 없음<br><span style="color:#5f7191">정상 감시 중입니다</span></div>')+'</div>';
+          html+='<div class="fsp-sec"><p class="fsp-eyebrow">수동 접수</p>'
+            +'<select class="fsp-select" id="fspType">'+(p.event_type_options||[]).map(function(o){return '<option value="'+hEsc(o.value)+'">'+hEsc(o.label)+'</option>';}).join('')+'</select>'
+            +'<div class="fsp-memo"><input type="text" id="fspManualNote" placeholder="상황 설명 (선택)" maxlength="500"><button type="button" id="fspManualBtn">이벤트 등록</button></div>'
+            +'<p style="margin:9px 0 0;font-size:11px;color:#5f7191;line-height:1.6">카메라·시각·위치는 자동으로 채워집니다.<br>AI가 감지하지 못한 상황을 직접 접수하세요.</p><div class="fsp-msg" id="fspMsg"></div></div>';
+        }
+        fsPanel.innerHTML=html;
+      }
+      function fspSay(t,err){var m=document.getElementById('fspMsg');if(m){m.textContent=t;m.classList.toggle('err',!!err);}}
+      function fspPost(url,body,okText){
+        fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)})
+          .then(function(r){return r.json();})
+          .then(function(res){
+            if(res&&res.valid){fspSay(okText);setTimeout(function(){if(window.__panelCam)fsPanelLoad(window.__panelCam);},600);if(window.rcEqRefresh)rcEqRefresh();if(window.bcSend)bcSend({type:'events-changed'});}
+            else{fspSay((res&&res.errors&&res.errors[0]&&res.errors[0].message)||'요청이 거부되었습니다',true);}
+          }).catch(function(){fspSay('서버 통신 실패',true);});}
+      /* ── 이벤트 큐 ── */
+      var eqItems=document.getElementById('rcEqItems'),eqCount=document.getElementById('rcEqCount');
+      function eqRender(p){
+        if(!eqItems)return;
+        var items=p.items||[];
+        if(eqCount)eqCount.textContent=items.length?('미확인 '+p.open_count+' · 배정 '+p.assigned_count):'';
+        if(!items.length){eqItems.innerHTML='<div class="rc-eq-empty">🟢 진행 중 이벤트 없음<br><small>정상 감시 중입니다</small></div>';return;}
+        eqItems.innerHTML=items.map(function(it){
+          var st=it.event_status==='open'?'미확인':'배정';
+          var tm=String(it.created_at_kst||'').slice(11,16);
+          return '<button type="button" class="rc-eqi '+hEsc(it.event_status)+'" data-eq-cam="'+hEsc(it.camera_id)+'">'
+            +'<span class="t">'+(it.event_status==='open'?'🔴':'🟡')+' '+hEsc(it.event_type_label)+'</span>'
+            +'<span class="c">'+hEsc(it.camera_title||it.camera_id||'-')+(it.source==='manual_operator'?' · 수동':'')+'</span>'
+            +'<span class="st '+hEsc(it.event_status)+'">'+st+'</span><time>'+hEsc(tm)+'</time></button>';
+        }).join('');
+      }
+      window.rcEqRefresh=function(){
+        fetch('/api/operator/event-queue',{cache:'no-store',credentials:'same-origin'})
+          .then(function(r){return r.json();}).then(eqRender)
+          .catch(function(){if(eqItems)eqItems.innerHTML='<div class="rc-eq-empty">큐를 불러오지 못했습니다</div>';});
+      };
+      if(eqItems){
+        eqItems.addEventListener('click',function(e){
+          var it=e.target.closest('[data-eq-cam]');if(!it)return;
+          var cid=it.getAttribute('data-eq-cam');if(!cid)return;
+          window.rcEqOpen(cid);
+        });
+        rcEqRefresh();
+        setInterval(function(){rcEqRefresh();},10000);
+      }
+      fsPanel.addEventListener('click',function(e){
+        var act=e.target.closest('[data-evt-action]');
+        if(act&&!act.disabled){
+          var memoEl=document.getElementById('fspMemo');
+          var labels={self_handle:'자체 처리 지시됨',report:'신고 전달 기록됨',dismiss:'오탐 처리됨',resolve:'해결 완료됨',memo:'메모 저장됨'};
+          fspPost('/api/operator/events/action',{event_id:act.getAttribute('data-evt-id'),action:act.getAttribute('data-evt-action'),memo:memoEl?memoEl.value.trim():''},labels[act.getAttribute('data-evt-action')]||'처리됨');
+          return;}
+        if(e.target.closest('#fspManualBtn')){
+          var t=document.getElementById('fspType'),n=document.getElementById('fspManualNote');
+          fspPost('/api/operator/events/manual',{camera_id:window.__panelCam,event_type:t?t.value:'other',operator_note:n?n.value.trim():''},'이벤트가 접수되었습니다');
+          return;}
+      });
+'''
+
+DASHBOARD_BC_JS=r'''
+      /* ── 창 간 동기화 (BroadcastChannel) ── */
+      var bc=null;try{bc=new BroadcastChannel('abc-ops');}catch(e){}
+      var bcApplying=false;
+      window.bcSend=function(m){if(bcApplying)return;try{bc&&bc.postMessage(m);}catch(e){}};
+'''
+
+
+def operator_dashboard_page(user, selected_camera_id='', view=''):
+    view=view if view in ('video','console','map') else ''
     cctv=operator_list('cctv'); events=operator_list('event'); markers=operator_marker_payload(); counts=status_counts(cctv)
     import re as _re
     def _camid(it):
@@ -4135,7 +4240,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
       window.rcAll=function(){var all=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam'));all.forEach(function(c){c.style.display='';destroyCell(c);});wall.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';scope('전체 '+all.length+'대 · 구역/카메라 선택 시 재생');back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
       function regionByName(name){var cells=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam[data-region="'+esc(name)+'"]'));only(cells,true);scope(name+' · '+cells.length+'대');back(false);fullBtn(false);currentRegion=name;currentSingle=null;selCli(null);};
       window.rcRegion=function(btn){regionByName(btn.getAttribute('data-region'));};
-      window.rcCamera=function(id){var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;only([c],true);var nm=c.getAttribute('data-name')||id;scope('단일 · '+nm);back(true);fullBtn(true);currentSingle=id;selCli(id);};
+      window.rcCamera=function(id){var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;only([c],true);var nm=c.getAttribute('data-name')||id;scope('단일 · '+nm);back(true);fullBtn(true);currentSingle=id;selCli(id);if(window.bcSend)bcSend({type:'camera-selected',camera_id:String(id)});};
       window.rcBack=function(){if(currentRegion)regionByName(currentRegion);else rcAll();};
       function selCli(id){document.querySelectorAll('.rc-cli').forEach(function(c){c.classList.toggle('sel',c.getAttribute('data-pick-cam')===String(id));});}
       /* ── 전체화면 + 휠 줌 ── */
@@ -4154,99 +4259,8 @@ def operator_dashboard_page(user, selected_camera_id=''):
         else if(fsImg){fsVid.style.display='none';fsImg.style.display='';fsImg.src=mjpgUrl(id);}
         fs.classList.add('on');document.body.style.overflow='hidden';fsPanelLoad(id);};
       window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';var pn=document.getElementById('rcFsPanel');if(pn)pn.innerHTML='';var fi=document.getElementById('rcFsImg');if(fi){fi.style.display='none';fi.removeAttribute('src');}};
-      /* ── 조치 패널 ── */
-      var fsPanel=document.getElementById('rcFsPanel');
-      function hEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
-      function statusChip(st){var lab={open:'미확인',assigned:'담당 배정',resolved:'완료',dismissed:'오탐'}[st]||st;return '<span class="fsp-chip '+hEsc(st)+'">'+hEsc(lab)+'</span>';}
-      function fsPanelLoad(id){if(!fsPanel)return;fsPanel.innerHTML='<div class="fsp-empty">불러오는 중…</div>';
-        fetch('/api/operator/camera-panel?camera_id='+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin'})
-          .then(function(r){return r.json();})
-          .then(function(p){if(fsCam===id)fsPanelRender(p);})
-          .catch(function(){if(fsCam===id)fsPanel.innerHTML='<div class="fsp-empty">패널을 불러오지 못했습니다</div>';});}
-      function fsPanelRender(p){
-        if(p.error){fsPanel.innerHTML='<div class="fsp-empty">'+hEsc(p.error)+'</div>';return;}
-        var cam=p.camera||{},ev=p.active_event,html='';
-        if(ev){
-          var closed=(ev.event_status==='resolved'||ev.event_status==='dismissed');
-          html+='<div class="fsp-sec"><p class="fsp-eyebrow">이벤트</p><div class="fsp-head"><span class="fsp-type">🟡 '+hEsc(ev.event_type_label)+'</span>'+statusChip(ev.event_status)+'</div>'
-            +'<p class="fsp-meta">접수 <b>'+hEsc(ev.created_at_kst)+'</b><br>'
-            +(ev.confidence?('AI 신뢰도 <b>'+hEsc(Number(ev.confidence).toFixed(2))+'</b> · '):'')
-            +(ev.source==='manual_operator'?'수동 접수':'AI 감지')+' · 카메라 <b>'+hEsc(cam.title)+'</b></p></div>';
-          if((p.recommendations||[]).length){
-            html+='<div class="fsp-sec"><p class="fsp-eyebrow">추천 관할 · 연락처</p><div class="fsp-juri">'
-              +p.recommendations.map(function(j){return '<div class="fsp-jrow'+(j.recommended?' rec':'')+'"><span><span class="fsp-jname">'+hEsc(j.name)+'</span><br><span class="fsp-jsub">'+hEsc(j.type_label)+' · '+hEsc(j.phone_ref)+(j.contact_label?(' ('+hEsc(j.contact_label)+')'):'')+'</span></span>'+(j.recommended?'<span class="fsp-jtag">추천</span>':'')+'</div>';}).join('')
-              +'</div></div>';}
-          html+='<div class="fsp-sec"><p class="fsp-eyebrow">조치</p><div class="fsp-acts">'
-            +'<button type="button" class="fsp-act primary" data-evt-action="self_handle" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>🛠 자체 처리<small>순찰·보수반 요청</small></button>'
-            +'<button type="button" class="fsp-act" data-evt-action="report" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>🚨 신고 전달<small>추천 관할 통보</small></button>'
-            +'<button type="button" class="fsp-act" data-evt-action="dismiss" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>❌ 오탐<small>AI 학습 피드백</small></button>'
-            +'<button type="button" class="fsp-act done" data-evt-action="resolve" data-evt-id="'+hEsc(ev.id)+'"'+(closed?' disabled':'')+'>✅ 해결<small>상황 종료</small></button>'
-            +'</div><div class="fsp-memo"><input type="text" id="fspMemo" placeholder="조치 메모 (선택)" maxlength="500"><button type="button" data-evt-action="memo" data-evt-id="'+hEsc(ev.id)+'">메모 저장</button></div><div class="fsp-msg" id="fspMsg"></div></div>';
-          html+='<div class="fsp-sec"><p class="fsp-eyebrow">조치 기록 — 수정 불가, 시간순</p>'
-            +((p.action_logs||[]).length?('<ul class="fsp-log">'+p.action_logs.map(function(l){return '<li><b>'+hEsc(l.title)+'</b>'+(l.note?(' — '+hEsc(l.note)):'')+'<time>'+hEsc(l.created_at_kst.slice(11,19))+'</time></li>';}).join('')+'</ul>'):'<div class="fsp-empty" style="padding:8px">아직 조치 기록이 없습니다</div>')+'</div>';
-        }else{
-          html+='<div class="fsp-sec"><p class="fsp-eyebrow">카메라 정보</p><div class="fsp-head"><span class="fsp-type">'+hEsc(cam.title)+'</span>'+statusChip(cam.status==='active'?'ok':'off')+'</div>'
-            +'<p class="fsp-meta">구역 <b>'+hEsc(cam.region||'-')+'</b> · 연결 번호 <b>'+hEsc(cam.camera_id)+'</b><br>전송 <b>'+hEsc((cam.transport||'').toUpperCase())+'</b> · 상태 <b>'+hEsc(cam.status_label||cam.status)+'</b><br>'+hEsc(cam.address_text||'')+'</p></div>';
-          html+='<div class="fsp-sec"><p class="fsp-eyebrow">이 카메라의 최근 이벤트</p>'
-            +((p.recent_events||[]).length?('<ul class="fsp-log">'+p.recent_events.map(function(e){return '<li><b>'+hEsc(e.event_type_label)+'</b> · '+statusChip(e.event_status)+'<time>'+hEsc(e.created_at_kst)+'</time></li>';}).join('')+'</ul>')
-              :'<div class="fsp-note" style="text-align:center;padding:18px 12px">🟢 최근 이벤트 없음<br><span style="color:#5f7191">정상 감시 중입니다</span></div>')+'</div>';
-          html+='<div class="fsp-sec"><p class="fsp-eyebrow">수동 접수</p>'
-            +'<select class="fsp-select" id="fspType">'+(p.event_type_options||[]).map(function(o){return '<option value="'+hEsc(o.value)+'">'+hEsc(o.label)+'</option>';}).join('')+'</select>'
-            +'<div class="fsp-memo"><input type="text" id="fspManualNote" placeholder="상황 설명 (선택)" maxlength="500"><button type="button" id="fspManualBtn">이벤트 등록</button></div>'
-            +'<p style="margin:9px 0 0;font-size:11px;color:#5f7191;line-height:1.6">카메라·시각·위치는 자동으로 채워집니다.<br>AI가 감지하지 못한 상황을 직접 접수하세요.</p><div class="fsp-msg" id="fspMsg"></div></div>';
-        }
-        fsPanel.innerHTML=html;
-      }
-      function fspSay(t,err){var m=document.getElementById('fspMsg');if(m){m.textContent=t;m.classList.toggle('err',!!err);}}
-      function fspPost(url,body,okText){
-        fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)})
-          .then(function(r){return r.json();})
-          .then(function(res){
-            if(res&&res.valid){fspSay(okText);setTimeout(function(){if(fsCam)fsPanelLoad(fsCam);},600);rcEqRefresh();}
-            else{fspSay((res&&res.errors&&res.errors[0]&&res.errors[0].message)||'요청이 거부되었습니다',true);}
-          }).catch(function(){fspSay('서버 통신 실패',true);});}
-      /* ── 이벤트 큐 ── */
-      var eqItems=document.getElementById('rcEqItems'),eqCount=document.getElementById('rcEqCount');
-      function eqRender(p){
-        if(!eqItems)return;
-        var items=p.items||[];
-        if(eqCount)eqCount.textContent=items.length?('미확인 '+p.open_count+' · 배정 '+p.assigned_count):'';
-        if(!items.length){eqItems.innerHTML='<div class="rc-eq-empty">🟢 진행 중 이벤트 없음<br><small>정상 감시 중입니다</small></div>';return;}
-        eqItems.innerHTML=items.map(function(it){
-          var st=it.event_status==='open'?'미확인':'배정';
-          var tm=String(it.created_at_kst||'').slice(11,16);
-          return '<button type="button" class="rc-eqi '+hEsc(it.event_status)+'" data-eq-cam="'+hEsc(it.camera_id)+'">'
-            +'<span class="t">'+(it.event_status==='open'?'🔴':'🟡')+' '+hEsc(it.event_type_label)+'</span>'
-            +'<span class="c">'+hEsc(it.camera_title||it.camera_id||'-')+(it.source==='manual_operator'?' · 수동':'')+'</span>'
-            +'<span class="st '+hEsc(it.event_status)+'">'+st+'</span><time>'+hEsc(tm)+'</time></button>';
-        }).join('');
-      }
-      window.rcEqRefresh=function(){
-        fetch('/api/operator/event-queue',{cache:'no-store',credentials:'same-origin'})
-          .then(function(r){return r.json();}).then(eqRender)
-          .catch(function(){if(eqItems)eqItems.innerHTML='<div class="rc-eq-empty">큐를 불러오지 못했습니다</div>';});
-      };
-      if(eqItems){
-        eqItems.addEventListener('click',function(e){
-          var it=e.target.closest('[data-eq-cam]');if(!it)return;
-          var cid=it.getAttribute('data-eq-cam');if(!cid)return;
-          rcCamera(cid);rcFull(cid);
-        });
-        rcEqRefresh();
-        setInterval(function(){rcEqRefresh();},10000);
-      }
-      fsPanel.addEventListener('click',function(e){
-        var act=e.target.closest('[data-evt-action]');
-        if(act&&!act.disabled){
-          var memoEl=document.getElementById('fspMemo');
-          var labels={self_handle:'자체 처리 지시됨',report:'신고 전달 기록됨',dismiss:'오탐 처리됨',resolve:'해결 완료됨',memo:'메모 저장됨'};
-          fspPost('/api/operator/events/action',{event_id:act.getAttribute('data-evt-id'),action:act.getAttribute('data-evt-action'),memo:memoEl?memoEl.value.trim():''},labels[act.getAttribute('data-evt-action')]||'처리됨');
-          return;}
-        if(e.target.closest('#fspManualBtn')){
-          var t=document.getElementById('fspType'),n=document.getElementById('fspManualNote');
-          fspPost('/api/operator/events/manual',{camera_id:fsCam,event_type:t?t.value:'other',operator_note:n?n.value.trim():''},'이벤트가 접수되었습니다');
-          return;}
-      });
+      window.rcEqOpen=function(cid){rcCamera(cid);rcFull(cid);};
+__PANEL_QUEUE_JS__
       fsBody.addEventListener('wheel',function(e){e.preventDefault();var b=fsBody.getBoundingClientRect();var px=e.clientX-b.left,py=e.clientY-b.top;var d=e.deltaY<0?1.15:1/1.15;var nz=Math.min(8,Math.max(1,fz*d));var k=nz/fz;fx=px-(px-fx)*k;fy=py-(py-fy)*k;fz=nz;if(fz<=1.001){fx=0;fy=0;fz=1;}fsApply();},{passive:false});
       var dg=false,lx=0,ly=0;
       fsBody.addEventListener('mousedown',function(e){if(fz<=1)return;dg=true;lx=e.clientX;ly=e.clientY;fsStage.classList.add('drag');});
@@ -4272,6 +4286,12 @@ def operator_dashboard_page(user, selected_camera_id=''):
       var fg=document.querySelector('.rc-grpview[data-region]');
       function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
       boot();
+      if(bc)bc.onmessage=function(ev){var m=ev.data||{};bcApplying=true;try{
+        if(m.type==='event-open'&&m.camera_id){rcCamera(String(m.camera_id));rcFull(String(m.camera_id));}
+        else if(m.type==='camera-selected'&&m.camera_id){rcCamera(String(m.camera_id));}
+        else if(m.type==='events-changed'&&window.rcEqRefresh){rcEqRefresh();}
+      }finally{bcApplying=false;}};
+      window.rcSplit=function(){window.open(location.pathname+'?view=console','abcConsole','width=560,height=940');window.open(location.pathname+'?view=map','abcMap','width=980,height=820');location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
       poll();setInterval(poll,1500);
     })();
@@ -4282,22 +4302,59 @@ def operator_dashboard_page(user, selected_camera_id=''):
         '<span><i class="rc-d ok"></i>정상 <b>{ok}</b></span>'
         '<span><i class="rc-d off"></i>끊김 <b>{off}</b></span>'
         '</div>').format(**counts)
-    body=('<div class="rc-wrap">'
+    queue_wrap=('<div class="rc-eqwrap"><div class="rc-eqh">\U0001F514 이벤트 큐<span class="rc-eqn" id="rcEqCount"></span><button type="button" class="rc-grpview" onclick="rcEqRefresh()">새로고침</button></div><div class="rc-eqitems" id="rcEqItems"><div class="rc-eq-empty">불러오는 중…</div></div></div>')
+    map_block=('<div class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</div>')
+    realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
+    base_css=('<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}'
+      + '.rc-rt{position:fixed;right:14px;bottom:12px;z-index:60;max-width:340px}.rc-rt .empty-state{margin:0;background:#fff;border:1px solid #d7deea;border-radius:10px;padding:7px 11px;font-size:11.5px;font-weight:700;color:#586479;box-shadow:0 8px 24px rgba(15,23,42,.14)}'
+      + '.rc-wrap.cols2{grid-template-columns:236px minmax(0,1fr)}'
+      + '.rc-console{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1.25fr);gap:10px;height:calc(100vh - 20px)}'
+      + '.rc-console .rc-eqwrap{max-height:none;flex:1}'
+      + '.rc-console .rc-fspanel{width:auto;border:0;border-radius:14px;overflow-y:auto}'
+      + '.rc-maponly{height:calc(100vh - 20px)}.rc-maponly .rc-mapwrap{height:100%}</style>')
+
+    if view=='console':
+        body=('<div class="rc-console">' + queue_wrap
+          + '<aside class="rc-fspanel" id="rcFsPanel" aria-label="카메라 정보 · 이벤트 조치"><div class="fsp-empty" style="padding-top:40px">영상 창에서 카메라를 선택하거나<br>위 이벤트 큐를 클릭하세요</div></aside></div>')
+        console_js=('<script>(function(){'
+          + DASHBOARD_BC_JS
+          + "window.rcEqOpen=function(cid){if(!cid)return;fsPanelLoad(String(cid));if(window.bcSend)bcSend({type:'event-open',camera_id:String(cid)});};"
+          + DASHBOARD_PANEL_QUEUE_JS
+          + "if(bc)bc.onmessage=function(ev){var m=ev.data||{};bcApplying=true;try{"
+          + "if((m.type==='camera-selected'||m.type==='event-open')&&m.camera_id){fsPanelLoad(String(m.camera_id));}"
+          + "else if(m.type==='events-changed'&&window.rcEqRefresh){rcEqRefresh();}"
+          + "}finally{bcApplying=false;}};"
+          + '})();</script>')
+        return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 관제 콘솔 · 이벤트/조치</title>'
+          + base_css + style + '</head><body><div class="rc-page">' + body + '</div>' + realtime_chip + console_js + '</body></html>')
+
+    if view=='map':
+        campos_json=json.dumps({c['camera_id']:[c['lat'],c['lng']] for c in cams if c.get('camera_id')}, ensure_ascii=False)
+        map_js=('<script>(function(){'
+          + DASHBOARD_BC_JS
+          + 'var CAMPOS=' + campos_json + ';'
+          + "window.rcCamera=function(id){if(window.bcSend)bcSend({type:'camera-selected',camera_id:String(id)});focusCam(String(id));};"
+          + 'function focusCam(id){var pos=CAMPOS[id];if(pos&&window.__opMap&&window.kakao&&kakao.maps){__opMap.panTo(new kakao.maps.LatLng(Number(pos[0]),Number(pos[1])));if(__opMap.getLevel()>4)__opMap.setLevel(4);}}'
+          + "if(bc)bc.onmessage=function(ev){var m=ev.data||{};bcApplying=true;try{if((m.type==='camera-selected'||m.type==='event-open')&&m.camera_id){focusCam(String(m.camera_id));}}finally{bcApplying=false;}};"
+          + '})();</script>')
+        return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 상황 지도</title>'
+          + base_css + style + '</head><body><div class="rc-page"><div class="rc-maponly">' + map_block + '</div></div>' + map_js + '</body></html>')
+
+    split_btn=('' if view=='video' else '<button type="button" class="rc-ctl" onclick="rcSplit()" title="콘솔·지도 창을 분리해 멀티 모니터로 배치">\U0001F5A5 창 분리</button>')
+    body=('<div class="rc-wrap' + (' cols2' if view=='video' else '') + '">'
       +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>' + leg + '<div class="rc-clitems">' + cam_items + '</div></aside>'
-      +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button></div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
-      +   '<aside class="rc-right"><div class="rc-eqwrap"><div class="rc-eqh">\U0001F514 이벤트 큐<span class="rc-eqn" id="rcEqCount"></span><button type="button" class="rc-grpview" onclick="rcEqRefresh()">새로고침</button></div><div class="rc-eqitems" id="rcEqItems"><div class="rc-eq-empty">불러오는 중…</div></div></div>'
-      +   '<div class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</div></aside>'
+      +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button>' + split_btn + '</div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
+      +   ('' if view=='video' else '<aside class="rc-right">' + queue_wrap + map_block + '</aside>')
       + '</div>'
       + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsmain"><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><img class="rc-fsvid" id="rcFsImg" alt="" style="display:none"><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div><aside class="rc-fspanel" id="rcFsPanel" aria-label="카메라 정보 · 이벤트 조치"></aside></div></div>')
-    realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
-    page=('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 실시간 관제</title>'
-      + '<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}'
-      + '.rc-rt{position:fixed;right:14px;bottom:12px;z-index:60;max-width:340px}.rc-rt .empty-state{margin:0;background:#fff;border:1px solid #d7deea;border-radius:10px;padding:7px 11px;font-size:11.5px;font-weight:700;color:#586479;box-shadow:0 8px 24px rgba(15,23,42,.14)}</style>'
+    page=('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + ('ABC 영상 월' if view=='video' else 'ABC 실시간 관제') + '</title>'
+      + base_css
       + style
       + '</head><body><div class="rc-page">' + body + '</div>'
       + realtime_chip
       + '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>'
       + script + '</body></html>')
+    page=page.replace('__PANEL_QUEUE_JS__', DASHBOARD_BC_JS+DASHBOARD_PANEL_QUEUE_JS)
     return page
 
 
@@ -4385,8 +4442,8 @@ def operator_cctv_management_page(user):
     body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다. 등록 후 JSON 화면이 아니라 이 목록으로 돌아옵니다.</div>{realtime}<div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>카메라 연결 번호</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, realtime=realtime, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
-def operator_product_section_page(user, section, selected_camera_id=''):
-    if section=='dashboard': return operator_dashboard_page(user, selected_camera_id)
+def operator_product_section_page(user, section, selected_camera_id='', view=''):
+    if section=='dashboard': return operator_dashboard_page(user, selected_camera_id, view)
     if section=='map': return operator_map_page(user)
     if section=='cctv': return operator_cctv_management_page(user)
     if section=='events': return operator_records_table_page(user,'events','events','이벤트 조회')
@@ -4533,17 +4590,22 @@ class Handler(BaseHTTPRequestHandler):
         if parsed_path in OPERATOR_ROUTE_ALIASES:
             section=OPERATOR_ROUTE_ALIASES[parsed_path]
             if not self.get_user(): self.redirect('/login'); return
-            selected_camera_id=(parse_qs(urlparse(self.path).query).get('camera_id') or [''])[0]
-            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id)); return
+            route_query=parse_qs(urlparse(self.path).query)
+            selected_camera_id=(route_query.get('camera_id') or [''])[0]
+            view=(route_query.get('view') or [''])[0]
+            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id, view)); return
         if parsed_path=='/operator/product':
             self.send_html(operator_product_menu_page(self.get_user())); return
         if parsed_path in {'/server-comm','/operator/server-comm'}:
             self.send_html(server_comm_channel_page(self.get_user())); return
         if parsed_path.startswith('/operator/product/'):
             section=parsed_path.rsplit('/',1)[-1]
-            selected_camera_id=(parse_qs(urlparse(self.path).query).get('camera_id') or [''])[0]
-            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id)); return
-        self.send_html(operator_dashboard_page(self.get_user()))
+            route_query=parse_qs(urlparse(self.path).query)
+            selected_camera_id=(route_query.get('camera_id') or [''])[0]
+            view=(route_query.get('view') or [''])[0]
+            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id, view)); return
+        fallback_view=(parse_qs(urlparse(self.path).query).get('view') or [''])[0]
+        self.send_html(operator_dashboard_page(self.get_user(), view=fallback_view))
     def do_POST(self):
         parsed_path=urlparse(self.path).path
         if parsed_path=='/api/pipeline/overlay-ingest':

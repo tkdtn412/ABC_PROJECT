@@ -320,6 +320,41 @@ class EventActionFlowTest(unittest.TestCase):
         self.assertIn('rcEqItems', page)
         self.assertIn('event-queue', page)
 
+    def test_multi_monitor_views_split_correctly(self):
+        user = {'display_name': '테스트'}
+        with EnvSandbox():
+            full = self.server.operator_dashboard_page(user)
+            video = self.server.operator_dashboard_page(user, view='video')
+            console = self.server.operator_dashboard_page(user, view='console')
+            mapv = self.server.operator_dashboard_page(user, view='map')
+        # 통합: 전부 + 창 분리 버튼
+        for key in ('rcWall', '<div class="rc-eqwrap">', 'operatorMap', '창 분리'):
+            self.assertIn(key, full)
+        # video: 목록+월만, 큐/지도 DOM 없음
+        self.assertIn('rcWall', video)
+        self.assertNotIn('<div class="rc-eqwrap">', video)
+        self.assertNotIn('operatorMap', video)
+        # console: 큐+조치 패널만, 영상 요소·HLS 로드 없음 (중복 재생 방지 원칙)
+        for key in ('rcEqItems', 'rcFsPanel', 'fsPanelRender'):
+            self.assertIn(key, console)
+        self.assertNotIn('<video', console)
+        self.assertNotIn('hls.min.js', console)
+        self.assertNotIn('rcWall', console)
+        # map: 지도만 + 카메라 좌표 사전
+        self.assertIn('operatorMap', mapv)
+        self.assertIn('CAMPOS', mapv)
+        self.assertNotIn('<video', mapv)
+        # 창 간 동기화는 네 화면 모두
+        for page in (full, video, console, mapv):
+            self.assertIn('BroadcastChannel', page)
+            self.assertNotIn('__PANEL_QUEUE_JS__', page)
+
+    def test_unknown_view_falls_back_to_integrated(self):
+        with EnvSandbox():
+            page = self.server.operator_dashboard_page({'display_name': '테스트'}, view='hacky')
+        self.assertIn('operatorMap', page)
+        self.assertIn('rcWall', page)
+
 
 class BrowserRealtimeHtmlTest(unittest.TestCase):
     @classmethod
