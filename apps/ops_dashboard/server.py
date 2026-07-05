@@ -3935,7 +3935,9 @@ def operator_reports_page(user):
 
 def operator_settings_page(user):
     summary=operator_summary()['summary']
-    body='<h1 class="page-title">설정</h1><section class="dash-grid"><article class="card"><h2>내 계정 정보</h2><table class="table"><tr><th>이름</th><td>{}</td></tr><tr><th>소속</th><td>관제센터</td></tr><tr><th>저장 CCTV</th><td>{}</td></tr></table></article><article class="card"><h2>지도/DB 상태</h2><p><span class="status-dot {}"></span>Kakao JavaScript 키 {}</p><p><span class="status-dot {}"></span>Kakao REST 키 {}</p><p><span class="status-dot ok"></span>로컬 DB 연결됨</p></article></section>'.format(html.escape(user.get('display_name','관제 사용자')), summary['registered_cctv_count'], 'ok' if os.getenv('KAKAO_JAVASCRIPT_KEY') else 'off', '설정됨' if os.getenv('KAKAO_JAVASCRIPT_KEY') else '없음', 'ok' if os.getenv('KAKAO_REST_API_KEY') else 'off', '설정됨' if os.getenv('KAKAO_REST_API_KEY') else '없음')
+    sb_base,sb_key=product_db_supabase_config()
+    sb_anon=(os.getenv('NEXT_PUBLIC_SUPABASE_ANON_KEY') or os.getenv('SUPABASE_ANON_KEY') or '').strip()
+    body='<h1 class="page-title">설정</h1><section class="dash-grid"><article class="card"><h2>내 계정 정보</h2><table class="table"><tr><th>이름</th><td>{}</td></tr><tr><th>소속</th><td>관제센터</td></tr><tr><th>저장 CCTV</th><td>{}</td></tr></table></article><article class="card"><h2>지도/DB 상태</h2><p><span class="status-dot {}"></span>Kakao JavaScript 키 {}</p><p><span class="status-dot {}"></span>Kakao REST 키 {}</p><p><span class="status-dot ok"></span>로컬 DB 연결됨</p><p><span class="status-dot {}"></span>Supabase 미러(서버 동기화) {}</p><p><span class="status-dot {}"></span>Supabase 실시간(브라우저) {}</p></article></section>'.format(html.escape(user.get('display_name','관제 사용자')), summary['registered_cctv_count'], 'ok' if os.getenv('KAKAO_JAVASCRIPT_KEY') else 'off', '설정됨' if os.getenv('KAKAO_JAVASCRIPT_KEY') else '없음', 'ok' if os.getenv('KAKAO_REST_API_KEY') else 'off', '설정됨' if os.getenv('KAKAO_REST_API_KEY') else '없음', 'ok' if (sb_base and sb_key) else 'off', '연결 설정됨' if (sb_base and sb_key) else '미설정', 'ok' if sb_anon else 'off', '연결 설정됨' if sb_anon else '미설정')
     return operator_shell(user, '설정', body, 'settings')
 
 
@@ -4472,14 +4474,34 @@ def supabase_browser_realtime_html(reload_delay_ms=1200, min_reload_interval_ms=
         .replace('__RELOAD_DELAY_MS__', str(int(reload_delay_ms)))
         .replace('__MIN_RELOAD_INTERVAL_MS__', str(int(min_reload_interval_ms))))
 
-def operator_cctv_management_page(user):
+def operator_cctv_management_page(user, query=None):
     cctv=operator_list('cctv'); counts=status_counts(cctv)
     def row(i):
-        hidden='<input type="hidden" name="id" value="{}">'.format(html.escape(str(i.get('id',''))))
-        carried=''.join('<input type="hidden" name="{}" value="{}">'.format(html.escape(name), html.escape(str(i.get(name,'')))) for name,_ in OPERATOR_FEATURES['cctv']['fields'])
-        controls='<form method="post" action="/api/operator/cctv/update">{}{}<button>수정 저장</button></form><form method="post" action="/api/operator/cctv/delete">{}<button>삭제</button></form>'.format(hidden, carried, hidden)
-        return '<tr><td><span class="status-dot {}"></span>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}<br><small>{}</small></td><td>보기 | 수정 {}</td></tr>'.format(status_class(i.get('status')), html.escape(status_label(i.get('status'))), html.escape(i.get('title','')), html.escape(i.get('address_text') or ''), html.escape(i.get('source_ref') or ''), html.escape(status_label(i.get('status'))), html.escape(i.get('updated_at_kst','')), controls)
-    rows=''.join(row(i) for i in cctv) or '<tr><td colspan="6"><div class="empty-state">등록된 실제 CCTV가 없습니다. 아래 양식으로 실제 주소/좌표를 저장하세요.</div></td></tr>'
+        cid=flat_camera_id(i)
+        transport='HLS' if i.get('hls_url') else ('센더' if i.get('camera_label') or i.get('webrtc_room_id') else '-')
+        region=str(i.get('emd') or '')
+        rec_id=html.escape(str(i.get('id','')))
+        del_form=('<form method="post" action="/api/operator/cctv/delete" onsubmit="return confirm(\'{}을(를) 삭제할까요?\')" style="display:inline">'
+            '<input type="hidden" name="id" value="{}"><input type="hidden" name="redirect_to" value="/operator/cctv-management">'
+            '<button class="cctv-del" type="submit">삭제</button></form>').format(html.escape(i.get('title',''),quote=True), rec_id)
+        view_btn='<a class="cctv-view" href="/operator/dashboard?camera_id={}" title="관제 화면에서 보기">\U0001F4FA 보기</a>'.format(html.escape(cid,quote=True))
+        carried=''.join('<input type="hidden" name="{}" value="{}">'.format(html.escape(name), html.escape(str(i.get(name,'') or ''),quote=True)) for name in ('lat','lng','camera_index','camera_label','source_ref','status'))
+        edit_form=('<details class="cctv-edit"><summary>✎ 수정</summary>'
+            '<form method="post" action="/api/operator/cctv/update" class="cctv-edit-form">'
+            '<input type="hidden" name="id" value="{rid}"><input type="hidden" name="redirect_to" value="/operator/cctv-management">{carried}'
+            '<label>이름<input name="operator_label" value="{t}" required></label>'
+            '<label>주소<input name="address_text" value="{a}" required></label>'
+            '<label>설치 위치<input name="location_note" value="{ln}" required></label>'
+            '<button type="submit">수정 저장</button></form></details>').format(
+            rid=rec_id, carried=carried, t=html.escape(i.get('operator_label') or i.get('title',''),quote=True),
+            a=html.escape(i.get('address_text') or '',quote=True), ln=html.escape(str(i.get('location_note') or ''),quote=True))
+        return '<tr class="cctv-row" data-search="{search}"><td><span class="status-dot {cls}"></span>{slabel}</td><td><b>{title}</b>{edit}</td><td>{region}</td><td>{addr}</td><td class="mono">{cid}</td><td><span class="cctv-tp {tpcls}">{tp}</span></td><td>{view} {dele}</td></tr>'.format(
+            search=html.escape((i.get('title','')+' '+(i.get('address_text') or '')+' '+region+' '+cid).lower(), quote=True),
+            cls=status_class(i.get('status')), slabel=html.escape(status_label(i.get('status'))),
+            title=html.escape(i.get('title','')), edit=edit_form, region=html.escape(region or '-'),
+            addr=html.escape(i.get('address_text') or ''), cid=html.escape(cid or '-'),
+            tpcls='hls' if transport=='HLS' else 'etc', tp=transport, view=view_btn, dele=del_form)
+    rows=''.join(row(i) for i in cctv) or '<tr><td colspan="7"><div class="empty-state">등록된 실제 CCTV가 없습니다. 아래 양식으로 실제 주소/좌표를 저장하세요.</div></td></tr>'
     cctv_inputs='{}{}{}{}{}'.format(
         operator_field_html('operator_label','CCTV 이름',True),
         operator_field_html('address_text','주소',True),
@@ -4490,7 +4512,25 @@ def operator_cctv_management_page(user):
     guide='<div class="form-guide"><b>등록은 하나로 통합했습니다.</b><br>주소 확인으로 Kakao 좌표를 자동 저장합니다. 위도·경도는 운영자가 직접 입력하지 않습니다.<br><b>카메라 연결 번호</b>는 저장할 때 1, 2, 3처럼 자동 발급됩니다. 관제사가 직접 만들거나 찾지 않습니다.<br><b>상태</b>는 직접 고르지 않습니다. 등록 직후에는 연결 대기, 센더 영상이 확인되면 정상, 끊기면 연결 끊김으로 자동 전환하는 구조입니다.<br><b>카메라 선택</b>은 센더 실행 전 카메라 찾기로 확인한 번호/이름을 적습니다. 노트북 내장 카메라와 USB 웹캠이 같이 있으면 원하는 화면이 보이는 번호를 선택합니다.</div>'
     form='<form method="post" action="/api/operator/geocode-to-cctv" class="card section-gap"><h2>새 CCTV 등록</h2>{}<div class="form-grid">{}</div><p><button class="btn dark">실제 CCTV 저장</button></p></form>'.format(guide, cctv_inputs)
     realtime=supabase_browser_realtime_html()
-    body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다. 등록 후 JSON 화면이 아니라 이 목록으로 돌아옵니다.</div>{realtime}<div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>카메라 연결 번호</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, realtime=realtime, **counts)
+    css='''<style>
+    .cctv-tp{font-size:11px;font-weight:800;border-radius:6px;padding:2px 8px}
+    .cctv-tp.hls{background:#e6efff;color:#1d4ed8}.cctv-tp.etc{background:#edf0f4;color:#5a6577}
+    .cctv-del{border:1px solid #f1c7ca;background:#fff;color:#c22a30;font-size:11px;font-weight:700;border-radius:7px;padding:4px 9px;cursor:pointer;margin-left:6px}
+    .cctv-del:hover{background:#fde8e9}
+    .cctv-view{font-size:12px;font-weight:700;color:#2563eb;text-decoration:none}
+    td.mono{font-variant-numeric:tabular-nums;color:#586479}
+    .cctv-edit summary{font-size:11.5px;color:#2563eb;font-weight:700;cursor:pointer;margin-top:4px;list-style:none}
+    .cctv-edit summary::-webkit-details-marker{display:none}
+    .cctv-edit-form{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding:10px;background:#f4f7fb;border-radius:10px}
+    .cctv-edit-form label{font-size:11.5px;font-weight:700;color:#586479;display:flex;flex-direction:column;gap:3px}
+    .cctv-edit-form input{border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;font:inherit;font-size:12.5px}
+    .cctv-edit-form button{border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:800;padding:8px;cursor:pointer;font-size:12px}
+    </style>'''
+    search_js='''<script>document.getElementById('cctvSearch').addEventListener('input',function(){
+      var q=this.value.trim().toLowerCase();
+      document.querySelectorAll('.cctv-row').forEach(function(r){r.style.display=(!q||r.getAttribute('data-search').indexOf(q)>=0)?'':'none';});
+    });</script>'''
+    body='<h1 class="page-title">CCTV 관리</h1><p style="color:#586479;font-size:13px;margin-top:-6px">CCTV 등록/조회 전용 화면입니다.</p>{banner}{css}{realtime}<div class="toolbar"><input class="search" id="cctvSearch" placeholder="이름, 구역, 주소, 연결 번호 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>구역</th><th>주소</th><th>연결 번호</th><th>전송</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>{search_js}'.format(banner=saved_banner(query), css=css, rows=rows, form=form, realtime=realtime, search_js=search_js, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
 def operator_event_history_page(user, query=None):
@@ -4573,6 +4613,96 @@ def operator_event_history_page(user, query=None):
     return operator_shell(user, '이벤트 이력', body, 'events')
 
 
+def saved_banner(query):
+    """폼 저장/삭제 후 복귀 시 결과 배너 (redirect_to 흐름과 한 쌍)."""
+    query=query or {}
+    css='<style>.save-banner{margin:0 0 14px;padding:11px 15px;border-radius:11px;font-size:13.5px;font-weight:800}.save-banner.ok{background:#e2f5eb;color:#116b41;border:1px solid #bfe8d2}.save-banner.err{background:#fde8e9;color:#c22a30;border:1px solid #f6c6c9}</style>'
+    if query.get('saved') or query.get('registered'):
+        return css+'<div class="save-banner ok">✓ 저장되었습니다.</div>'
+    if query.get('deleted'):
+        return css+'<div class="save-banner ok">✓ 삭제되었습니다.</div>'
+    if query.get('error'):
+        return css+'<div class="save-banner err">✕ {}</div>'.format(html.escape(str(query['error'])[:180]))
+    return ''
+
+
+JURISDICTION_TYPE_BADGES={'police':('\U0001F693','경찰','#1d4ed8'),'fire':('\U0001F692','소방','#dc2626'),'road':('\U0001F6E3','도로관리','#0f766e'),'local_gov':('\U0001F3DB','지자체','#7c3aed'),'other':('\U0001F3E2','기타','#64748b')}
+
+
+def operator_jurisdictions_page(user, query=None):
+    """관할 기관 — 유형 배지·연락처·담당 카메라 수를 보여주는 전용 화면."""
+    items=operator_list('jurisdiction')
+    cams=[c for c in operator_list('cctv') if c.get('lat') is not None and c.get('lng') is not None]
+    # 담당 카메라 수: 최근접 관할 근사 (Supabase 연결과 같은 기준)
+    counts={}
+    located=[(j, float(j['lat']), float(j['lng'])) for j in items if j.get('lat') is not None and j.get('lng') is not None]
+    for c in cams:
+        if not located: break
+        nearest=min(located, key=lambda t:(t[1]-float(c['lat']))**2+(t[2]-float(c['lng']))**2)
+        counts[nearest[0]['id']]=counts.get(nearest[0]['id'],0)+1
+    def card(j):
+        jtype=str(j.get('jurisdiction_type') or 'other')
+        ico,tlabel,color=JURISDICTION_TYPE_BADGES.get(jtype, JURISDICTION_TYPE_BADGES['other'])
+        phone=str(j.get('phone_ref') or '-'); clabel=str(j.get('contact_label') or '연락처')
+        n=counts.get(j.get('id'),0)
+        del_form=('<form method="post" action="/api/operator/jurisdictions/delete" onsubmit="return confirm(\'{}을(를) 삭제할까요? 연락처도 함께 삭제됩니다.\')">'
+            '<input type="hidden" name="id" value="{}"><input type="hidden" name="redirect_to" value="/operator/jurisdictions">'
+            '<button class="jur-del" type="submit">삭제</button></form>').format(html.escape(j.get('title',''),quote=True), html.escape(str(j.get('id','')),quote=True))
+        return ('<div class="jur-card"><div class="jur-head"><span class="jur-badge" style="background:{c}1a;color:{c}">{i} {t}</span><b>{name}</b>{d}</div>'
+            '<div class="jur-meta">{addr}</div>'
+            '<div class="jur-contact">\U0001F4DE <b>{phone}</b> <span>({cl})</span><span class="jur-n">담당 카메라 {n}대</span></div></div>').format(
+            c=color, i=ico, t=tlabel, name=html.escape(j.get('title','')), d=del_form,
+            addr=html.escape(j.get('address_text') or '주소 미입력'),
+            phone=html.escape(phone), cl=html.escape(clabel), n=n)
+    cards=''.join(card(j) for j in items) or '<div class="empty-state">등록된 관할 기관이 없습니다. 아래 양식으로 실제 기관을 등록하세요.</div>'
+    css='''<style>
+    .jur-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-bottom:22px}
+    .jur-card{background:#fff;border:1px solid #dbe3ef;border-radius:14px;padding:15px 17px;display:flex;flex-direction:column;gap:8px}
+    .jur-head{display:flex;align-items:center;gap:9px}.jur-head b{font-size:15px;flex:1}
+    .jur-badge{font-size:11px;font-weight:800;border-radius:7px;padding:3px 8px;white-space:nowrap}
+    .jur-meta{font-size:12.5px;color:#586479}
+    .jur-contact{display:flex;align-items:center;gap:6px;font-size:13px;color:#334155}
+    .jur-contact span{color:#8a95a8;font-size:12px}
+    .jur-n{margin-left:auto;font-weight:800;color:#2563eb!important;font-size:12px!important}
+    .jur-del{border:1px solid #f1c7ca;background:#fff;color:#c22a30;font-size:11px;font-weight:700;border-radius:7px;padding:4px 9px;cursor:pointer}
+    .jur-del:hover{background:#fde8e9}
+    </style>'''
+    inputs=''.join(operator_field_html(name,label,name in OPERATOR_FEATURES['jurisdictions']['required']) for name,label in OPERATOR_FEATURES['jurisdictions']['fields'])
+    form=('<form method="post" action="/api/operator/jurisdictions" class="card section-gap"><h2>새 관할 기관 등록</h2>'
+        '<div class="form-guide">실제 기관 정보만 등록합니다. 담당 카메라는 위치 기준 최근접으로 자동 배정되고, 이벤트 조치 패널의 "추천 관할"에 사용됩니다.</div>'
+        '<input type="hidden" name="redirect_to" value="/operator/jurisdictions"><div class="form-grid">{}</div><p><button class="btn">저장</button></p></form>').format(inputs)
+    body='<h1 class="page-title">관할 기관</h1>{}{}<div class="jur-grid">{}</div>{}'.format(saved_banner(query), css, cards, form)
+    return operator_shell(user, '관할 기관', body, 'jurisdictions')
+
+
+def operator_action_logs_page(user, query=None):
+    """조치 기록 — 자동 저장되는 감사 타임라인 (읽기 전용)."""
+    logs=sorted(operator_list('action-log'), key=lambda l:l.get('created_at_kst',''), reverse=True)[:150]
+    events={str(e.get('id')):e for e in operator_list('event')}
+    action_ico={'self_handle':'\U0001F6E0','report':'\U0001F6A8','dismiss':'❌','resolve':'✅','memo':'\U0001F4DD'}
+    def row(l):
+        act=str(l.get('event_action') or '')
+        ev=events.get(str(l.get('event_id') or ''))
+        ev_txt=('{} · {}'.format(EVENT_TYPE_LABELS.get(str(ev.get('event_type') or 'other'),'기타'), ev.get('title','')) if ev else (str(l.get('event_id') or '수기 기록')[:8]))
+        return ('<li><span class="al-ico">{}</span><div class="al-body"><b>{}</b><span class="al-ev">{}</span>{}<div class="al-sub">{} · {}</div></div></li>').format(
+            action_ico.get(act,'\U0001F4CB'), html.escape(l.get('title','')), html.escape(ev_txt),
+            ('<div class="al-note">"{}"</div>'.format(html.escape(str(l.get('operator_note'))))) if l.get('operator_note') else '',
+            html.escape(str(l.get('operator_id') or '관제')), html.escape(l.get('created_at_kst','')))
+    css='''<style>
+    .al-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+    .al-list li{display:flex;gap:12px;background:#fff;border:1px solid #dbe3ef;border-radius:12px;padding:13px 16px}
+    .al-ico{font-size:18px;flex:none;width:26px;text-align:center}
+    .al-body{flex:1;min-width:0}.al-body b{font-size:13.5px}
+    .al-ev{display:block;font-size:12px;color:#586479;margin-top:2px}
+    .al-note{margin-top:5px;font-size:12.5px;color:#334155;background:#f4f7fb;border-radius:8px;padding:6px 10px}
+    .al-sub{margin-top:5px;font-size:11.5px;color:#8a95a8;font-variant-numeric:tabular-nums}
+    </style>'''
+    body=('<h1 class="page-title">조치 기록</h1>'
+        '<div class="form-guide">조치 기록은 이벤트 조치 시 <b>자동으로 저장되는 감사 자료</b>입니다. 수정·삭제할 수 없으며, 정정이 필요하면 해당 이벤트에서 메모를 추가하세요.</div>'
+        +css+'<ul class="al-list">{}</ul>'.format(''.join(row(l) for l in logs) or '<div class="empty-state">조치 기록이 아직 없습니다. 이벤트를 조치하면 여기에 자동으로 쌓입니다.</div>'))
+    return operator_shell(user, '조치 기록', body, 'action-logs')
+
+
 def operator_manage_page(user):
     """관리 허브 — 등록·설정 폼들을 한 메뉴로 묶은 진입 화면 (별도 창으로도 사용)."""
     summary=operator_summary()['summary']
@@ -4599,10 +4729,10 @@ def operator_manage_page(user):
 def operator_product_section_page(user, section, selected_camera_id='', view='', query=None):
     if section=='dashboard': return operator_dashboard_page(user, selected_camera_id, view)
     if section=='map': return operator_map_page(user)
-    if section=='cctv': return operator_cctv_management_page(user)
+    if section=='cctv': return operator_cctv_management_page(user, query)
     if section=='events': return operator_event_history_page(user, query)
-    if section=='action-logs': return operator_records_table_page(user,'action-logs','action-logs','조치 기록')
-    if section=='jurisdictions': return operator_records_table_page(user,'jurisdictions','jurisdictions','관할 기관')
+    if section=='action-logs': return operator_action_logs_page(user, query)
+    if section=='jurisdictions': return operator_jurisdictions_page(user, query)
     if section=='reports': return operator_reports_page(user)
     if section=='settings': return operator_settings_page(user)
     return operator_shell(user, '관제 메뉴', '<section class="card"><div class="empty-state">선택한 메뉴를 찾을 수 없습니다.</div></section>', 'dashboard')
@@ -4858,6 +4988,19 @@ class Handler(BaseHTTPRequestHandler):
                 parsed=parse_qs(raw)
                 params={key:values[0] if values else '' for key,values in parsed.items()}
             section=parsed_path.split('/api/operator/',1)[1]
+            # 브라우저 폼 제출(redirect_to 지정)은 JSON 대신 원래 화면으로 복귀
+            redirect_to=str(params.get('redirect_to') or '').strip()
+            def form_redirect(result):
+                if not redirect_to.startswith('/') or self.headers.get('Content-Type','').startswith('application/json'):
+                    return False
+                sep='&' if '?' in redirect_to else '?'
+                if result.get('valid'):
+                    flag='deleted=1' if result.get('resource','').endswith('-delete') else 'saved=1'
+                    self.redirect(redirect_to+sep+flag)
+                else:
+                    msg=((result.get('errors') or [{}])[0].get('message') or '저장에 실패했습니다.')
+                    self.redirect(redirect_to+sep+'error='+urllib.parse.quote(msg[:180]))
+                return True
             if section=='events/action':
                 result=operator_event_action(params, self.get_user())
                 self.send_json(result, 200 if result.get('valid') else 400); return
@@ -4873,11 +5016,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(result); return
             if section.endswith('/update'):
                 base_section=section.rsplit('/',1)[0]
-                self.send_json(operator_update(base_section, str(params.get('id','')).strip(), params), 404 if base_section not in OPERATOR_FEATURES else 200); return
+                result=operator_update(base_section, str(params.get('id','')).strip(), params)
+                if base_section in OPERATOR_FEATURES and form_redirect(result): return
+                self.send_json(result, 404 if base_section not in OPERATOR_FEATURES else 200); return
             if section.endswith('/delete'):
                 base_section=section.rsplit('/',1)[0]
-                self.send_json(operator_delete(base_section, str(params.get('id','')).strip()), 404 if base_section not in OPERATOR_FEATURES else 200); return
-            self.send_json(operator_save(section, params), 404 if section not in OPERATOR_FEATURES else 200); return
+                result=operator_delete(base_section, str(params.get('id','')).strip())
+                if base_section in OPERATOR_FEATURES and form_redirect(result): return
+                self.send_json(result, 404 if base_section not in OPERATOR_FEATURES else 200); return
+            result=operator_save(section, params)
+            if section in OPERATOR_FEATURES and form_redirect(result): return
+            self.send_json(result, 404 if section not in OPERATOR_FEATURES else 200); return
         if self.path=='/api/product/event-clip-request-save':
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()

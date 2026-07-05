@@ -385,6 +385,27 @@ class EventActionFlowTest(unittest.TestCase):
             open_only = self.server.operator_event_history_page(self.user, {'event_status': 'open'})
             self.assertNotIn('제설 완료', open_only)
 
+    def test_admin_pages_redesigned(self):
+        with EnvSandbox():
+            import json as _json
+            import uuid as _uuid
+            conn = self.server.operator_db_conn()
+            conn.execute(
+                "INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (str(_uuid.uuid4()), 'jurisdiction', '세종특별자치시청', 'active', 36.48, 127.289, '세종 한누리대로 2130',
+                 _json.dumps({'jurisdiction_type': 'local_gov', 'phone_ref': '010-0000-0000', 'contact_label': '테스트'}, ensure_ascii=False),
+                 self.server.kst_now(), self.server.kst_now()))
+            conn.commit(); conn.close()
+            jur = self.server.operator_jurisdictions_page(self.user, {'saved': '1'})
+            for key in ('지자체', '담당 카메라', '저장되었습니다', 'confirm'):
+                self.assertIn(key, jur)
+            logs = self.server.operator_action_logs_page(self.user)
+            self.assertIn('감사 자료', logs)
+            self.assertNotIn('새 항목 등록', logs)  # 수기 폼 제거 (자동 기록 원칙)
+            cctv = self.server.operator_cctv_management_page(self.user, {'registered': '1'})
+            for key in ('저장되었습니다', 'cctvSearch', 'data-search', 'redirect_to'):
+                self.assertIn(key, cctv)
+
     def test_manage_hub_page_links_admin_menus(self):
         with EnvSandbox():
             page = self.server.operator_manage_page(self.user)
