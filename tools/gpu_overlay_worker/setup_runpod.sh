@@ -29,6 +29,8 @@ echo "[3/3] 워커 실행 (전동삼거리 HLS 30fps 직접 분석 + 테스트1 
 export GPU_FRAME_PROCESS_CONCURRENCY="${GPU_FRAME_PROCESS_CONCURRENCY:-2}"   # 두 소스 병행
 export YOLO_IMGSZ="${YOLO_IMGSZ:-640}"
 export OBSTACLE_HEURISTIC_ENABLED="${OBSTACLE_HEURISTIC_ENABLED:-0}"          # GPU 모델 사용 시 휴리스틱 끔
+# 원거리 HLS 수신 안정화 (재접속·지속연결) — 유럽 리전 기준 +2fps 효과
+export OPENCV_FFMPEG_CAPTURE_OPTIONS="${OPENCV_FFMPEG_CAPTURE_OPTIONS:-reconnect;1|reconnect_streamed;1|reconnect_delay_max;2|http_persistent;1|multiple_requests;1|timeout;10000000}"
 exec python3 abc_gpu_overlay_worker.py \
   --host 0.0.0.0 --port 8775 \
   --gpu-node-id runpod-rtx6000 \

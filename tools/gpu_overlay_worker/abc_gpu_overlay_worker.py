@@ -264,17 +264,22 @@ def _draw_detection(frame, detection):
     cv2.putText(frame, text, (x1, max(24, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.75, color, 2, cv2.LINE_AA)
 
 
-def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id):
-    """Return (overlay_jpeg_base64, analysis) without storing raw video."""
+def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=None):
+    """Return (overlay_jpeg_base64, analysis) without storing raw video.
+
+    frame(ndarray)이 주어지면 JPEG 디코딩을 건너뛴다 — GPU가 직접 수신한 HLS
+    프레임을 재인코딩 없이 분석하기 위한 고속 경로.
+    """
     analysis = {'detections': [], 'model_status': MODEL_STATUS, 'overlay_generated': False}
-    if not jpeg_base64:
+    if frame is None and not jpeg_base64:
         return '', analysis
     if cv2 is None or np is None:
         return jpeg_base64, analysis
     try:
-        raw = base64.b64decode(jpeg_base64, validate=False)
-        arr = np.frombuffer(raw, dtype=np.uint8)
-        frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if frame is None:
+            raw = base64.b64decode(jpeg_base64, validate=False)
+            arr = np.frombuffer(raw, dtype=np.uint8)
+            frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if frame is None:
             return jpeg_base64, analysis
         model = _load_model()
@@ -347,7 +352,8 @@ def build_overlay_packet(frame_packet, gpu_node_id):
     source_node_id = _safe_text(frame_packet.get('source_node_id'), 120)
     jpeg_base64 = str(frame_packet.get('jpeg_base64') or '')
     metrics = dict(frame_packet.get('metrics') or {})
-    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id)
+    frame_nd = frame_packet.pop('_frame', None)
+    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=frame_nd)
     return {
         'camera_id': camera_id,
         'frame_id': frame_id,
@@ -398,12 +404,14 @@ def hls_pull_loop(camera_id, hls_url, fps_target, gpu_node_id, forwarder):
     if cv2 is None:
         print(f'hls[{camera_id}]: opencv unavailable, loop disabled', flush=True)
         return
-    stats = HLS_STATS.setdefault(camera_id, {'url_configured': True, 'frames_read': 0, 'analyzed': 0, 'dropped_gpu_busy': 0, 'paced_skips': 0, 'analyzed_fps': 0.0, 'reconnects': 0, 'target_fps': float(fps_target)})
-    frame_interval = 1.0 / max(float(fps_target), 0.5)
+    stats = HLS_STATS.setdefault(camera_id, {'url_configured': True, 'frames_read': 0, 'analyzed': 0, 'dropped_gpu_busy': 0, 'paced_skips': 0, 'analyzed_fps': 0.0, 'read_fps': 0.0, 'process_every': 1, 'reconnects': 0, 'target_fps': float(fps_target)})
+    # HLS는 세그먼트 단위 버스트로 도착하므로 벽시계 페이싱은 버스트를 통째로 버린다.
+    # 대신 수신 fps를 10초 창으로 재서 프레임 수 기반으로 솎아낸다(목표 30이면 보통 전량 분석).
     seq = 0
     window_start = time.time()
     window_analyzed = 0
-    next_due = 0.0
+    window_read = 0
+    process_every = 1
     while True:
         cap = cv2.VideoCapture(hls_url)
         if not cap.isOpened():
@@ -417,38 +425,40 @@ def hls_pull_loop(camera_id, hls_url, fps_target, gpu_node_id, forwarder):
             if not ok:
                 break
             stats['frames_read'] += 1
+            window_read += 1
             now = time.time()
-            if now < next_due:
+            seq += 1
+            if process_every > 1 and (seq % process_every) != 0:
                 stats['paced_skips'] += 1
                 continue
             if not FRAME_PROCESS_SEMAPHORE.acquire(blocking=False):
                 stats['dropped_gpu_busy'] += 1
                 continue
-            next_due = now + frame_interval
-            seq += 1
-            try:
-                ok2, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
-            except Exception:
-                FRAME_PROCESS_SEMAPHORE.release()
-                continue
-            if not ok2:
-                FRAME_PROCESS_SEMAPHORE.release()
-                continue
+            max_w = int(os.getenv('HLS_ANALYSIS_WIDTH', '960'))
+            if max_w > 0 and frame.shape[1] > max_w:
+                scale = max_w / float(frame.shape[1])
+                frame = cv2.resize(frame, (max_w, max(1, int(frame.shape[0] * scale))), interpolation=cv2.INTER_AREA)
             packet = {
                 'camera_id': str(camera_id),
                 'frame_id': f'hls-{camera_id}-{seq}',
                 'source_node_id': 'gpu-hls-pull',
-                'jpeg_base64': base64.b64encode(bytes(buf)).decode('ascii'),
+                'jpeg_base64': '',
+                '_frame': frame,
                 'metrics': {'width': int(frame.shape[1]), 'height': int(frame.shape[0]), 'source': 'hls_pull'},
             }
             _process_camera_frame_background(packet, gpu_node_id, forwarder)
             stats['analyzed'] += 1
             window_analyzed += 1
             if now - window_start >= 10.0:
-                stats['analyzed_fps'] = round(window_analyzed / (now - window_start), 1)
-                print(f"hls[{camera_id}]: {stats['analyzed_fps']}fps analyzed, gpu_busy_drops={stats['dropped_gpu_busy']}", flush=True)
+                elapsed = now - window_start
+                stats['analyzed_fps'] = round(window_analyzed / elapsed, 1)
+                stats['read_fps'] = round(window_read / elapsed, 1)
+                process_every = max(1, int(round(stats['read_fps'] / max(float(fps_target), 1.0))))
+                stats['process_every'] = process_every
+                print(f"hls[{camera_id}]: read {stats['read_fps']}fps analyzed {stats['analyzed_fps']}fps every={process_every} gpu_busy_drops={stats['dropped_gpu_busy']}", flush=True)
                 window_start = now
                 window_analyzed = 0
+                window_read = 0
         cap.release()
         stats['reconnects'] += 1
         print(f'hls[{camera_id}]: stream ended, reconnecting', flush=True)
