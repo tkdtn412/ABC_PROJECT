@@ -7,11 +7,14 @@ overlay packet to the CPU dashboard. It never writes raw video to disk.
 """
 import argparse
 import base64
+import http.client
 import json
 import os
+import queue
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -57,13 +60,95 @@ def _project_display_label(label):
     return mapping.get(_project_event_type(label),'기타 이상객체')
 
 
-def _process_camera_frame_background(frame_packet, gpu_node_id, cpu_forward_url, cpu_token):
+HLS_STATS = {}
+
+
+class CpuForwarder:
+    """Keep-alive parallel packet forwarder to the CPU dashboard.
+
+    Forwarding must never sit inside the GPU inference critical section: a
+    per-request TLS handshake over a cross-continent link caps the pipeline at
+    a few FPS. Each worker thread owns one persistent connection and the queue
+    drops the oldest packet when full, so analysis keeps pace with the camera.
+    """
+
+    def __init__(self, forward_url, token='', workers=4, timeout=5.0):
+        self.forward_url = forward_url
+        self.token = token
+        self.workers = max(1, int(workers))
+        self.timeout = float(timeout)
+        self.pending = queue.Queue(maxsize=self.workers * 2)
+        self.sent = 0
+        self.dropped = 0
+        self.last_error = ''
+        parts = urllib.parse.urlsplit(forward_url) if forward_url else None
+        self._secure = bool(parts and parts.scheme == 'https')
+        self._host = parts.hostname if parts else ''
+        self._port = (parts.port or (443 if self._secure else 80)) if parts else 0
+        self._path = (parts.path + ('?' + parts.query if parts.query else '')) if parts else ''
+        self._started = False
+
+    def _connect(self):
+        cls = http.client.HTTPSConnection if self._secure else http.client.HTTPConnection
+        return cls(self._host, self._port, timeout=max(self.timeout, 3.0))
+
+    def start(self):
+        if self.forward_url and not self._started:
+            self._started = True
+            for _ in range(self.workers):
+                threading.Thread(target=self._run, daemon=True).start()
+
+    def submit(self, packet):
+        if not self.forward_url:
+            return {'queued': False, 'reason': 'forward_url_not_configured'}
+        self.start()
+        try:
+            self.pending.put_nowait(packet)
+        except queue.Full:
+            try:
+                self.pending.get_nowait()
+                self.dropped += 1
+            except queue.Empty:
+                pass
+            try:
+                self.pending.put_nowait(packet)
+            except queue.Full:
+                self.dropped += 1
+        return {'queued': True}
+
+    def _run(self):
+        conn = None
+        headers = {'Content-Type': 'application/json; charset=utf-8', 'Connection': 'keep-alive'}
+        if self.token:
+            headers['Authorization'] = f'Bearer {self.token}'
+        while True:
+            packet = self.pending.get()
+            body = json.dumps(packet, ensure_ascii=False).encode('utf-8')
+            for _attempt in range(2):
+                try:
+                    if conn is None:
+                        conn = self._connect()
+                    conn.request('POST', self._path, body=body, headers=headers)
+                    res = conn.getresponse()
+                    res.read()
+                    self.sent += 1
+                    break
+                except Exception as exc:
+                    try:
+                        if conn is not None:
+                            conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+                    self.last_error = str(exc)[:200]
+
+    def stats(self):
+        return {'sent': self.sent, 'dropped': self.dropped, 'queue_size': self.pending.qsize(), 'last_error': self.last_error, 'workers': self.workers}
+
+
+def _process_camera_frame_background(frame_packet, gpu_node_id, forwarder):
     try:
-        process_camera_frame(
-            frame_packet,
-            gpu_node_id,
-            lambda packet: forward_to_cpu_dashboard(packet, cpu_forward_url, cpu_token),
-        )
+        process_camera_frame(frame_packet, gpu_node_id, forwarder.submit)
     except Exception as exc:
         print(f'background frame processing failed: {exc}', flush=True)
     finally:
@@ -308,6 +393,68 @@ def process_camera_frame(frame_packet, gpu_node_id, forwarder):
     }
 
 
+def hls_pull_loop(camera_id, hls_url, fps_target, gpu_node_id, forwarder):
+    """세종 공개 HLS를 GPU가 직접 수신해 목표 fps로 분석한다 (원본 미저장)."""
+    if cv2 is None:
+        print(f'hls[{camera_id}]: opencv unavailable, loop disabled', flush=True)
+        return
+    stats = HLS_STATS.setdefault(camera_id, {'url_configured': True, 'frames_read': 0, 'analyzed': 0, 'dropped_gpu_busy': 0, 'paced_skips': 0, 'analyzed_fps': 0.0, 'reconnects': 0, 'target_fps': float(fps_target)})
+    frame_interval = 1.0 / max(float(fps_target), 0.5)
+    seq = 0
+    window_start = time.time()
+    window_analyzed = 0
+    next_due = 0.0
+    while True:
+        cap = cv2.VideoCapture(hls_url)
+        if not cap.isOpened():
+            stats['reconnects'] += 1
+            print(f'hls[{camera_id}]: open failed, retry in 5s', flush=True)
+            time.sleep(5)
+            continue
+        print(f'hls[{camera_id}]: stream opened, target {fps_target}fps', flush=True)
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            stats['frames_read'] += 1
+            now = time.time()
+            if now < next_due:
+                stats['paced_skips'] += 1
+                continue
+            if not FRAME_PROCESS_SEMAPHORE.acquire(blocking=False):
+                stats['dropped_gpu_busy'] += 1
+                continue
+            next_due = now + frame_interval
+            seq += 1
+            try:
+                ok2, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+            except Exception:
+                FRAME_PROCESS_SEMAPHORE.release()
+                continue
+            if not ok2:
+                FRAME_PROCESS_SEMAPHORE.release()
+                continue
+            packet = {
+                'camera_id': str(camera_id),
+                'frame_id': f'hls-{camera_id}-{seq}',
+                'source_node_id': 'gpu-hls-pull',
+                'jpeg_base64': base64.b64encode(bytes(buf)).decode('ascii'),
+                'metrics': {'width': int(frame.shape[1]), 'height': int(frame.shape[0]), 'source': 'hls_pull'},
+            }
+            _process_camera_frame_background(packet, gpu_node_id, forwarder)
+            stats['analyzed'] += 1
+            window_analyzed += 1
+            if now - window_start >= 10.0:
+                stats['analyzed_fps'] = round(window_analyzed / (now - window_start), 1)
+                print(f"hls[{camera_id}]: {stats['analyzed_fps']}fps analyzed, gpu_busy_drops={stats['dropped_gpu_busy']}", flush=True)
+                window_start = now
+                window_analyzed = 0
+        cap.release()
+        stats['reconnects'] += 1
+        print(f'hls[{camera_id}]: stream ended, reconnecting', flush=True)
+        time.sleep(2)
+
+
 def build_webrtc_overlay_session(offer, gpu_node_id):
     room_id = _safe_text(offer.get('room_id') or offer.get('webrtc_room_id') or offer.get('camera_id') or f"room-{_now_ms()}", 120)
     camera_id = _safe_text(offer.get('camera_id') or offer.get('source_ref') or room_id, 120)
@@ -375,6 +522,8 @@ class Handler(BaseHTTPRequestHandler):
             'cpu_forward_url_configured': bool(self.cpu_forward_url),
             'camera_to_gpu_endpoint': '/api/webrtc/camera-offer',
             'legacy_jpeg_endpoint': '/api/gpu/frame',
+            'hls_sources': HLS_STATS,
+            'cpu_forward': (self.forwarder.stats() if getattr(self, 'forwarder', None) else {}),
             'raw_video_storage_enabled': raw_video_storage_enabled,
         })
 
@@ -413,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not FRAME_PROCESS_SEMAPHORE.acquire(blocking=False):
             threading.Thread(
-                target=lambda: forward_to_cpu_dashboard(build_passthrough_packet(frame_packet, self.gpu_node_id), self.cpu_forward_url, self.cpu_token, timeout=1),
+                target=lambda: self.forwarder.submit(build_passthrough_packet(frame_packet, self.gpu_node_id)),
                 daemon=True,
             ).start()
             self._send_json({
@@ -425,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         threading.Thread(
             target=_process_camera_frame_background,
-            args=(frame_packet, self.gpu_node_id, self.cpu_forward_url, self.cpu_token),
+            args=(frame_packet, self.gpu_node_id, self.forwarder),
             daemon=True,
         ).start()
         self._send_json({
@@ -446,11 +595,23 @@ def main():
     ap.add_argument('--cpu-forward-url', default=os.getenv('GPU_WEBRTC_CPU_FORWARD_URL', os.getenv('GPU_OVERLAY_FORWARD_URL', '')))
     ap.add_argument('--cpu-webrtc-forward-url', default=os.getenv('GPU_WEBRTC_SESSION_FORWARD_URL', ''))
     ap.add_argument('--cpu-token', default=os.getenv('CPU_PIPELINE_INGEST_TOKEN', ''))
+    ap.add_argument('--hls-source', action='append', default=None, help='camera_id=HLS_URL (repeatable) — GPU pulls and analyzes directly')
+    ap.add_argument('--hls-fps', type=float, default=float(os.getenv('HLS_ANALYSIS_FPS', '30')), help='target analysis fps per HLS source')
+    ap.add_argument('--forward-workers', type=int, default=int(os.getenv('CPU_FORWARD_WORKERS', '4')))
     args = ap.parse_args()
     Handler.gpu_node_id = args.gpu_node_id
     Handler.cpu_forward_url = args.cpu_forward_url
     Handler.cpu_webrtc_forward_url = args.cpu_webrtc_forward_url or default_webrtc_forward_url(args.cpu_forward_url)
     Handler.cpu_token = args.cpu_token
+    Handler.forwarder = CpuForwarder(args.cpu_forward_url, args.cpu_token, workers=args.forward_workers)
+    _load_model()
+    print(f'model status: {MODEL_STATUS} device: {_select_yolo_device()}', flush=True)
+    for spec in (args.hls_source or []):
+        camera_id, _, url = str(spec).partition('=')
+        if not camera_id or not url:
+            print(f'invalid --hls-source (camera_id=URL expected): {spec}', flush=True)
+            continue
+        threading.Thread(target=hls_pull_loop, args=(camera_id.strip(), url.strip(), args.hls_fps, args.gpu_node_id, Handler.forwarder), daemon=True).start()
     print(f'abc_gpu_overlay_worker.py serving http://{args.host}:{args.port}/api/gpu/frame')
     print('raw video storage: disabled')
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
