@@ -1372,7 +1372,7 @@ def persist_overlay_detections_as_events(packet):
         return {'created_count':0,'reason':'no_detections'}
     try:
         conn=operator_db_conn()
-        now=kst_now(); created=[]
+        now=kst_now(); created=[]; supabase_payloads=[]
         camera_id=str(packet.get('camera_id') or '')
         frame_id=str(packet.get('frame_id') or '')
         metrics=packet.get('metrics') or {}
@@ -1390,8 +1390,10 @@ def persist_overlay_detections_as_events(packet):
             data={'title':title,'event_type':event_type,'source_model_label':label,'display_label':display_label,'event_status':'open','camera_id':camera_id,'frame_id':frame_id,'confidence':conf,'bbox_xyxy':det.get('bbox_xyxy'),'metrics':metrics,'gpu_node_id':packet.get('gpu_node_id'),'raw_video_storage_enabled':False}
             conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (event_id,'event',title,'open',None,None,None,json.dumps(data,ensure_ascii=False),now,now))
             created.append(event_id)
+            supabase_payloads.append(road_event_payload_from_record(event_id, data, occurred_at_kst=now))
         conn.commit(); conn.close()
-        return {'created_count':len(created),'event_ids':created,'storage':'local_operator_records','supabase_road_events_synced':False,'raw_video_storage_enabled':False}
+        supabase_sync=sync_road_events_to_product_db(supabase_payloads)
+        return {'created_count':len(created),'event_ids':created,'storage':'local_operator_records','supabase_road_events_synced':bool(supabase_sync.get('synced')),'supabase_sync':supabase_sync,'raw_video_storage_enabled':False}
     except Exception as exc:
         return {'created_count':0,'error':str(exc)[:240],'raw_video_storage_enabled':False}
 
@@ -3062,6 +3064,108 @@ def sync_cctv_to_product_db(data):
     return {'enabled':True,'synced':True,'camera_id':camera_id,'source_ref':source_ref,'endpoint_sync':endpoint_sync,'raw_video_storage_enabled':False}
 
 
+ROAD_EVENT_STATUS_MAP={'open':'open','assigned':'assigned','resolved':'resolved','dismissed':'resolved'}
+_SUPABASE_CAMERA_UUID_CACHE={}
+
+
+def supabase_camera_uuid_for_connection(source_ref):
+    """Resolve a local camera connection number to the Supabase cctv_cameras uuid."""
+    source_ref=str(source_ref or '').strip()
+    if not source_ref:
+        return None
+    if source_ref in _SUPABASE_CAMERA_UUID_CACHE:
+        return _SUPABASE_CAMERA_UUID_CACHE[source_ref]
+    rows,err=supabase_rest_json('GET','cctv_cameras',query='source_ref=eq.{}&select=id'.format(urllib.parse.quote(source_ref, safe='')))
+    if err or not rows:
+        return None
+    camera_uuid=str(rows[0].get('id') or '') or None
+    if camera_uuid:
+        _SUPABASE_CAMERA_UUID_CACHE[source_ref]=camera_uuid
+    return camera_uuid
+
+
+def kst_text_to_iso(value):
+    text=str(value or '').replace(' KST','').strip()
+    try:
+        return datetime.datetime.strptime(text,'%Y-%m-%d %H:%M:%S').replace(tzinfo=KST).isoformat()
+    except Exception:
+        return datetime.datetime.now(KST).isoformat()
+
+
+def road_event_payload_from_record(record_id, data, occurred_at_kst=None, lat=None, lng=None):
+    """Build a Supabase road_events row from a local event record (metadata only).
+
+    The local record uuid is reused as road_events.id so later status updates and
+    deletes can address the mirrored row without a mapping table.
+    """
+    event_status=ROAD_EVENT_STATUS_MAP.get(str(data.get('event_status') or data.get('status') or 'open').strip(),'open')
+    payload={
+        'id':str(record_id),
+        'event_type':str(data.get('event_type') or 'other').strip() or 'other',
+        'event_status':event_status,
+        'occurred_at':kst_text_to_iso(occurred_at_kst),
+    }
+    camera_uuid=supabase_camera_uuid_for_connection(data.get('camera_id') or data.get('camera_connection_id') or data.get('source_ref'))
+    if camera_uuid:
+        payload['camera_id']=camera_uuid
+    if lat is not None and lng is not None:
+        payload['lat']=lat
+        payload['lng']=lng
+    return payload
+
+
+def sync_road_events_to_product_db(payloads):
+    """Mirror local event rows to Supabase road_events with one id-preserving upsert.
+
+    Metadata only: no frame bytes and no raw video. Service-role credentials come
+    from runtime env; the response never returns secret values.
+    """
+    if not payloads:
+        return {'enabled':False,'synced':False,'reason':'no_payloads','raw_video_storage_enabled':False}
+    if os.getenv('PYTEST_CURRENT_TEST') and os.getenv('ALLOW_PRODUCT_DB_SYNC_DURING_TESTS')!='1':
+        return {'enabled':False,'synced':False,'reason':'disabled during pytest','raw_video_storage_enabled':False}
+    base,key=product_db_supabase_config()
+    if not base or not key:
+        return {'enabled':False,'synced':False,'reason':'SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing','raw_video_storage_enabled':False}
+    saved,err=supabase_rest_json('POST','road_events',payloads,query='on_conflict=id',prefer='resolution=merge-duplicates,return=representation')
+    if err:
+        return {'enabled':True,'synced':False,'reason':err.get('reason','supabase save failed'),'error':str(err)[:240],'raw_video_storage_enabled':False}
+    return {'enabled':True,'synced':True,'synced_count':len(saved or payloads),'raw_video_storage_enabled':False}
+
+
+def update_road_event_in_product_db(record_id, data, lat=None, lng=None):
+    """PATCH the mirrored road_events row for a local event update (id match only)."""
+    base,key=product_db_supabase_config()
+    if not base or not key:
+        return {'enabled':False,'synced':False,'reason':'SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing','raw_video_storage_enabled':False}
+    if os.getenv('PYTEST_CURRENT_TEST') and os.getenv('ALLOW_PRODUCT_DB_SYNC_DURING_TESTS')!='1':
+        return {'enabled':False,'synced':False,'reason':'disabled during pytest','raw_video_storage_enabled':False}
+    fields={
+        'event_type':str(data.get('event_type') or 'other').strip() or 'other',
+        'event_status':ROAD_EVENT_STATUS_MAP.get(str(data.get('event_status') or data.get('status') or 'open').strip(),'open'),
+    }
+    if lat is not None and lng is not None:
+        fields['lat']=lat
+        fields['lng']=lng
+    saved,err=supabase_rest_json('PATCH','road_events',fields,query='id=eq.{}&select=id'.format(urllib.parse.quote(str(record_id), safe='')))
+    if err:
+        return {'enabled':True,'synced':False,'reason':err.get('reason','supabase update failed'),'error':str(err)[:240],'raw_video_storage_enabled':False}
+    return {'enabled':True,'synced':bool(saved),'reason':None if saved else 'row_not_mirrored_yet','raw_video_storage_enabled':False}
+
+
+def delete_road_event_from_product_db(record_id):
+    """DELETE the mirrored road_events row when the local event record is deleted."""
+    base,key=product_db_supabase_config()
+    if not base or not key:
+        return {'enabled':False,'synced':False,'reason':'SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing','raw_video_storage_enabled':False}
+    if os.getenv('PYTEST_CURRENT_TEST') and os.getenv('ALLOW_PRODUCT_DB_SYNC_DURING_TESTS')!='1':
+        return {'enabled':False,'synced':False,'reason':'disabled during pytest','raw_video_storage_enabled':False}
+    _,err=supabase_rest_json('DELETE','road_events',query='id=eq.{}'.format(urllib.parse.quote(str(record_id), safe='')))
+    if err:
+        return {'enabled':True,'synced':False,'reason':err.get('reason','supabase delete failed'),'error':str(err)[:240],'raw_video_storage_enabled':False}
+    return {'enabled':True,'synced':True,'raw_video_storage_enabled':False}
+
+
 def operator_save(section, params):
     if section not in OPERATOR_FEATURES:
         return {'error':'unknown operator section','section':section}
@@ -3101,6 +3205,9 @@ def operator_save(section, params):
         product_db_sync={'enabled':False,'synced':False}
         if section=='cctv':
             product_db_sync=sync_cctv_to_product_db(data)
+            data['product_db_sync']=product_db_sync
+        elif section=='events':
+            product_db_sync=sync_road_events_to_product_db([road_event_payload_from_record(rec_id, data, occurred_at_kst=now, lat=lat, lng=lng)])
             data['product_db_sync']=product_db_sync
         conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (rec_id,spec['kind'],title,status,lat,lng,data.get('address_text'),json.dumps(data,ensure_ascii=False),now,now))
         conn.commit()
@@ -3154,6 +3261,8 @@ def operator_update(section, record_id, params):
                 data['sender_command_camera_id']=connection_id
                 data['sender_command_webrtc_room_id']=connection_id
                 data['product_db_sync']=sync_cctv_to_product_db(data)
+        elif section=='events':
+            data['product_db_sync']=update_road_event_in_product_db(record_id, data, lat=lat, lng=lng)
         cur=conn.execute('UPDATE operator_records SET title=?, status=?, lat=?, lng=?, address_text=?, data_json=?, updated_at_kst=? WHERE id=? AND kind=?', (title,status,lat,lng,data.get('address_text'),json.dumps(data,ensure_ascii=False),now,record_id,spec['kind']))
         conn.commit()
     finally:
@@ -3172,7 +3281,10 @@ def operator_delete(section, record_id):
         conn.commit()
     finally:
         conn.close()
-    return {'resource':'operator-'+section+'-delete','valid':bool(cur.rowcount),'writes_enabled':True,'deletes_product_row':bool(cur.rowcount),'items':operator_list(spec['kind']),'updated_at_kst':now}
+    product_db_sync={'enabled':False,'synced':False}
+    if section=='events' and cur.rowcount:
+        product_db_sync=delete_road_event_from_product_db(record_id)
+    return {'resource':'operator-'+section+'-delete','valid':bool(cur.rowcount),'writes_enabled':True,'deletes_product_row':bool(cur.rowcount),'product_db_sync':product_db_sync,'items':operator_list(spec['kind']),'updated_at_kst':now}
 
 def operator_api(section):
     if section=='map':
@@ -3805,10 +3917,13 @@ def operator_dashboard_page(user, selected_camera_id=''):
       +   '<aside class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</aside>'
       + '</div>'
       + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div></div>')
+    realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
     page=('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 실시간 관제</title>'
-      + '<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}</style>'
+      + '<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}'
+      + '.rc-rt{position:fixed;right:14px;bottom:12px;z-index:60;max-width:340px}.rc-rt .empty-state{margin:0;background:#fff;border:1px solid #d7deea;border-radius:10px;padding:7px 11px;font-size:11.5px;font-weight:700;color:#586479;box-shadow:0 8px 24px rgba(15,23,42,.14)}</style>'
       + style
       + '</head><body><div class="rc-page">' + body + '</div>'
+      + realtime_chip
       + '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>'
       + script + '</body></html>')
     return page
@@ -3829,8 +3944,13 @@ def operator_product_menu_page(user):
     return operator_shell(user, '관제 메뉴', body, 'dashboard')
 
 
-def supabase_browser_realtime_html():
-    """Return browser-side Supabase Realtime wiring with public anon config only."""
+def supabase_browser_realtime_html(reload_delay_ms=1200, min_reload_interval_ms=0):
+    """Return browser-side Supabase Realtime wiring with public anon config only.
+
+    reload_delay_ms: debounce after the last received change before refreshing.
+    min_reload_interval_ms: floor between refreshes so busy tables (AI events)
+    cannot reload the control room into unusability.
+    """
     project_url=(os.getenv('NEXT_PUBLIC_SUPABASE_URL') or os.getenv('SUPABASE_URL') or '').strip().rstrip('/')
     anon_key=(os.getenv('NEXT_PUBLIC_SUPABASE_ANON_KEY') or os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('SUPABASE_ANON_KEY') or '').strip()
     if not project_url or not anon_key:
@@ -3842,22 +3962,35 @@ def supabase_browser_realtime_html():
   const statusEl=document.getElementById('supabaseRealtimeStatus');
   const supabaseUrl=__URL__;
   const supabaseAnonKey=__KEY__;
+  const reloadDelayMs=__RELOAD_DELAY_MS__;
+  const minReloadIntervalMs=__MIN_RELOAD_INTERVAL_MS__;
   if(!window.supabase||!supabaseUrl||!supabaseAnonKey){ if(statusEl) statusEl.textContent='Supabase 브라우저 실시간: SDK/설정 없음'; return; }
   const client=window.supabase.createClient(supabaseUrl, supabaseAnonKey);
   let reloadTimer=null;
+  let lastReloadAt=0;
+  try{ lastReloadAt=Number(sessionStorage.getItem('sbRealtimeLastReloadAt')||0); }catch(e){}
   function mark(text){ if(statusEl) statusEl.textContent=text; }
   function scheduleRefresh(payload){
-    mark('Supabase 브라우저 실시간: 변경 수신 - 화면 갱신 중 ('+(payload.table||'table')+')');
+    mark('Supabase 브라우저 실시간: 변경 수신 - 화면 갱신 예약 ('+(payload.table||'table')+')');
+    const wait=Math.max(reloadDelayMs, minReloadIntervalMs-(Date.now()-lastReloadAt));
     if(reloadTimer) clearTimeout(reloadTimer);
-    reloadTimer=setTimeout(function(){ window.location.reload(); }, 1200);
+    reloadTimer=setTimeout(function(){
+      try{ sessionStorage.setItem('sbRealtimeLastReloadAt', String(Date.now())); }catch(e){}
+      window.location.reload();
+    }, wait);
   }
-  client.channel('operator-cctv-browser-realtime')
+  client.channel('operator-product-browser-realtime')
     .on('postgres_changes',{event:'*',schema:'public',table:'cctv_cameras'},scheduleRefresh)
     .on('postgres_changes',{event:'*',schema:'public',table:'cctv_stream_endpoints'},scheduleRefresh)
+    .on('postgres_changes',{event:'*',schema:'public',table:'road_events'},scheduleRefresh)
     .subscribe(function(status){ mark('Supabase 브라우저 실시간: '+status); });
 })();
 </script>"""
-    return template.replace('__URL__', json.dumps(project_url)).replace('__KEY__', json.dumps(anon_key))
+    return (template
+        .replace('__URL__', json.dumps(project_url))
+        .replace('__KEY__', json.dumps(anon_key))
+        .replace('__RELOAD_DELAY_MS__', str(int(reload_delay_ms)))
+        .replace('__MIN_RELOAD_INTERVAL_MS__', str(int(min_reload_interval_ms))))
 
 def operator_cctv_management_page(user):
     cctv=operator_list('cctv'); counts=status_counts(cctv)

@@ -53,7 +53,12 @@ def validate_migration(path: Path = DEFAULT_MIGRATION) -> dict:
     migration_status_values = _extract_cctv_status_values(sql_without_comments)
     secret_hits = [hint for hint in FORBIDDEN_VALUE_HINTS if hint in lowered]
     raw_video_hits = [hint for hint in RAW_VIDEO_HINTS if hint in lowered]
-    status_contract_aligned = migration_status_values == ALLOWED_CCTV_STATUS_VALUES
+    # The cctv status contract only binds migrations that define the cctv_cameras
+    # table or its status check; follow-up migrations (RLS, triggers, publication)
+    # have no status list to compare.
+    defines_cctv_table = bool(re.search(r'create\s+table\s+(if\s+not\s+exists\s+)?cctv_cameras\b', sql_without_comments, flags=re.I))
+    status_check_applicable = defines_cctv_table or bool(migration_status_values)
+    status_contract_aligned = (migration_status_values == ALLOWED_CCTV_STATUS_VALUES) if status_check_applicable else True
     valid = not insert_statements and not secret_hits and not raw_video_hits and status_contract_aligned
     return {
         'resource': 'product-migration-safety-validation',
@@ -67,6 +72,7 @@ def validate_migration(path: Path = DEFAULT_MIGRATION) -> dict:
         'raw_video_hint_count': len(raw_video_hits),
         'allowed_cctv_status_values': ALLOWED_CCTV_STATUS_VALUES,
         'migration_cctv_status_values': migration_status_values,
+        'status_check_applicable': status_check_applicable,
         'status_contract_aligned': status_contract_aligned,
         'network_attempted': False,
         'db_connection_attempted': False,

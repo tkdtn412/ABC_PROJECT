@@ -1981,11 +1981,18 @@ def test_env_example_declares_product_db_runtime_names_without_values():
         assert forbidden not in body.lower()
 
 
-def test_env_example_does_not_change_product_db_provider_plan():
+def test_env_example_keeps_confirmed_provider_names_only_without_values():
+    # Confirmed provider direction (2026-07-03 docs): Supabase. Env example may list
+    # Supabase variable NAMES but never values; other providers stay out.
     body = (ROOT / '.env.example').read_text()
     encoded = body.lower()
-    for forbidden in ['supabase', 'neon', 'rds_', 'cloud_sql']:
+    for forbidden in ['neon', 'rds_', 'cloud_sql']:
         assert forbidden not in encoded
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.upper().startswith(('SUPABASE_', 'NEXT_PUBLIC_SUPABASE_')):
+            name, _, value = stripped.partition('=')
+            assert value in ('', '10'), f'{name} must stay empty (or a plain timeout number) in .env.example'
 
 
 def test_product_db_schema_doc_mentions_runtime_config_contract():
