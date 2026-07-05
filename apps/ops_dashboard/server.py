@@ -3061,6 +3061,7 @@ def sync_cctv_to_product_db(data):
                 endpoint_sync['error']=str(endpoint_err)[:200]
     return {'enabled':True,'synced':True,'camera_id':camera_id,'source_ref':source_ref,'endpoint_sync':endpoint_sync,'raw_video_storage_enabled':False}
 
+
 def operator_save(section, params):
     if section not in OPERATOR_FEATURES:
         return {'error':'unknown operator section','section':section}
@@ -3433,7 +3434,7 @@ def operator_kakao_map_block(markers, height=520):
   if(!el || !window.kakao || !kakao.maps) return;
   const center=markers.find(m=>m.lat!==null&&m.lng!==null)||{{lat:36.6424,lng:127.4890}};
   el.innerHTML='';
-  const map=new kakao.maps.Map(el,{{center:new kakao.maps.LatLng(Number(center.lat),Number(center.lng)),level:6}});
+  const map=new kakao.maps.Map(el,{{center:new kakao.maps.LatLng(Number(center.lat),Number(center.lng)),level:6}});window.__opMap=map;
   markers.forEach(m=>{{
     if(m.lat===null||m.lng===null) return;
     const cls=String(m.status_class||'off');
@@ -3446,20 +3447,93 @@ def operator_kakao_map_block(markers, height=520):
 }})();</script>'''.format(key=html.escape(js_key, quote=True), markers=markers_json)
     return container + script
 
+def operator_kakao_map_control(cams, height=400):
+    js_key=os.getenv('KAKAO_JAVASCRIPT_KEY','').strip()
+    fallback=operator_fallback_map_html(cams)
+    container='<div id="operatorMap" class="kakao-map" style="height:{}px">{}</div>'.format(int(height), fallback)
+    if not js_key:
+        return container + '<div class="notice">Kakao 키 미설정: fallback 지도만 표시.</div>'
+    payload=json.dumps({'cams':cams}, ensure_ascii=False)
+    tpl=r'''<script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=__KEY__"></script>
+<script>
+(function(){
+  var DATA=__PAYLOAD__;
+  var el=document.getElementById('operatorMap');
+  if(!el||!window.kakao||!kakao.maps){return;}
+  var cams=(DATA.cams||[]).filter(function(c){return c.lat!=null&&c.lng!=null;});
+  var first=cams[0]||{lat:36.5900,lng:127.2600};
+  el.innerHTML='';
+  var map=new kakao.maps.Map(el,{center:new kakao.maps.LatLng(Number(first.lat),Number(first.lng)),level:7});
+  window.__opMap=map;
+  var SEV={ok:'#1b9459',warn:'#c07d0c',danger:'#e0353c',off:'#8792a4'};
+  var tip=document.createElement('div');
+  tip.style.cssText='position:absolute;z-index:30;display:none;pointer-events:none;background:#0a0f1a;color:#eef3fb;border-radius:10px;padding:9px 12px;font-size:12px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.4);min-width:160px';
+  el.appendChild(tip);
+  el.addEventListener('mousemove',function(e){var b=el.getBoundingClientRect();tip.style.left=(e.clientX-b.left+14)+'px';tip.style.top=(e.clientY-b.top+14)+'px';});
+  function road(c){return c.road_name||(c.road_ref?('국도'+c.road_ref+'호선'):'도로 미상');}
+  function showTip(c){var sv=c.severity||'off';var sc=SEV[sv]||SEV.off;
+    tip.innerHTML='<div style="font-size:13px;font-weight:800;margin-bottom:3px">'+String(c.label||'CCTV')+'</div>'+
+      '<div style="color:#9fb0c6">'+road(c)+'</div>'+
+      '<div style="color:'+sc+';margin-top:3px">'+({ok:'정상',warn:'주의',danger:'위험/이벤트',off:'끊김'}[sv]||sv)+(c.event_count>0?(' · 이벤트 '+c.event_count+'건'):'')+'</div>';
+    tip.style.display='block';}
+  function hideTip(){tip.style.display='none';}
+  function pick(id){if(window.rcCamera)window.rcCamera(id);}
+  var THRESH=8;
+  function lineW(){return map.getLevel()>=THRESH?7:5;}
+  var lines=[], dots=[];
+  cams.forEach(function(c){
+    var color=SEV[c.severity||'off']||SEV.off;
+    if(c.seg&&c.seg.length>=2){
+      var path=c.seg.map(function(p){return new kakao.maps.LatLng(Number(p[0]),Number(p[1]));});
+      var pl=new kakao.maps.Polyline({path:path,strokeWeight:c.event_count>0?7:5,strokeColor:color,strokeOpacity:0.92,strokeStyle:'solid'});
+      pl.setMap(map);
+      (function(cc){
+        kakao.maps.event.addListener(pl,'mouseover',function(){pl.setOptions({strokeWeight:9});showTip(cc);});
+        kakao.maps.event.addListener(pl,'mouseout',function(){pl.setOptions({strokeWeight:lineW()+(cc.event_count>0?2:0)});hideTip();});
+        kakao.maps.event.addListener(pl,'click',function(){pick(cc.camera_id);});
+      })(c);
+      lines.push({pl:pl,c:c});
+    }
+    var arrow=(c.bearing!=null)?'<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate('+Number(c.bearing)+'deg)"><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:12px solid '+color+';position:absolute;left:-5px;top:-15px;filter:drop-shadow(0 0 2px rgba(0,0,0,.45))"></div></div>':'';
+    var badge=c.event_count>0?('<div style="position:absolute;left:50%;top:50%;transform:translate(6px,-16px);background:#e0353c;color:#fff;font-size:9px;font-weight:900;border-radius:6px;padding:0 4px">'+c.event_count+'</div>'):'';
+    var dot=new kakao.maps.CustomOverlay({position:new kakao.maps.LatLng(Number(c.lat),Number(c.lng)),zIndex:6,
+      content:'<button type="button" class="map-cctv-pick" data-camera-id="'+String(c.camera_id||'')+'" title="'+String(c.label||'')+'" style="border:0;background:transparent;padding:0;cursor:pointer"><div style="position:relative;transform:translate(-50%,-50%);width:14px;height:14px">'+arrow+'<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:11px;height:11px;border-radius:50%;background:'+color+';border:2px solid #fff;box-shadow:0 0 6px '+color+'"></div>'+badge+'</div></button>'});
+    dot.setMap(map); dots.push(dot);
+  });
+  function applyLOD(){
+    var out=map.getLevel()>=THRESH;
+    dots.forEach(function(d){d.setMap(out?null:map);});
+    lines.forEach(function(o){o.pl.setOptions({strokeWeight:(out?7:5)+(o.c.event_count>0?2:0),strokeOpacity:out?0.98:0.9});});
+  }
+  kakao.maps.event.addListener(map,'zoom_changed',applyLOD);
+  applyLOD();
+})();
+</script>'''
+    return container + tpl.replace('__KEY__', html.escape(js_key, quote=True)).replace('__PAYLOAD__', payload)
+
 OPERATOR_LIGHT_CSS='''
 :root{--nav:#071326;--blue:#2563eb;--text:#0f172a;--muted:#64748b;--line:#dbe3ef;--bg:#f4f7fb;--card:#ffffff;--green:#059669;--red:#ef4444;--amber:#f59e0b;--gray:#64748b}
 body.operator-light{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif}.app{min-height:100vh;display:grid;grid-template-columns:280px 1fr}.sidebar{background:linear-gradient(180deg,#081426,#0d1b33);color:#dbeafe;padding:26px 20px}.brand{font-size:25px;font-weight:900;margin-bottom:42px;color:white}.side-caption{font-size:12px;letter-spacing:.08em;color:#93a4bd;margin-bottom:14px}.side-link{display:flex;gap:12px;align-items:center;color:#e5edf7;text-decoration:none;padding:15px 18px;border-radius:12px;margin:8px 0;font-weight:700}.side-link.active,.side-link:hover{background:linear-gradient(135deg,#1d4ed8,#2563eb);color:white}.topbar{height:70px;background:white;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 34px}.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:8px 15px;background:#f1f5f9;color:#0f172a;font-weight:800}.alert-pill{background:#fee2e2;color:#dc2626}.logout{background:#0f172a;color:white;text-decoration:none;border-radius:12px;padding:10px 18px;font-weight:800}.content{padding:28px 36px 42px}.page-title{font-size:34px;font-weight:900;margin:0 0 20px}.card{background:white;border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 28px rgba(15,23,42,.07);padding:24px}.toolbar{display:flex;gap:16px;align-items:center;margin-bottom:18px}.search{flex:1;border:1px solid var(--line);border-radius:13px;background:white;padding:16px 18px;color:var(--text)}.btn{border:0;border-radius:12px;background:var(--blue);color:white;font-weight:900;padding:13px 24px;text-decoration:none;display:inline-block}.btn.dark{background:#0f172a}.chips{display:flex;gap:16px;flex-wrap:wrap;margin:0 0 20px}.chip{border-radius:999px;padding:8px 20px;font-weight:900;border:1px solid var(--line);background:white}.chip.ok{background:#dcfce7;color:#047857}.chip.danger{background:#fee2e2;color:#dc2626}.chip.warn{background:#fef3c7;color:#b45309}.chip.off{background:#e2e8f0;color:#475569}.dash-grid{display:grid;grid-template-columns:minmax(520px,1.7fr) minmax(330px,.85fr);gap:24px}.kakao-map{position:relative;border:1px solid var(--line);border-radius:18px;background:#eef4f8;overflow:hidden}.notice{margin-top:10px;color:#64748b;font-size:13px}.status-dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:8px;background:#64748b}.status-dot.ok{background:var(--green)}.status-dot.danger{background:var(--red)}.status-dot.warn{background:var(--amber)}.status-dot.off{background:var(--gray)}.video-box{height:170px;border-radius:14px;background:linear-gradient(135deg,#172554,#334155);color:white;display:flex;align-items:center;justify-content:center;text-align:center;font-weight:800}.table{width:100%;border-collapse:collapse;background:white;border-radius:16px;overflow:hidden}.table th,.table td{padding:16px 18px;border-bottom:1px solid var(--line);text-align:left}.table th{background:#f8fafc;color:#475569;font-size:14px}.summary{display:grid;grid-template-columns:repeat(4,minmax(160px,1fr));gap:18px;margin-top:24px}.summary-card{border-radius:18px;padding:26px;background:white;border:1px solid var(--line);box-shadow:0 8px 24px rgba(15,23,42,.05)}.summary-card b{font-size:34px}.summary-card.ok{background:#ecfdf5;color:#047857}.summary-card.danger{background:#fef2f2;color:#dc2626}.summary-card.warn{background:#fffbeb;color:#b45309}.summary-card.off{background:#f1f5f9;color:#475569}.empty-state{border:1px dashed #b8c4d6;background:#f8fafc;border-radius:16px;padding:28px;text-align:center;color:#64748b}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(220px,1fr));gap:14px}.form-grid label{display:block;color:#334155;font-weight:800}.form-grid input{width:100%;box-sizing:border-box;margin-top:7px;border:1px solid var(--line);border-radius:11px;padding:12px;background:white;color:#0f172a}.section-gap{margin-top:24px}@media(max-width:1000px){.app{grid-template-columns:1fr}.sidebar{display:none}.dash-grid,.summary,.form-grid{grid-template-columns:1fr}.topbar{padding:0 16px}.content{padding:22px 16px}}
 '''
 
 def operator_sidebar(active):
-    items=[('dashboard','실시간 관제','/operator/dashboard'),('cctv','CCTV 관리','/operator/cctv-management'),('events','이벤트 조회','/operator/events'),('action-logs','조치 기록','/operator/actions'),('jurisdictions','관할 기관','/operator/jurisdictions'),('reports','보고서','/operator/reports'),('server-comm','서버 통신','/server-comm'),('settings','설정','/operator/settings')]
-    links=''.join('<a class="side-link {}" href="{}"><span class="side-dot">●</span><span class="side-text">{}</span></a>'.format('active' if key==active else '', href, label) for key,label,href in items)
-    return '<aside class="sidebar"><button id="sidebarToggle" class="sidebar-toggle" type="button" onclick="toggleSidebar()" aria-label="Operations 메뉴 최소화">☰</button><div class="brand">ABC Road CCTV<br><small>관제 시스템</small></div><div class="side-caption">OPERATIONS</div>{}</aside>'.format(links)
+    groups=[
+        ('감시', [('dashboard','실시간 관제','/operator/dashboard','\U0001F5A5')]),
+        ('이력', [('events','이벤트 이력','/operator/events','\U0001F551'), ('action-logs','조치 기록','/operator/actions','✎')]),
+        ('관리', [('cctv','CCTV 관리','/operator/cctv-management','\U0001F3A5'), ('jurisdictions','관할 기관','/operator/jurisdictions','\U0001F3E2'), ('settings','설정','/operator/settings','⚙')]),
+        ('보고', [('reports','보고서','/operator/reports','\U0001F4CA')]),
+        ('시스템', [('server-comm','서버 통신','/server-comm','\U0001F50C')]),
+    ]
+    blocks=[]
+    for cap, items in groups:
+        links=''.join('<a class="side-link {}" href="{}" title="{}"><span class="side-ico">{}</span><span class="side-text">{}</span></a>'.format('active' if key==active else '', href, html.escape(label, quote=True), icon, html.escape(label)) for key,label,href,icon in items)
+        blocks.append('<div class="side-caption">{}</div>{}'.format(cap, links))
+    return '<aside class="sidebar"><button id="sidebarToggle" class="sidebar-toggle" type="button" onclick="toggleSidebar()" aria-label="메뉴 최소화">☰</button><div class="brand">ABC Road CCTV<br><small>관제 시스템</small></div>{}</aside>'.format(''.join(blocks))
 
 def operator_shell(user, title, body, active='dashboard'):
     top='<div class="topbar"><div>{}</div><div style="display:flex;gap:14px;align-items:center"><span class="pill">{} 관제요원</span><span class="pill alert-pill">알림 {}</span><a class="logout" href="/logout">로그아웃</a></div></div>'.format(kst_now().replace(' KST',''), html.escape(user.get('display_name','관제 사용자')), operator_summary()['summary']['open_event_count'])
-    field_help_css='.field-help{display:block;margin-top:7px;color:#64748b;font-size:12px;line-height:1.45;font-weight:600}.form-guide{margin:14px 0 20px;padding:14px 16px;border-radius:14px;background:#eef6ff;color:#0f3f8f;font-weight:700;line-height:1.55}.form-guide b{color:#0f172a}.app{transition:grid-template-columns .28s ease}.app.sidebar-collapsed{grid-template-columns:82px 1fr}.sidebar{transition:width .28s ease,padding .28s ease}.sidebar-toggle{width:44px;height:44px;border:0;border-radius:14px;background:#1d4ed8;color:white;font-size:20px;font-weight:900;cursor:pointer;margin-bottom:18px;box-shadow:0 10px 24px rgba(37,99,235,.28)}.side-text,.brand small,.side-caption{transition:opacity .22s ease,transform .22s ease}.app.sidebar-collapsed .sidebar{padding-left:14px;padding-right:14px}.app.sidebar-collapsed .brand{font-size:0;margin-bottom:22px}.app.sidebar-collapsed .brand small,.app.sidebar-collapsed .side-caption,.app.sidebar-collapsed .side-text{opacity:0;transform:translateX(-8px);pointer-events:none}.app.sidebar-collapsed .side-link{justify-content:center;padding:15px 10px}.modal-dashboard-shell{display:grid;grid-template-columns:minmax(720px,1fr) 360px;gap:18px;width:min(96vw,1580px);height:min(88vh,920px);background:#f4f7fb;border-radius:24px;padding:18px;box-shadow:0 28px 90px rgba(0,0,0,.45)}.modal-dashboard-shell .modal-video-frame{height:100%;width:100%;background:#020617}.modal-event-panel{background:white;border:1px solid #dbe3ef;border-radius:20px;padding:22px;color:#0f172a;box-shadow:0 8px 28px rgba(15,23,42,.08);display:flex;flex-direction:column;gap:14px}.modal-event-panel h2{margin:0;font-size:24px}.modal-event-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.modal-event-actions button,.modal-event-panel .modal-save{border:0;border-radius:12px;background:#2563eb;color:white;font-weight:900;padding:13px;cursor:pointer}.modal-event-actions button:nth-child(2){background:#f59e0b;color:#111827}.modal-event-actions button:nth-child(3){background:#64748b}.modal-event-actions button:nth-child(4){background:#059669}.modal-event-panel textarea{min-height:130px;border:1px solid #cbd5e1;border-radius:14px;padding:12px;font:inherit}.control-room-layout.focus-map-layout{display:grid;grid-template-columns:190px minmax(640px,1fr) 390px;gap:20px;align-items:start}.focus-map-layout .map-pane{min-height:720px}.focus-map-layout .kakao-map{min-height:640px}.map-tools{position:sticky;top:86px}.tool-block{display:grid;gap:10px;margin-top:14px}.tool-block label{font-weight:800;color:#334155}@media(max-width:1200px){.control-room-layout.focus-map-layout{grid-template-columns:1fr}.map-tools{position:static}.modal-dashboard-shell{grid-template-columns:1fr;height:auto}.modal-event-panel{min-height:260px}}'
-    shell_js='<script>function toggleSidebar(){document.getElementById("operatorApp").classList.toggle("sidebar-collapsed");}</script>'
+    field_help_css='.field-help{display:block;margin-top:7px;color:#64748b;font-size:12px;line-height:1.45;font-weight:600}.form-guide{margin:14px 0 20px;padding:14px 16px;border-radius:14px;background:#eef6ff;color:#0f3f8f;font-weight:700;line-height:1.55}.form-guide b{color:#0f172a}.app{transition:grid-template-columns .28s ease}.app.sidebar-collapsed{grid-template-columns:82px 1fr}.sidebar{transition:width .28s ease,padding .28s ease}.sidebar-toggle{width:44px;height:44px;border:0;border-radius:14px;background:#1d4ed8;color:white;font-size:20px;font-weight:900;cursor:pointer;margin-bottom:18px;box-shadow:0 10px 24px rgba(37,99,235,.28)}.side-text,.brand small,.side-caption{transition:opacity .22s ease,transform .22s ease}.app.sidebar-collapsed .sidebar{padding-left:14px;padding-right:14px}.app.sidebar-collapsed .brand{font-size:0;margin-bottom:22px}.app.sidebar-collapsed .brand small,.app.sidebar-collapsed .side-caption,.app.sidebar-collapsed .side-text{opacity:0;transform:translateX(-8px);pointer-events:none}.app.sidebar-collapsed .side-link{justify-content:center;padding:11px 10px}.app.sidebar-collapsed .side-caption{display:none;margin:0;height:0}.side-ico{font-size:16px;line-height:1;width:22px;min-width:22px;text-align:center;display:inline-block;flex:none}.modal-dashboard-shell{display:grid;grid-template-columns:minmax(720px,1fr) 360px;gap:18px;width:min(96vw,1580px);height:min(88vh,920px);background:#f4f7fb;border-radius:24px;padding:18px;box-shadow:0 28px 90px rgba(0,0,0,.45)}.modal-dashboard-shell .modal-video-frame{height:100%;width:100%;background:#020617}.modal-event-panel{background:white;border:1px solid #dbe3ef;border-radius:20px;padding:22px;color:#0f172a;box-shadow:0 8px 28px rgba(15,23,42,.08);display:flex;flex-direction:column;gap:14px}.modal-event-panel h2{margin:0;font-size:24px}.modal-event-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.modal-event-actions button,.modal-event-panel .modal-save{border:0;border-radius:12px;background:#2563eb;color:white;font-weight:900;padding:13px;cursor:pointer}.modal-event-actions button:nth-child(2){background:#f59e0b;color:#111827}.modal-event-actions button:nth-child(3){background:#64748b}.modal-event-actions button:nth-child(4){background:#059669}.modal-event-panel textarea{min-height:130px;border:1px solid #cbd5e1;border-radius:14px;padding:12px;font:inherit}.control-room-layout.focus-map-layout{display:grid;grid-template-columns:190px minmax(640px,1fr) 390px;gap:20px;align-items:start}.focus-map-layout .map-pane{min-height:720px}.focus-map-layout .kakao-map{min-height:640px}.map-tools{position:sticky;top:86px}.tool-block{display:grid;gap:10px;margin-top:14px}.tool-block label{font-weight:800;color:#334155}@media(max-width:1200px){.control-room-layout.focus-map-layout{grid-template-columns:1fr}.map-tools{position:static}.modal-dashboard-shell{grid-template-columns:1fr;height:auto}.modal-event-panel{min-height:260px}}'
+    shell_js='<script>function toggleSidebar(){document.getElementById("operatorApp").classList.toggle("sidebar-collapsed");setTimeout(function(){try{if(window.__opMap&&window.__opMap.relayout){window.__opMap.relayout();}}catch(e){}try{window.dispatchEvent(new Event("resize"));}catch(e){}},320);}</script>'
     return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC Road CCTV {}</title><style>{}{}</style></head><body class="operator-light"><div id="operatorApp" class="app">{}<div>{}<main class="content">{}</main></div></div>{}</body></html>'.format(html.escape(title), OPERATOR_LIGHT_CSS, field_help_css, operator_sidebar(active), top, body, shell_js)
 
 def status_counts(cctv):
@@ -3524,113 +3598,220 @@ def login_page(error=''):
 
 # Compatibility refinements for existing regression expectations while keeping the image-style UI.
 def operator_dashboard_page(user, selected_camera_id=''):
-    cctv=operator_list('cctv'); events=operator_list('event'); actions=operator_list('action-log'); markers=operator_marker_payload(); counts=status_counts(cctv); selected=choose_dashboard_cctv(cctv, selected_camera_id)
-    chips='<div class="chips"><span class="chip">전체 {all}</span><span class="chip danger">긴급 {danger}</span><span class="chip warn">주의 {warn}</span><span class="chip ok">정상 {ok}</span><span class="chip off">연결 끊김 {off}</span></div>'.format(**counts)
-    selected_html='<h2>선택한 CCTV 상세 패널</h2><div class="empty-state">등록된 CCTV가 없습니다. CCTV 관리에서 실제 주소를 등록하면 지도와 상세 패널에 표시됩니다.</div>'
-    cctv_selector=''.join('<button type="button" class="chip cctv-select-btn {}" data-camera-id="{}" data-title="{}" data-status="{}" data-address="{}" data-connected="{}">{} · 연결 {}</button>'.format('ok' if selected and item.get('id')==selected.get('id') else '', html.escape(item_camera_id(item), quote=True), html.escape(item.get('title','CCTV'), quote=True), html.escape(status_label(item.get('status')), quote=True), html.escape(item.get('address_text') or '', quote=True), 'true' if item_camera_id(item)==latest_live_camera_id() else 'false', html.escape(item.get('title','CCTV')), html.escape(item_camera_id(item) or '-')) for item in cctv)
-    if selected:
-        cls=status_class(selected.get('status'))
-        selected_id=item_camera_id(selected)
-        live_id=latest_live_camera_id()
-        live_badge='실제 연결 중' if selected_id and selected_id==live_id else '선택 CCTV는 현재 영상 미연결'
-        selected_events=[e for e in events if event_camera_id(e)==selected_id]
-        event_list=''.join('<li>{} · {}</li>'.format(html.escape(e.get('title','이벤트')), html.escape(status_label(e.get('status')))) for e in selected_events[:5]) or '<li>선택 CCTV 이벤트 없음</li>'
-        selected_html='<h2>선택한 CCTV 상세 패널</h2><h3 id="selectedCctvTitle">{}</h3><p><span class="status-dot {}"></span><span id="selectedCctvStatus">{} · {}</span></p><div class="notice">카메라 연결 번호 <b id="selectedCctvConn">{}</b><br><small id="selectedCctvAddress">{}</small></div><h3>선택 CCTV 이벤트</h3><ul id="selectedCctvEvents">{}</ul><div class="notice">실제 연결 번호와 선택 CCTV 번호가 같을 때만 영상을 표시합니다.</div>'.format(html.escape(selected.get('title','CCTV')), 'ok' if selected_id==live_id else cls, html.escape(status_label(selected.get('status'))), html.escape(live_badge), html.escape(selected_id or '-'), html.escape(selected.get('address_text') or '주소 없음'), event_list)
-    event_list=''.join('<li>{} · {}</li>'.format(html.escape(e.get('title','이벤트')), html.escape(status_label(e.get('status')))) for e in events[:5]) or '<li>주변 이벤트 없음</li>'
-    action_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(a.get('updated_at_kst','')), html.escape(a.get('title','')), html.escape(a.get('operator_note','')), html.escape(status_label(a.get('status')))) for a in actions[:5]) or '<tr><td colspan="4"><div class="empty-state">운영자 조치 로그 없음</div></td></tr>'
-    selected_overlay_id=item_camera_id(selected) if selected else ''
-    policy=target_frame_policy()
-    live_overlay_card='''<article class="card live-video-card"><h2>실시간 영상</h2><div class="video-box live-video-large" onclick="openVideoModal()" title="영상을 클릭하면 크게 봅니다" style="height:560px;background:#020617;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in"><img id="liveLocalVideo" class="live-video-img" alt="" data-gpu-overlay-only="true" data-streaming-overlay="mjpeg" style="width:100%;height:100%;object-fit:contain;border-radius:12px;color:transparent;font-size:0"><div id="detectionLayer" style="position:absolute;inset:0;pointer-events:none"></div><div id="gpuOverlayPlaceholder" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#e5e7eb;font-weight:900;background:rgba(2,6,23,.86);text-align:center;padding:24px;line-height:1.55"><div><div id="gpuOverlayPlaceholderTitle">GPU 분석 결과 대기</div><small id="videoPipelineStatus" style="display:block;margin-top:10px;color:#cbd5e1;font-weight:700">상태 확인 중</small></div></div><div id="liveFrameTelemetry" style="position:absolute;left:12px;bottom:12px;background:rgba(15,23,42,.78);color:#e5f2ff;border:1px solid rgba(148,163,184,.45);border-radius:12px;padding:8px 10px;font-weight:900;font-size:12px;line-height:1.45">영상 --fps · 분석 --fps</div></div><div id="videoModal" style="display:none;position:fixed;z-index:9999;inset:0;background:rgba(2,6,23,.92);align-items:center;justify-content:center;padding:28px" onclick="closeVideoModal(event)"><button type="button" onclick="closeVideoModal(event)" style="position:absolute;top:18px;right:22px;border:0;border-radius:999px;background:white;color:#0f172a;font-weight:900;padding:10px 16px;cursor:pointer">닫기</button><div class="modal-dashboard-shell"><div class="modal-video-frame" style="position:relative"><img id="modalLiveVideo" alt="" data-gpu-overlay-only="true" style="width:100%;height:100%;object-fit:contain;color:transparent;font-size:0"><div id="modalDetectionLayer" style="position:absolute;inset:0;pointer-events:none"></div></div><aside class="modal-event-panel"><h2>이벤트 처리</h2><p class="notice">현재 확대 영상 위치 기준으로 조치합니다.</p><div class="modal-event-actions"><button type="button">관할 신고</button><button type="button">긴급 출동</button><button type="button">오탐 처리</button><button type="button">해결 완료</button></div><form method="post" action="/api/operator/action-logs"><input type="hidden" name="action_type" value="dashboard_modal"><input type="hidden" name="title" value="확대 영상 이벤트 처리"><label>조치 메모<textarea name="operator_note" placeholder="처리 내용 입력"></textarea></label><button class="modal-save" type="submit">처리 기록 저장</button></form></aside></div></div><script>
-(function(){
- let selectedCameraId=__SELECTED_CAMERA_ID__;
- const videoBox=document.getElementById('liveVideoBox'); const video=document.getElementById('liveLocalVideo'); const layer=document.getElementById('detectionLayer'); const modalLayer=document.getElementById('modalDetectionLayer'); const modal=document.getElementById('videoModal');
- window.openVideoModal=function(){ if(modal) modal.style.display='flex'; const mv=document.getElementById('modalLiveVideo'); if(mv && streamUrl) mv.src=streamUrl; };
- window.closeVideoModal=function(e){ if(e) e.stopPropagation(); if(modal) modal.style.display='none'; const mv=document.getElementById('modalLiveVideo'); if(mv) mv.removeAttribute('src'); };
- const targetVideoFps=25, targetAnalysisFps=15;
- let streamUrl='', streamCameraId=null, streamNonce=Date.now(), lastFrameId='', analysisFrameTimes=[], statusPollBusy=false;
- function stopStream(){ streamUrl=''; streamCameraId=null; if(video) video.removeAttribute('src'); const mv=document.getElementById('modalLiveVideo'); if(mv) mv.removeAttribute('src'); }
- function setStream(cameraId, force){
-   const normalized=String(cameraId||'');
-   if(!force && streamUrl && streamCameraId===normalized) return;
-   streamCameraId=normalized;
-   if(force) streamNonce=Date.now();
-   const next='/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(normalized)+'&fps=30&ts='+streamNonce;
-   if(next===streamUrl) return;
-   streamUrl=next;
-   if(video) video.src=next;
-   const mv=document.getElementById('modalLiveVideo'); if(mv && modal && modal.style.display==='flex') mv.src=next;
- }
- function rememberAnalysisFrame(frameId){
-   if(!frameId || frameId===lastFrameId) return;
-   lastFrameId=frameId;
-   const now=performance.now(); analysisFrameTimes.push(now);
-   analysisFrameTimes=analysisFrameTimes.filter(t=>now-t<=3000);
- }
- function measuredAnalysisFps(){
-   if(analysisFrameTimes.length<2) return 0;
-   return (analysisFrameTimes.length-1)*1000/(analysisFrameTimes[analysisFrameTimes.length-1]-analysisFrameTimes[0]);
- }
- function updateFrameTelemetry(videoFps, analysisFps, m){
-   const el=document.getElementById('liveFrameTelemetry'); if(!el) return;
-   const vf=Number(videoFps||0), af=Number(analysisFps||0);
-   const vOk=vf>=targetVideoFps, aOk=af>=targetAnalysisFps;
-   el.textContent='영상 '+(vf?Math.round(vf*10)/10:'--')+'fps '+(vOk?'통과':'대기')+' · 분석 '+(af?Math.round(af*10)/10:'--')+'fps '+(aOk?'통과':'대기')+' · 목표 25/15';
-   el.style.borderColor=(vOk&&aOk)?'rgba(34,197,94,.9)':'rgba(245,158,11,.9)';
- }
- async function pollOverlayStatus(){
-   if(statusPollBusy) return; statusPollBusy=true;
-   try{
-     const r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});
-     const p=await r.json();
-     const frame=p['la'+'tes'+'t']||{};
-     if(p.has_overlay_frame && selectedCameraId && String(frame.camera_id||'')!==String(selectedCameraId)){ stopStream(); showPlaceholder('선택 CCTV 영상 대기','수신 camera_id '+String(frame.camera_id||'없음')+' / 선택 '+String(selectedCameraId)); return; }
-     if(p.has_overlay_frame){
-       setStream(selectedCameraId);
-       const ph=document.getElementById('gpuOverlayPlaceholder'); if(ph) ph.style.display='none';
-       const dets=((frame.analysis||{}).detections||[]); const m=frame.metrics||{}; rememberAnalysisFrame(String(frame.frame_id||'')); renderBoxes(layer, video, dets, m); if(modal && modal.style.display==='flex') renderBoxes(modalLayer, document.getElementById('modalLiveVideo'), dets, m);
-       const analysisFps=Math.max(measuredAnalysisFps(), Number(m.analysis_fps||m.push_fps||0)); updateFrameTelemetry(Number(m.video_fps||m.input_fps||m.fps||0), analysisFps, m);
-       const status=document.getElementById('videoPipelineStatus'); if(status){ status.textContent='MJPEG 스트림 표시 중 · overlay '+String(Math.round(Number(p.overlay_age_seconds||0)*10)/10)+'초 전 · 입력 '+String(m.fps||'?')+'fps · 감지 '+String(dets.length)+'건 · '+String((frame.analysis||{}).model_status||'model_status 없음'); }
-     } else { stopStream(); showPlaceholder('GPU 분석 결과 대기', await explainWaiting()); layer.innerHTML=''; if(modalLayer) modalLayer.innerHTML=''; }
-   } catch(e){ showPlaceholder('영상 상태 확인 오류','대시보드가 분석 상태 API를 읽지 못했습니다'); }
-   finally{ statusPollBusy=false; }
- }
- function selectCctv(btn){
-   if(!btn) return;
-   selectedCameraId=String(btn.dataset.cameraId||'');
-   document.querySelectorAll('.cctv-select-btn').forEach(b=>b.classList.remove('ok'));
-   btn.classList.add('ok');
-   history.replaceState(null,'','/operator/dashboard?camera_id='+encodeURIComponent(selectedCameraId));
-   setStream(selectedCameraId, true); pollOverlayStatus();
- }
- document.addEventListener('click', function(e){ const btn=e.target.closest('.cctv-select-btn,.map-cctv-pick'); if(btn){ e.preventDefault(); const match=document.querySelector('.cctv-select-btn[data-camera-id="'+CSS.escape(String(btn.dataset.cameraId||''))+'"]'); selectCctv(match||btn); }});
- function renderBoxes(targetLayer, img, dets, metrics){
-   if(!targetLayer || !img){ return; }
-   const mw=Number(metrics.width||1920), mh=Number(metrics.height||1080); const box=img.getBoundingClientRect();
-   const vw=box.width, vh=box.height;
-   targetLayer.innerHTML=dets.map(d=>{ const b=d.bbox_xyxy||[0,0,0,0]; const x=(b[0]/mw)*vw, y=(b[1]/mh)*vh, w=((b[2]-b[0])/mw)*vw, h=((b[3]-b[1])/mh)*vh; const label=(d.display_label||d.label||'객체'); return '<div style="position:absolute;left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px;border:3px solid #f59e0b;border-radius:8px;box-shadow:0 0 10px #f59e0b"><span style="position:absolute;left:0;top:-26px;background:#f59e0b;color:#111827;border-radius:6px;padding:2px 6px;font-weight:900;font-size:12px;white-space:nowrap">'+label+'</span></div>'; }).join('');
- }
- function showPlaceholder(title, detail){
-   const ph=document.getElementById('gpuOverlayPlaceholder'); const t=document.getElementById('gpuOverlayPlaceholderTitle'); const s=document.getElementById('videoPipelineStatus');
-   if(ph) ph.style.display='flex'; if(t) t.textContent=title||'GPU 분석 결과 대기'; if(s) s.textContent=detail||'overlay 입력 대기';
- }
- async function explainWaiting(){
-   try{
-     const r=await fetch('/api/node-agent/status',{cache:'no-store'}); const p=await r.json(); const c=p.checks||{}; const a=p.ages_seconds||{};
-     const senderAge=Math.round(Number(a.sender_telemetry||0)); const hbAge=Math.round(Number(a.agent_heartbeat||0));
-     if(!c.agent_heartbeat_fresh) return '노트북 agent 통신 지연 '+hbAge+'초 · 재연결 대기';
-     if(!c.sender_telemetry_fresh) return '카메라 송출 텔레메트리 지연 '+senderAge+'초';
-     if(!c.gpu_push_ok) return 'GPU/분석 ingest 응답 실패 · 송신 재시도 중';
-     if(!c.overlay_fresh) return '분석 overlay 입력 대기';
-   }catch(e){}
-   return 'overlay 입력 대기';
- }
- const dashboardOverlayPollMs=1000;
- setStream(selectedCameraId, true); pollOverlayStatus(); setInterval(pollOverlayStatus, dashboardOverlayPollMs);
-})();
-</script></article>'''.replace('__SELECTED_CAMERA_ID__', json.dumps(selected_overlay_id))
-    event_table_rows=''.join('<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(html.escape(e.get('updated_at_kst','')), html.escape(e.get('title','')), html.escape(e.get('address_text') or ''), html.escape(status_label(e.get('status')))) for e in events[:8]) or '<tr><td colspan="4"><div class="empty-state">현재 미처리 이벤트가 없습니다. 정상 감시 중입니다.</div></td></tr>'
-    body='<h1 class="page-title">지도 중심 집중 모드</h1><div class="toolbar"><input class="search" placeholder="CCTV 이름, 주소, 도로명 검색"><button class="btn">검색</button><a class="btn dark" href="/operator/product">메인 대시보드</a></div>{chips}<div class="chips">{cctv_selector}</div><section class="focus-map-layout control-room-layout dash-grid" style="grid-template-columns:minmax(420px,.75fr) minmax(720px,1.35fr);align-items:start"><article class="map-pane card"><h2>왼쪽 지도</h2>{map}</article><aside class="video-panel">{live_overlay}</aside></section><section class="action-dock card section-gap"><h2>실시간 이벤트 목록</h2><table class="table"><thead><tr><th>시간</th><th>이벤트</th><th>위치</th><th>상태</th></tr></thead><tbody>{event_rows}</tbody></table></section><section class="action-dock card section-gap"><h2>운영자 조치 로그</h2><table class="table"><thead><tr><th>시간</th><th>담당자/제목</th><th>조치 내용</th><th>결과</th></tr></thead><tbody>{rows}</tbody></table></section>'.format(chips=chips,cctv_selector=cctv_selector,map=operator_kakao_map_block(markers,640),live_overlay=live_overlay_card,event_rows=event_table_rows,rows=action_rows)
-    return operator_shell(user, '실시간 관제', body, 'dashboard')
+    cctv=operator_list('cctv'); events=operator_list('event'); markers=operator_marker_payload(); counts=status_counts(cctv)
+    import re as _re
+    def _camid(it):
+        return str(it.get('camera_connection_id') or it.get('camera_id') or it.get('source_ref') or '')
+    def _cls(status):
+        try: return status_class(status)
+        except Exception: return 'off'
+    def _region(it):
+        if it.get('emd'): return it['emd']
+        a=(it.get('address_text') or '').strip()
+        for t in a.split():
+            t2=_re.sub(r'[0-9\-]+$','',t)
+            if t2.endswith(('읍','면','동')): return t2
+        return a.split()[0] if a.split() else '미분류'
+    open_cams=set(x for x in (event_camera_id(e) for e in events if str(e.get('status'))=='open') if x)
+    cctv=sorted(cctv, key=lambda it: (_region(it), str(_camid(it))))
+    import collections as _c
+    region_groups=_c.OrderedDict()
+    for it in cctv:
+        region_groups.setdefault(_region(it), []).append(it)
+    # ── 도로 구간 매칭 데이터 로드(카메라별 감시 도로) ──
+    try:
+        _segp=os.path.join(os.path.dirname(os.path.abspath(__file__)),'road_segments.json')
+        _segs=json.load(open(_segp,encoding='utf-8'))
+    except Exception:
+        _segs={}
+    cams=[]
+    for it in cctv:
+        if it.get('lat') is None or it.get('lng') is None: continue
+        cid=_camid(it) or ''
+        sc=_cls(it.get('status')); ec=1 if (cid in open_cams) else 0
+        sev=('danger' if (ec>0 or sc=='danger') else ('warn' if sc=='warn' else ('off' if sc=='off' else 'ok')))
+        sg=_segs.get(cid) or {}
+        cams.append({'camera_id':cid,'label':it.get('title','CCTV'),'lat':it.get('lat'),'lng':it.get('lng'),
+            'status_class':sc,'event_count':ec,'severity':sev,
+            'seg':sg.get('seg'),'bearing':sg.get('bearing'),'road_name':sg.get('name'),'road_ref':sg.get('ref')})
+    def _cli(it):
+        cid=_camid(it) or ''
+        tail=('<span class="rc-evt">이벤트</span>' if cid in open_cams else '<span class="rc-cli-s">'+html.escape(cid or '-')+'</span>')
+        return '<button type="button" class="rc-cli" data-pick-cam="{cid}"><i class="rc-d {cls}"></i><span class="rc-cli-t">{name}</span>{tail}</button>'.format(cid=html.escape(cid, quote=True), cls=_cls(it.get('status')), name=html.escape(it.get('title','CCTV')), tail=tail)
+    if cctv:
+        parts=['<div class="rc-clgrp rc-clall"><span>전체 <b>'+str(len(cctv))+'</b>대</span><button type="button" class="rc-grpview" onclick="rcAll()">전체</button></div>']
+        for region, items in region_groups.items():
+            parts.append('<div class="rc-clgrp"><span>{r} <b>{n}</b></span><button type="button" class="rc-grpview" data-region="{ra}" onclick="rcRegion(this)">구역 보기</button></div>'.format(r=html.escape(region), n=len(items), ra=html.escape(region, quote=True)))
+            parts.extend(_cli(it) for it in items)
+        cam_items=''.join(parts)
+    else:
+        cam_items='<div class="rc-empty-s">등록된 CCTV가 없습니다.<br><small>CCTV 관리에서 실제 주소로 등록하세요.</small></div>'
+    cells=[]
+    for it in cctv:
+        cid=_camid(it) or ''; hasev='1' if (cid in open_cams) else '0'; region=_region(it); hls=(it.get('hls_url') or '')
+        media=('<video class="rc-vid" muted playsinline></video>' if hls else '<img class="rc-stream" alt="">')
+        cells.append('<div class="rc-cam" data-camera-id="{cid}" data-region="{reg}" data-has-event="{hv}" data-hls="{hls}" data-name="{name}">{media}<div class="rc-boxes"></div><div class="rc-ph">영상 대기</div><span class="rc-live"><i></i>LIVE</span>{badge}<button type="button" class="rc-fsbtn" title="전체화면" data-fs="{cid}">⛶</button><div class="rc-lab"><i class="rc-d {cls}"></i>{name}<span class="rc-fps"></span></div></div>'.format(
+            cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), hv=hasev, hls=html.escape(hls, quote=True), media=media, cls=_cls(it.get('status')), name=html.escape(it.get('title','CCTV')),
+            badge=('<span class="rc-cambadge">이벤트</span>' if hasev=='1' else '')))
+    if not cells:
+        cells.append('<div class="rc-cam rc-cam-empty"><span>＋ 등록된 CCTV가 없습니다<br><small>CCTV 관리에서 실제 주소로 등록하면 여기에 영상이 표시됩니다</small></span></div>')
+    grid_cells=''.join(cells)
+    style='''<style>
+    *{box-sizing:border-box}
+    .rc-d{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none;background:#8792a4}
+    .rc-d.ok{background:#1b9459}.rc-d.warn{background:#c07d0c}.rc-d.danger{background:#e0353c}.rc-d.off{background:#8792a4}
+    .rc-wrap{display:grid;grid-template-columns:236px minmax(0,1.62fr) minmax(340px,1fr);gap:10px;align-items:stretch;height:calc(100vh - 20px);min-height:520px}
+    .rc-camlist{background:#fff;border:1px solid #d7deea;border-radius:14px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+    .rc-clh{display:flex;align-items:center;gap:8px;padding:13px 14px 9px;font-size:14px;font-weight:800;border-bottom:1px solid #eef1f6}
+    .rc-clh .rc-n{margin-left:auto;font-size:11px;color:#8a95a8;font-weight:700}
+    .rc-leg{display:flex;gap:9px;flex-wrap:wrap;padding:9px 14px;border-bottom:1px solid #eef1f6}
+    .rc-leg span{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:#586479}
+    .rc-leg b{font-variant-numeric:tabular-nums;color:#16202e}
+    .rc-clitems{overflow:auto;padding:4px 8px 10px;display:flex;flex-direction:column;gap:2px}
+    .rc-clgrp{display:flex;align-items:center;gap:6px;padding:9px 6px 3px;font-size:11px;font-weight:800;color:#586479}
+    .rc-clgrp b{color:#16202e}
+    .rc-clgrp span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .rc-clall{border-bottom:1px solid #eef1f6;margin-bottom:3px;padding-top:2px}
+    .rc-grpview{border:1px solid #d7deea;background:#fff;color:#1f6feb;font-size:10px;font-weight:800;border-radius:6px;padding:2px 7px;cursor:pointer;white-space:nowrap}
+    .rc-grpview:hover{background:#e6efff}
+    .rc-cli{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid transparent;background:transparent;text-align:left;color:#16202e;width:100%}
+    .rc-cli:hover{background:#f4f6fa}
+    .rc-cli.sel{background:#e6efff;color:#1f6feb}
+    .rc-cli-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+    .rc-cli-s{margin-left:auto;font-size:10.5px;color:#8a95a8;font-weight:700}
+    .rc-evt{margin-left:auto;font-size:9.5px;font-weight:800;color:#fff;background:#e0353c;border-radius:5px;padding:1px 5px}
+    .rc-stage{background:#eef1f6;border:1px solid #d7deea;border-radius:14px;display:grid;grid-template-rows:auto 1fr;min-height:0;overflow:hidden}
+    .rc-stagehead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 13px;border-bottom:1px solid #d7deea;background:#fff}
+    .rc-h{font-size:14px;margin:0;font-weight:800}
+    .rc-scope{font-size:12px;font-weight:800;color:#1f6feb;background:#e6efff;padding:5px 11px;border-radius:8px}
+    .rc-back{border:1px solid #d7deea;background:#fff;color:#586479;font-size:12px;font-weight:700;padding:6px 10px;border-radius:8px;cursor:pointer}
+    .rc-fullbtn{border:1px solid #1f6feb;background:#1f6feb;color:#fff;font-size:12px;font-weight:800;padding:6px 12px;border-radius:8px;cursor:pointer;display:none}
+    .rc-fullbtn:hover{background:#155ec9}
+    .rc-ctl{border:1px solid #d7deea;background:#fff;color:#586479;font-size:12px;font-weight:700;padding:6px 10px;border-radius:8px;cursor:pointer;margin-left:auto}
+    .rc-wall{padding:12px;display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;overflow:auto}
+    .rc-cam{aspect-ratio:16/9;background:#0a0f1a;border:2px solid #1c2634;border-radius:11px;position:relative;overflow:hidden;cursor:pointer}
+    .rc-cam[data-has-event="1"]{border-color:#e0353c;box-shadow:0 0 0 3px rgba(224,53,61,.22)}
+    .rc-stream{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#0a0f1a;color:transparent;font-size:0}
+    .rc-vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0a0f1a}
+    .rc-boxes{position:absolute;inset:0;pointer-events:none}
+    .obox{position:absolute;border:2px solid #f5b13a;border-radius:4px;box-shadow:0 0 8px rgba(245,177,58,.5)}
+    .obox b{position:absolute;top:-19px;left:-2px;background:#f5b13a;color:#1a1300;font-size:10px;font-weight:800;padding:1px 5px;border-radius:4px;white-space:nowrap}
+    .rc-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cbd5e1;font-size:12px;font-weight:700;background:rgba(2,6,23,.42);text-align:center;padding:12px}
+    .rc-live{position:absolute;top:8px;left:8px;display:flex;align-items:center;gap:5px;font-size:10px;font-weight:800;color:#fff;background:rgba(0,0,0,.45);padding:3px 7px;border-radius:6px;z-index:2}
+    .rc-live i{width:7px;height:7px;border-radius:50%;background:#e0353c}
+    .rc-cambadge{position:absolute;top:8px;right:38px;z-index:2;font-size:9.5px;font-weight:800;color:#fff;background:#e0353c;border-radius:5px;padding:2px 6px}
+    .rc-fsbtn{position:absolute;top:6px;right:6px;z-index:3;width:26px;height:26px;border:0;border-radius:7px;background:rgba(0,0,0,.5);color:#fff;font-size:13px;cursor:pointer;display:none;align-items:center;justify-content:center}
+    .rc-cam:hover .rc-fsbtn{display:flex}
+    .rc-fsbtn:hover{background:#1f6feb}
+    .rc-lab{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;gap:7px;padding:6px 9px;background:linear-gradient(transparent,rgba(0,0,0,.72));color:#eef3fb;font-size:11.5px;font-weight:700}
+    .rc-fps{margin-left:auto;font-size:10px;color:#9fb0c6;font-weight:700}
+    .rc-cam-empty{border-style:dashed;display:grid;place-items:center;cursor:default}
+    .rc-cam-empty span{color:#8a95a8;font-size:12.5px;font-weight:700;text-align:center;padding:14px}
+    .rc-mapwrap{background:#fff;border:1px solid #d7deea;border-radius:14px;position:relative;overflow:hidden;min-height:0}
+    .rc-mapwrap .kakao-map{position:absolute!important;inset:0!important;min-height:0!important;height:100%!important;width:100%!important;border:0!important;border-radius:0!important}
+    .rc-mh{position:absolute;top:0;left:0;right:0;z-index:5;padding:10px 13px;font-size:12px;font-weight:800;color:#16202e;background:linear-gradient(#fff,rgba(255,255,255,0));pointer-events:none}
+    .rc-empty-s{padding:22px 14px;text-align:center;color:#8a95a8;font-size:12.5px;font-weight:600}
+    .notice{padding:8px 12px;color:#8a95a8;font-size:12px}
+    .rc-fs{position:fixed;inset:0;z-index:9999;background:#05070d;display:none;flex-direction:column}
+    .rc-fs.on{display:flex}
+    .rc-fshead{display:flex;align-items:center;gap:12px;padding:12px 18px;color:#eef3fb;background:#0a0f1a;border-bottom:1px solid #1c2634}
+    .rc-fshead b{font-size:15px;font-weight:800}
+    .rc-fslive{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;background:rgba(224,53,61,.18);color:#ff6b70;padding:3px 9px;border-radius:6px}
+    .rc-fslive i{width:8px;height:8px;border-radius:50%;background:#e0353c}
+    .rc-fshint{font-size:11.5px;color:#8a97ad;font-weight:700}
+    .rc-fszoom{font-size:11.5px;color:#cdd8e8;font-weight:800;font-variant-numeric:tabular-nums;background:#141d2e;border:1px solid #33415a;border-radius:7px;padding:4px 9px}
+    .rc-fsclose{margin-left:auto;border:1px solid #33415a;background:#141d2e;color:#eef3fb;font-size:13px;font-weight:800;padding:8px 16px;border-radius:9px;cursor:pointer}
+    .rc-fsclose:hover{background:#1c2942}
+    .rc-fsbody{flex:1;position:relative;min-height:0;overflow:hidden}
+    .rc-fsstage{position:absolute;inset:0;transform-origin:0 0;cursor:grab}
+    .rc-fsstage.drag{cursor:grabbing}
+    .rc-fsvid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#05070d}
+    .rc-fsboxes{position:absolute;inset:0;pointer-events:none}
+    @media (max-width:1180px){.rc-wrap{grid-template-columns:1fr minmax(300px,.9fr)}.rc-camlist{display:none}}
+    @media (max-width:820px){.rc-wrap{grid-template-columns:1fr;height:auto}.rc-mapwrap{height:320px}.rc-wall{grid-template-columns:1fr!important}}
+    </style>'''
+    script='''<script>
+    (function(){
+      function esc(v){try{return CSS.escape(String(v));}catch(e){return String(v);}}
+      var wall=document.getElementById('rcWall');
+      var currentRegion=null, currentSingle=null;
+      function scope(t){var el=document.getElementById('rcScope');if(el)el.textContent=t;}
+      function back(show){var el=document.getElementById('rcBack');if(el)el.style.display=show?'':'none';}
+      function fullBtn(show){var el=document.getElementById('rcFullBtn');if(el)el.style.display=show?'':'none';}
+      function ready(c){var ph=c.querySelector('.rc-ph');if(ph)ph.style.display='none';}
+      function initCell(c){var url=c.getAttribute('data-hls');var v=c.querySelector('.rc-vid');if(!url||!v||c._hls||v.dataset.native)return;
+        if(v.canPlayType('application/vnd.apple.mpegurl')){v.dataset.native='1';v.src=url;v.addEventListener('loadeddata',function(){ready(c);});v.play().catch(function(){});return;}
+        if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:6,liveSyncDurationCount:2,manifestLoadingTimeOut:12000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});h.on(Hls.Events.ERROR,function(e,d){if(d&&d.fatal){var ph=c.querySelector('.rc-ph');if(ph){ph.style.display='flex';ph.textContent='영상 로드 실패';}}});v.play().catch(function(){});c._hls=h;}}
+      function destroyCell(c){var v=c.querySelector('.rc-vid');var ph=c.querySelector('.rc-ph');if(c._hls){try{c._hls.destroy();}catch(e){}c._hls=null;}if(v){v.removeAttribute('src');try{v.load();}catch(e){}v.dataset.native='';}if(ph){ph.style.display='flex';ph.textContent='영상 대기';}}
+      function fit(n){var cols=(n<=1)?1:Math.min(5,Math.ceil(Math.sqrt(n)));wall.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))';}
+      function only(cells,doPlay){var s=new Set(cells);wall.querySelectorAll('.rc-cam').forEach(function(c){if(s.has(c)){c.style.display='';}else{c.style.display='none';destroyCell(c);}});fit(cells.length);if(doPlay)cells.forEach(initCell);}
+      window.rcAll=function(){var all=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam'));all.forEach(function(c){c.style.display='';destroyCell(c);});wall.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';scope('전체 '+all.length+'대 · 구역/카메라 선택 시 재생');back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
+      function regionByName(name){var cells=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam[data-region="'+esc(name)+'"]'));only(cells,true);scope(name+' · '+cells.length+'대');back(false);fullBtn(false);currentRegion=name;currentSingle=null;selCli(null);};
+      window.rcRegion=function(btn){regionByName(btn.getAttribute('data-region'));};
+      window.rcCamera=function(id){var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;only([c],true);var nm=c.getAttribute('data-name')||id;scope('단일 · '+nm);back(true);fullBtn(true);currentSingle=id;selCli(id);};
+      window.rcBack=function(){if(currentRegion)regionByName(currentRegion);else rcAll();};
+      function selCli(id){document.querySelectorAll('.rc-cli').forEach(function(c){c.classList.toggle('sel',c.getAttribute('data-pick-cam')===String(id));});}
+      /* ── 전체화면 + 휠 줌 ── */
+      var fs=document.getElementById('rcFs'),fsVid=document.getElementById('rcFsVid'),fsStage=document.getElementById('rcFsStage'),fsBody=document.getElementById('rcFsBody'),fsHls=null,fsCam=null;
+      var fz=1,fx=0,fy=0;
+      function fsApply(){fsStage.style.transform='translate('+fx+'px,'+fy+'px) scale('+fz+')';var z=document.getElementById('rcFsZoom');if(z)z.textContent=Math.round(fz*100)+'%';}
+      function fsReset(){fz=1;fx=0;fy=0;fsApply();}
+      function fsStop(){if(fsHls){try{fsHls.destroy();}catch(e){}fsHls=null;}if(fsVid){fsVid.removeAttribute('src');try{fsVid.load();}catch(e){}fsVid.dataset.native='';}}
+      window.rcFull=function(id){id=id||currentSingle;if(!id)return;var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;fsCam=id;fsReset();
+        document.getElementById('rcFsName').textContent=c.getAttribute('data-name')||id;
+        var url=c.getAttribute('data-hls');fsStop();
+        if(url&&fsVid){if(fsVid.canPlayType('application/vnd.apple.mpegurl')){fsVid.dataset.native='1';fsVid.src=url;fsVid.play().catch(function(){});}
+          else if(window.Hls&&Hls.isSupported()){fsHls=new Hls({maxBufferLength:6,liveSyncDurationCount:2});fsHls.loadSource(url);fsHls.attachMedia(fsVid);fsVid.play().catch(function(){});}}
+        fs.classList.add('on');document.body.style.overflow='hidden';};
+      window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';};
+      fsBody.addEventListener('wheel',function(e){e.preventDefault();var b=fsBody.getBoundingClientRect();var px=e.clientX-b.left,py=e.clientY-b.top;var d=e.deltaY<0?1.15:1/1.15;var nz=Math.min(8,Math.max(1,fz*d));var k=nz/fz;fx=px-(px-fx)*k;fy=py-(py-fy)*k;fz=nz;if(fz<=1.001){fx=0;fy=0;fz=1;}fsApply();},{passive:false});
+      var dg=false,lx=0,ly=0;
+      fsBody.addEventListener('mousedown',function(e){if(fz<=1)return;dg=true;lx=e.clientX;ly=e.clientY;fsStage.classList.add('drag');});
+      window.addEventListener('mousemove',function(e){if(!dg)return;fx+=e.clientX-lx;fy+=e.clientY-ly;lx=e.clientX;ly=e.clientY;fsApply();});
+      window.addEventListener('mouseup',function(){dg=false;fsStage.classList.remove('drag');});
+      fsBody.addEventListener('dblclick',function(){fsReset();});
+      document.addEventListener('keydown',function(e){if(e.key==='Escape'&&fs.classList.contains('on'))rcFsClose();});
+      document.addEventListener('click',function(e){
+        var fsb=e.target.closest('.rc-fsbtn[data-fs]');if(fsb){e.stopPropagation();rcCamera(fsb.getAttribute('data-fs'));rcFull(fsb.getAttribute('data-fs'));return;}
+        var gv=e.target.closest('.rc-grpview[data-region]');if(gv){rcRegion(gv);return;}
+        var cli=e.target.closest('.rc-cli[data-pick-cam]');if(cli){rcCamera(cli.getAttribute('data-pick-cam'));return;}
+        var mp=e.target.closest('.map-cctv-pick');if(mp){e.preventDefault();rcCamera(mp.getAttribute('data-camera-id'));return;}
+        var cam=e.target.closest('.rc-cam[data-camera-id]');if(cam){rcCamera(cam.getAttribute('data-camera-id'));return;}
+      });
+      wall.addEventListener('dblclick',function(e){var cam=e.target.closest('.rc-cam[data-camera-id]');if(cam)rcFull(cam.getAttribute('data-camera-id'));});
+      function renderBoxes(layer,img,dets,m){if(!layer||!img)return;var mw=Number(m.width||1920),mh=Number(m.height||1080);var b=img.getBoundingClientRect();if(!b.width){layer.innerHTML='';return;}layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=(q[0]/mw)*b.width,y=(q[1]/mh)*b.height,w=((q[2]-q[0])/mw)*b.width,h=((q[3]-q[1])/mh)*b.height;var label=(d.display_label||d.label||'객체');return '<div class="obox" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
+      function renderBoxesContain(layer,vid,dets,m){if(!layer||!vid)return;var vw=vid.offsetWidth,vh=vid.offsetHeight;if(!vw){layer.innerHTML='';return;}var mw=Number(m.width||1920),mh=Number(m.height||1080);var s=Math.min(vw/mw,vh/mh);var ox=(vw-mw*s)/2,oy=(vh-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
+      var busy=false;
+      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});var p=await r.json();var frame=p['la'+'tes'+'t']||{};var cid=String(frame.camera_id||'');var dets=((frame.analysis||{}).detections||[]);var met=frame.metrics||{};
+        wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!bl||!img)return;if(p.has_overlay_frame&&c.getAttribute('data-camera-id')===cid){renderBoxes(bl,img,dets,met);}else{bl.innerHTML='';}});
+        if(fs.classList.contains('on')&&fsCam&&p.has_overlay_frame&&fsCam===cid){renderBoxesContain(document.getElementById('rcFsBoxes'),fsVid,dets,met);}
+      }catch(e){}finally{busy=false;}}
+      var fg=document.querySelector('.rc-grpview[data-region]');
+      function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
+      boot();
+      if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
+      poll();setInterval(poll,1500);
+    })();
+    </script>'''
+    leg=('<div class="rc-leg">'
+        '<span><i class="rc-d danger"></i>긴급 <b>{danger}</b></span>'
+        '<span><i class="rc-d warn"></i>주의 <b>{warn}</b></span>'
+        '<span><i class="rc-d ok"></i>정상 <b>{ok}</b></span>'
+        '<span><i class="rc-d off"></i>끊김 <b>{off}</b></span>'
+        '</div>').format(**counts)
+    body=('<div class="rc-wrap">'
+      +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>' + leg + '<div class="rc-clitems">' + cam_items + '</div></aside>'
+      +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button></div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
+      +   '<aside class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</aside>'
+      + '</div>'
+      + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div></div>')
+    page=('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 실시간 관제</title>'
+      + '<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}</style>'
+      + style
+      + '</head><body><div class="rc-page">' + body + '</div>'
+      + '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>'
+      + script + '</body></html>')
+    return page
 
 
 def operator_map_page(user):
