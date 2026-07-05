@@ -3862,7 +3862,9 @@ def test_camera_sender_exposes_gpu_push_options_without_starting_gpu():
 def test_camera_sender_gpu_push_uses_latest_frame_worker_not_capture_loop_network():
     sender = (ROOT / 'tools/camera_sender/abc_camera_sender.py').read_text()
     assert 'class LatestGpuPushWorker' in sender
-    assert 'queue.Queue(maxsize=1)' in sender
+    # 한정 큐 = 워커 수: 가득 차면 가장 오래된 프레임을 버려 캡처를 막지 않는다 (keep-alive 병렬화 이후)
+    assert 'queue.Queue(maxsize=self.workers)' in sender
+    assert 'self.workers = max(1, int(workers or 1))' in sender
     assert 'gpu_push_dropped_frames' in sender
     capture_body = sender.split('def capture_loop(', 1)[1].split('\ndef _read_ffmpeg_stderr', 1)[0]
     assert '_post_frame_to_gpu(' not in capture_body
