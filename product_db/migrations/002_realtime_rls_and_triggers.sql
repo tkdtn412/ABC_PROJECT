@@ -134,6 +134,24 @@ BEGIN
     END IF;
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- 5. Table privileges (GRANT)
+--    RLS policies gate ROWS, but PostgreSQL still requires TABLE privileges.
+--    Tables created through psql (not the Supabase dashboard) miss Supabase's
+--    default grants, so the API roles get them explicitly here:
+--    service_role = server mirror (full DML), anon/authenticated = read-only
+--    on the three dashboard tables (rows still filtered by the RLS policies).
+-- ---------------------------------------------------------------------------
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    cctv_cameras, cctv_stream_endpoints, jurisdictions, jurisdiction_contacts,
+    road_events, operator_action_logs, report_requests, operator_settings
+TO service_role;
+
+GRANT SELECT ON cctv_cameras, cctv_stream_endpoints, road_events TO anon, authenticated;
+
 -- Realtime sends full old/new row images for UPDATE/DELETE only with REPLICA
 -- IDENTITY FULL; primary-key-only images are enough for the current
 -- reload-on-change dashboard, so the default is kept intentionally.
