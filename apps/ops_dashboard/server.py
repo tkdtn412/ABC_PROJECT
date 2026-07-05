@@ -3272,6 +3272,31 @@ def operator_camera_panel_payload(camera_id):
     return payload
 
 
+def operator_event_queue_payload(limit=30):
+    """진행 중(미확인·담당 배정) 이벤트 큐 — 관제 화면 우측 상단 표시용."""
+    cams={flat_camera_id(c):c.get('title','') for c in operator_list('cctv')}
+    items=[]
+    for e in operator_list('event'):
+        status=str(e.get('event_status') or e.get('status') or '')
+        if status not in ('open','assigned'):
+            continue
+        etype=str(e.get('event_type') or 'other')
+        cid=str(e.get('camera_id') or '').strip()
+        items.append({
+            'id':e.get('id'),
+            'event_type':etype,
+            'event_type_label':EVENT_TYPE_LABELS.get(etype,etype),
+            'event_status':status,
+            'camera_id':cid,
+            'camera_title':cams.get(cid,''),
+            'source':str(e.get('source') or ('manual_operator' if e.get('operator_id') else 'ai_detection')),
+            'created_at_kst':e.get('created_at_kst',''),
+        })
+    items.sort(key=lambda x: x['created_at_kst'], reverse=True)
+    items.sort(key=lambda x: x['event_status']!='open')  # 미확인 먼저, 각 그룹 안은 최신순
+    return {'resource':'operator-event-queue','items':items[:int(limit)],'open_count':sum(1 for x in items if x['event_status']=='open'),'assigned_count':sum(1 for x in items if x['event_status']=='assigned'),'total_active':len(items),'updated_at_kst':kst_now()}
+
+
 def operator_event_action(params, user):
     """Apply an operator action to an event: status transition + append-only action log + Supabase mirror."""
     now=kst_now()
@@ -3999,7 +4024,24 @@ def operator_dashboard_page(user, selected_camera_id=''):
     .rc-fps{margin-left:auto;font-size:10px;color:#9fb0c6;font-weight:700}
     .rc-cam-empty{border-style:dashed;display:grid;place-items:center;cursor:default}
     .rc-cam-empty span{color:#8a95a8;font-size:12.5px;font-weight:700;text-align:center;padding:14px}
-    .rc-mapwrap{background:#fff;border:1px solid #d7deea;border-radius:14px;position:relative;overflow:hidden;min-height:0}
+    .rc-right{display:flex;flex-direction:column;gap:10px;min-height:0}
+    .rc-eqwrap{flex:none;max-height:34%;background:#fff;border:1px solid #d7deea;border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
+    .rc-eqh{display:flex;align-items:center;gap:8px;padding:11px 13px 8px;font-size:12.5px;font-weight:800;border-bottom:1px solid #eef1f6}
+    .rc-eqn{font-size:11px;color:#8a95a8;font-weight:700}
+    .rc-eqh .rc-grpview{margin-left:auto}
+    .rc-eqitems{overflow-y:auto;padding:6px 8px 9px;display:flex;flex-direction:column;gap:4px}
+    .rc-eqi{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #eef1f6;border-radius:9px;background:#fff;cursor:pointer;text-align:left;font-family:inherit;width:100%}
+    .rc-eqi:hover{border-color:#1f6feb;background:#f4f8ff}
+    .rc-eqi.open{border-left:3px solid #e0353c}
+    .rc-eqi.assigned{border-left:3px solid #c07d0c}
+    .rc-eqi .t{font-size:12px;font-weight:800;color:#16202e;white-space:nowrap}
+    .rc-eqi .c{font-size:11px;color:#586479;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+    .rc-eqi .st{font-size:9.5px;font-weight:800;border-radius:5px;padding:1px 6px;flex:none}
+    .rc-eqi .st.open{background:#fde8e9;color:#c22a30}
+    .rc-eqi .st.assigned{background:#fdf3e0;color:#9a6408}
+    .rc-eqi time{font-size:10px;color:#8a95a8;font-variant-numeric:tabular-nums;flex:none}
+    .rc-eq-empty{padding:14px 10px;text-align:center;color:#8a95a8;font-size:12px;font-weight:600}
+    .rc-mapwrap{flex:1;background:#fff;border:1px solid #d7deea;border-radius:14px;position:relative;overflow:hidden;min-height:0}
     .rc-mapwrap .kakao-map{position:absolute!important;inset:0!important;min-height:0!important;height:100%!important;width:100%!important;border:0!important;border-radius:0!important}
     .rc-mh{position:absolute;top:0;left:0;right:0;z-index:5;padding:10px 13px;font-size:12px;font-weight:800;color:#16202e;background:linear-gradient(#fff,rgba(255,255,255,0));pointer-events:none}
     .rc-empty-s{padding:22px 14px;text-align:center;color:#8a95a8;font-size:12.5px;font-weight:600}
@@ -4160,9 +4202,39 @@ def operator_dashboard_page(user, selected_camera_id=''):
         fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)})
           .then(function(r){return r.json();})
           .then(function(res){
-            if(res&&res.valid){fspSay(okText);setTimeout(function(){if(fsCam)fsPanelLoad(fsCam);},600);}
+            if(res&&res.valid){fspSay(okText);setTimeout(function(){if(fsCam)fsPanelLoad(fsCam);},600);rcEqRefresh();}
             else{fspSay((res&&res.errors&&res.errors[0]&&res.errors[0].message)||'요청이 거부되었습니다',true);}
           }).catch(function(){fspSay('서버 통신 실패',true);});}
+      /* ── 이벤트 큐 ── */
+      var eqItems=document.getElementById('rcEqItems'),eqCount=document.getElementById('rcEqCount');
+      function eqRender(p){
+        if(!eqItems)return;
+        var items=p.items||[];
+        if(eqCount)eqCount.textContent=items.length?('미확인 '+p.open_count+' · 배정 '+p.assigned_count):'';
+        if(!items.length){eqItems.innerHTML='<div class="rc-eq-empty">🟢 진행 중 이벤트 없음<br><small>정상 감시 중입니다</small></div>';return;}
+        eqItems.innerHTML=items.map(function(it){
+          var st=it.event_status==='open'?'미확인':'배정';
+          var tm=String(it.created_at_kst||'').slice(11,16);
+          return '<button type="button" class="rc-eqi '+hEsc(it.event_status)+'" data-eq-cam="'+hEsc(it.camera_id)+'">'
+            +'<span class="t">'+(it.event_status==='open'?'🔴':'🟡')+' '+hEsc(it.event_type_label)+'</span>'
+            +'<span class="c">'+hEsc(it.camera_title||it.camera_id||'-')+(it.source==='manual_operator'?' · 수동':'')+'</span>'
+            +'<span class="st '+hEsc(it.event_status)+'">'+st+'</span><time>'+hEsc(tm)+'</time></button>';
+        }).join('');
+      }
+      window.rcEqRefresh=function(){
+        fetch('/api/operator/event-queue',{cache:'no-store',credentials:'same-origin'})
+          .then(function(r){return r.json();}).then(eqRender)
+          .catch(function(){if(eqItems)eqItems.innerHTML='<div class="rc-eq-empty">큐를 불러오지 못했습니다</div>';});
+      };
+      if(eqItems){
+        eqItems.addEventListener('click',function(e){
+          var it=e.target.closest('[data-eq-cam]');if(!it)return;
+          var cid=it.getAttribute('data-eq-cam');if(!cid)return;
+          rcCamera(cid);rcFull(cid);
+        });
+        rcEqRefresh();
+        setInterval(function(){rcEqRefresh();},10000);
+      }
       fsPanel.addEventListener('click',function(e){
         var act=e.target.closest('[data-evt-action]');
         if(act&&!act.disabled){
@@ -4213,7 +4285,8 @@ def operator_dashboard_page(user, selected_camera_id=''):
     body=('<div class="rc-wrap">'
       +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>' + leg + '<div class="rc-clitems">' + cam_items + '</div></aside>'
       +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button></div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
-      +   '<aside class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</aside>'
+      +   '<aside class="rc-right"><div class="rc-eqwrap"><div class="rc-eqh">\U0001F514 이벤트 큐<span class="rc-eqn" id="rcEqCount"></span><button type="button" class="rc-grpview" onclick="rcEqRefresh()">새로고침</button></div><div class="rc-eqitems" id="rcEqItems"><div class="rc-eq-empty">불러오는 중…</div></div></div>'
+      +   '<div class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</div></aside>'
       + '</div>'
       + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsmain"><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><img class="rc-fsvid" id="rcFsImg" alt="" style="display:none"><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div><aside class="rc-fspanel" id="rcFsPanel" aria-label="카메라 정보 · 이벤트 조치"></aside></div></div>')
     realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
@@ -4426,6 +4499,9 @@ class Handler(BaseHTTPRequestHandler):
             query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
             payload=operator_camera_panel_payload(query.get('camera_id',''))
             self.send_json(payload,404 if 'error' in payload else 200); return
+        if self.path.startswith('/api/operator/event-queue'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            self.send_json(operator_event_queue_payload()); return
         if self.path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)

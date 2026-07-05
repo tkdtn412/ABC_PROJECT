@@ -300,6 +300,26 @@ class EventActionFlowTest(unittest.TestCase):
         self.assertIn('rcFsPanel', page)
         self.assertIn('camera-panel', page)
 
+    def test_event_queue_lists_active_open_first_and_drops_closed(self):
+        with EnvSandbox():
+            first = self.server.operator_manual_event({'camera_id': '23', 'event_type': 'obstacle'}, self.user)
+            second = self.server.operator_manual_event({'camera_id': '23', 'event_type': 'accident'}, self.user)
+            self.server.operator_event_action({'event_id': first['event_id'], 'action': 'self_handle'}, self.user)
+            queue = self.server.operator_event_queue_payload()
+            self.assertEqual(queue['open_count'], 1)
+            self.assertEqual(queue['assigned_count'], 1)
+            self.assertEqual(queue['items'][0]['event_status'], 'open')  # 미확인이 항상 위
+            self.assertEqual(queue['items'][0]['camera_title'], '너비뜰교차로')
+            self.server.operator_event_action({'event_id': first['event_id'], 'action': 'dismiss'}, self.user)
+            self.server.operator_event_action({'event_id': second['event_id'], 'action': 'resolve'}, self.user)
+            self.assertEqual(self.server.operator_event_queue_payload()['total_active'], 0)
+
+    def test_dashboard_page_includes_event_queue(self):
+        with EnvSandbox():
+            page = self.server.operator_dashboard_page({'display_name': '테스트'})
+        self.assertIn('rcEqItems', page)
+        self.assertIn('event-queue', page)
+
 
 class BrowserRealtimeHtmlTest(unittest.TestCase):
     @classmethod
