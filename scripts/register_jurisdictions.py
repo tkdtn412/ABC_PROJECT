@@ -53,8 +53,12 @@ def kakao_lookup(rest_key: str, query: str) -> dict | None:
     req = urllib.request.Request(url, headers={'Authorization': 'KakaoAK ' + rest_key})
     with urllib.request.urlopen(req, timeout=10) as resp:
         docs = json.load(resp).get('documents') or []
+    compact = query.replace(' ', '')
     for doc in docs:
-        if doc.get('place_name', '').replace(' ', '').startswith(query.replace(' ', '')):
+        if doc.get('place_name', '').replace(' ', '') == compact:
+            return doc
+    for doc in docs:
+        if doc.get('place_name', '').replace(' ', '').startswith(compact):
             return doc
     return docs[0] if docs else None
 
