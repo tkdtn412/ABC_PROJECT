@@ -177,6 +177,51 @@ class RoadEventSyncTest(unittest.TestCase):
         self.assertIn('supabase_sync', result)
 
 
+class CctvBackfillScriptTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmpdir = tempfile.TemporaryDirectory()
+        spec = importlib.util.spec_from_file_location('backfill_script', ROOT / 'scripts/backfill_cctv_to_supabase.py')
+        cls.script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.script)
+        with EnvSandbox():
+            cls.server = load_server_module(cls.tmpdir.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmpdir.cleanup()
+
+    def test_camera_payload_uses_connection_id_and_normalizes(self):
+        item = {'title': '조치원역 로타리', 'status': 'active', 'lat': 36.6, 'lng': 127.29,
+                'address_text': '세종 조치원읍', 'data': {'camera_connection_id': '1', 'emd': '조치원읍', 'ctlr_id': 'C-1'}}
+        source_ref, payload, skip = self.script.camera_payload(self.server, item)
+        self.assertEqual(skip, '')
+        self.assertEqual(source_ref, '1')
+        self.assertEqual(payload['status'], 'active')
+        self.assertEqual(payload['location_note'], '조치원읍')
+        self.assertIn('backfill=local_sqlite', payload['operator_note'])
+        self.assertEqual(payload['geom'], 'POINT(127.29 36.6)')
+
+    def test_camera_payload_skips_without_position_or_ref(self):
+        no_ref = {'title': 'x', 'status': 'active', 'lat': 1.0, 'lng': 2.0, 'address_text': '', 'data': {}}
+        _, payload, skip = self.script.camera_payload(self.server, no_ref)
+        self.assertIsNone(payload)
+        self.assertIn('missing', skip)
+        no_pos = {'title': 'x', 'status': 'active', 'lat': None, 'lng': None, 'address_text': '', 'data': {'camera_connection_id': '7'}}
+        _, payload, skip = self.script.camera_payload(self.server, no_pos)
+        self.assertIsNone(payload)
+        self.assertIn('lat/lng', skip)
+
+    def test_endpoint_plans_map_hls_active_rtsp_inactive(self):
+        plans = self.script.endpoint_plans({'hls_url': 'https://x/i.m3u8', 'rtsp_url': 'rtsp://x/1'})
+        self.assertEqual([(p['transport'], p['is_active']) for p in plans], [('hls', True), ('rtsp', False)])
+
+    def test_migration_003_allows_hls_transport(self):
+        sql = (ROOT / 'product_db/migrations/003_add_hls_transport.sql').read_text()
+        self.assertIn("'webrtc','mjpeg','rtsp','hls'", sql)
+        self.assertNotRegex(sql.lower(), r'\binsert\s+into\b')
+
+
 class BrowserRealtimeHtmlTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
