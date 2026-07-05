@@ -355,6 +355,51 @@ class EventActionFlowTest(unittest.TestCase):
         self.assertIn('operatorMap', page)
         self.assertIn('rcWall', page)
 
+    def test_ai_detections_deduped_and_positioned(self):
+        with EnvSandbox():
+            packet = {'camera_id': '23', 'frame_id': 'dd-1', 'analysis': {'detections': [
+                {'label': 'a', 'project_event_type': 'pothole', 'confidence': 0.9},
+                {'label': 'b', 'project_event_type': 'pothole', 'confidence': 0.8},   # 같은 패킷 중복
+                {'label': 'c', 'project_event_type': 'hazard', 'confidence': 0.2},    # 저신뢰
+            ]}}
+            first = self.server.persist_overlay_detections_as_events(packet)
+            self.assertEqual(first['created_count'], 1)
+            self.assertEqual(first['suppressed'], {'low_confidence': 1, 'duplicate': 1})
+            self.assertEqual(first['event_position_source'], 'camera_location')
+            again = self.server.persist_overlay_detections_as_events(
+                {'camera_id': '23', 'frame_id': 'dd-2', 'analysis': {'detections': [
+                    {'label': 'a', 'project_event_type': 'pothole', 'confidence': 0.95}]}})
+            self.assertEqual(again['created_count'], 0)  # 5분 창 내 같은 카메라·유형
+            self.assertEqual(again['suppressed']['duplicate'], 1)
+            event = next(e for e in self.server.operator_list('event') if e.get('event_type') == 'pothole')
+            self.assertEqual(event.get('lat'), 36.5)  # 카메라 위치 복사 → 지도 표시 가능
+            self.server.operator_event_action({'event_id': event['id'], 'action': 'dismiss'}, self.user)
+
+    def test_event_history_page_filters_and_shows_action_logs(self):
+        with EnvSandbox():
+            created = self.server.operator_manual_event({'camera_id': '23', 'event_type': 'weather'}, self.user)
+            self.server.operator_event_action({'event_id': created['event_id'], 'action': 'resolve', 'memo': '제설 완료'}, self.user)
+            page = self.server.operator_event_history_page(self.user, {})
+            for key in ('이벤트 이력', '기상', '너비뜰교차로', '제설 완료', 'hist-filter'):
+                self.assertIn(key, page)
+            open_only = self.server.operator_event_history_page(self.user, {'event_status': 'open'})
+            self.assertNotIn('제설 완료', open_only)
+
+    def test_manage_hub_page_links_admin_menus(self):
+        with EnvSandbox():
+            page = self.server.operator_manage_page(self.user)
+        for key in ('CCTV 관리', '관할 기관', '조치 기록', '설정', '/operator/cctv-management'):
+            self.assertIn(key, page)
+
+    def test_dashboard_header_opens_history_and_manage_windows(self):
+        with EnvSandbox():
+            full = self.server.operator_dashboard_page(self.user)
+            video = self.server.operator_dashboard_page(self.user, view='video')
+        for page in (full, video):
+            self.assertIn('rcOpenHistory', page)
+            self.assertIn('rcOpenManage', page)
+            self.assertIn('/operator/manage', page)
+
 
 class BrowserRealtimeHtmlTest(unittest.TestCase):
     @classmethod

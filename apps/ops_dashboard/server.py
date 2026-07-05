@@ -1371,11 +1371,30 @@ def persist_overlay_detections_as_events(packet):
     if not detections:
         return {'created_count':0,'reason':'no_detections'}
     try:
+        min_confidence=float(os.getenv('EVENT_MIN_CONFIDENCE','0.5'))
+        dedup_window=int(os.getenv('EVENT_DEDUP_WINDOW_SECONDS','300'))
         conn=operator_db_conn()
         now=kst_now(); created=[]; supabase_payloads=[]
+        suppressed={'low_confidence':0,'duplicate':0}
         camera_id=str(packet.get('camera_id') or '')
         frame_id=str(packet.get('frame_id') or '')
         metrics=packet.get('metrics') or {}
+        # 이벤트 위치 = 카메라 설치 지점 (지도 표시·반경 질의용)
+        cam=next((c for c in operator_list('cctv') if flat_camera_id(c)==camera_id), None) if camera_id else None
+        cam_lat=cam.get('lat') if cam else None
+        cam_lng=cam.get('lng') if cam else None
+        cam_addr=(cam.get('address_text') or None) if cam else None
+        # 중복 억제: 같은 카메라·같은 유형은 dedup_window 안에 1건만
+        cutoff=(datetime.datetime.now(KST)-datetime.timedelta(seconds=dedup_window)).strftime('%Y-%m-%d %H:%M:%S KST')
+        recent_types=set()
+        if camera_id:
+            for row in conn.execute("SELECT data_json FROM operator_records WHERE kind='event' AND created_at_kst>=?", (cutoff,)):
+                try:
+                    rd=json.loads(row['data_json'] or '{}')
+                except Exception:
+                    continue
+                if str(rd.get('camera_id') or '')==camera_id:
+                    recent_types.add(str(rd.get('event_type') or 'other'))
         for det in detections[:10]:
             event_id=str(uuid.uuid4())
             label=str(det.get('label') or 'object')
@@ -1386,14 +1405,28 @@ def persist_overlay_detections_as_events(packet):
             if event_type not in {'accident','pothole','animal_dead','animal_appearance','obstacle','other'}:
                 event_type='other'
             conf=det.get('confidence')
+            if conf is not None:
+                try:
+                    if float(conf)<min_confidence:
+                        suppressed['low_confidence']+=1
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            if event_type in recent_types:
+                suppressed['duplicate']+=1
+                continue
+            recent_types.add(event_type)  # 같은 패킷 안의 중복도 1건으로
             title=f'AI 감지: {display_label}'
             data={'title':title,'event_type':event_type,'source_model_label':label,'display_label':display_label,'event_status':'open','camera_id':camera_id,'frame_id':frame_id,'confidence':conf,'bbox_xyxy':det.get('bbox_xyxy'),'metrics':metrics,'gpu_node_id':packet.get('gpu_node_id'),'raw_video_storage_enabled':False}
-            conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (event_id,'event',title,'open',None,None,None,json.dumps(data,ensure_ascii=False),now,now))
+            conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (event_id,'event',title,'open',cam_lat,cam_lng,cam_addr,json.dumps(data,ensure_ascii=False),now,now))
             created.append(event_id)
-            supabase_payloads.append(road_event_payload_from_record(event_id, data, occurred_at_kst=now))
+            supabase_payloads.append(road_event_payload_from_record(event_id, data, occurred_at_kst=now, lat=cam_lat, lng=cam_lng))
         conn.commit(); conn.close()
         supabase_sync=sync_road_events_to_product_db(supabase_payloads)
-        return {'created_count':len(created),'event_ids':created,'storage':'local_operator_records','supabase_road_events_synced':bool(supabase_sync.get('synced')),'supabase_sync':supabase_sync,'raw_video_storage_enabled':False}
+        return {'created_count':len(created),'event_ids':created,'suppressed':suppressed,
+            'dedup_window_seconds':dedup_window,'min_confidence':min_confidence,
+            'event_position_source':'camera_location' if cam_lat is not None else 'none',
+            'storage':'local_operator_records','supabase_road_events_synced':bool(supabase_sync.get('synced')),'supabase_sync':supabase_sync,'raw_video_storage_enabled':False}
     except Exception as exc:
         return {'created_count':0,'error':str(exc)[:240],'raw_video_storage_enabled':False}
 
@@ -4295,6 +4328,8 @@ __PANEL_QUEUE_JS__
       }finally{bcApplying=false;}};
       window.rcOpenConsole=function(){window.open(location.pathname+'?view=console','abcConsole','width=560,height=940');};
       window.rcOpenMap=function(){window.open(location.pathname+'?view=map','abcMap','width=980,height=820');};
+      window.rcOpenHistory=function(){window.open('/operator/product/events','abcHistory','width=1150,height=820');};
+      window.rcOpenManage=function(){window.open('/operator/manage','abcManage','width=1150,height=820');};
       window.rcMerge=function(){['abcConsole','abcMap'].forEach(function(n){try{var w=window.open('',n);if(w)w.close();}catch(e){}});location.href=location.pathname;};
       window.rcSplit=function(){rcOpenConsole();rcOpenMap();location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
@@ -4347,13 +4382,16 @@ __PANEL_QUEUE_JS__
         return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 상황 지도</title>'
           + base_css + style + '</head><body><div class="rc-page"><div class="rc-maponly">' + map_block + '</div></div>' + map_js + '</body></html>')
 
+    aux_btn=('<button type="button" class="rc-ctl" onclick="rcOpenHistory()" title="이벤트 이력을 새 창으로">\U0001F4DC 이력</button>'
+      + '<button type="button" class="rc-ctl" onclick="rcOpenManage()" title="관리(등록·설정)를 새 창으로">⚙ 관리</button>')
     if view=='video':
         # 분리 모드: 창별 개별 열기(팝업 차단 회피) + 합치기 복귀
         split_btn=('<button type="button" class="rc-ctl" onclick="rcOpenConsole()">\U0001F39B 콘솔 창</button>'
           + '<button type="button" class="rc-ctl" onclick="rcOpenMap()">\U0001F5FA 지도 창</button>'
+          + aux_btn
           + '<button type="button" class="rc-ctl" onclick="rcMerge()" title="분리 창을 닫고 통합 화면으로">\U0001F5D7 창 합치기</button>')
     else:
-        split_btn='<button type="button" class="rc-ctl" onclick="rcSplit()" title="콘솔·지도 창을 분리해 멀티 모니터로 배치">\U0001F5A5 창 분리</button>'
+        split_btn=aux_btn+'<button type="button" class="rc-ctl" onclick="rcSplit()" title="콘솔·지도 창을 분리해 멀티 모니터로 배치">\U0001F5A5 창 분리</button>'
     body=('<div class="rc-wrap' + (' cols2' if view=='video' else '') + '">'
       +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>' + leg + '<div class="rc-clitems">' + cam_items + '</div></aside>'
       +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button>' + split_btn + '</div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
@@ -4455,11 +4493,114 @@ def operator_cctv_management_page(user):
     body='<h1 class="page-title">CCTV 관리</h1><div class="empty-state">CCTV 등록/조회 전용 화면입니다. 등록 후 JSON 화면이 아니라 이 목록으로 돌아옵니다.</div>{realtime}<div class="toolbar"><input class="search" placeholder="CCTV 이름, 위치, 담당 기관 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>위치</th><th>카메라 연결 번호</th><th>최근 상태</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>'.format(rows=rows, form=form, realtime=realtime, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
-def operator_product_section_page(user, section, selected_camera_id='', view=''):
+def operator_event_history_page(user, query=None):
+    """이벤트 이력 — 기간·유형·상태·카메라 필터 + 조치 타임라인."""
+    query=query or {}
+    f_from=str(query.get('date_from') or '').strip()
+    f_to=str(query.get('date_to') or '').strip()
+    f_type=str(query.get('event_type') or '').strip()
+    f_status=str(query.get('event_status') or '').strip()
+    f_cam=str(query.get('camera_id') or '').strip()
+    cams={flat_camera_id(c):c.get('title','') for c in operator_list('cctv') if flat_camera_id(c)}
+    logs_by_event={}
+    for l in operator_list('action-log'):
+        eid=str(l.get('event_id') or '')
+        if eid:
+            logs_by_event.setdefault(eid, []).append(l)
+    def status_of(e):
+        return str(e.get('event_status') or e.get('status') or 'open')
+    events=[]
+    for e in operator_list('event'):
+        day=str(e.get('created_at_kst') or '')[:10]
+        if f_from and day<f_from: continue
+        if f_to and day>f_to: continue
+        if f_type and str(e.get('event_type') or 'other')!=f_type: continue
+        if f_status and status_of(e)!=f_status: continue
+        if f_cam and str(e.get('camera_id') or '')!=f_cam: continue
+        events.append(e)
+    events.sort(key=lambda e: e.get('created_at_kst',''), reverse=True)
+    total=len(events); events=events[:200]
+    counts={'open':0,'assigned':0,'resolved':0,'dismissed':0}
+    for e in events:
+        st=status_of(e)
+        if st in counts: counts[st]+=1
+    chip={'open':'<span class="hist-chip open">미확인</span>','assigned':'<span class="hist-chip assigned">배정</span>','resolved':'<span class="hist-chip resolved">완료</span>','dismissed':'<span class="hist-chip dismissed">오탐</span>'}
+    rows=[]
+    for e in events:
+        eid=str(e.get('id') or '')
+        etype=str(e.get('event_type') or 'other')
+        st=status_of(e)
+        logs=sorted(logs_by_event.get(eid, []), key=lambda l: l.get('created_at_kst',''))
+        detail=''.join('<li><b>{}</b>{}<time>{}</time></li>'.format(html.escape(l.get('title','')), (' — '+html.escape(str(l.get('operator_note') or ''))) if l.get('operator_note') else '', html.escape(l.get('created_at_kst',''))) for l in logs) or '<li class="none">조치 기록 없음</li>'
+        conf=e.get('confidence')
+        src='수동' if str(e.get('source') or '')=='manual_operator' or (e.get('operator_id') and not e.get('frame_id')) else 'AI'
+        rows.append('<details class="hist-row"><summary><span class="c-time">{}</span><span class="c-type">{}</span><span class="c-cam">{}</span><span class="c-src">{}</span><span class="c-st">{}</span><span class="c-n">조치 {}건</span></summary><ul class="hist-log">{}</ul></details>'.format(
+            html.escape(str(e.get('created_at_kst',''))[:16]), html.escape(EVENT_TYPE_LABELS.get(etype,etype)),
+            html.escape(cams.get(str(e.get('camera_id') or ''), str(e.get('camera_id') or '-'))),
+            src+((' · '+format(float(conf),'.2f')) if conf else ''), chip.get(st, html.escape(st)), len(logs), detail))
+    type_opts='<option value="">유형 전체</option>'+''.join('<option value="{}"{}>{}</option>'.format(k,' selected' if k==f_type else '',v) for k,v in EVENT_TYPE_LABELS.items())
+    status_opts='<option value="">상태 전체</option>'+''.join('<option value="{}"{}>{}</option>'.format(k,' selected' if k==f_status else '',v) for k,v in [('open','미확인'),('assigned','배정'),('resolved','완료'),('dismissed','오탐')])
+    cam_opts='<option value="">카메라 전체</option>'+''.join('<option value="{}"{}>{}</option>'.format(html.escape(cid,quote=True),' selected' if cid==f_cam else '',html.escape(t)) for cid,t in sorted(cams.items(), key=lambda x:x[1]))
+    css='''<style>
+    .hist-filter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+    .hist-filter input,.hist-filter select{border:1px solid #cbd5e1;border-radius:9px;padding:8px 10px;font:inherit;font-size:13px}
+    .hist-filter button{border:0;border-radius:9px;background:#2563eb;color:#fff;font-weight:800;padding:9px 16px;cursor:pointer}
+    .hist-sum{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;font-size:13px;font-weight:700;color:#586479}
+    .hist-sum b{color:#0f172a}
+    .hist-chip{font-size:11px;font-weight:800;border-radius:6px;padding:2px 8px}
+    .hist-chip.open{background:#fde8e9;color:#c22a30}.hist-chip.assigned{background:#fdf3e0;color:#9a6408}
+    .hist-chip.resolved{background:#e2f5eb;color:#116b41}.hist-chip.dismissed{background:#edf0f4;color:#5a6577}
+    .hist-row{background:#fff;border:1px solid #e2e8f2;border-radius:10px;margin-bottom:6px}
+    .hist-row summary{display:flex;gap:12px;align-items:center;padding:10px 14px;cursor:pointer;font-size:13px;list-style:none}
+    .hist-row summary::-webkit-details-marker{display:none}
+    .hist-row .c-time{font-variant-numeric:tabular-nums;color:#586479;width:120px;flex:none}
+    .hist-row .c-type{font-weight:800;width:90px;flex:none}
+    .hist-row .c-cam{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .hist-row .c-src{color:#8a95a8;font-size:12px;width:80px;flex:none}
+    .hist-row .c-n{color:#8a95a8;font-size:12px;width:70px;flex:none;text-align:right}
+    .hist-log{margin:0;padding:4px 16px 12px 36px;border-top:1px solid #eef1f6;font-size:12.5px;color:#475569}
+    .hist-log li{padding:4px 0}.hist-log time{color:#94a3b8;margin-left:8px;font-size:11.5px}
+    .hist-log li.none{color:#94a3b8}
+    </style>'''
+    form=('<form method="get" class="hist-filter">'
+      +'<input type="date" name="date_from" value="{}"> ~ <input type="date" name="date_to" value="{}">'.format(html.escape(f_from,quote=True), html.escape(f_to,quote=True))
+      +'<select name="event_type">{}</select><select name="event_status">{}</select><select name="camera_id">{}</select>'.format(type_opts,status_opts,cam_opts)
+      +'<button>조회</button></form>')
+    summary='<div class="hist-sum"><span>조회 <b>{}</b>건{}</span><span>미확인 <b>{}</b></span><span>배정 <b>{}</b></span><span>완료 <b>{}</b></span><span>오탐 <b>{}</b></span></div>'.format(
+        total, ' (최근 200건 표시)' if total>200 else '', counts['open'], counts['assigned'], counts['resolved'], counts['dismissed'])
+    body='<h1 class="page-title">이벤트 이력</h1>{}{}{}{}'.format(css, form, summary,
+        ''.join(rows) or '<div class="empty-state">조건에 맞는 이벤트가 없습니다.</div>')
+    return operator_shell(user, '이벤트 이력', body, 'events')
+
+
+def operator_manage_page(user):
+    """관리 허브 — 등록·설정 폼들을 한 메뉴로 묶은 진입 화면 (별도 창으로도 사용)."""
+    summary=operator_summary()['summary']
+    cards=[
+        ('/operator/cctv-management','📹 CCTV 관리','카메라 등록·수정·상태 확인','등록 {}대'.format(summary['registered_cctv_count'])),
+        ('/operator/product/jurisdictions','🏛 관할 기관','관할서·연락처 등록 (신고 대상)','등록 {}곳'.format(summary['jurisdiction_count'])),
+        ('/operator/product/action-logs','📋 조치 기록','감사용 조치 이력 (수정 불가)','{}건'.format(summary['action_count'])),
+        ('/operator/product/reports','📊 보고서','기간별 요약·통계','준비'),
+        ('/operator/product/settings','⚙️ 설정','계정·지도 키·DB 연결 상태',''),
+        ('/server-comm','🖥 서버 통신','노트북·GPU 노드 연결 상태',''),
+    ]
+    card_html=''.join('<a class="mng-card" href="{}"><b>{}</b><span>{}</span><small>{}</small></a>'.format(href, html.escape(t), html.escape(d), html.escape(n)) for href,t,d,n in cards)
+    css='''<style>
+    .mng-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:6px}
+    .mng-card{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #dbe3ef;border-radius:14px;padding:18px;text-decoration:none;color:#0f172a;box-shadow:0 4px 14px rgba(15,23,42,.05)}
+    .mng-card:hover{border-color:#2563eb;box-shadow:0 8px 22px rgba(37,99,235,.14)}
+    .mng-card b{font-size:16px}.mng-card span{font-size:12.5px;color:#586479;line-height:1.5}
+    .mng-card small{font-size:12px;font-weight:800;color:#2563eb}
+    </style>'''
+    body='<h1 class="page-title">관리</h1><p style="color:#586479;font-size:13px;margin-top:-6px">등록·설정 업무를 모아둔 메뉴입니다. 실시간 관제·이벤트 이력은 별도 화면을 사용하세요.</p>{}<div class="mng-grid">{}</div>'.format(css, card_html)
+    return operator_shell(user, '관리', body, 'settings')
+
+
+def operator_product_section_page(user, section, selected_camera_id='', view='', query=None):
     if section=='dashboard': return operator_dashboard_page(user, selected_camera_id, view)
     if section=='map': return operator_map_page(user)
     if section=='cctv': return operator_cctv_management_page(user)
-    if section=='events': return operator_records_table_page(user,'events','events','이벤트 조회')
+    if section=='events': return operator_event_history_page(user, query)
     if section=='action-logs': return operator_records_table_page(user,'action-logs','action-logs','조치 기록')
     if section=='jurisdictions': return operator_records_table_page(user,'jurisdictions','jurisdictions','관할 기관')
     if section=='reports': return operator_reports_page(user)
@@ -4600,13 +4741,16 @@ class Handler(BaseHTTPRequestHandler):
         if parsed_path=='/downloads/camera-sender.py':
             body=camera_sender_download_body().encode()
             self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
+        if parsed_path=='/operator/manage':
+            self.send_html(operator_manage_page(self.get_user())); return
         if parsed_path in OPERATOR_ROUTE_ALIASES:
             section=OPERATOR_ROUTE_ALIASES[parsed_path]
             if not self.get_user(): self.redirect('/login'); return
             route_query=parse_qs(urlparse(self.path).query)
-            selected_camera_id=(route_query.get('camera_id') or [''])[0]
-            view=(route_query.get('view') or [''])[0]
-            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id, view)); return
+            flat_query={key:values[0] if values else '' for key,values in route_query.items()}
+            selected_camera_id=flat_query.get('camera_id','')
+            view=flat_query.get('view','')
+            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id, view, flat_query)); return
         if parsed_path=='/operator/product':
             self.send_html(operator_product_menu_page(self.get_user())); return
         if parsed_path in {'/server-comm','/operator/server-comm'}:
@@ -4614,9 +4758,10 @@ class Handler(BaseHTTPRequestHandler):
         if parsed_path.startswith('/operator/product/'):
             section=parsed_path.rsplit('/',1)[-1]
             route_query=parse_qs(urlparse(self.path).query)
-            selected_camera_id=(route_query.get('camera_id') or [''])[0]
-            view=(route_query.get('view') or [''])[0]
-            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id, view)); return
+            flat_query={key:values[0] if values else '' for key,values in route_query.items()}
+            selected_camera_id=flat_query.get('camera_id','')
+            view=flat_query.get('view','')
+            self.send_html(operator_product_section_page(self.get_user(), section, selected_camera_id, view, flat_query)); return
         fallback_view=(parse_qs(urlparse(self.path).query).get('view') or [''])[0]
         self.send_html(operator_dashboard_page(self.get_user(), view=fallback_view))
     def do_POST(self):
