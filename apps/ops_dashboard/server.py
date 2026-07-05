@@ -4291,7 +4291,10 @@ __PANEL_QUEUE_JS__
         else if(m.type==='camera-selected'&&m.camera_id){rcCamera(String(m.camera_id));}
         else if(m.type==='events-changed'&&window.rcEqRefresh){rcEqRefresh();}
       }finally{bcApplying=false;}};
-      window.rcSplit=function(){window.open(location.pathname+'?view=console','abcConsole','width=560,height=940');window.open(location.pathname+'?view=map','abcMap','width=980,height=820');location.href=location.pathname+'?view=video';};
+      window.rcOpenConsole=function(){window.open(location.pathname+'?view=console','abcConsole','width=560,height=940');};
+      window.rcOpenMap=function(){window.open(location.pathname+'?view=map','abcMap','width=980,height=820');};
+      window.rcMerge=function(){['abcConsole','abcMap'].forEach(function(n){try{var w=window.open('',n);if(w)w.close();}catch(e){}});location.href=location.pathname;};
+      window.rcSplit=function(){rcOpenConsole();rcOpenMap();location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
       poll();setInterval(poll,1500);
     })();
@@ -4335,12 +4338,20 @@ __PANEL_QUEUE_JS__
           + 'var CAMPOS=' + campos_json + ';'
           + "window.rcCamera=function(id){if(window.bcSend)bcSend({type:'camera-selected',camera_id:String(id)});focusCam(String(id));};"
           + 'function focusCam(id){var pos=CAMPOS[id];if(pos&&window.__opMap&&window.kakao&&kakao.maps){__opMap.panTo(new kakao.maps.LatLng(Number(pos[0]),Number(pos[1])));if(__opMap.getLevel()>4)__opMap.setLevel(4);}}'
+          + 'function relayout(){if(window.__opMap&&__opMap.relayout){__opMap.relayout();}}'
+          + 'setTimeout(relayout,300);setTimeout(relayout,1200);window.addEventListener("resize",relayout);'
           + "if(bc)bc.onmessage=function(ev){var m=ev.data||{};bcApplying=true;try{if((m.type==='camera-selected'||m.type==='event-open')&&m.camera_id){focusCam(String(m.camera_id));}}finally{bcApplying=false;}};"
           + '})();</script>')
         return ('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 상황 지도</title>'
           + base_css + style + '</head><body><div class="rc-page"><div class="rc-maponly">' + map_block + '</div></div>' + map_js + '</body></html>')
 
-    split_btn=('' if view=='video' else '<button type="button" class="rc-ctl" onclick="rcSplit()" title="콘솔·지도 창을 분리해 멀티 모니터로 배치">\U0001F5A5 창 분리</button>')
+    if view=='video':
+        # 분리 모드: 창별 개별 열기(팝업 차단 회피) + 합치기 복귀
+        split_btn=('<button type="button" class="rc-ctl" onclick="rcOpenConsole()">\U0001F39B 콘솔 창</button>'
+          + '<button type="button" class="rc-ctl" onclick="rcOpenMap()">\U0001F5FA 지도 창</button>'
+          + '<button type="button" class="rc-ctl" onclick="rcMerge()" title="분리 창을 닫고 통합 화면으로">\U0001F5D7 창 합치기</button>')
+    else:
+        split_btn='<button type="button" class="rc-ctl" onclick="rcSplit()" title="콘솔·지도 창을 분리해 멀티 모니터로 배치">\U0001F5A5 창 분리</button>'
     body=('<div class="rc-wrap' + (' cols2' if view=='video' else '') + '">'
       +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>' + leg + '<div class="rc-clitems">' + cam_items + '</div></aside>'
       +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button>' + split_btn + '</div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
