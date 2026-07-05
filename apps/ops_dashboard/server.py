@@ -4079,10 +4079,15 @@ def operator_dashboard_page(user, selected_camera_id=''):
       function back(show){var el=document.getElementById('rcBack');if(el)el.style.display=show?'':'none';}
       function fullBtn(show){var el=document.getElementById('rcFullBtn');if(el)el.style.display=show?'':'none';}
       function ready(c){var ph=c.querySelector('.rc-ph');if(ph)ph.style.display='none';}
-      function initCell(c){var url=c.getAttribute('data-hls');var v=c.querySelector('.rc-vid');if(!url||!v||c._hls||v.dataset.native)return;
+      function mjpgUrl(id){return '/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(id)+'&_='+Date.now();}
+      function initCell(c){var url=c.getAttribute('data-hls');var v=c.querySelector('.rc-vid');
+        if(!url){var img=c.querySelector('.rc-stream');if(!img||c._mjt)return;var cid=c.getAttribute('data-camera-id');
+          img.onload=function(){ready(c);};img.src=mjpgUrl(cid);
+          c._mjt=setInterval(function(){if(c.style.display==='none')return;img.src=mjpgUrl(cid);},110000);return;}
+        if(!v||c._hls||v.dataset.native)return;
         if(v.canPlayType('application/vnd.apple.mpegurl')){v.dataset.native='1';v.src=url;v.addEventListener('loadeddata',function(){ready(c);});v.play().catch(function(){});return;}
         if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:6,liveSyncDurationCount:2,manifestLoadingTimeOut:12000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});h.on(Hls.Events.ERROR,function(e,d){if(d&&d.fatal){var ph=c.querySelector('.rc-ph');if(ph){ph.style.display='flex';ph.textContent='영상 로드 실패';}}});v.play().catch(function(){});c._hls=h;}}
-      function destroyCell(c){var v=c.querySelector('.rc-vid');var ph=c.querySelector('.rc-ph');if(c._hls){try{c._hls.destroy();}catch(e){}c._hls=null;}if(v){v.removeAttribute('src');try{v.load();}catch(e){}v.dataset.native='';}if(ph){ph.style.display='flex';ph.textContent='영상 대기';}}
+      function destroyCell(c){var v=c.querySelector('.rc-vid');var ph=c.querySelector('.rc-ph');if(c._hls){try{c._hls.destroy();}catch(e){}c._hls=null;}if(c._mjt){clearInterval(c._mjt);c._mjt=null;}var img=c.querySelector('.rc-stream');if(img){img.onload=null;img.removeAttribute('src');}if(v){v.removeAttribute('src');try{v.load();}catch(e){}v.dataset.native='';}if(ph){ph.style.display='flex';ph.textContent='영상 대기';}}
       function fit(n){var cols=(n<=1)?1:Math.min(5,Math.ceil(Math.sqrt(n)));wall.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))';}
       function only(cells,doPlay){var s=new Set(cells);wall.querySelectorAll('.rc-cam').forEach(function(c){if(s.has(c)){c.style.display='';}else{c.style.display='none';destroyCell(c);}});fit(cells.length);if(doPlay)cells.forEach(initCell);}
       window.rcAll=function(){var all=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam'));all.forEach(function(c){c.style.display='';destroyCell(c);});wall.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';scope('전체 '+all.length+'대 · 구역/카메라 선택 시 재생');back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
@@ -4100,10 +4105,13 @@ def operator_dashboard_page(user, selected_camera_id=''):
       window.rcFull=function(id){id=id||currentSingle;if(!id)return;var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;fsCam=id;fsReset();
         document.getElementById('rcFsName').textContent=c.getAttribute('data-name')||id;
         var url=c.getAttribute('data-hls');fsStop();
-        if(url&&fsVid){if(fsVid.canPlayType('application/vnd.apple.mpegurl')){fsVid.dataset.native='1';fsVid.src=url;fsVid.play().catch(function(){});}
+        var fsImg=document.getElementById('rcFsImg');
+        if(url&&fsVid){fsVid.style.display='';if(fsImg){fsImg.style.display='none';fsImg.removeAttribute('src');}
+          if(fsVid.canPlayType('application/vnd.apple.mpegurl')){fsVid.dataset.native='1';fsVid.src=url;fsVid.play().catch(function(){});}
           else if(window.Hls&&Hls.isSupported()){fsHls=new Hls({maxBufferLength:6,liveSyncDurationCount:2});fsHls.loadSource(url);fsHls.attachMedia(fsVid);fsVid.play().catch(function(){});}}
+        else if(fsImg){fsVid.style.display='none';fsImg.style.display='';fsImg.src=mjpgUrl(id);}
         fs.classList.add('on');document.body.style.overflow='hidden';fsPanelLoad(id);};
-      window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';var pn=document.getElementById('rcFsPanel');if(pn)pn.innerHTML='';};
+      window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';var pn=document.getElementById('rcFsPanel');if(pn)pn.innerHTML='';var fi=document.getElementById('rcFsImg');if(fi){fi.style.display='none';fi.removeAttribute('src');}};
       /* ── 조치 패널 ── */
       var fsPanel=document.getElementById('rcFsPanel');
       function hEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
@@ -4207,7 +4215,7 @@ def operator_dashboard_page(user, selected_camera_id=''):
       +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button></div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
       +   '<aside class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</aside>'
       + '</div>'
-      + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsmain"><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div><aside class="rc-fspanel" id="rcFsPanel" aria-label="카메라 정보 · 이벤트 조치"></aside></div></div>')
+      + '<div class="rc-fs" id="rcFs"><div class="rc-fshead"><span class="rc-fslive"><i></i>LIVE</span><b id="rcFsName">카메라</b><span class="rc-fszoom" id="rcFsZoom">100%</span><span class="rc-fshint">휠: 확대/축소 · 드래그: 이동 · 더블클릭: 원래대로</span><button type="button" class="rc-fsclose" onclick="rcFsClose()">✕ 닫기 (Esc)</button></div><div class="rc-fsmain"><div class="rc-fsbody" id="rcFsBody"><div class="rc-fsstage" id="rcFsStage"><video class="rc-fsvid" id="rcFsVid" muted playsinline></video><img class="rc-fsvid" id="rcFsImg" alt="" style="display:none"><div class="rc-fsboxes" id="rcFsBoxes"></div></div></div><aside class="rc-fspanel" id="rcFsPanel" aria-label="카메라 정보 · 이벤트 조치"></aside></div></div>')
     realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
     page=('<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC 실시간 관제</title>'
       + '<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}'
