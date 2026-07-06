@@ -4006,6 +4006,7 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
       var fsPanel=document.getElementById('rcFsPanel');
       function hEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
       function statusChip(st){var lab={open:'미확인',assigned:'담당 배정',resolved:'완료',dismissed:'오탐'}[st]||st;return '<span class="fsp-chip '+hEsc(st)+'">'+hEsc(lab)+'</span>';}
+      window.fsPanelLoad=function(id){fsPanelLoad(id);};
       function fsPanelLoad(id){if(!fsPanel)return;window.__panelCam=id;fsPanel.innerHTML='<div class="fsp-empty">불러오는 중…</div>';
         fetch('/api/operator/camera-panel?camera_id='+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin'})
           .then(function(r){return r.json();})
@@ -4398,7 +4399,7 @@ __PANEL_QUEUE_JS__
         '</div>').format(**counts)
     queue_wrap=('<div class="rc-eqwrap"><div class="rc-eqh">\U0001F514 이벤트 큐<span class="rc-eqn" id="rcEqCount"></span><button type="button" class="rc-grpview" onclick="rcEqRefresh()">새로고침</button></div><div class="rc-eqitems" id="rcEqItems"><div class="rc-eq-empty">불러오는 중…</div></div></div>')
     map_block=('<div class="rc-mapwrap"><div class="rc-mh">\U0001F5FA️ 지도 · 도로 구간=심각도 · 확대 시 카메라·방향</div>' + operator_kakao_map_control(cams, 400) + '</div>')
-    realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=30000) + '</div>')
+    realtime_chip=('<div class="rc-rt">' + supabase_browser_realtime_html(reload_delay_ms=1500, min_reload_interval_ms=120000, soft_refresh=True) + '</div>')
     base_css=('<style>html,body{margin:0;height:100%}body{background:#e5eaf1;color:#16202e;font-family:system-ui,-apple-system,Segoe UI,sans-serif}.rc-page{padding:10px}.kakao-map{position:relative}'
       + '.rc-rt{display:none}'
       + '.rc-wrap.cols2{grid-template-columns:236px minmax(0,1fr)}'
@@ -4478,12 +4479,14 @@ def operator_product_menu_page(user):
     return operator_shell(user, '관제 메뉴', body, 'dashboard')
 
 
-def supabase_browser_realtime_html(reload_delay_ms=1200, min_reload_interval_ms=0):
+def supabase_browser_realtime_html(reload_delay_ms=1200, min_reload_interval_ms=0, soft_refresh=False):
     """Return browser-side Supabase Realtime wiring with public anon config only.
 
     reload_delay_ms: debounce after the last received change before refreshing.
     min_reload_interval_ms: floor between refreshes so busy tables (AI events)
     cannot reload the control room into unusability.
+    soft_refresh: 관제 화면용 — road_events 변동은 페이지 리로드 대신 이벤트 큐·조치
+    패널만 갱신한다 (AI 분석 중 30초마다 화면이 통째로 새로고침되는 문제 방지).
     """
     project_url=(os.getenv('NEXT_PUBLIC_SUPABASE_URL') or os.getenv('SUPABASE_URL') or '').strip().rstrip('/')
     anon_key=(os.getenv('NEXT_PUBLIC_SUPABASE_ANON_KEY') or os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('SUPABASE_ANON_KEY') or '').strip()
@@ -4513,10 +4516,17 @@ def supabase_browser_realtime_html(reload_delay_ms=1200, min_reload_interval_ms=
       window.location.reload();
     }, wait);
   }
+  var SOFT=__SOFT__;
+  function onEventsChange(payload){
+    if(!SOFT){ scheduleRefresh(payload); return; }
+    mark('Supabase 브라우저 실시간: 이벤트 변동 수신');
+    try{ if(window.rcEqRefresh) rcEqRefresh(); }catch(e){}
+    try{ if(window.__panelCam && window.fsPanelLoad) fsPanelLoad(window.__panelCam); }catch(e){}
+  }
   client.channel('operator-product-browser-realtime')
     .on('postgres_changes',{event:'*',schema:'public',table:'cctv_cameras'},scheduleRefresh)
     .on('postgres_changes',{event:'*',schema:'public',table:'cctv_stream_endpoints'},scheduleRefresh)
-    .on('postgres_changes',{event:'*',schema:'public',table:'road_events'},scheduleRefresh)
+    .on('postgres_changes',{event:'*',schema:'public',table:'road_events'},onEventsChange)
     .subscribe(function(status){ mark('Supabase 브라우저 실시간: '+status); });
 })();
 </script>"""
@@ -4524,7 +4534,8 @@ def supabase_browser_realtime_html(reload_delay_ms=1200, min_reload_interval_ms=
         .replace('__URL__', json.dumps(project_url))
         .replace('__KEY__', json.dumps(anon_key))
         .replace('__RELOAD_DELAY_MS__', str(int(reload_delay_ms)))
-        .replace('__MIN_RELOAD_INTERVAL_MS__', str(int(min_reload_interval_ms))))
+        .replace('__MIN_RELOAD_INTERVAL_MS__', str(int(min_reload_interval_ms)))
+        .replace('__SOFT__', 'true' if soft_refresh else 'false'))
 
 def operator_cctv_management_page(user, query=None):
     cctv=operator_list('cctv'); counts=status_counts(cctv)
