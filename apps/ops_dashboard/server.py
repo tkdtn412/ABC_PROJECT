@@ -4586,15 +4586,18 @@ __PANEL_QUEUE_JS__
       function oboxCls(d){var et=String(d.project_event_type||'');return et==='accident'||et==='accident_candidate'?'ev-acc':et==='vehicle'?'ev-veh':et==='animal_appearance'||et==='animal_dead'?'ev-ani':'ev-obs';}function renderBoxes(layer,img,dets,m){if(!layer||!img)return;var mw=Number(m.width||1920),mh=Number(m.height||1080);var b=img.getBoundingClientRect();if(!b.width){layer.innerHTML='';return;}var s=Math.max(b.width/mw,b.height/mh),ox=(b.width-mw*s)/2,oy=(b.height-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       function renderBoxesContain(layer,vid,dets,m){if(!layer||!vid)return;var vw=vid.offsetWidth,vh=vid.offsetHeight;if(!vw){layer.innerHTML='';return;}var mw=Number(m.width||1920),mh=Number(m.height||1080);var s=Math.min(vw/mw,vh/mh);var ox=(vw-mw*s)/2,oy=(vh-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       var busy=false;
-      var coordHist=[];         /* {t, cams} 시간별 좌표 버퍼 */
-      var BOX_DELAY_MS=13000;   /* 영상 버퍼 지연에 맞춘 박스 지연(튜닝값). URL ?boxdelay=ms 로 조정 */
-      try{var _bd=new URLSearchParams(location.search).get('boxdelay');if(_bd)BOX_DELAY_MS=parseInt(_bd)||BOX_DELAY_MS;}catch(e){}
-      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();coordHist.push({t:Date.now(),cams:p.cameras||{}});while(coordHist.length>200)coordHist.shift();}catch(e){}finally{busy=false;}}
-      function pickCams(){var target=Date.now()-BOX_DELAY_MS,best=null,bd=1e12;for(var i=0;i<coordHist.length;i++){var d=Math.abs(coordHist[i].t-target);if(d<bd){bd=d;best=coordHist[i];}}return (best&&best.cams)||{};}
-      function drawBoxes(){var cams=pickCams();
+      var coordHist=[];         /* {t, cams} 수신시각별 좌표 버퍼 */
+      var WORKER_LAG_MS=4000;   /* 워커의 라이브 대비 분석 지연(대략 상수). ?workerlag=ms 로 조정 */
+      var BOX_DELAY_FIX=0;      /* ?boxdelay=ms 주면 측정지연 대신 고정 지연(디버그) */
+      try{var _q=new URLSearchParams(location.search);var _wl=_q.get('workerlag');if(_wl)WORKER_LAG_MS=parseInt(_wl)||WORKER_LAG_MS;var _bd=_q.get('boxdelay');if(_bd)BOX_DELAY_FIX=parseInt(_bd)||0;}catch(e){}
+      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();coordHist.push({t:Date.now(),cams:p.cameras||{}});while(coordHist.length>300)coordHist.shift();}catch(e){}finally{busy=false;}}
+      function camsAt(t){var best=null,bd=1e12;for(var i=0;i<coordHist.length;i++){var d=Math.abs(coordHist[i].t-t);if(d<bd){bd=d;best=coordHist[i];}}return (best&&best.cams)||{};}
+      function delayMs(hlsInst){if(BOX_DELAY_FIX>0)return BOX_DELAY_FIX;var L=(hlsInst&&typeof hlsInst.latency==='number'&&hlsInst.latency>0)?hlsInst.latency*1000:13000;return Math.max(0,L-WORKER_LAG_MS);}
+      function drawBoxes(){var now=Date.now();
         wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');if(!bl)return;
-          var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!img)return;var e=cams[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
-        if(fs.classList.contains('on')&&fsCam){var layer=document.getElementById('rcFsBoxes');var fe=cams[String(fsCam)];var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
+          var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!img)return;
+          var e=camsAt(now-delayMs(c._hls))[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
+        if(fs.classList.contains('on')&&fsCam){var layer=document.getElementById('rcFsBoxes');var fe=camsAt(now-delayMs(fsHls))[String(fsCam)];var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
           if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}
       }
       var fg=document.querySelector('.rc-grpview[data-region]');
