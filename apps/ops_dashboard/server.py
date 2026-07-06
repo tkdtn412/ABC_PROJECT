@@ -16,6 +16,11 @@ LATEST_WEBRTC_OVERLAY_SESSION=None
 LATEST_LIVE_FRAME_PACKET=None
 OVERLAY_BOXES_BY_CAMERA={}
 OVERLAY_FRAME_BY_CAMERA={}   # 카메라별 최신 번인 오버레이 프레임(bytes) — 휘발, 재송출용
+# 30fps 수신 핫패스 경량화: 이벤트 판정·디스크쓰기는 스로틀(위험은 수초 지속 → 매 프레임 불필요)
+_LAST_EVENT_CHECK_BY_CAMERA={}
+_EVENT_CHECK_MIN_INTERVAL=float(os.getenv('EVENT_CHECK_MIN_INTERVAL','0.7'))
+_LAST_OVERLAY_DISK_WRITE=[0.0]
+_OVERLAY_DISK_WRITE_INTERVAL=float(os.getenv('OVERLAY_DISK_WRITE_INTERVAL','1.0'))
 LIVE_FRAME_LOCK=threading.Lock()
 CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
 LATEST_OVERLAY_PACKET_PATH=ROOT/os.getenv('OPS_DASHBOARD_LATEST_OVERLAY_PACKET_PATH','harness/latest_overlay_packet.json')
@@ -1445,12 +1450,22 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
                         OVERLAY_FRAME_BY_CAMERA.pop(old, None)
     except Exception:
         pass
-    try:
-        LATEST_OVERLAY_PACKET_PATH.parent.mkdir(parents=True, exist_ok=True)
-        LATEST_OVERLAY_PACKET_PATH.write_text(json.dumps(normalized, ensure_ascii=False))
-    except Exception:
-        pass
-    event_result=persist_overlay_detections_as_events(normalized)
+    now_s=time.time()
+    # 디스크 쓰기 스로틀(디버그용 파일 — 초당 1회면 충분)
+    if now_s - _LAST_OVERLAY_DISK_WRITE[0] >= _OVERLAY_DISK_WRITE_INTERVAL:
+        _LAST_OVERLAY_DISK_WRITE[0]=now_s
+        try:
+            LATEST_OVERLAY_PACKET_PATH.parent.mkdir(parents=True, exist_ok=True)
+            LATEST_OVERLAY_PACKET_PATH.write_text(json.dumps(normalized, ensure_ascii=False))
+        except Exception:
+            pass
+    # 이벤트 판정(DB질의+Supabase)은 카메라별 스로틀 — 매 프레임(30fps) DB 질의 방지
+    cam_k=str(packet.get('camera_id') or '')
+    if now_s - _LAST_EVENT_CHECK_BY_CAMERA.get(cam_k, 0.0) >= _EVENT_CHECK_MIN_INTERVAL:
+        _LAST_EVENT_CHECK_BY_CAMERA[cam_k]=now_s
+        event_result=persist_overlay_detections_as_events(normalized)
+    else:
+        event_result={'created_count':0,'reason':'throttled'}
     return {'accepted':True,'errors':[],'writes_product_db':bool(event_result.get('created_count')),'raw_video_storage_enabled':False,'latest':normalized,'event_persistence':event_result,'updated_at_kst':normalized['accepted_at_kst']}
 
 def persist_overlay_detections_as_events(packet):
