@@ -50,6 +50,10 @@ STOPPED_EVENT_SECONDS = float(os.getenv('STOPPED_EVENT_SECONDS', '10'))
 STATIONARY_TRACKS = {}
 STATIONARY_LOCK = threading.Lock()
 
+# 팟이 영상을 브라우저로 직접 서빙: 카메라별 최신 번인 프레임(bytes) 보관 → /stream/overlay.mjpg
+LATEST_OVERLAY_BY_CAMERA = {}
+_OVERLAY_FRAME_LOCK = threading.Lock()
+
 
 def _parse_analysis_roi(spec):
     """'camera_id=x,y x,y x,y|camera_id=...' (0~1 정규화 폴리곤) → {cid: [(x,y),...]}.
@@ -540,7 +544,21 @@ def default_webrtc_forward_url(forward_url):
 
 def process_camera_frame(frame_packet, gpu_node_id, forwarder):
     packet = build_overlay_packet(frame_packet, gpu_node_id)
-    result = forwarder(packet)
+    # 팟이 브라우저로 영상 직접 서빙 → 카메라별 최신 번인 프레임(bytes) 보관
+    enc = packet.get('overlay_jpeg_base64') or ''
+    if enc:
+        try:
+            data = base64.b64decode(enc)
+            with _OVERLAY_FRAME_LOCK:
+                LATEST_OVERLAY_BY_CAMERA[packet['camera_id']] = {'data': data, 'ts': _now_ms()}
+        except Exception:
+            pass
+    # CPU로는 메타데이터만(프레임 제외) 전송 → 2vCPU CPU 부하 최소화. FORWARD_INCLUDE_JPEG=1이면 프레임 포함(구버전 호환)
+    if enc and os.getenv('FORWARD_INCLUDE_JPEG', '0') != '1':
+        fwd = dict(packet); fwd['overlay_jpeg_base64'] = ''
+        result = forwarder(fwd)
+    else:
+        result = forwarder(packet)
     return {
         'processed': True,
         'forward_result': result,
@@ -674,6 +692,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        _p = urllib.parse.urlparse(self.path)
+        if _p.path == '/stream/overlay.mjpg':
+            self._serve_overlay_mjpeg(_p); return
         self._send_json({
             'service': 'abc_gpu_overlay_worker',
             'transport_primary': 'webrtc',
@@ -686,6 +707,40 @@ class Handler(BaseHTTPRequestHandler):
             'cpu_forward': (self.forwarder.stats() if getattr(self, 'forwarder', None) else {}),
             'raw_video_storage_enabled': raw_video_storage_enabled,
         })
+
+    def _serve_overlay_mjpeg(self, parsed):
+        """카메라별 최신 번인 프레임을 multipart MJPEG로 브라우저에 직접 서빙."""
+        cam = (urllib.parse.parse_qs(parsed.query).get('camera_id') or [''])[0]
+        boundary = 'abcframe'
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', f'multipart/x-mixed-replace; boundary={boundary}')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.end_headers()
+        except Exception:
+            return
+        last_ts = -1
+        idle = 0
+        while True:
+            data = None
+            with _OVERLAY_FRAME_LOCK:
+                e = LATEST_OVERLAY_BY_CAMERA.get(cam)
+                if e and e['ts'] != last_ts:
+                    data = e['data']; last_ts = e['ts']
+            if data is not None:
+                idle = 0
+                try:
+                    self.wfile.write((f'--{boundary}\r\nContent-Type: image/jpeg\r\nContent-Length: {len(data)}\r\n\r\n').encode('ascii'))
+                    self.wfile.write(data)
+                    self.wfile.write(b'\r\n')
+                except Exception:
+                    return
+            else:
+                idle += 1
+                if idle > 3000:  # ~90초 무프레임 → 연결 종료
+                    return
+            time.sleep(0.03)  # 최대 ~30fps
 
     def do_POST(self):
         if self.path == '/api/webrtc/camera-offer':

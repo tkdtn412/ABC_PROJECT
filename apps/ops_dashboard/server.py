@@ -16,6 +16,8 @@ LATEST_WEBRTC_OVERLAY_SESSION=None
 LATEST_LIVE_FRAME_PACKET=None
 OVERLAY_BOXES_BY_CAMERA={}
 OVERLAY_FRAME_BY_CAMERA={}   # 카메라별 최신 번인 오버레이 프레임(bytes) — 휘발, 재송출용
+# 영상은 GPU 팟이 직접 서빙: 설정 시 분석 카메라 셀이 이 베이스의 /stream/overlay.mjpg 를 재생(빈값이면 로컬 재송출)
+GPU_STREAM_BASE_URL=(os.getenv('GPU_STREAM_BASE_URL','') or '').rstrip('/')
 # 30fps 수신 핫패스 경량화: 이벤트 판정·디스크쓰기는 스로틀(위험은 수초 지속 → 매 프레임 불필요)
 _LAST_EVENT_CHECK_BY_CAMERA={}
 _EVENT_CHECK_MIN_INTERVAL=float(os.getenv('EVENT_CHECK_MIN_INTERVAL','0.7'))
@@ -1552,9 +1554,13 @@ ANALYZING_FRESH_MS=int(os.getenv('ANALYZING_FRESH_MS','6000'))
 
 
 def analyzing_camera_ids():
-    """최근 오버레이 프레임이 도착한 카메라 = GPU 번인 분석 대상."""
+    """최근 분석 메타데이터가 도착한 카메라 = GPU 분석 대상.
+    (영상은 팟이 직접 서빙하므로 CPU엔 프레임이 아닌 메타데이터만 오지만, 분석 여부는 이걸로 판별)"""
     now_ms=int(time.time()*1000)
-    return {cid for cid,v in OVERLAY_FRAME_BY_CAMERA.items() if now_ms-v.get('epoch_ms',0) < ANALYZING_FRESH_MS}
+    ids={cid for cid,v in OVERLAY_BOXES_BY_CAMERA.items() if now_ms-v.get('epoch_ms',0) < ANALYZING_FRESH_MS}
+    # 구경로(프레임 포함 전송) 호환
+    ids|={cid for cid,v in OVERLAY_FRAME_BY_CAMERA.items() if now_ms-v.get('epoch_ms',0) < ANALYZING_FRESH_MS}
+    return ids
 
 
 def latest_overlay_frame_for_stream(camera_id=''):
@@ -4486,7 +4492,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
       function back(show){var el=document.getElementById('rcBack');if(el)el.style.display=show?'':'none';}
       function fullBtn(show){var el=document.getElementById('rcFullBtn');if(el)el.style.display=show?'':'none';}
       function ready(c){var ph=c.querySelector('.rc-ph');if(ph)ph.style.display='none';}
-      function mjpgUrl(id){return '/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(id)+'&_='+Date.now();}
+      function mjpgUrl(id){var b=__GPU_STREAM_BASE__;return (b?(b+'/stream/overlay.mjpg?camera_id='):'/stream/dashboard-overlay.mjpg?camera_id=')+encodeURIComponent(id)+'&_='+Date.now();}
       function initCell(c){var url=c.getAttribute('data-hls');var v=c.querySelector('.rc-vid');
         if(!url){var img=c.querySelector('.rc-stream');if(!img||c._mjt)return;var cid=c.getAttribute('data-camera-id');
           img.onload=function(){ready(c);};img.src=mjpgUrl(cid);
@@ -4640,6 +4646,7 @@ __PANEL_QUEUE_JS__
       + '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>'
       + script + '</body></html>')
     page=page.replace('__PANEL_QUEUE_JS__', DASHBOARD_BC_JS+DASHBOARD_PANEL_QUEUE_JS)
+    page=page.replace('__GPU_STREAM_BASE__', json.dumps(GPU_STREAM_BASE_URL))
     return page
 
 
