@@ -4515,7 +4515,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
           c._mjt=setInterval(function(){if(c.style.display==='none')return;img.src=mjpgUrl(cid);},110000);return;}
         if(!v||c._hls||v.dataset.native)return;
         if(v.canPlayType('application/vnd.apple.mpegurl')){v.dataset.native='1';v.src=url;v.addEventListener('loadeddata',function(){ready(c);});v.play().catch(function(){});return;}
-        if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:6,liveSyncDurationCount:2,manifestLoadingTimeOut:12000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});
+        if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:30,maxMaxBufferLength:60,liveSyncDurationCount:5,backBufferLength:30,lowLatencyMode:false,manifestLoadingTimeOut:15000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});
           h.on(Hls.Events.ERROR,function(e,d){if(!d||!d.fatal)return;
             try{if(d.type==='networkError'){h.startLoad();return;}if(d.type==='mediaError'){h.recoverMediaError();return;}}catch(x){}
             try{h.destroy();}catch(x){}c._hls=null;setTimeout(function(){if(c.style.display!=='none')initCell(c);},2500);  // 치명 오류 시 재생성(멈춤·새로고침 문제 방지)
@@ -4562,7 +4562,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
         var fsImg=document.getElementById('rcFsImg');
         if(url&&fsVid){fsVid.style.display='';if(fsImg){fsImg.style.display='none';fsImg.removeAttribute('src');}
           if(fsVid.canPlayType('application/vnd.apple.mpegurl')){fsVid.dataset.native='1';fsVid.src=url;fsVid.play().catch(function(){});}
-          else if(window.Hls&&Hls.isSupported()){fsHls=new Hls({maxBufferLength:6,liveSyncDurationCount:2});fsHls.loadSource(url);fsHls.attachMedia(fsVid);fsVid.play().catch(function(){});}}
+          else if(window.Hls&&Hls.isSupported()){fsHls=new Hls({maxBufferLength:30,maxMaxBufferLength:60,liveSyncDurationCount:5,backBufferLength:30,lowLatencyMode:false});fsHls.loadSource(url);fsHls.attachMedia(fsVid);fsVid.play().catch(function(){});}}
         else if(fsImg){fsVid.style.display='none';fsImg.style.display='';fsImg.src=mjpgUrl(id);}
         fs.classList.add('on');document.body.style.overflow='hidden';fsPanelLoad(id);};
       window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';var pn=document.getElementById('rcFsPanel');if(pn)pn.innerHTML='';var fi=document.getElementById('rcFsImg');if(fi){fi.style.display='none';fi.removeAttribute('src');}};
@@ -4586,12 +4586,17 @@ __PANEL_QUEUE_JS__
       function oboxCls(d){var et=String(d.project_event_type||'');return et==='accident'||et==='accident_candidate'?'ev-acc':et==='vehicle'?'ev-veh':et==='animal_appearance'||et==='animal_dead'?'ev-ani':'ev-obs';}function renderBoxes(layer,img,dets,m){if(!layer||!img)return;var mw=Number(m.width||1920),mh=Number(m.height||1080);var b=img.getBoundingClientRect();if(!b.width){layer.innerHTML='';return;}var s=Math.max(b.width/mw,b.height/mh),ox=(b.width-mw*s)/2,oy=(b.height-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       function renderBoxesContain(layer,vid,dets,m){if(!layer||!vid)return;var vw=vid.offsetWidth,vh=vid.offsetHeight;if(!vw){layer.innerHTML='';return;}var mw=Number(m.width||1920),mh=Number(m.height||1080);var s=Math.min(vw/mw,vh/mh);var ox=(vw-mw*s)/2,oy=(vh-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       var busy=false;
-      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();var cams=p.cameras||{};
+      var coordHist=[];         /* {t, cams} 시간별 좌표 버퍼 */
+      var BOX_DELAY_MS=13000;   /* 영상 버퍼 지연에 맞춘 박스 지연(튜닝값). URL ?boxdelay=ms 로 조정 */
+      try{var _bd=new URLSearchParams(location.search).get('boxdelay');if(_bd)BOX_DELAY_MS=parseInt(_bd)||BOX_DELAY_MS;}catch(e){}
+      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();coordHist.push({t:Date.now(),cams:p.cameras||{}});while(coordHist.length>200)coordHist.shift();}catch(e){}finally{busy=false;}}
+      function pickCams(){var target=Date.now()-BOX_DELAY_MS,best=null,bd=1e12;for(var i=0;i<coordHist.length;i++){var d=Math.abs(coordHist[i].t-target);if(d<bd){bd=d;best=coordHist[i];}}return (best&&best.cams)||{};}
+      function drawBoxes(){var cams=pickCams();
         wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');if(!bl)return;
           var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!img)return;var e=cams[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
         if(fs.classList.contains('on')&&fsCam){var layer=document.getElementById('rcFsBoxes');var fe=cams[String(fsCam)];var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
           if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}
-      }catch(e){}finally{busy=false;}}
+      }
       var fg=document.querySelector('.rc-grpview[data-region]');
       function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
       boot();
@@ -4607,7 +4612,7 @@ __PANEL_QUEUE_JS__
       window.rcMerge=function(){['abcConsole','abcMap'].forEach(function(n){try{var w=window.open('',n);if(w)w.close();}catch(e){}});location.href=location.pathname;};
       window.rcSplit=function(){rcOpenConsole();rcOpenMap();location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
-      poll();setInterval(poll,200);  /* 좌표 오버레이 모드: 박스 좌표 폴링(초당 5회) → 소스영상 위에 얹음 */
+      poll();setInterval(poll,200);setInterval(drawBoxes,120);  /* 좌표 폴링(버퍼) + 지연 그리기(영상 지연에 싱크) */
     })();
     </script>'''
     leg=('<div class="rc-leg">'
