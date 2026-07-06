@@ -4340,7 +4340,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     for it in cctv:
         cid=_camid(it) or ''; hasev='1' if (cid in open_cams) else '0'; region=_region(it); hls=(it.get('hls_url') or '')
         is_ana='1' if cid in analyzing else '0'
-        hls_eff='' if is_ana=='1' else hls   # 분석 대상은 data-hls 비움 → initCell이 MJPEG(번인) 경로 사용
+        hls_eff=hls   # 좌표 오버레이 모드: 분석 카메라도 소스 HLS 직접재생(부드러움) + 박스는 캔버스로 얹음
         media=('<video class="rc-vid" muted playsinline></video>' if hls_eff else '<img class="rc-stream" alt="">')
         cells.append('<div class="rc-cam" data-camera-id="{cid}" data-region="{reg}" data-has-event="{hv}" data-hls="{hls}" data-analyzing="{ana}" data-name="{name}">{media}<div class="rc-boxes"></div><div class="rc-ph">영상 대기</div><span class="rc-live"><i></i>LIVE</span>{aibadge}{badge}<button type="button" class="rc-fsbtn" title="전체화면" data-fs="{cid}">⛶</button><div class="rc-lab"><i class="rc-d {cls}"></i>{name}<span class="rc-fps"></span></div></div>'.format(
             cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), hv=hasev, hls=html.escape(hls_eff, quote=True), ana=is_ana, media=media, cls=_cls(it.get('status')), name=html.escape(it.get('title','CCTV')),
@@ -4588,12 +4588,9 @@ __PANEL_QUEUE_JS__
       var busy=false;
       async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();var cams=p.cameras||{};
         wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');if(!bl)return;
-          if(c.getAttribute('data-analyzing')==='1'){bl.innerHTML='';return;}  // 번인 영상엔 좌표 오버레이 중복 금지
           var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!img)return;var e=cams[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
-        if(fs.classList.contains('on')&&fsCam){var fc=wall.querySelector('.rc-cam[data-camera-id="'+esc(fsCam)+'"]');var fsAna=fc&&fc.getAttribute('data-analyzing')==='1';var layer=document.getElementById('rcFsBoxes');
-          if(fsAna){if(layer)layer.innerHTML='';}
-          else{var fe=cams[String(fsCam)];var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
-            if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}}
+        if(fs.classList.contains('on')&&fsCam){var layer=document.getElementById('rcFsBoxes');var fe=cams[String(fsCam)];var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
+          if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}
       }catch(e){}finally{busy=false;}}
       var fg=document.querySelector('.rc-grpview[data-region]');
       function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
@@ -4610,7 +4607,7 @@ __PANEL_QUEUE_JS__
       window.rcMerge=function(){['abcConsole','abcMap'].forEach(function(n){try{var w=window.open('',n);if(w)w.close();}catch(e){}});location.href=location.pathname;};
       window.rcSplit=function(){rcOpenConsole();rcOpenMap();location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
-      poll();setInterval(poll,1500);  /* 번인 구조에선 좌표 오버레이 거의 불필요 → 폴링 완화(스팸·잔부하 제거) */
+      poll();setInterval(poll,200);  /* 좌표 오버레이 모드: 박스 좌표 폴링(초당 5회) → 소스영상 위에 얹음 */
     })();
     </script>'''
     leg=('<div class="rc-leg">'

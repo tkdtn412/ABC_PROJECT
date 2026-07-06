@@ -514,8 +514,9 @@ def build_overlay_packet(frame_packet, gpu_node_id):
     jpeg_base64 = str(frame_packet.get('jpeg_base64') or '')
     metrics = dict(frame_packet.get('metrics') or {})
     frame_nd = frame_packet.pop('_frame', None)
-    # 번인 재송출: HLS·센더 모두 박스 새긴 오버레이 프레임 전송(대시보드가 이 영상을 그대로 표시)
-    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=frame_nd, draw_overlay=True)
+    # WORKER_DRAW_OVERLAY=0(좌표 오버레이 모드): 번인·JPEG인코딩·서빙 생략 → 분석+좌표만 전송(초경량, 과부하 방지)
+    _do_draw = os.getenv('WORKER_DRAW_OVERLAY', '1') == '1'
+    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=frame_nd, draw_overlay=_do_draw)
     return {
         'camera_id': camera_id,
         'frame_id': frame_id,
