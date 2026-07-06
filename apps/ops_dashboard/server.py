@@ -4610,7 +4610,7 @@ __PANEL_QUEUE_JS__
       window.rcMerge=function(){['abcConsole','abcMap'].forEach(function(n){try{var w=window.open('',n);if(w)w.close();}catch(e){}});location.href=location.pathname;};
       window.rcSplit=function(){rcOpenConsole();rcOpenMap();location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
-      poll();setInterval(poll,100);
+      poll();setInterval(poll,1500);  /* 번인 구조에선 좌표 오버레이 거의 불필요 → 폴링 완화(스팸·잔부하 제거) */
     })();
     </script>'''
     leg=('<div class="rc-leg">'
