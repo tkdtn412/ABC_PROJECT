@@ -5098,6 +5098,13 @@ class Handler(BaseHTTPRequestHandler):
         if parsed_path=='/downloads/camera-sender.py':
             body=camera_sender_download_body().encode()
             self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
+        if parsed_path=='/downloads/gpu-worker.py':
+            # GPU 팟이 인증 없이 워커를 받도록(공개 터널 경유). 코드 파일만 제공.
+            try:
+                body=(ROOT/'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py').read_bytes()
+            except Exception:
+                self.send_response(404); self.end_headers(); return
+            self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
         if parsed_path=='/operator/manage':
             self.send_html(operator_manage_page(self.get_user())); return
         if parsed_path in OPERATOR_ROUTE_ALIASES:
