@@ -4326,7 +4326,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
         nm=it.get('title','CCTV')
         tail=('<span class="rc-evt">이벤트</span>' if has_ev else '<span class="rc-cli-s">'+html.escape(cid or '-')+'</span>')
         badge='<span class="rc-ai" title="AI 분석중">AI</span>' if is_ana else ''
-        return '<button type="button" class="rc-cli" data-pick-cam="{cid}" data-region="{reg}" data-name="{dn}" data-ev="{ev}" data-ana="{ana}"><i class="rc-d {cls}"></i><span class="rc-cli-t">{name}</span>{badge}{tail}</button>'.format(cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), dn=html.escape((nm+' '+region).lower(), quote=True), ev=has_ev, ana=is_ana, cls=_cls(it.get('status')), name=html.escape(nm), badge=badge, tail=tail)
+        return '<button type="button" class="rc-cli" data-pick-cam="{cid}" data-region="{reg}" data-name="{dn}" data-ev="{ev}" data-ana="{ana}"><i class="rc-d {cls}"></i><span class="rc-cli-t">{name}</span>{badge}{tail}</button>'.format(cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), dn=html.escape((nm+' '+region+' '+cid).lower(), quote=True), ev=has_ev, ana=is_ana, cls=_cls(it.get('status')), name=html.escape(nm), badge=badge, tail=tail)
     if cctv:
         parts=['<div class="rc-clgrp rc-clall"><span>전체 <b>'+str(len(cctv))+'</b>대</span><button type="button" class="rc-grpview" onclick="rcAll()">전체</button></div>']
         for region, items in region_groups.items():
@@ -4671,7 +4671,7 @@ __PANEL_QUEUE_JS__
         split_btn=aux_btn+'<button type="button" class="rc-ctl" onclick="rcSplit()" title="콘솔·지도 창을 분리해 멀티 모니터로 배치">\U0001F5A5 창 분리</button>'
     body=('<div class="rc-wrap' + (' cols2' if view=='video' else '') + '">'
       +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>'
-      +     '<div class="rc-search"><input id="rcSearch" type="search" placeholder="이름·구역명 검색" oninput="rcFilter()" autocomplete="off">'
+      +     '<div class="rc-search"><input id="rcSearch" type="search" placeholder="이름·구역·번호 검색" oninput="rcFilter()" autocomplete="off">'
       +       '<div class="rc-fchips"><button type="button" class="rc-fchip on" data-f="all" onclick="rcSetF(this)">전체</button>'
       +       '<button type="button" class="rc-fchip" data-f="ev" onclick="rcSetF(this)">이상상황</button>'
       +       '<button type="button" class="rc-fchip" data-f="ana" onclick="rcSetF(this)">AI 분석중</button></div>'
