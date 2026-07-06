@@ -5093,18 +5093,18 @@ class Handler(BaseHTTPRequestHandler):
             invalidate_session_from_cookie(self.headers.get('Cookie',''))
             self.send_response(302); self.send_header('Set-Cookie','ops_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'); self.send_header('Location','/login'); self.end_headers(); return
         if self.path.startswith('/login'): self.send_html(login_page()); return
+        if urlparse(self.path).path=='/downloads/gpu-worker.py':
+            # GPU 팟이 인증 없이 워커를 받도록(공개). 코드 파일만 제공, 비밀값 없음.
+            try:
+                _wb=(ROOT/'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py').read_bytes()
+            except Exception:
+                self.send_response(404); self.end_headers(); return
+            self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Length',str(len(_wb))); self.end_headers(); self.wfile.write(_wb); return
         if not self.get_user(): self.redirect('/login'); return
         parsed_path=urlparse(self.path).path
         if parsed_path=='/downloads/camera-sender.py':
             body=camera_sender_download_body().encode()
             self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
-        if parsed_path=='/downloads/gpu-worker.py':
-            # GPU 팟이 인증 없이 워커를 받도록(공개 터널 경유). 코드 파일만 제공.
-            try:
-                body=(ROOT/'tools/gpu_overlay_worker/abc_gpu_overlay_worker.py').read_bytes()
-            except Exception:
-                self.send_response(404); self.end_headers(); return
-            self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
         if parsed_path=='/operator/manage':
             self.send_html(operator_manage_page(self.get_user())); return
         if parsed_path in OPERATOR_ROUTE_ALIASES:
