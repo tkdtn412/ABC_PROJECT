@@ -101,25 +101,47 @@ def _iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
+def _center(b):
+    return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
+
+
 def stationary_seconds(camera_id, bbox, label):
-    """이 박스가 같은 자리에 몇 초째 있는지. 추적 이력은 카메라별로 관리."""
+    """이 박스가 실제로 같은 자리에 정지해 있은 시간.
+
+    원근 소실점에서 서로 다른 차량이 같은 픽셀을 통과하면 IoU만으로는 '한 대 정지'로
+    오인된다. 그래서 (1) IoU 매칭에 더해 중심 이동이 박스 대각선의 일정 비율을 넘으면
+    같은 트랙으로 보지 않고, (2) 최초 관측 위치에서 누적으로 벗어나면 트랙을 리셋한다.
+    """
     now = time.time()
+    cx, cy = _center(bbox)
+    diag = max(20.0, ((bbox[2] - bbox[0]) ** 2 + (bbox[3] - bbox[1]) ** 2) ** 0.5)
     with STATIONARY_LOCK:
         tracks = STATIONARY_TRACKS.setdefault(str(camera_id), [])
-        best, best_iou = None, 0.0
+        best, best_score = None, 0.0
         for t in tracks:
             if t['label'] != label:
                 continue
             overlap = _iou(t['bbox'], bbox)
-            if overlap > best_iou:
-                best, best_iou = t, overlap
-        if best is not None and best_iou >= 0.45:
+            tcx, tcy = _center(t['bbox'])
+            move = ((cx - tcx) ** 2 + (cy - tcy) ** 2) ** 0.5
+            # 겹치더라도 중심이 박스 절반 이상 이동했으면 다른 차량(통과)으로 간주
+            if overlap >= 0.45 and move <= diag * 0.5 and overlap > best_score:
+                best, best_score = t, overlap
+        if best is not None:
+            # 최초 위치에서 누적 이동이 크면 '이동 중' — 트랙 리셋
+            fx, fy = best['first_center']
+            drift = ((cx - fx) ** 2 + (cy - fy) ** 2) ** 0.5
+            if drift > diag * 0.6:
+                best['first'] = now
+                best['first_center'] = (cx, cy)
+                best['event_fired'] = False
             best['bbox'] = bbox
             best['last'] = now
             duration = now - best['first']
             track = best
         else:
-            track = {'bbox': bbox, 'label': label, 'first': now, 'last': now, 'event_fired': False}
+            track = {'bbox': bbox, 'label': label, 'first': now, 'last': now,
+                     'first_center': (cx, cy), 'event_fired': False}
             tracks.append(track)
             duration = 0.0
         tracks[:] = [t for t in tracks if now - t['last'] < 20.0][-80:]
@@ -389,7 +411,11 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                             roi = ANALYSIS_ROI.get(str(camera_id))
                             in_roi = True if roi is None else _point_in_poly(((x1 + x2) / 2.0) / fw, min(1.0, y2 / fh), roi)
                             det['in_analysis_roi'] = in_roi
-                            if duration >= STOPPED_EVENT_SECONDS:
+                            # 원거리(작은 박스)는 위치·정지 판정 신뢰 불가 → 이벤트 제외
+                            box_h_ratio = (y2 - y1) / float(fh)
+                            big_enough = box_h_ratio >= float(os.getenv('MIN_STATIONARY_BOX_RATIO', '0.08'))
+                            det['near_field'] = big_enough
+                            if duration >= STOPPED_EVENT_SECONDS and big_enough:
                                 det['display_label'] = f'정지 {display_label} ({int(duration)}초)'
                                 if not in_roi:
                                     det['event_eligible'] = False    # 갓길·주차·대기열 등 관제구역 밖 정지
