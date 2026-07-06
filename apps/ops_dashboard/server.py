@@ -1381,12 +1381,16 @@ def validate_overlay_packet(packet):
     errors=[]
     if not isinstance(packet, dict):
         return [_overlay_packet_error('packet','JSON object is required')]
-    for field in ['camera_id','frame_id','source_node_id','gpu_node_id','overlay_jpeg_base64']:
+    for field in ['camera_id','frame_id','source_node_id','gpu_node_id']:
         value=str(packet.get(field,'')).strip()
         if not value:
             errors.append(_overlay_packet_error(field,'required'))
-        elif len(value)>2000000 if field=='overlay_jpeg_base64' else len(value)>160:
+        elif len(value)>160:
             errors.append(_overlay_packet_error(field,'too_long'))
+    # overlay_jpeg_base64는 선택: HLS 소스는 좌표만 보내고 브라우저가 영상 위에 그린다.
+    ov=str(packet.get('overlay_jpeg_base64','') or '')
+    if len(ov)>2000000:
+        errors.append(_overlay_packet_error('overlay_jpeg_base64','too_long'))
     metrics=packet.get('metrics') or {}
     if not isinstance(metrics, dict):
         errors.append(_overlay_packet_error('metrics','object required'))
@@ -2873,9 +2877,9 @@ def product_api_payload(resource, query=None):
         now_ms=int(time.time()*1000)
         display_min_stationary=float(os.getenv('DISPLAY_MIN_STATIONARY_SECONDS','3'))
         def _display_worthy(d):
-            # 관제구역(ROI) 밖·원거리 오인만 제외. 정상 차량은 '차량', 사고차량은 '사고 의심'으로
-            # 라벨·색상을 구분해 모두 표시(사용자 요구). 안 움직이는 사고차량은 괴리 없음.
-            if d.get('in_analysis_roi') is False or d.get('near_field') is False:
+            # 관제구역(ROI) 밖만 표시 제외. 원거리 작은 차량도 '차량' 박스로 표시하고,
+            # 이벤트 승격(사고)은 워커가 근거리+정지 게이트로 별도 판정한다.
+            if d.get('in_analysis_roi') is False:
                 return False
             return str(d.get('project_event_type') or '') in ('obstacle','animal_appearance','pothole','animal_dead','vehicle','accident','accident_candidate')
         cameras={}
