@@ -45,7 +45,8 @@ ALLOWED = {
 }
 
 DEFAULT_CONFIG = {
-    "cpu_base_url": "http://54.87.186.216:8001",
+    # 기본 CPU 서버 주소. 리전/서버 이전 시 ABC_CPU_BASE_URL 환경변수 한 줄로 덮는다(아래 참조).
+    "cpu_base_url": os.getenv("ABC_CPU_BASE_URL", "http://3.34.177.26:8001"),
     "node_id": "laptop-c920-node",
     "sender_node_id": "camera-notebook",
     "camera_id": "1",

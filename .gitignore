@@ -14,12 +14,18 @@ harness/latest_overlay_packet.json
 harness/node_agent_commands.json
 harness/node_agent_heartbeat.json
 harness/webrtc_signaling_messages.json
+harness/tmp_*
+harness/.last_auth_smoke_db_path
 data/*.db
 data/*.db.bak.*
 data/*.sqlite
 data/initial_login.txt
 runtime/
 logs/
+
+# Backups
+*.bak
+*.bak.*
 
 # Media / generated artifacts
 *.log

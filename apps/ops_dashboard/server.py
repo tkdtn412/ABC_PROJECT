@@ -38,6 +38,9 @@ def load_local_env_for_server():
             os.environ[key]=value
 
 KST=datetime.timezone(datetime.timedelta(hours=9))
+# 지도 초기 중심 (등록 카메라가 없을 때의 fallback) — 세종시 대략 중심. env로 조절 가능.
+SEJONG_MAP_CENTER_LAT=float(os.getenv('MAP_CENTER_LAT','36.59'))
+SEJONG_MAP_CENTER_LNG=float(os.getenv('MAP_CENTER_LNG','127.26'))
 def kst_now(): return datetime.datetime.now(KST).strftime('%Y-%m-%d %H:%M:%S KST')
 def kst_age_seconds(value):
     try:
@@ -3931,7 +3934,7 @@ def operator_kakao_map_control(cams, height=400):
   var el=document.getElementById('operatorMap');
   if(!el||!window.kakao||!kakao.maps){return;}
   var cams=(DATA.cams||[]).filter(function(c){return c.lat!=null&&c.lng!=null;});
-  var first=cams[0]||{lat:36.5900,lng:127.2600};
+  var first=cams[0]||{lat:__CENTER_LAT__,lng:__CENTER_LNG__};
   el.innerHTML='';
   var map=new kakao.maps.Map(el,{center:new kakao.maps.LatLng(Number(first.lat),Number(first.lng)),level:7});
   window.__opMap=map;
@@ -3979,7 +3982,8 @@ def operator_kakao_map_control(cams, height=400):
   applyLOD();
 })();
 </script>'''
-    return container + tpl.replace('__KEY__', html.escape(js_key, quote=True)).replace('__PAYLOAD__', payload)
+    return container + (tpl.replace('__KEY__', html.escape(js_key, quote=True)).replace('__PAYLOAD__', payload)
+        .replace('__CENTER_LAT__', repr(SEJONG_MAP_CENTER_LAT)).replace('__CENTER_LNG__', repr(SEJONG_MAP_CENTER_LNG)))
 
 OPERATOR_LIGHT_CSS='''
 :root{--nav:#071326;--blue:#2563eb;--text:#0f172a;--muted:#64748b;--line:#dbe3ef;--bg:#f4f7fb;--card:#ffffff;--green:#059669;--red:#ef4444;--amber:#f59e0b;--gray:#64748b}
