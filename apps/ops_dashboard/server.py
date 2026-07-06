@@ -1415,7 +1415,7 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
         cam_key=str(packet.get('camera_id') or '')
         if cam_key:
             OVERLAY_BOXES_BY_CAMERA[cam_key]={
-                'detections':[{k:d.get(k) for k in ('label','display_label','project_event_type','confidence','bbox_xyxy','event_eligible','stationary_seconds')} for d in ((packet.get('analysis') or {}).get('detections') or [])[:20]],
+                'detections':[{k:d.get(k) for k in ('label','display_label','project_event_type','confidence','bbox_xyxy','event_eligible','stationary_seconds','in_analysis_roi')} for d in ((packet.get('analysis') or {}).get('detections') or [])[:20]],
                 'metrics':dict(packet.get('metrics') or {}),
                 'frame_id':str(packet.get('frame_id') or ''),
                 'epoch_ms':int(time.time()*1000),
@@ -2871,8 +2871,27 @@ def product_api_payload(resource, query=None):
         return video_pipeline_readiness_payload()
     if resource=='overlay-boxes':
         now_ms=int(time.time()*1000)
-        cameras={cid:{'detections':v['detections'],'metrics':v['metrics'],'frame_id':v['frame_id'],'age_ms':now_ms-v['epoch_ms']}
-                 for cid,v in OVERLAY_BOXES_BY_CAMERA.items() if now_ms-v['epoch_ms']<3000}
+        display_min_stationary=float(os.getenv('DISPLAY_MIN_STATIONARY_SECONDS','3'))
+        def _display_worthy(d):
+            # 이동/일시정지 차량은 박스 미표시(브라우저 HLS 지연으로 괴리 발생 + 클러터).
+            # 장애물·동물은 항상, 차량은 관제구역 내 일정시간 정지 시에만 표시.
+            et=str(d.get('project_event_type') or '')
+            if et in ('obstacle','animal_appearance','pothole','animal_dead'):
+                return True
+            if et in ('accident_candidate','accident'):
+                if d.get('in_analysis_roi') is False:
+                    return False
+                try:
+                    return float(d.get('stationary_seconds') or 0)>=display_min_stationary
+                except (TypeError,ValueError):
+                    return False
+            return False
+        cameras={}
+        for cid,v in OVERLAY_BOXES_BY_CAMERA.items():
+            if now_ms-v['epoch_ms']>=3000:
+                continue
+            shown=[d for d in (v['detections'] or []) if _display_worthy(d)]
+            cameras[cid]={'detections':shown,'metrics':v['metrics'],'frame_id':v['frame_id'],'age_ms':now_ms-v['epoch_ms']}
         return {'resource':'overlay-boxes','cameras':cameras,'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
     if resource=='dashboard-overlay-latest':
         return latest_overlay_payload()
