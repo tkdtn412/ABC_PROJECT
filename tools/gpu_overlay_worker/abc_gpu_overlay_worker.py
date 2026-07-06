@@ -125,13 +125,13 @@ def stationary_seconds(camera_id, bbox, label):
             tcx, tcy = _center(t['bbox'])
             move = ((cx - tcx) ** 2 + (cy - tcy) ** 2) ** 0.5
             # 겹치더라도 중심이 박스 절반 이상 이동했으면 다른 차량(통과)으로 간주
-            if overlap >= 0.45 and move <= diag * 0.5 and overlap > best_score:
+            if overlap >= 0.5 and move <= diag * 0.35 and overlap > best_score:
                 best, best_score = t, overlap
         if best is not None:
             # 최초 위치에서 누적 이동이 크면 '이동 중' — 트랙 리셋
             fx, fy = best['first_center']
             drift = ((cx - fx) ** 2 + (cy - fy) ** 2) ** 0.5
-            if drift > diag * 0.6:
+            if drift > diag * 0.4:
                 best['first'] = now
                 best['first_center'] = (cx, cy)
                 best['event_fired'] = False
