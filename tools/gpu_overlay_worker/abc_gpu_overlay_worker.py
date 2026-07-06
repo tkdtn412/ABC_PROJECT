@@ -404,17 +404,16 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                         event_type = _project_event_type(label)
                         display_label = _project_display_label(label)
                         det = {'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2], 'source': 'yolo', 'event_eligible': True}
+                        # ROI·크기 게이트는 모든 유형 공통 (관제구역 밖·원거리 오인 제외)
+                        fh, fw = frame.shape[:2]
+                        roi = ANALYSIS_ROI.get(str(camera_id))
+                        in_roi = True if roi is None else _point_in_poly(((x1 + x2) / 2.0) / fw, min(1.0, y2 / fh), roi)
+                        big_enough = (y2 - y1) / float(fh) >= float(os.getenv('MIN_STATIONARY_BOX_RATIO', '0.08'))
+                        det['in_analysis_roi'] = in_roi
+                        det['near_field'] = big_enough
                         if event_type == 'accident_candidate':
                             duration, track = stationary_seconds(camera_id, [x1, y1, x2, y2], label)
                             det['stationary_seconds'] = round(duration, 1)
-                            fh, fw = frame.shape[:2]
-                            roi = ANALYSIS_ROI.get(str(camera_id))
-                            in_roi = True if roi is None else _point_in_poly(((x1 + x2) / 2.0) / fw, min(1.0, y2 / fh), roi)
-                            det['in_analysis_roi'] = in_roi
-                            # 원거리(작은 박스)는 위치·정지 판정 신뢰 불가 → 이벤트 제외
-                            box_h_ratio = (y2 - y1) / float(fh)
-                            big_enough = box_h_ratio >= float(os.getenv('MIN_STATIONARY_BOX_RATIO', '0.08'))
-                            det['near_field'] = big_enough
                             if duration >= STOPPED_EVENT_SECONDS and big_enough:
                                 det['display_label'] = f'정지 {display_label} ({int(duration)}초)'
                                 if not in_roi:
@@ -425,6 +424,10 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                                     track['event_fired'] = True
                             else:
                                 det['event_eligible'] = False  # 이동 중 → 박스만, 이벤트 아님
+                        else:
+                            # 장애물·동물: 관제구역 내 + 근거리에서 충분한 신뢰도일 때만 이벤트
+                            if not in_roi or not big_enough:
+                                det['event_eligible'] = False
                         detections.append(det)
                 model_status = MODEL_STATUS
             except Exception as exc:

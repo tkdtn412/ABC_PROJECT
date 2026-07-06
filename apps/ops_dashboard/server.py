@@ -2877,7 +2877,7 @@ def product_api_payload(resource, query=None):
             # 장애물·동물은 항상, 차량은 관제구역 내 일정시간 정지 시에만 표시.
             et=str(d.get('project_event_type') or '')
             if et in ('obstacle','animal_appearance','pothole','animal_dead'):
-                return True
+                return d.get('in_analysis_roi') is not False  # 관제구역 밖 오인은 미표시
             if et in ('accident_candidate','accident'):
                 if d.get('in_analysis_roi') is False:
                     return False
