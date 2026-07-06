@@ -18,6 +18,9 @@ OVERLAY_BOXES_BY_CAMERA={}
 OVERLAY_FRAME_BY_CAMERA={}   # 카메라별 최신 번인 오버레이 프레임(bytes) — 휘발, 재송출용
 # 영상은 GPU 팟이 직접 서빙: 설정 시 분석 카메라 셀이 이 베이스의 /stream/overlay.mjpg 를 재생(빈값이면 로컬 재송출)
 GPU_STREAM_BASE_URL=(os.getenv('GPU_STREAM_BASE_URL','') or '').rstrip('/')
+_GPU_STREAM_RUNTIME=['']   # 팟이 런타임에 등록(cloudflared URL 등) — env보다 우선
+def current_gpu_stream_base():
+    return (_GPU_STREAM_RUNTIME[0] or GPU_STREAM_BASE_URL)
 # 30fps 수신 핫패스 경량화: 이벤트 판정·디스크쓰기는 스로틀(위험은 수초 지속 → 매 프레임 불필요)
 _LAST_EVENT_CHECK_BY_CAMERA={}
 _EVENT_CHECK_MIN_INTERVAL=float(os.getenv('EVENT_CHECK_MIN_INTERVAL','0.7'))
@@ -4646,7 +4649,7 @@ __PANEL_QUEUE_JS__
       + '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>'
       + script + '</body></html>')
     page=page.replace('__PANEL_QUEUE_JS__', DASHBOARD_BC_JS+DASHBOARD_PANEL_QUEUE_JS)
-    page=page.replace('__GPU_STREAM_BASE__', json.dumps(GPU_STREAM_BASE_URL))
+    page=page.replace('__GPU_STREAM_BASE__', json.dumps(current_gpu_stream_base()))
     return page
 
 
@@ -5122,6 +5125,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self.send_response(404); self.end_headers(); return
             self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Length',str(len(_wb))); self.end_headers(); self.wfile.write(_wb); return
+        if urlparse(self.path).path=='/downloads/pod-start.sh':
+            # GPU 팟 부팅 스크립트(공개, 비밀값 없음 — 비밀은 팟 env로 전달)
+            try:
+                _sb=(ROOT/'tools/gpu_overlay_worker/pod_start.sh').read_bytes()
+            except Exception:
+                self.send_response(404); self.end_headers(); return
+            self.send_response(200); self.send_header('Content-Type','text/x-shellscript; charset=utf-8'); self.send_header('Content-Length',str(len(_sb))); self.end_headers(); self.wfile.write(_sb); return
         if not self.get_user(): self.redirect('/login'); return
         parsed_path=urlparse(self.path).path
         if parsed_path=='/downloads/camera-sender.py':
@@ -5152,6 +5162,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_html(operator_dashboard_page(self.get_user(), view=fallback_view))
     def do_POST(self):
         parsed_path=urlparse(self.path).path
+        if parsed_path=='/api/gpu/register-stream-url':
+            # 팟이 자체 cloudflared 스트림 URL을 등록 → 대시보드 분석셀이 이 주소에서 영상 수신
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            auth=self.headers.get('Authorization','')
+            provided=auth.split(' ',1)[1] if auth.startswith('Bearer ') else ''
+            expected=os.getenv('CPU_PIPELINE_INGEST_TOKEN','')
+            if expected and provided!=expected:
+                self.send_json({'accepted':False,'error':'invalid token'},403); return
+            try:
+                body=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json'},400); return
+            _GPU_STREAM_RUNTIME[0]=str(body.get('stream_base_url') or '').strip().rstrip('/')
+            print(kst_now(),'gpu_stream_registered',_GPU_STREAM_RUNTIME[0],flush=True)
+            self.send_json({'accepted':True,'stream_base_url':_GPU_STREAM_RUNTIME[0]}); return
         if parsed_path=='/api/pipeline/overlay-ingest':
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
             try:
