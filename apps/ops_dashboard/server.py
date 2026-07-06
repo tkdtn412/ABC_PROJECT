@@ -2,7 +2,7 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import argparse, base64, datetime, hashlib, html, json, os, secrets, sqlite3, subprocess, threading, time, uuid, urllib.request, urllib.parse, urllib.error
+import argparse, base64, datetime, hashlib, html, http.client, json, os, queue, secrets, sqlite3, subprocess, threading, time, uuid, urllib.request, urllib.parse, urllib.error
 ROOT=Path(__file__).resolve().parents[2]
 DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
 PRODUCT_DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_PRODUCT_DB_PATH','data/product.db')
@@ -1249,29 +1249,81 @@ def live_video_stats_payload():
         age=max(0.0, time.time()-(float(latest.get('accepted_at_epoch_ms'))/1000.0))
     return {'resource':'live-video-frame','has_live_frame':bool(latest),'latest':{k:latest.get(k) for k in ['camera_id','frame_id','source_node_id','metrics','accepted_at_kst','raw_video_storage_enabled']} if latest else None,'live_frame_age_seconds':age,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
 
+GPU_RELAY_PENDING=queue.Queue(maxsize=4)
+GPU_RELAY_STATS={'sent':0,'dropped':0,'last_error':'','started':False}
+GPU_RELAY_LOCK=threading.Lock()
+
+
+def _gpu_relay_worker():
+    """서울→GPU 프레임 중계 전용 스레드 (keep-alive 지속 연결).
+
+    수신 핸들러 안에서 동기로 중계하면 센더의 push 응답이 원거리 GPU 왕복에
+    묶여 대시보드 표시 fps까지 무너진다. 저장은 즉시, 중계는 이 큐가 흡수하고
+    밀리면 오래된 프레임부터 버린다.
+    """
+    conn=None; conn_key=None
+    while True:
+        packet=GPU_RELAY_PENDING.get()
+        target=os.getenv('GPU_FRAME_FORWARD_URL','')
+        if not target.startswith(('http://','https://')):
+            continue
+        parts=urllib.parse.urlsplit(target)
+        key=(parts.scheme, parts.hostname, parts.port)
+        body=json.dumps(packet, ensure_ascii=False).encode('utf-8')
+        for attempt in range(2):
+            try:
+                if conn is None or conn_key!=key:
+                    try:
+                        if conn is not None: conn.close()
+                    except Exception: pass
+                    cls=http.client.HTTPSConnection if parts.scheme=='https' else http.client.HTTPConnection
+                    conn=cls(parts.hostname, parts.port or (443 if parts.scheme=='https' else 80), timeout=3.0)
+                    conn_key=key
+                conn.request('POST', parts.path or '/', body=body, headers={'Content-Type':'application/json; charset=utf-8','Connection':'keep-alive'})
+                res=conn.getresponse(); res.read()
+                GPU_RELAY_STATS['sent']+=1
+                break
+            except Exception as exc:
+                try:
+                    if conn is not None: conn.close()
+                except Exception: pass
+                conn=None
+                GPU_RELAY_STATS['last_error']=str(exc)[:200]
+
+
+def _ensure_gpu_relay_workers():
+    with GPU_RELAY_LOCK:
+        if GPU_RELAY_STATS['started']:
+            return
+        GPU_RELAY_STATS['started']=True
+        for _ in range(int(os.getenv('GPU_RELAY_WORKERS','3'))):
+            threading.Thread(target=_gpu_relay_worker, daemon=True).start()
+
+
 def forward_gpu_frame_to_worker(frame_packet):
-    """CPU public frame ingress for the notebook; updates live dashboard memory, then forwards to GPU without storing raw video."""
+    """CPU public frame ingress for the notebook; updates live dashboard memory, then queues GPU relay without blocking the sender."""
     live_result=accept_live_frame_packet(frame_packet)
     if not live_result.get('accepted'):
         return live_result
     target=os.getenv('GPU_FRAME_FORWARD_URL','http://127.0.0.1:8775/api/gpu/frame')
     if not target.startswith(('http://','https://')):
         return {'accepted':False,'error':'invalid_gpu_frame_forward_url','raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
-    body=json.dumps(frame_packet, ensure_ascii=False).encode('utf-8')
-    req=urllib.request.Request(target, data=body, method='POST')
-    req.add_header('Content-Type','application/json; charset=utf-8')
+    _ensure_gpu_relay_workers()
     try:
-        with urllib.request.urlopen(req, timeout=float(os.getenv('GPU_FRAME_FORWARD_TIMEOUT','1'))) as res:
-            response_body=res.read().decode('utf-8')
+        GPU_RELAY_PENDING.put_nowait(frame_packet)
+    except queue.Full:
         try:
-            payload=json.loads(response_body)
-        except json.JSONDecodeError:
-            payload={'accepted':True,'response_text':response_body[:300]}
-        return {'accepted':bool(payload.get('accepted', True)),'forward_target':'gpu_worker_frame','live_frame':live_result,'forward_result':payload,'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
-    except urllib.error.HTTPError as exc:
-        return {'accepted':False,'error':'gpu_frame_http_error','status':exc.code,'detail':exc.read().decode('utf-8', errors='replace')[:500],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
-    except Exception as exc:
-        return {'accepted':False,'error':'gpu_frame_forward_failed','detail':str(exc)[:300],'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
+            GPU_RELAY_PENDING.get_nowait()
+            GPU_RELAY_STATS['dropped']+=1
+        except queue.Empty:
+            pass
+        try:
+            GPU_RELAY_PENDING.put_nowait(frame_packet)
+        except queue.Full:
+            GPU_RELAY_STATS['dropped']+=1
+    return {'accepted':True,'forward_target':'gpu_worker_frame','live_frame':live_result,
+        'forward_result':{'accepted':True,'queued_async':True,'relay_sent':GPU_RELAY_STATS['sent'],'relay_dropped':GPU_RELAY_STATS['dropped'],'relay_last_error':GPU_RELAY_STATS['last_error']},
+        'raw_video_storage_enabled':False,'updated_at_kst':kst_now()}
 
 def accept_webrtc_signal(params):
     room_id=str(params.get('room_id') or params.get('camera_id') or '').strip()[:120]
