@@ -4595,10 +4595,11 @@ __PANEL_QUEUE_JS__
       function delayMs(hlsInst){if(BOX_DELAY_FIX>0)return BOX_DELAY_FIX;var L=(hlsInst&&typeof hlsInst.latency==='number'&&hlsInst.latency>0)?hlsInst.latency*1000:13000;return Math.max(0,L-WORKER_LAG_MS);}
       function drawBoxes(){var now=Date.now();
         wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');if(!bl)return;
-          var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!img)return;
-          var e=camsAt(now-delayMs(c._hls))[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
-        if(fs.classList.contains('on')&&fsCam){var layer=document.getElementById('rcFsBoxes');var fe=camsAt(now-delayMs(fsHls))[String(fsCam)];var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
-          if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}
+          var vid=c.querySelector('.rc-vid');if(!vid){bl.innerHTML='';return;}  /* MJPEG(번인) 카메라는 좌표 그리기 스킵(이미 영상에 박스) */
+          var e=camsAt(now-delayMs(c._hls))[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,vid,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
+        if(fs.classList.contains('on')&&fsCam){var layer=document.getElementById('rcFsBoxes');var vidOn=(fsVid&&fsVid.style.display!=='none');
+          if(!vidOn){if(layer)layer.innerHTML='';}  /* 전체화면 MJPEG(번인)도 스킵 */
+          else{var fe=camsAt(now-delayMs(fsHls))[String(fsCam)];if(fe){renderBoxesContain(layer,fsVid,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}}
       }
       var fg=document.querySelector('.rc-grpview[data-region]');
       function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
