@@ -53,6 +53,14 @@ STATIONARY_LOCK = threading.Lock()
 # 팟이 영상을 브라우저로 직접 서빙: 카메라별 최신 번인 프레임(bytes) 보관 → /stream/overlay.mjpg
 LATEST_OVERLAY_BY_CAMERA = {}
 _OVERLAY_FRAME_LOCK = threading.Lock()
+# 수신 순서 시퀀스: 병렬 처리로 프레임 순서가 뒤바뀌어도 오래된 프레임이 최신을 덮지 않게(뒤섞임 방지)
+_RECV_SEQ = {}
+_RECV_SEQ_LOCK = threading.Lock()
+def next_recv_seq(camera_id):
+    with _RECV_SEQ_LOCK:
+        n = _RECV_SEQ.get(camera_id, 0) + 1
+        _RECV_SEQ[camera_id] = n
+        return n
 
 
 def _parse_analysis_roi(spec):
@@ -545,12 +553,17 @@ def default_webrtc_forward_url(forward_url):
 def process_camera_frame(frame_packet, gpu_node_id, forwarder):
     packet = build_overlay_packet(frame_packet, gpu_node_id)
     # 팟이 브라우저로 영상 직접 서빙 → 카메라별 최신 번인 프레임(bytes) 보관
+    recv_seq = int(frame_packet.get('_recv_seq') or 0)
     enc = packet.get('overlay_jpeg_base64') or ''
     if enc:
         try:
             data = base64.b64decode(enc)
+            cam = packet['camera_id']
             with _OVERLAY_FRAME_LOCK:
-                LATEST_OVERLAY_BY_CAMERA[packet['camera_id']] = {'data': data, 'ts': _now_ms()}
+                cur = LATEST_OVERLAY_BY_CAMERA.get(cam)
+                # 순서 가드: 이 프레임이 현재 저장분보다 최신일 때만 반영(늦게 온 오래된 프레임 무시)
+                if (cur is None) or (recv_seq == 0) or (recv_seq >= cur.get('seq', -1)):
+                    LATEST_OVERLAY_BY_CAMERA[cam] = {'data': data, 'ts': _now_ms(), 'seq': recv_seq}
         except Exception:
             pass
     # CPU로는 메타데이터만(프레임 제외) 전송 → 2vCPU CPU 부하 최소화. FORWARD_INCLUDE_JPEG=1이면 프레임 포함(구버전 호환)
@@ -609,6 +622,7 @@ def hls_pull_loop(camera_id, hls_url, fps_target, gpu_node_id, forwarder):
             packet = {
                 'camera_id': str(camera_id),
                 'frame_id': f'hls-{camera_id}-{seq}',
+                '_recv_seq': seq,
                 'source_node_id': 'gpu-hls-pull',
                 'jpeg_base64': '',
                 '_frame': frame,
@@ -772,6 +786,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({'error': 'invalid_json', 'detail': str(exc), 'raw_video_storage_enabled': False}, 400)
             return
+        # 수신 순서 부여(뒤섞임 방지) — 병렬 push여도 수신순으로 최신 판별
+        frame_packet['_recv_seq'] = next_recv_seq(str(frame_packet.get('camera_id') or ''))
         if not self.cpu_forward_url:
             self._send_json({'error': 'cpu_forward_url_not_configured', 'raw_video_storage_enabled': False}, 503)
             return
