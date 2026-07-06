@@ -51,6 +51,44 @@ STATIONARY_TRACKS = {}
 STATIONARY_LOCK = threading.Lock()
 
 
+def _parse_analysis_roi(spec):
+    """'camera_id=x,y x,y x,y|camera_id=...' (0~1 정규화 폴리곤) → {cid: [(x,y),...]}.
+
+    주행차로만 사고 감시 대상으로 한정한다: ROI가 지정된 카메라는 폴리곤 밖
+    (갓길 주차, 이면도로, 교차로 신호 대기열)의 정지 차량을 이벤트에서 제외.
+    """
+    result = {}
+    for part in str(spec or '').split('|'):
+        cid, _, pts = part.strip().partition('=')
+        if not cid or not pts:
+            continue
+        poly = []
+        for pair in pts.split():
+            try:
+                x, y = pair.split(',')
+                poly.append((float(x), float(y)))
+            except ValueError:
+                continue
+        if len(poly) >= 3:
+            result[cid.strip()] = poly
+    return result
+
+
+ANALYSIS_ROI = _parse_analysis_roi(os.getenv('ANALYSIS_ROI', ''))
+
+
+def _point_in_poly(x, y, poly):
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
 def _iou(a, b):
     ax1, ay1, ax2, ay2 = a
     bx1, by1, bx2, by2 = b
@@ -79,11 +117,13 @@ def stationary_seconds(camera_id, bbox, label):
             best['bbox'] = bbox
             best['last'] = now
             duration = now - best['first']
+            track = best
         else:
-            tracks.append({'bbox': bbox, 'label': label, 'first': now, 'last': now})
+            track = {'bbox': bbox, 'label': label, 'first': now, 'last': now, 'event_fired': False}
+            tracks.append(track)
             duration = 0.0
         tracks[:] = [t for t in tracks if now - t['last'] < 20.0][-80:]
-    return duration
+    return duration, track
 
 
 def _project_event_type(label):
@@ -343,10 +383,20 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                         display_label = _project_display_label(label)
                         det = {'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2], 'source': 'yolo', 'event_eligible': True}
                         if event_type == 'accident_candidate':
-                            duration = stationary_seconds(camera_id, [x1, y1, x2, y2], label)
+                            duration, track = stationary_seconds(camera_id, [x1, y1, x2, y2], label)
                             det['stationary_seconds'] = round(duration, 1)
+                            fh, fw = frame.shape[:2]
+                            roi = ANALYSIS_ROI.get(str(camera_id))
+                            in_roi = True if roi is None else _point_in_poly(((x1 + x2) / 2.0) / fw, min(1.0, y2 / fh), roi)
+                            det['in_analysis_roi'] = in_roi
                             if duration >= STOPPED_EVENT_SECONDS:
                                 det['display_label'] = f'정지 {display_label} ({int(duration)}초)'
+                                if not in_roi:
+                                    det['event_eligible'] = False    # 갓길·주차·대기열 등 관제구역 밖 정지
+                                elif track.get('event_fired'):
+                                    det['event_eligible'] = False    # 같은 정지 차량은 이벤트 1회만
+                                else:
+                                    track['event_fired'] = True
                             else:
                                 det['event_eligible'] = False  # 이동 중 → 박스만, 이벤트 아님
                         detections.append(det)
