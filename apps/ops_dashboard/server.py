@@ -1415,7 +1415,7 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
         cam_key=str(packet.get('camera_id') or '')
         if cam_key:
             OVERLAY_BOXES_BY_CAMERA[cam_key]={
-                'detections':[{k:d.get(k) for k in ('label','display_label','project_event_type','confidence','bbox_xyxy','event_eligible','stationary_seconds','in_analysis_roi')} for d in ((packet.get('analysis') or {}).get('detections') or [])[:20]],
+                'detections':[{k:d.get(k) for k in ('label','display_label','project_event_type','confidence','bbox_xyxy','event_eligible','stationary_seconds','in_analysis_roi','near_field')} for d in ((packet.get('analysis') or {}).get('detections') or [])[:20]],
                 'metrics':dict(packet.get('metrics') or {}),
                 'frame_id':str(packet.get('frame_id') or ''),
                 'epoch_ms':int(time.time()*1000),
@@ -2873,19 +2873,11 @@ def product_api_payload(resource, query=None):
         now_ms=int(time.time()*1000)
         display_min_stationary=float(os.getenv('DISPLAY_MIN_STATIONARY_SECONDS','3'))
         def _display_worthy(d):
-            # 이동/일시정지 차량은 박스 미표시(브라우저 HLS 지연으로 괴리 발생 + 클러터).
-            # 장애물·동물은 항상, 차량은 관제구역 내 일정시간 정지 시에만 표시.
-            et=str(d.get('project_event_type') or '')
-            if et in ('obstacle','animal_appearance','pothole','animal_dead'):
-                return d.get('in_analysis_roi') is not False  # 관제구역 밖 오인은 미표시
-            if et in ('accident_candidate','accident'):
-                if d.get('in_analysis_roi') is False:
-                    return False
-                try:
-                    return float(d.get('stationary_seconds') or 0)>=display_min_stationary
-                except (TypeError,ValueError):
-                    return False
-            return False
+            # 관제구역(ROI) 밖·원거리 오인만 제외. 정상 차량은 '차량', 사고차량은 '사고 의심'으로
+            # 라벨·색상을 구분해 모두 표시(사용자 요구). 안 움직이는 사고차량은 괴리 없음.
+            if d.get('in_analysis_roi') is False or d.get('near_field') is False:
+                return False
+            return str(d.get('project_event_type') or '') in ('obstacle','animal_appearance','pothole','animal_dead','vehicle','accident','accident_candidate')
         cameras={}
         for cid,v in OVERLAY_BOXES_BY_CAMERA.items():
             if now_ms-v['epoch_ms']>=3000:
@@ -4249,7 +4241,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     .rc-stream{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#0a0f1a;color:transparent;font-size:0}
     .rc-vid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0a0f1a}
     .rc-boxes{position:absolute;inset:0;pointer-events:none}
-    .obox{position:absolute;border:2px solid #f5b13a;border-radius:4px;box-shadow:0 0 8px rgba(245,177,58,.5)}
+    .obox{position:absolute;border:2px solid #f5b13a;border-radius:4px;transition:left .08s linear,top .08s linear,width .08s linear,height .08s linear}.obox>b{position:absolute;top:-17px;left:-2px;font-size:10px;font-weight:800;padding:1px 5px;border-radius:4px;white-space:nowrap;color:#111}.obox.ev-acc{border-color:#e0353c;box-shadow:0 0 10px rgba(224,53,60,.6)}.obox.ev-acc>b{background:#e0353c;color:#fff}.obox.ev-veh{border-color:#31c46e;box-shadow:0 0 7px rgba(49,196,110,.4)}.obox.ev-veh>b{background:#31c46e;color:#062a16}.obox.ev-ani{border-color:#ff8c1a;box-shadow:0 0 9px rgba(255,140,26,.5)}.obox.ev-ani>b{background:#ff8c1a}.obox.ev-obs{border-color:#f5b13a;box-shadow:0 0 8px rgba(245,177,58,.5)}.obox.ev-obs>b{background:#f5b13a}
     .obox b{position:absolute;top:-19px;left:-2px;background:#f5b13a;color:#1a1300;font-size:10px;font-weight:800;padding:1px 5px;border-radius:4px;white-space:nowrap}
     .rc-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cbd5e1;font-size:12px;font-weight:700;background:rgba(2,6,23,.42);text-align:center;padding:12px}
     .rc-live{position:absolute;top:8px;left:8px;display:flex;align-items:center;gap:5px;font-size:10px;font-weight:800;color:#fff;background:rgba(0,0,0,.45);padding:3px 7px;border-radius:6px;z-index:2}
@@ -4409,8 +4401,8 @@ __PANEL_QUEUE_JS__
         var cam=e.target.closest('.rc-cam[data-camera-id]');if(cam){rcCamera(cam.getAttribute('data-camera-id'));return;}
       });
       wall.addEventListener('dblclick',function(e){var cam=e.target.closest('.rc-cam[data-camera-id]');if(cam)rcFull(cam.getAttribute('data-camera-id'));});
-      function renderBoxes(layer,img,dets,m){if(!layer||!img)return;var mw=Number(m.width||1920),mh=Number(m.height||1080);var b=img.getBoundingClientRect();if(!b.width){layer.innerHTML='';return;}layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=(q[0]/mw)*b.width,y=(q[1]/mh)*b.height,w=((q[2]-q[0])/mw)*b.width,h=((q[3]-q[1])/mh)*b.height;var label=(d.display_label||d.label||'객체');return '<div class="obox" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
-      function renderBoxesContain(layer,vid,dets,m){if(!layer||!vid)return;var vw=vid.offsetWidth,vh=vid.offsetHeight;if(!vw){layer.innerHTML='';return;}var mw=Number(m.width||1920),mh=Number(m.height||1080);var s=Math.min(vw/mw,vh/mh);var ox=(vw-mw*s)/2,oy=(vh-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
+      function oboxCls(d){var et=String(d.project_event_type||'');return et==='accident'||et==='accident_candidate'?'ev-acc':et==='vehicle'?'ev-veh':et==='animal_appearance'||et==='animal_dead'?'ev-ani':'ev-obs';}function renderBoxes(layer,img,dets,m){if(!layer||!img)return;var mw=Number(m.width||1920),mh=Number(m.height||1080);var b=img.getBoundingClientRect();if(!b.width){layer.innerHTML='';return;}var s=Math.max(b.width/mw,b.height/mh),ox=(b.width-mw*s)/2,oy=(b.height-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
+      function renderBoxesContain(layer,vid,dets,m){if(!layer||!vid)return;var vw=vid.offsetWidth,vh=vid.offsetHeight;if(!vw){layer.innerHTML='';return;}var mw=Number(m.width||1920),mh=Number(m.height||1080);var s=Math.min(vw/mw,vh/mh);var ox=(vw-mw*s)/2,oy=(vh-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       var busy=false;
       async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();var cams=p.cameras||{};
         wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!bl||!img)return;var e=cams[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
@@ -4432,7 +4424,7 @@ __PANEL_QUEUE_JS__
       window.rcMerge=function(){['abcConsole','abcMap'].forEach(function(n){try{var w=window.open('',n);if(w)w.close();}catch(e){}});location.href=location.pathname;};
       window.rcSplit=function(){rcOpenConsole();rcOpenMap();location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
-      poll();setInterval(poll,200);
+      poll();setInterval(poll,100);
     })();
     </script>'''
     leg=('<div class="rc-leg">'

@@ -154,12 +154,12 @@ def _project_event_type(label):
     if label in OBSTACLE_LABELS:
         return 'obstacle'
     if label in ACCIDENT_CONTEXT_LABELS:
-        return 'accident_candidate'
+        return 'vehicle'
     return 'other'
 
 
 def _project_display_label(label):
-    mapping={'animal_appearance':'야생동물 출몰 의심','obstacle':'장애물 의심','accident_candidate':'사고현장 후보','other':'기타 이상객체'}
+    mapping={'animal_appearance':'야생동물','obstacle':'장애물 의심','vehicle':'차량','accident':'사고 의심','accident_candidate':'사고 의심','other':'기타 이상객체'}
     return mapping.get(_project_event_type(label),'기타 이상객체')
 
 
@@ -367,7 +367,7 @@ def _draw_detection(frame, detection):
     cv2.putText(frame, text, (x1, max(24, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.75, color, 2, cv2.LINE_AA)
 
 
-def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=None):
+def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=None, draw_overlay=True):
     """Return (overlay_jpeg_base64, analysis) without storing raw video.
 
     frame(ndarray)이 주어지면 JPEG 디코딩을 건너뛴다 — GPU가 직접 수신한 HLS
@@ -411,19 +411,23 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                         big_enough = (y2 - y1) / float(fh) >= float(os.getenv('MIN_STATIONARY_BOX_RATIO', '0.08'))
                         det['in_analysis_roi'] = in_roi
                         det['near_field'] = big_enough
-                        if event_type == 'accident_candidate':
+                        if event_type == 'vehicle':
                             duration, track = stationary_seconds(camera_id, [x1, y1, x2, y2], label)
                             det['stationary_seconds'] = round(duration, 1)
-                            if duration >= STOPPED_EVENT_SECONDS and big_enough:
-                                det['display_label'] = f'정지 {display_label} ({int(duration)}초)'
-                                if not in_roi:
-                                    det['event_eligible'] = False    # 갓길·주차·대기열 등 관제구역 밖 정지
-                                elif track.get('event_fired'):
-                                    det['event_eligible'] = False    # 같은 정지 차량은 이벤트 1회만
+                            stopped = duration >= STOPPED_EVENT_SECONDS and big_enough and in_roi
+                            if stopped:
+                                # 본선에서 장시간 정지 = 사고/고장으로 도로 위 장애요소가 된 차량
+                                det['project_event_type'] = 'accident'
+                                det['display_label'] = f'사고 의심 (정지 {int(duration)}초)'
+                                if track.get('event_fired'):
+                                    det['event_eligible'] = False    # 같은 사고 차량 이벤트 1회만
                                 else:
                                     track['event_fired'] = True
+                                    det['event_eligible'] = True
                             else:
-                                det['event_eligible'] = False  # 이동 중 → 박스만, 이벤트 아님
+                                # 정상 통행(이동/일시정지/갓길)은 '차량'으로만 표시, 이벤트 아님
+                                det['display_label'] = '차량'
+                                det['event_eligible'] = False
                         else:
                             # 장애물·동물: 관제구역 내 + 근거리에서 충분한 신뢰도일 때만 이벤트
                             if not in_roi or not big_enough:
@@ -436,6 +440,11 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
             detections = _road_obstacle_candidates(frame)
             if detections and (model_status == 'loaded' or model_status.startswith('analysis_failed')):
                 model_status = f'{model_status};heuristic_obstacle_candidates'
+        analysis_only = {'detections': detections, 'model_status': model_status, 'overlay_generated': False}
+        if not draw_overlay:
+            # HLS 소스: 브라우저가 영상 위에 좌표만 그리므로 오버레이 JPEG 불필요.
+            # 무거운 base64 프레임 전송을 없애 GPU→CPU 처리량을 11fps→30fps로 회복.
+            return '', analysis_only
         for detection in detections:
             _draw_detection(frame, detection)
         label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id} detections:{len(detections)}"
@@ -481,7 +490,8 @@ def build_overlay_packet(frame_packet, gpu_node_id):
     jpeg_base64 = str(frame_packet.get('jpeg_base64') or '')
     metrics = dict(frame_packet.get('metrics') or {})
     frame_nd = frame_packet.pop('_frame', None)
-    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=frame_nd)
+    draw_overlay = source_node_id != 'gpu-hls-pull'  # 센더(웹캠)만 MJPEG용 오버레이 이미지 유지
+    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=frame_nd, draw_overlay=draw_overlay)
     return {
         'camera_id': camera_id,
         'frame_id': frame_id,
