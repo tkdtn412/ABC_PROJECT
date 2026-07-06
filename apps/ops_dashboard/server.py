@@ -4318,19 +4318,24 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
         cams.append({'camera_id':cid,'label':it.get('title','CCTV'),'lat':it.get('lat'),'lng':it.get('lng'),
             'status_class':sc,'event_count':ec,'severity':sev,
             'seg':sg.get('seg'),'bearing':sg.get('bearing'),'road_name':sg.get('name'),'road_ref':sg.get('ref')})
-    def _cli(it):
+    _analyzing_ids=analyzing_camera_ids()   # AI 분석중 카메라(필터·배지용)
+    def _cli(it, region=''):
         cid=_camid(it) or ''
-        tail=('<span class="rc-evt">이벤트</span>' if cid in open_cams else '<span class="rc-cli-s">'+html.escape(cid or '-')+'</span>')
-        return '<button type="button" class="rc-cli" data-pick-cam="{cid}"><i class="rc-d {cls}"></i><span class="rc-cli-t">{name}</span>{tail}</button>'.format(cid=html.escape(cid, quote=True), cls=_cls(it.get('status')), name=html.escape(it.get('title','CCTV')), tail=tail)
+        has_ev=1 if cid in open_cams else 0
+        is_ana=1 if cid in _analyzing_ids else 0
+        nm=it.get('title','CCTV')
+        tail=('<span class="rc-evt">이벤트</span>' if has_ev else '<span class="rc-cli-s">'+html.escape(cid or '-')+'</span>')
+        badge='<span class="rc-ai" title="AI 분석중">AI</span>' if is_ana else ''
+        return '<button type="button" class="rc-cli" data-pick-cam="{cid}" data-region="{reg}" data-name="{dn}" data-ev="{ev}" data-ana="{ana}"><i class="rc-d {cls}"></i><span class="rc-cli-t">{name}</span>{badge}{tail}</button>'.format(cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), dn=html.escape((nm+' '+region).lower(), quote=True), ev=has_ev, ana=is_ana, cls=_cls(it.get('status')), name=html.escape(nm), badge=badge, tail=tail)
     if cctv:
         parts=['<div class="rc-clgrp rc-clall"><span>전체 <b>'+str(len(cctv))+'</b>대</span><button type="button" class="rc-grpview" onclick="rcAll()">전체</button></div>']
         for region, items in region_groups.items():
-            parts.append('<div class="rc-clgrp"><span>{r} <b>{n}</b></span><button type="button" class="rc-grpview" data-region="{ra}" onclick="rcRegion(this)">구역 보기</button></div>'.format(r=html.escape(region), n=len(items), ra=html.escape(region, quote=True)))
-            parts.extend(_cli(it) for it in items)
+            parts.append('<div class="rc-clgrp" data-region="{ra}"><span>{r} <b>{n}</b></span><button type="button" class="rc-grpview" data-region="{ra}" onclick="rcRegion(this)">구역 보기</button></div>'.format(r=html.escape(region), n=len(items), ra=html.escape(region, quote=True)))
+            parts.extend(_cli(it, region) for it in items)
         cam_items=''.join(parts)
     else:
         cam_items='<div class="rc-empty-s">등록된 CCTV가 없습니다.<br><small>CCTV 관리에서 실제 주소로 등록하세요.</small></div>'
-    analyzing=analyzing_camera_ids()   # GPU 번인 분석 대상 → 원본 HLS 대신 오버레이 MJPEG 재생
+    analyzing=_analyzing_ids   # GPU 번인 분석 대상 → 원본 HLS 대신 오버레이 MJPEG 재생
     cells=[]
     for it in cctv:
         cid=_camid(it) or ''; hasev='1' if (cid in open_cams) else '0'; region=_region(it); hls=(it.get('hls_url') or '')
@@ -4368,6 +4373,14 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     .rc-cli-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
     .rc-cli-s{margin-left:auto;font-size:10.5px;color:#8a95a8;font-weight:700}
     .rc-evt{margin-left:auto;font-size:9.5px;font-weight:800;color:#fff;background:#e0353c;border-radius:5px;padding:1px 5px}
+    .rc-ai{font-size:9px;font-weight:800;color:#0a7d34;background:#d6f5e2;border-radius:5px;padding:1px 4px;margin-left:auto}
+    .rc-ai + .rc-evt,.rc-ai + .rc-cli-s{margin-left:6px}
+    .rc-search{padding:6px 8px;border-bottom:1px solid #e6ebf2;display:flex;flex-direction:column;gap:6px}
+    .rc-search input{width:100%;padding:6px 9px;border:1px solid #d4dae4;border-radius:8px;font-size:12.5px;box-sizing:border-box}
+    .rc-fchips{display:flex;gap:4px}
+    .rc-fchip{flex:1;padding:5px 4px;border:1px solid #d4dae4;border-radius:7px;background:#fff;font-size:11px;font-weight:700;color:#586479;cursor:pointer}
+    .rc-fchip.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
+    .rc-fcount{font-size:10.5px;color:#8a95a8;font-weight:700;min-height:12px}
     .rc-stage{background:#eef1f6;border:1px solid #d7deea;border-radius:14px;display:grid;grid-template-rows:auto 1fr;min-height:0;overflow:hidden}
     .rc-stagehead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 13px;border-bottom:1px solid #d7deea;background:#fff}
     .rc-h{font-size:14px;margin:0;font-weight:800}
@@ -4516,6 +4529,27 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
       window.rcCamera=function(id){var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;only([c],true);var nm=c.getAttribute('data-name')||id;scope('단일 · '+nm);back(true);fullBtn(true);currentSingle=id;selCli(id);if(window.bcSend)bcSend({type:'camera-selected',camera_id:String(id)});};
       window.rcBack=function(){if(currentRegion)regionByName(currentRegion);else rcAll();};
       function selCli(id){document.querySelectorAll('.rc-cli').forEach(function(c){c.classList.toggle('sel',c.getAttribute('data-pick-cam')===String(id));});}
+      /* ── 구역/카메라 검색·필터 ── */
+      var rcFmode='all';
+      window.rcSetF=function(b){rcFmode=b.getAttribute('data-f');document.querySelectorAll('.rc-fchip').forEach(function(c){c.classList.toggle('on',c===b);});rcFilter();};
+      window.rcFilter=function(){
+        var el=document.getElementById('rcSearch');var q=(el?el.value:'').trim().toLowerCase();
+        var seen={},shown=0;
+        document.querySelectorAll('.rc-camlist .rc-cli').forEach(function(c){
+          var nm=c.getAttribute('data-name')||'';
+          var ev=c.getAttribute('data-ev')==='1',ana=c.getAttribute('data-ana')==='1';
+          var okT=!q||nm.indexOf(q)>=0;
+          var okF=(rcFmode==='all')||(rcFmode==='ev'&&ev)||(rcFmode==='ana'&&ana);
+          var show=okT&&okF;c.style.display=show?'':'none';
+          if(show){seen[c.getAttribute('data-region')||'']=1;shown++;}
+        });
+        document.querySelectorAll('.rc-camlist .rc-clgrp').forEach(function(g){
+          if(g.classList.contains('rc-clall')){g.style.display='';return;}
+          g.style.display=seen[g.getAttribute('data-region')||'']?'':'none';
+        });
+        var fc=document.getElementById('rcFcount');
+        if(fc)fc.textContent=(q||rcFmode!=='all')?(shown+'대 표시'):'';
+      };
       /* ── 전체화면 + 휠 줌 ── */
       var fs=document.getElementById('rcFs'),fsVid=document.getElementById('rcFsVid'),fsStage=document.getElementById('rcFsStage'),fsBody=document.getElementById('rcFsBody'),fsHls=null,fsCam=null;
       var fz=1,fx=0,fy=0;
@@ -4636,7 +4670,13 @@ __PANEL_QUEUE_JS__
     else:
         split_btn=aux_btn+'<button type="button" class="rc-ctl" onclick="rcSplit()" title="콘솔·지도 창을 분리해 멀티 모니터로 배치">\U0001F5A5 창 분리</button>'
     body=('<div class="rc-wrap' + (' cols2' if view=='video' else '') + '">'
-      +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>' + leg + '<div class="rc-clitems">' + cam_items + '</div></aside>'
+      +   '<aside class="rc-camlist"><div class="rc-clh">구역 · 카메라<span class="rc-n">' + str(len(cctv)) + '대</span></div>'
+      +     '<div class="rc-search"><input id="rcSearch" type="search" placeholder="이름·구역명 검색" oninput="rcFilter()" autocomplete="off">'
+      +       '<div class="rc-fchips"><button type="button" class="rc-fchip on" data-f="all" onclick="rcSetF(this)">전체</button>'
+      +       '<button type="button" class="rc-fchip" data-f="ev" onclick="rcSetF(this)">이상상황</button>'
+      +       '<button type="button" class="rc-fchip" data-f="ana" onclick="rcSetF(this)">AI 분석중</button></div>'
+      +       '<div class="rc-fcount" id="rcFcount"></div></div>'
+      +     leg + '<div class="rc-clitems">' + cam_items + '</div></aside>'
       +   '<section class="rc-stage"><div class="rc-stagehead"><h2 class="rc-h">영상</h2><span class="rc-scope" id="rcScope">구역 선택</span><button type="button" class="rc-back" id="rcBack" onclick="rcBack()" style="display:none">◀ 구역</button><button type="button" class="rc-fullbtn" id="rcFullBtn" onclick="rcFull()">⛶ 전체화면</button><button type="button" class="rc-ctl" onclick="rcAll()">전체 카메라</button>' + split_btn + '</div><div class="rc-wall" id="rcWall">' + grid_cells + '</div></section>'
       +   ('' if view=='video' else '<aside class="rc-right">' + queue_wrap + map_block + '</aside>')
       + '</div>'
