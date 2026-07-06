@@ -44,6 +44,47 @@ ACCIDENT_CONTEXT_LABELS = {'person','car','truck','bus','motorcycle','bicycle'}
 ROAD_LABEL_ALLOWLIST = ANIMAL_LABELS | OBSTACLE_LABELS | ACCIDENT_CONTEXT_LABELS
 FRAME_PROCESS_SEMAPHORE = threading.BoundedSemaphore(int(os.getenv('GPU_FRAME_PROCESS_CONCURRENCY', '1')))
 
+# ── 정지 판정: 이동 중인 차량·사람은 정상 통행이므로 이벤트가 아니다 ──
+# 같은 자리(IoU 기준)에 STOPPED_EVENT_SECONDS 이상 머무는 경우에만 이벤트 대상.
+STOPPED_EVENT_SECONDS = float(os.getenv('STOPPED_EVENT_SECONDS', '10'))
+STATIONARY_TRACKS = {}
+STATIONARY_LOCK = threading.Lock()
+
+
+def _iou(a, b):
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0
+    inter = (ix2 - ix1) * (iy2 - iy1)
+    union = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def stationary_seconds(camera_id, bbox, label):
+    """이 박스가 같은 자리에 몇 초째 있는지. 추적 이력은 카메라별로 관리."""
+    now = time.time()
+    with STATIONARY_LOCK:
+        tracks = STATIONARY_TRACKS.setdefault(str(camera_id), [])
+        best, best_iou = None, 0.0
+        for t in tracks:
+            if t['label'] != label:
+                continue
+            overlap = _iou(t['bbox'], bbox)
+            if overlap > best_iou:
+                best, best_iou = t, overlap
+        if best is not None and best_iou >= 0.45:
+            best['bbox'] = bbox
+            best['last'] = now
+            duration = now - best['first']
+        else:
+            tracks.append({'bbox': bbox, 'label': label, 'first': now, 'last': now})
+            duration = 0.0
+        tracks[:] = [t for t in tracks if now - t['last'] < 20.0][-80:]
+    return duration
+
 
 def _project_event_type(label):
     if label in ANIMAL_LABELS:
@@ -300,7 +341,15 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                         x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
                         event_type = _project_event_type(label)
                         display_label = _project_display_label(label)
-                        detections.append({'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2], 'source': 'yolo'})
+                        det = {'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2], 'source': 'yolo', 'event_eligible': True}
+                        if event_type == 'accident_candidate':
+                            duration = stationary_seconds(camera_id, [x1, y1, x2, y2], label)
+                            det['stationary_seconds'] = round(duration, 1)
+                            if duration >= STOPPED_EVENT_SECONDS:
+                                det['display_label'] = f'정지 {display_label} ({int(duration)}초)'
+                            else:
+                                det['event_eligible'] = False  # 이동 중 → 박스만, 이벤트 아님
+                        detections.append(det)
                 model_status = MODEL_STATUS
             except Exception as exc:
                 model_status = f'analysis_failed:{str(exc)[:120]}'

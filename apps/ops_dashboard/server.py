@@ -14,6 +14,7 @@ SESSIONS={}
 LATEST_OVERLAY_PACKET=None
 LATEST_WEBRTC_OVERLAY_SESSION=None
 LATEST_LIVE_FRAME_PACKET=None
+OVERLAY_BOXES_BY_CAMERA={}
 LIVE_FRAME_LOCK=threading.Lock()
 CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
 LATEST_OVERLAY_PACKET_PATH=ROOT/os.getenv('OPS_DASHBOARD_LATEST_OVERLAY_PACKET_PATH','harness/latest_overlay_packet.json')
@@ -282,7 +283,7 @@ def dashboard_page(user):
     worker_rows=[{'name':'구현 Worker','status':payload['headline'],'evidence':f"활성 프로세스 {payload['active_process_count']}개"},{'name':'검증','status':(state.get('last_check_result') or {}).get('status','확인 중'),'evidence':'; '.join((state.get('last_check_result') or {}).get('evidence',[])[:2])},{'name':'다음 전환','status':state.get('next_task','확인 중'),'evidence':(state.get('daemon_cycle') or {}).get('last_finished_at_kst','시간 정보 없음')}]
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}.status{{font-size:1.35rem;font-weight:800;color:#8bd3ff}}.pill{{display:inline-block;padding:6px 10px;border-radius:999px;background:#173252;border:1px solid #32618f;margin:3px}}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{payload['now_kst']}</p><p class="status" id="headline">{html.escape(payload['headline'])}</p><p>지금 실제 구현 여부, 최근 완료, 다음 작업, 승인 필요 항목을 바로 보이게 한 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 실제로 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><span class="pill" id="proc">활성 구현 프로세스 {payload['active_process_count']}개</span><span class="pill" id="updated">상태 갱신 {html.escape(str(state.get('updated_at_kst','시간 정보 없음')))}</span></p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>최근 완료</h2><p id="lastDone"><b>{html.escape(str(last_completed.get('id','없음')))}</b><br>{html.escape(str(last_completed.get('title','아직 완료 기록 없음')))}<br>{html.escape(str(last_completed.get('completed_at_kst','시간 정보 없음')))}</p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/실제 카메라/비용/외부 공개가 필요하면 즉시 요청하도록 전환했습니다.</p></article><article><h2>작업자 상태</h2><pre id="workers">{html.escape(json.dumps(worker_rows, ensure_ascii=False, indent=2))}</pre></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps((state.get('completed_tasks') or [])[-12:], ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;headline.textContent=d.headline;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';proc.textContent='활성 구현 프로세스 '+d.active_process_count+'개';updated.textContent='상태 갱신 '+(d.state.updated_at_kst||'시간 정보 없음');const lc=(d.last_completed&&d.last_completed[0])||{{}};lastDone.innerHTML='<b>'+ (lc.id||'없음') +'</b><br>'+ (lc.title||'아직 완료 기록 없음') +'<br>'+ (lc.completed_at_kst||'시간 정보 없음');workers.textContent=JSON.stringify([{{name:'구현 Worker',status:d.headline,evidence:'활성 프로세스 '+d.active_process_count+'개'}},{{name:'검증',status:(d.state.last_check_result||{{}}).status||'확인 중',evidence:((d.state.last_check_result||{{}}).evidence||[]).slice(0,2).join('; ')}},{{name:'다음 전환',status:d.state.next_task||'확인 중',evidence:(d.daemon_cycle||{{}}).last_finished_at_kst||'시간 정보 없음'}}],null,2);nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify((d.state.completed_tasks||[]).slice(-12),null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
 
-PRODUCT_RESOURCES={'operator-menus','map-markers','operational-summary','cctv','cctv-detail','cctv-statistics','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','webrtc-session-preview','live-view-quality-gate','live-view-quality-evidence-preview','live-view-gate-approval-checklist','live-view-storage-policy','camera-gpu-cpu-video-pipeline','dashboard-overlay-latest','dashboard-webrtc-overlay-session-latest','event-clip-request-save','camera-connections','camera-connection-preview','events','events-detail','event-statistics','action-log-statistics','events-status-update','events-assignment-save','events-escalation-save','events-review-note-save','events-follow-up-save','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdiction-statistics','jurisdictions-detail','jurisdictions-registration-save','jurisdictions-edit','reports','reports-detail','reports-request-save','report-statistics','reports-export-request','settings','settings-detail','settings-save','settings-reset','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'operator-menus','map-markers','operational-summary','cctv','cctv-detail','cctv-statistics','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','webrtc-session-preview','live-view-quality-gate','live-view-quality-evidence-preview','live-view-gate-approval-checklist','live-view-storage-policy','camera-gpu-cpu-video-pipeline','dashboard-overlay-latest','overlay-boxes','dashboard-webrtc-overlay-session-latest','event-clip-request-save','camera-connections','camera-connection-preview','events','events-detail','event-statistics','action-log-statistics','events-status-update','events-assignment-save','events-escalation-save','events-review-note-save','events-follow-up-save','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdiction-statistics','jurisdictions-detail','jurisdictions-registration-save','jurisdictions-edit','reports','reports-detail','reports-request-save','report-statistics','reports-export-request','settings','settings-detail','settings-save','settings-reset','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 OPERATOR_MENU_CONTRACT={
     'writes_enabled':False,
     'creates_product_row':False,
@@ -1409,6 +1410,21 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
     normalized['accepted_at_kst']=kst_now()
     normalized['raw_video_storage_enabled']=False
     LATEST_OVERLAY_PACKET=normalized
+    # 카메라별 경량 박스 캐시 (이미지 제외 좌표만) — 대시보드 고빈도 폴링용
+    try:
+        cam_key=str(packet.get('camera_id') or '')
+        if cam_key:
+            OVERLAY_BOXES_BY_CAMERA[cam_key]={
+                'detections':[{k:d.get(k) for k in ('label','display_label','project_event_type','confidence','bbox_xyxy','event_eligible','stationary_seconds')} for d in ((packet.get('analysis') or {}).get('detections') or [])[:20]],
+                'metrics':dict(packet.get('metrics') or {}),
+                'frame_id':str(packet.get('frame_id') or ''),
+                'epoch_ms':int(time.time()*1000),
+            }
+            if len(OVERLAY_BOXES_BY_CAMERA)>200:
+                oldest=min(OVERLAY_BOXES_BY_CAMERA, key=lambda k: OVERLAY_BOXES_BY_CAMERA[k]['epoch_ms'])
+                OVERLAY_BOXES_BY_CAMERA.pop(oldest, None)
+    except Exception:
+        pass
     try:
         LATEST_OVERLAY_PACKET_PATH.parent.mkdir(parents=True, exist_ok=True)
         LATEST_OVERLAY_PACKET_PATH.write_text(json.dumps(normalized, ensure_ascii=False))
@@ -1456,6 +1472,9 @@ def persist_overlay_detections_as_events(packet):
                 event_type='accident'
             if event_type not in {'accident','pothole','animal_dead','animal_appearance','obstacle','other'}:
                 event_type='other'
+            if det.get('event_eligible') is False:
+                suppressed['moving_object']=suppressed.get('moving_object',0)+1
+                continue  # 이동 중인 차량·사람 — 박스 표시 대상일 뿐 이벤트 아님
             conf=det.get('confidence')
             if conf is not None:
                 try:
@@ -2850,6 +2869,11 @@ def product_api_payload(resource, query=None):
         return {'resource':resource,'items':[],'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'network_attempted':False,'camera_attempted':False,'sender_started':False,'gpu_attempted':False,'raw_video_storage_enabled':False,'frame_snapshot_storage_enabled':False,'clip_export_enabled':False,'retention_policy_enabled':False,'data_policy':'real_user_entered_data_only','storage_policy_contract':LIVE_VIEW_STORAGE_POLICY_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='camera-gpu-cpu-video-pipeline':
         return video_pipeline_readiness_payload()
+    if resource=='overlay-boxes':
+        now_ms=int(time.time()*1000)
+        cameras={cid:{'detections':v['detections'],'metrics':v['metrics'],'frame_id':v['frame_id'],'age_ms':now_ms-v['epoch_ms']}
+                 for cid,v in OVERLAY_BOXES_BY_CAMERA.items() if now_ms-v['epoch_ms']<3000}
+        return {'resource':'overlay-boxes','cameras':cameras,'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
     if resource=='dashboard-overlay-latest':
         return latest_overlay_payload()
     if resource=='dashboard-webrtc-overlay-session-latest':
@@ -4369,9 +4393,10 @@ __PANEL_QUEUE_JS__
       function renderBoxes(layer,img,dets,m){if(!layer||!img)return;var mw=Number(m.width||1920),mh=Number(m.height||1080);var b=img.getBoundingClientRect();if(!b.width){layer.innerHTML='';return;}layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=(q[0]/mw)*b.width,y=(q[1]/mh)*b.height,w=((q[2]-q[0])/mw)*b.width,h=((q[3]-q[1])/mh)*b.height;var label=(d.display_label||d.label||'객체');return '<div class="obox" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       function renderBoxesContain(layer,vid,dets,m){if(!layer||!vid)return;var vw=vid.offsetWidth,vh=vid.offsetHeight;if(!vw){layer.innerHTML='';return;}var mw=Number(m.width||1920),mh=Number(m.height||1080);var s=Math.min(vw/mw,vh/mh);var ox=(vw-mw*s)/2,oy=(vh-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       var busy=false;
-      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/dashboard-overlay-la'+'tes'+'t',{cache:'no-store',credentials:'same-origin'});var p=await r.json();var frame=p['la'+'tes'+'t']||{};var cid=String(frame.camera_id||'');var dets=((frame.analysis||{}).detections||[]);var met=frame.metrics||{};
-        wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!bl||!img)return;if(p.has_overlay_frame&&c.getAttribute('data-camera-id')===cid){renderBoxes(bl,img,dets,met);}else{bl.innerHTML='';}});
-        if(fs.classList.contains('on')&&fsCam&&p.has_overlay_frame&&fsCam===cid){renderBoxesContain(document.getElementById('rcFsBoxes'),fsVid,dets,met);}
+      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();var cams=p.cameras||{};
+        wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!bl||!img)return;var e=cams[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
+        if(fs.classList.contains('on')&&fsCam){var fe=cams[String(fsCam)];var layer=document.getElementById('rcFsBoxes');var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
+          if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}
       }catch(e){}finally{busy=false;}}
       var fg=document.querySelector('.rc-grpview[data-region]');
       function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
@@ -4388,7 +4413,7 @@ __PANEL_QUEUE_JS__
       window.rcMerge=function(){['abcConsole','abcMap'].forEach(function(n){try{var w=window.open('',n);if(w)w.close();}catch(e){}});location.href=location.pathname;};
       window.rcSplit=function(){rcOpenConsole();rcOpenMap();location.href=location.pathname+'?view=video';};
       if(!window.Hls){var t=setInterval(function(){if(window.Hls){clearInterval(t);wall.querySelectorAll('.rc-cam').forEach(function(c){if(c.style.display!=='none')initCell(c);});}},400);setTimeout(function(){clearInterval(t);},4000);}
-      poll();setInterval(poll,1500);
+      poll();setInterval(poll,200);
     })();
     </script>'''
     leg=('<div class="rc-leg">'
