@@ -3114,6 +3114,84 @@ def operator_get(record_id):
         conn.close()
 
 
+# ── ITS 오픈API 스트림 URL 자동 갱신 ──
+# ITS(cctvsec.ktict.co.kr) URL은 호출마다 회전하는 서명 토큰이라 저장분이 TTL 후 만료된다.
+# 주기적으로 재조회해 source='its_openapi' 카메라의 hls_url을 최신화한다. (세종 정적 URL은 대상 아님)
+ITS_REFRESH_BBOX={'minX':127.05,'maxX':127.42,'minY':36.41,'maxY':36.73}
+ITS_REFRESH_INTERVAL_SEC=int(os.getenv('ITS_REFRESH_INTERVAL_SEC','1800'))  # 30분 (토큰 TTL보다 짧게)
+
+def _fetch_its_stream_map():
+    """ITS OpenAPI에서 세종 bbox CCTV의 {이름: 최신 hls_url} 반환."""
+    key=(os.getenv('ITS_API_KEY') or '').strip()
+    if not key:
+        return {}, 'ITS_API_KEY_missing'
+    import ssl as _ssl
+    ctx=_ssl.create_default_context(); ctx.check_hostname=False; ctx.verify_mode=_ssl.CERT_NONE
+    out={}
+    for road_type in ('its','ex'):
+        params={'apiKey':key,'type':road_type,'cctvType':'1',
+                'minX':ITS_REFRESH_BBOX['minX'],'maxX':ITS_REFRESH_BBOX['maxX'],
+                'minY':ITS_REFRESH_BBOX['minY'],'maxY':ITS_REFRESH_BBOX['maxY'],'getType':'json'}
+        url='https://openapi.its.go.kr:9443/cctvInfo?'+urllib.parse.urlencode(params)
+        try:
+            with urllib.request.urlopen(url, timeout=20, context=ctx) as res:
+                payload=json.loads(res.read().decode('utf-8'))
+        except Exception:
+            continue
+        data=((payload.get('response') or {}).get('data')) or []
+        if isinstance(data, dict): data=[data]
+        for row in data:
+            name=str(row.get('cctvname') or '').strip()
+            u=str(row.get('cctvurl') or '').strip()
+            if name and u:
+                out[name]=u
+    return out, ('ok' if out else 'empty')
+
+def refresh_its_stream_urls():
+    """저장된 ITS 카메라의 hls_url을 최신 토큰 URL로 교체. (반환: 통계)"""
+    stream_map, status=_fetch_its_stream_map()
+    if not stream_map:
+        return {'updated':0,'status':status}
+    conn=operator_db_conn()
+    updated=0
+    try:
+        rows=conn.execute("SELECT id,title,data_json FROM operator_records WHERE kind='cctv'").fetchall()
+        now=kst_now()
+        for r in rows:
+            try: d=json.loads(r['data_json'] or '{}')
+            except Exception: continue
+            if str(d.get('source') or '')!='its_openapi':
+                continue
+            new_url=stream_map.get(str(r['title'] or '').strip())
+            if new_url and new_url!=str(d.get('hls_url') or ''):
+                d['hls_url']=new_url
+                d['stream_url_refreshed_at_kst']=now
+                conn.execute("UPDATE operator_records SET data_json=?, updated_at_kst=? WHERE id=?",
+                             (json.dumps(d, ensure_ascii=False), now, r['id']))
+                updated+=1
+        conn.commit()
+    finally:
+        conn.close()
+    return {'updated':updated,'status':status,'source_streams':len(stream_map)}
+
+def _its_refresh_loop():
+    while True:
+        try:
+            res=refresh_its_stream_urls()
+            if res.get('updated') or res.get('status')!='ok':
+                print(f"{kst_now()} ITS stream URL refresh: {res}", flush=True)
+        except Exception as exc:
+            print(f"{kst_now()} ITS refresh error: {str(exc)[:200]}", flush=True)
+        time.sleep(max(300, ITS_REFRESH_INTERVAL_SEC))
+
+def start_its_refresh_thread():
+    if (os.getenv('ITS_API_KEY') or '').strip():
+        threading.Thread(target=_its_refresh_loop, daemon=True).start()
+        print(f"{kst_now()} ITS stream URL auto-refresh enabled (every {ITS_REFRESH_INTERVAL_SEC}s)", flush=True)
+    else:
+        print(f"{kst_now()} ITS refresh disabled (ITS_API_KEY not set)", flush=True)
+
+
 def normalize_cctv_status_for_product_db(status):
     return 'active' if status in ('active','streaming','normal') else 'offline' if status in ('offline','disconnected') else 'inactive' if status=='inactive' else 'pending_review'
 
@@ -5384,6 +5462,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(302); self.send_header('Set-Cookie',f'ops_session={token}; Path=/; HttpOnly; SameSite=Lax'); self.send_header('Location','/operator/dashboard'); self.end_headers()
 if __name__=='__main__':
     load_local_env_for_server()
+    start_its_refresh_thread()   # ITS 토큰 URL 주기 갱신(만료 방지) — 즉시 1회 후 주기 반복
     ap=argparse.ArgumentParser(); ap.add_argument('--host',default='127.0.0.1'); ap.add_argument('--port',type=int,default=8000); args=ap.parse_args()
     print(f'{kst_now()} serving http://{args.host}:{args.port} root={ROOT}')
     ThreadingHTTPServer((args.host,args.port),Handler).serve_forever()
