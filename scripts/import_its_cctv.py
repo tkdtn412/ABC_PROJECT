@@ -117,26 +117,36 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description='ITS 세종 도로 CCTV 가져오기 (dry-run 기본)')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--limit', type=int, default=0, help='등록 수 제한 (0=전부)')
+    parser.add_argument('--dump', default='', help='ITS 조회 결과를 파일로 저장만 (IP 제한 우회: 허용된 망에서 실행)')
+    parser.add_argument('--input', default='', help='--dump 파일에서 읽기 (ITS 직접 조회 생략)')
     args = parser.parse_args(argv)
 
-    api_key = (os.getenv('ITS_API_KEY') or '').strip()
-    if not api_key:
-        print('ITS_API_KEY 없음 — .env.local에 추가 필요')
-        return 1
+    fetched = []
+    if args.input:
+        fetched = json.load(open(args.input, encoding='utf-8'))
+        print('입력 파일 사용: {}대'.format(len(fetched)))
+    else:
+        api_key = (os.getenv('ITS_API_KEY') or '').strip()
+        if not api_key:
+            print('ITS_API_KEY 없음 — .env.local에 추가 필요')
+            return 1
+        for road_type in ('its', 'ex'):
+            try:
+                rows = fetch_its(api_key, road_type)
+                print('ITS 조회 [{}]: {}대'.format(road_type, len(rows)))
+                fetched.extend(rows)
+            except Exception as exc:
+                print('ITS 조회 실패 [{}]: {}'.format(road_type, str(exc)[:200]))
+    if args.dump:
+        json.dump(fetched, open(args.dump, 'w', encoding='utf-8'), ensure_ascii=False)
+        print('저장: {} ({}대) — 서버로 옮겨 --input 으로 사용'.format(args.dump, len(fetched)))
+        return 0
+
     server = load_server_module()
     rest_key = (os.getenv('KAKAO_REST_API_KEY') or '').strip()
     if not rest_key:
         print('KAKAO_REST_API_KEY 없음 (행정구역 확정에 필요)')
         return 1
-
-    fetched = []
-    for road_type in ('its', 'ex'):
-        try:
-            rows = fetch_its(api_key, road_type)
-            print('ITS 조회 [{}]: {}대'.format(road_type, len(rows)))
-            fetched.extend(rows)
-        except Exception as exc:
-            print('ITS 조회 실패 [{}]: {}'.format(road_type, str(exc)[:200]))
 
     # API 결과 내부 중복(같은 좌표) 정리
     unique = []
