@@ -358,13 +358,28 @@ def _road_obstacle_candidates(frame):
     return detections
 
 
+def _event_color(event_type):
+    # BGR — 사고 빨강 / 정상 차량 초록 / 동물 주황 / 장애물 노랑
+    if event_type in ('accident', 'accident_candidate'):
+        return (60, 53, 224)
+    if event_type == 'vehicle':
+        return (110, 196, 49)
+    if event_type in ('animal_appearance', 'animal_dead'):
+        return (26, 140, 255)
+    return (58, 177, 245)
+
+
 def _draw_detection(frame, detection):
     x1, y1, x2, y2 = [int(v) for v in detection.get('bbox_xyxy', [0, 0, 0, 0])]
     event_type = detection.get('project_event_type') or _project_event_type(str(detection.get('label', '')))
-    color = (0, 80, 255) if event_type == 'accident_candidate' else ((0, 0, 255) if event_type == 'animal_appearance' else (0, 180, 255))
-    cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
+    color = _event_color(event_type)
+    thick = 3 if event_type in ('accident', 'accident_candidate') else 2
+    cv2.rectangle(frame, (x1, y1), (x2, y2), color, thick)
     text = f"{detection.get('display_label') or detection.get('label')} {float(detection.get('confidence', 0)):.2f}"
-    cv2.putText(frame, text, (x1, max(24, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.75, color, 2, cv2.LINE_AA)
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+    ly = max(th + 4, y1 - 4)
+    cv2.rectangle(frame, (x1, ly - th - 4), (x1 + tw + 6, ly + 2), color, -1)
+    cv2.putText(frame, text, (x1 + 3, ly - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (20, 20, 20), 1, cv2.LINE_AA)
 
 
 def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=None, draw_overlay=True):
@@ -442,14 +457,11 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                 model_status = f'{model_status};heuristic_obstacle_candidates'
         analysis_only = {'detections': detections, 'model_status': model_status, 'overlay_generated': False}
         if not draw_overlay:
-            # HLS 소스: 브라우저가 영상 위에 좌표만 그리므로 오버레이 JPEG 불필요.
-            # 무거운 base64 프레임 전송을 없애 GPU→CPU 처리량을 11fps→30fps로 회복.
+            # (센더 debug 등 특수 경로에서만) 오버레이 미생성
             return '', analysis_only
+        # 번인(burn-in): 분석·박스를 프레임에 직접 새겨 재송출 → 영상·박스 동일 프레임(싱크 0)
         for detection in detections:
             _draw_detection(frame, detection)
-        label = f"ABC ROAD {camera_id} {frame_id} GPU:{gpu_node_id} detections:{len(detections)}"
-        cv2.rectangle(frame, (12, 12), (min(frame.shape[1] - 1, 980), 58), (0, 0, 0), -1)
-        cv2.putText(frame, label, (22, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (57, 181, 255), 2, cv2.LINE_AA)
         max_width = int(os.getenv('OVERLAY_MAX_WIDTH', '960'))
         if max_width > 0 and frame.shape[1] > max_width:
             scale = max_width / float(frame.shape[1])
@@ -490,8 +502,8 @@ def build_overlay_packet(frame_packet, gpu_node_id):
     jpeg_base64 = str(frame_packet.get('jpeg_base64') or '')
     metrics = dict(frame_packet.get('metrics') or {})
     frame_nd = frame_packet.pop('_frame', None)
-    draw_overlay = source_node_id != 'gpu-hls-pull'  # 센더(웹캠)만 MJPEG용 오버레이 이미지 유지
-    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=frame_nd, draw_overlay=draw_overlay)
+    # 번인 재송출: HLS·센더 모두 박스 새긴 오버레이 프레임 전송(대시보드가 이 영상을 그대로 표시)
+    overlay_jpeg_base64, analysis = _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=frame_nd, draw_overlay=True)
     return {
         'camera_id': camera_id,
         'frame_id': frame_id,

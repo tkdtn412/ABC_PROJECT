@@ -15,6 +15,7 @@ LATEST_OVERLAY_PACKET=None
 LATEST_WEBRTC_OVERLAY_SESSION=None
 LATEST_LIVE_FRAME_PACKET=None
 OVERLAY_BOXES_BY_CAMERA={}
+OVERLAY_FRAME_BY_CAMERA={}   # 카메라별 최신 번인 오버레이 프레임(bytes) — 휘발, 재송출용
 LIVE_FRAME_LOCK=threading.Lock()
 CAMERA_SENDER_TELEMETRY_PATH=ROOT/os.getenv('OPS_DASHBOARD_CAMERA_SENDER_TELEMETRY_PATH','harness/camera_sender_telemetry.json')
 LATEST_OVERLAY_PACKET_PATH=ROOT/os.getenv('OPS_DASHBOARD_LATEST_OVERLAY_PACKET_PATH','harness/latest_overlay_packet.json')
@@ -1427,6 +1428,18 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
             if len(OVERLAY_BOXES_BY_CAMERA)>200:
                 oldest=min(OVERLAY_BOXES_BY_CAMERA, key=lambda k: OVERLAY_BOXES_BY_CAMERA[k]['epoch_ms'])
                 OVERLAY_BOXES_BY_CAMERA.pop(oldest, None)
+            # 카메라별 번인 오버레이 프레임(bytes) 저장 — 재송출(MJPEG)용, 최신 1장만 휘발
+            enc=str(packet.get('overlay_jpeg_base64') or '')
+            if enc:
+                try:
+                    fb=base64.b64decode(enc, validate=False)
+                except Exception:
+                    fb=b''
+                if fb:
+                    OVERLAY_FRAME_BY_CAMERA[cam_key]={'data':fb,'frame_id':str(packet.get('frame_id') or ''),'epoch_ms':int(time.time()*1000)}
+                    if len(OVERLAY_FRAME_BY_CAMERA)>60:
+                        old=min(OVERLAY_FRAME_BY_CAMERA, key=lambda k: OVERLAY_FRAME_BY_CAMERA[k]['epoch_ms'])
+                        OVERLAY_FRAME_BY_CAMERA.pop(old, None)
     except Exception:
         pass
     try:
@@ -1517,12 +1530,28 @@ def target_frame_policy():
 
 
 
+ANALYZING_FRESH_MS=int(os.getenv('ANALYZING_FRESH_MS','6000'))
+
+
+def analyzing_camera_ids():
+    """최근 오버레이 프레임이 도착한 카메라 = GPU 번인 분석 대상."""
+    now_ms=int(time.time()*1000)
+    return {cid for cid,v in OVERLAY_FRAME_BY_CAMERA.items() if now_ms-v.get('epoch_ms',0) < ANALYZING_FRESH_MS}
+
+
 def latest_overlay_frame_for_stream(camera_id=''):
     payload=latest_overlay_payload()
+    cam_key=str(camera_id or '')
+    now_ms=int(time.time()*1000)
+    # 카메라별 번인 프레임 우선 (재송출용)
+    entry=OVERLAY_FRAME_BY_CAMERA.get(cam_key) if cam_key else None
+    if entry and entry.get('data') and now_ms-entry.get('epoch_ms',0) < ANALYZING_FRESH_MS:
+        return entry['data'], payload
+    # 폴백: 단일 최신 패킷 (카메라 미지정/센더 경로)
     frame=payload.get('latest') or {}
     if not payload.get('has_overlay_frame') or not isinstance(frame, dict):
         return None, payload
-    if camera_id and str(frame.get('camera_id') or '') != str(camera_id):
+    if cam_key and str(frame.get('camera_id') or '') != cam_key:
         return None, payload
     encoded=str(frame.get('overlay_jpeg_base64') or '')
     if not encoded:
@@ -4195,12 +4224,16 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
         cam_items=''.join(parts)
     else:
         cam_items='<div class="rc-empty-s">등록된 CCTV가 없습니다.<br><small>CCTV 관리에서 실제 주소로 등록하세요.</small></div>'
+    analyzing=analyzing_camera_ids()   # GPU 번인 분석 대상 → 원본 HLS 대신 오버레이 MJPEG 재생
     cells=[]
     for it in cctv:
         cid=_camid(it) or ''; hasev='1' if (cid in open_cams) else '0'; region=_region(it); hls=(it.get('hls_url') or '')
-        media=('<video class="rc-vid" muted playsinline></video>' if hls else '<img class="rc-stream" alt="">')
-        cells.append('<div class="rc-cam" data-camera-id="{cid}" data-region="{reg}" data-has-event="{hv}" data-hls="{hls}" data-name="{name}">{media}<div class="rc-boxes"></div><div class="rc-ph">영상 대기</div><span class="rc-live"><i></i>LIVE</span>{badge}<button type="button" class="rc-fsbtn" title="전체화면" data-fs="{cid}">⛶</button><div class="rc-lab"><i class="rc-d {cls}"></i>{name}<span class="rc-fps"></span></div></div>'.format(
-            cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), hv=hasev, hls=html.escape(hls, quote=True), media=media, cls=_cls(it.get('status')), name=html.escape(it.get('title','CCTV')),
+        is_ana='1' if cid in analyzing else '0'
+        hls_eff='' if is_ana=='1' else hls   # 분석 대상은 data-hls 비움 → initCell이 MJPEG(번인) 경로 사용
+        media=('<video class="rc-vid" muted playsinline></video>' if hls_eff else '<img class="rc-stream" alt="">')
+        cells.append('<div class="rc-cam" data-camera-id="{cid}" data-region="{reg}" data-has-event="{hv}" data-hls="{hls}" data-analyzing="{ana}" data-name="{name}">{media}<div class="rc-boxes"></div><div class="rc-ph">영상 대기</div><span class="rc-live"><i></i>LIVE</span>{aibadge}{badge}<button type="button" class="rc-fsbtn" title="전체화면" data-fs="{cid}">⛶</button><div class="rc-lab"><i class="rc-d {cls}"></i>{name}<span class="rc-fps"></span></div></div>'.format(
+            cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), hv=hasev, hls=html.escape(hls_eff, quote=True), ana=is_ana, media=media, cls=_cls(it.get('status')), name=html.escape(it.get('title','CCTV')),
+            aibadge=('<span class="rc-aibadge">AI 분석</span>' if is_ana=='1' else ''),
             badge=('<span class="rc-cambadge">이벤트</span>' if hasev=='1' else '')))
     if not cells:
         cells.append('<div class="rc-cam rc-cam-empty"><span>＋ 등록된 CCTV가 없습니다<br><small>CCTV 관리에서 실제 주소로 등록하면 여기에 영상이 표시됩니다</small></span></div>')
@@ -4251,6 +4284,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     .rc-live{position:absolute;top:8px;left:8px;display:flex;align-items:center;gap:5px;font-size:10px;font-weight:800;color:#fff;background:rgba(0,0,0,.45);padding:3px 7px;border-radius:6px;z-index:2}
     .rc-live i{width:7px;height:7px;border-radius:50%;background:#e0353c}
     .rc-cambadge{position:absolute;top:8px;right:38px;z-index:2;font-size:9.5px;font-weight:800;color:#fff;background:#e0353c;border-radius:5px;padding:2px 6px}
+    .rc-aibadge{position:absolute;top:8px;left:56px;z-index:2;font-size:9.5px;font-weight:800;color:#062a16;background:#31c46e;border-radius:5px;padding:2px 6px}
     .rc-fsbtn{position:absolute;top:6px;right:6px;z-index:3;width:26px;height:26px;border:0;border-radius:7px;background:rgba(0,0,0,.5);color:#fff;font-size:13px;cursor:pointer;display:none;align-items:center;justify-content:center}
     .rc-cam:hover .rc-fsbtn{display:flex}
     .rc-fsbtn:hover{background:#1f6feb}
@@ -4362,7 +4396,11 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
           c._mjt=setInterval(function(){if(c.style.display==='none')return;img.src=mjpgUrl(cid);},110000);return;}
         if(!v||c._hls||v.dataset.native)return;
         if(v.canPlayType('application/vnd.apple.mpegurl')){v.dataset.native='1';v.src=url;v.addEventListener('loadeddata',function(){ready(c);});v.play().catch(function(){});return;}
-        if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:6,liveSyncDurationCount:2,manifestLoadingTimeOut:12000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});h.on(Hls.Events.ERROR,function(e,d){if(d&&d.fatal){var ph=c.querySelector('.rc-ph');if(ph){ph.style.display='flex';ph.textContent='영상 로드 실패';}}});v.play().catch(function(){});c._hls=h;}}
+        if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:6,liveSyncDurationCount:2,manifestLoadingTimeOut:12000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});
+          h.on(Hls.Events.ERROR,function(e,d){if(!d||!d.fatal)return;
+            try{if(d.type==='networkError'){h.startLoad();return;}if(d.type==='mediaError'){h.recoverMediaError();return;}}catch(x){}
+            try{h.destroy();}catch(x){}c._hls=null;setTimeout(function(){if(c.style.display!=='none')initCell(c);},2500);  // 치명 오류 시 재생성(멈춤·새로고침 문제 방지)
+          });v.play().catch(function(){});c._hls=h;}}
       function destroyCell(c){var v=c.querySelector('.rc-vid');var ph=c.querySelector('.rc-ph');if(c._hls){try{c._hls.destroy();}catch(e){}c._hls=null;}if(c._mjt){clearInterval(c._mjt);c._mjt=null;}var img=c.querySelector('.rc-stream');if(img){img.onload=null;img.removeAttribute('src');}if(v){v.removeAttribute('src');try{v.load();}catch(e){}v.dataset.native='';}if(ph){ph.style.display='flex';ph.textContent='영상 대기';}}
       function fit(n){var cols=(n<=1)?1:Math.min(5,Math.ceil(Math.sqrt(n)));var rows=Math.max(1,Math.ceil(n/cols));wall.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))';wall.style.gridTemplateRows='repeat('+rows+',minmax(0,1fr))';wall.classList.add('fit');}
       function only(cells,doPlay){var s=new Set(cells);wall.querySelectorAll('.rc-cam').forEach(function(c){if(s.has(c)){c.style.display='';}else{c.style.display='none';destroyCell(c);}});fit(cells.length);if(doPlay)cells.forEach(initCell);}
@@ -4409,9 +4447,13 @@ __PANEL_QUEUE_JS__
       function renderBoxesContain(layer,vid,dets,m){if(!layer||!vid)return;var vw=vid.offsetWidth,vh=vid.offsetHeight;if(!vw){layer.innerHTML='';return;}var mw=Number(m.width||1920),mh=Number(m.height||1080);var s=Math.min(vw/mw,vh/mh);var ox=(vw-mw*s)/2,oy=(vh-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
       var busy=false;
       async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();var cams=p.cameras||{};
-        wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!bl||!img)return;var e=cams[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
-        if(fs.classList.contains('on')&&fsCam){var fe=cams[String(fsCam)];var layer=document.getElementById('rcFsBoxes');var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
-          if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}
+        wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){if(c.style.display==='none')return;var bl=c.querySelector('.rc-boxes');if(!bl)return;
+          if(c.getAttribute('data-analyzing')==='1'){bl.innerHTML='';return;}  // 번인 영상엔 좌표 오버레이 중복 금지
+          var img=c.querySelector('.rc-vid')||c.querySelector('.rc-stream');if(!img)return;var e=cams[c.getAttribute('data-camera-id')];if(e){renderBoxes(bl,img,e.detections||[],e.metrics||{});}else{bl.innerHTML='';}});
+        if(fs.classList.contains('on')&&fsCam){var fc=wall.querySelector('.rc-cam[data-camera-id="'+esc(fsCam)+'"]');var fsAna=fc&&fc.getAttribute('data-analyzing')==='1';var layer=document.getElementById('rcFsBoxes');
+          if(fsAna){if(layer)layer.innerHTML='';}
+          else{var fe=cams[String(fsCam)];var media=(fsVid&&fsVid.style.display!=='none')?fsVid:document.getElementById('rcFsImg');
+            if(fe&&media){renderBoxesContain(layer,media,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}}
       }catch(e){}finally{busy=false;}}
       var fg=document.querySelector('.rc-grpview[data-region]');
       function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
