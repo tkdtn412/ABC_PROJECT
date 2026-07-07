@@ -38,10 +38,37 @@ MODEL_STATUS = 'not_loaded_until_gpu_open'
 # wild animal appearance/carcass, and other road-inside hazards. Generic COCO
 # labels are mapped conservatively to those operator event types; pothole/carcass
 # need a custom model to be detected directly.
+# ── COCO(현재 모델) 라벨 그룹 ──
 ANIMAL_LABELS = {'bird','cat','dog','horse','sheep','cow','elephant','bear','zebra','giraffe'}
 OBSTACLE_LABELS = {'backpack','umbrella','handbag','tie','suitcase','frisbee','skis','snowboard','sports ball','kite','baseball bat','baseball glove','skateboard','surfboard','tennis racket','bottle','wine glass','cup','fork','knife','spoon','bowl','chair','couch','potted plant','bed','dining table'}
-ACCIDENT_CONTEXT_LABELS = {'person','car','truck','bus','motorcycle','bicycle'}
-ROAD_LABEL_ALLOWLIST = ANIMAL_LABELS | OBSTACLE_LABELS | ACCIDENT_CONTEXT_LABELS
+VEHICLE_LABELS = {'car','truck','bus','motorcycle','bicycle'}
+PEDESTRIAN_LABELS = {'person'}   # 사람은 '차량'이 아니라 '보행자'로 분리(정지-사고 로직에서도 제외)
+# ── 커스텀 학습 대상 라벨 (현재 COCO 모델은 미출력. 학습된 모델 로드 시 코드 수정 없이 자동 반영되도록 미리 taxonomy에 포함) ──
+CUSTOM_LABEL_EVENT = {
+    'pothole':'pothole','road_damage':'road_damage','crack':'road_damage','road_crack':'road_damage',
+    'debris':'obstacle','road_debris':'obstacle','fallen_object':'obstacle','tire':'obstacle','cargo':'obstacle','pallet':'obstacle','rock':'obstacle',
+    'traffic_cone':'construction','cone':'construction','construction':'construction','road_work':'construction',
+    'water_deer':'animal_appearance','roe_deer':'animal_appearance','deer':'animal_appearance','wild_boar':'animal_appearance','boar':'animal_appearance','raccoon_dog':'animal_appearance','wild_animal':'animal_appearance',
+    'roadkill':'animal_dead','carcass':'animal_dead','dead_animal':'animal_dead',
+    'damaged_vehicle':'accident','accident_vehicle':'accident','crashed_vehicle':'accident','crash':'accident','collision':'accident','overturned_vehicle':'accident','rollover':'accident',
+}
+# 라벨 → 프로젝트 이벤트 유형 통합 매핑(단일 소스)
+LABEL_EVENT_MAP = {}
+LABEL_EVENT_MAP.update({l:'pedestrian' for l in PEDESTRIAN_LABELS})
+LABEL_EVENT_MAP.update({l:'vehicle' for l in VEHICLE_LABELS})
+LABEL_EVENT_MAP.update({l:'animal_appearance' for l in ANIMAL_LABELS})
+LABEL_EVENT_MAP.update({l:'obstacle' for l in OBSTACLE_LABELS})
+LABEL_EVENT_MAP.update(CUSTOM_LABEL_EVENT)
+ACCIDENT_CONTEXT_LABELS = VEHICLE_LABELS | PEDESTRIAN_LABELS   # 하위호환용 이름 유지
+# 허용 라벨: COCO 매핑분 + 커스텀 라벨 전부(그 외 COCO 잡객체는 필터). 커스텀 모델 라벨이 걸러지지 않도록 포함.
+ROAD_LABEL_ALLOWLIST = set(LABEL_EVENT_MAP)
+# 이벤트 유형 → 한글 표시
+_EVENT_KO = {
+    'pedestrian':'보행자','vehicle':'차량','accident':'사고 의심',
+    'animal_appearance':'야생동물','animal_dead':'로드킬(사체)',
+    'pothole':'포트홀','road_damage':'도로 파손',
+    'obstacle':'장애물 의심','construction':'공사/라바콘','other':'기타 이상객체',
+}
 FRAME_PROCESS_SEMAPHORE = threading.BoundedSemaphore(int(os.getenv('GPU_FRAME_PROCESS_CONCURRENCY', '1')))
 
 # ── 정지 판정: 이동 중인 차량·사람은 정상 통행이므로 이벤트가 아니다 ──
@@ -161,18 +188,11 @@ def stationary_seconds(camera_id, bbox, label):
 
 
 def _project_event_type(label):
-    if label in ANIMAL_LABELS:
-        return 'animal_appearance'
-    if label in OBSTACLE_LABELS:
-        return 'obstacle'
-    if label in ACCIDENT_CONTEXT_LABELS:
-        return 'vehicle'
-    return 'other'
+    return LABEL_EVENT_MAP.get(str(label), 'other')
 
 
 def _project_display_label(label):
-    mapping={'animal_appearance':'야생동물','obstacle':'장애물 의심','vehicle':'차량','accident':'사고 의심','accident_candidate':'사고 의심','other':'기타 이상객체'}
-    return mapping.get(_project_event_type(label),'기타 이상객체')
+    return _EVENT_KO.get(_project_event_type(label), '기타 이상객체')
 
 
 HLS_STATS = {}
@@ -371,13 +391,19 @@ def _road_obstacle_candidates(frame):
 
 
 def _event_color(event_type):
-    # BGR — 사고 빨강 / 정상 차량 초록 / 동물 주황 / 장애물 노랑
+    # BGR — 사고 빨강 / 차량 초록 / 보행자 파랑 / 동물·로드킬 주황 / 노면결함 보라 / 공사 주황 / 장애물·기타 노랑
     if event_type in ('accident', 'accident_candidate'):
         return (60, 53, 224)
     if event_type == 'vehicle':
         return (110, 196, 49)
+    if event_type == 'pedestrian':
+        return (232, 158, 42)
     if event_type in ('animal_appearance', 'animal_dead'):
         return (26, 140, 255)
+    if event_type in ('pothole', 'road_damage'):
+        return (200, 60, 180)
+    if event_type == 'construction':
+        return (0, 140, 255)
     return (58, 177, 245)
 
 
@@ -456,7 +482,9 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                                 det['display_label'] = '차량'
                                 det['event_eligible'] = False
                         else:
-                            # 장애물·동물: 관제구역 내 + 근거리에서 충분한 신뢰도일 때만 이벤트
+                            # 비차량(보행자·동물·장애물·노면결함·공사): 관제구역 내 + 근거리일 때만 이벤트.
+                            # 표시는 항상(참고용), 이벤트 발생만 게이트. ※포트홀/도로파손은 커스텀 모델 통합 시
+                            #   정적·소형 특성에 맞게 near_field 게이트 재검토 필요(현 COCO 모델은 미출력).
                             if not in_roi or not big_enough:
                                 det['event_eligible'] = False
                         detections.append(det)

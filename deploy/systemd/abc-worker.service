@@ -1,0 +1,10 @@
+[Unit]
+Description=ABC GPU Worker
+After=network.target abc-dashboard.service
+[Service]
+User=ubuntu
+ExecStart=/home/ubuntu/ABC_ROAD_CCTV_PROJECT_ver_0.4/run_worker.sh
+Restart=always
+RestartSec=8
+[Install]
+WantedBy=multi-user.target

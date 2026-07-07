@@ -47,3 +47,6 @@ __pycache__/
 node_modules/
 dist/
 build/
+
+# 생성 산출물(PPTX 등 바이너리)
+outputs/

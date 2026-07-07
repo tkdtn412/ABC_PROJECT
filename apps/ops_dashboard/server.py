@@ -2,7 +2,7 @@
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import argparse, base64, datetime, hashlib, html, http.client, json, os, queue, secrets, sqlite3, subprocess, threading, time, uuid, urllib.request, urllib.parse, urllib.error
+import argparse, base64, collections, datetime, hashlib, html, http.client, json, os, queue, secrets, sqlite3, subprocess, threading, time, uuid, urllib.request, urllib.parse, urllib.error
 ROOT=Path(__file__).resolve().parents[2]
 DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_DB_PATH','data/auth.db')
 PRODUCT_DB_PATH=ROOT/os.getenv('OPS_DASHBOARD_PRODUCT_DB_PATH','data/product.db')
@@ -16,6 +16,8 @@ LATEST_WEBRTC_OVERLAY_SESSION=None
 LATEST_LIVE_FRAME_PACKET=None
 OVERLAY_BOXES_BY_CAMERA={}
 OVERLAY_FRAME_BY_CAMERA={}   # 카메라별 최신 번인 오버레이 프레임(bytes) — 휘발, 재송출용
+OVERLAY_PLAYOUT={}   # HLS 버스트 평활용 카메라별 재생버퍼(jitter buffer): cam -> {'frames':deque,'counter':int}
+OVERLAY_SOURCE={}    # cam -> source_node_id ('gpu-hls-pull'이면 재생버퍼로 서빙)
 # 영상은 GPU 팟이 직접 서빙: 설정 시 분석 카메라 셀이 이 베이스의 /stream/overlay.mjpg 를 재생(빈값이면 로컬 재송출)
 GPU_STREAM_BASE_URL=(os.getenv('GPU_STREAM_BASE_URL','') or '').rstrip('/')
 _GPU_STREAM_RUNTIME=['']   # 팟이 런타임에 등록(cloudflared URL 등) — env보다 우선
@@ -1453,6 +1455,16 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
                     if len(OVERLAY_FRAME_BY_CAMERA)>60:
                         old=min(OVERLAY_FRAME_BY_CAMERA, key=lambda k: OVERLAY_FRAME_BY_CAMERA[k]['epoch_ms'])
                         OVERLAY_FRAME_BY_CAMERA.pop(old, None)
+                    # HLS(gpu-hls-pull) 소스는 세그먼트 버스트로 도착 → 재생버퍼에 순서대로 적재(서빙에서 일정속도로 뽑음)
+                    _src=str(packet.get('source_node_id') or '')
+                    OVERLAY_SOURCE[cam_key]=_src
+                    if _src=='gpu-hls-pull':
+                        _po=OVERLAY_PLAYOUT.setdefault(cam_key,{'frames':collections.deque(maxlen=240),'counter':0})
+                        # 프레임 시퀀스(frame_id='hls-<cam>-<seq>')로 정렬 → forward-workers>1 재정렬에도 순서 보존
+                        _fid=str(packet.get('frame_id') or '')
+                        try: _idx=int(_fid.rsplit('-',1)[-1])
+                        except Exception: _po['counter']+=1; _idx=_po['counter']
+                        _po['frames'].append({'idx':_idx,'data':fb})
     except Exception:
         pass
     now_s=time.time()
@@ -4340,7 +4352,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     for it in cctv:
         cid=_camid(it) or ''; hasev='1' if (cid in open_cams) else '0'; region=_region(it); hls=(it.get('hls_url') or '')
         is_ana='1' if cid in analyzing else '0'
-        hls_eff=hls   # 좌표 오버레이 모드: 분석 카메라도 소스 HLS 직접재생(부드러움) + 박스는 캔버스로 얹음
+        hls_eff=('' if is_ana=='1' else hls)   # 분석 카메라=번인 MJPEG(동일출처, 재생버퍼로 부드럽게)·비분석=소스 HLS 직접재생
         media=('<video class="rc-vid" muted playsinline></video>' if hls_eff else '<img class="rc-stream" alt="">')
         cells.append('<div class="rc-cam" data-camera-id="{cid}" data-region="{reg}" data-has-event="{hv}" data-hls="{hls}" data-analyzing="{ana}" data-name="{name}">{media}<div class="rc-boxes"></div><div class="rc-ph">영상 대기</div><span class="rc-live"><i></i>LIVE</span>{aibadge}{badge}<button type="button" class="rc-fsbtn" title="전체화면" data-fs="{cid}">⛶</button><div class="rc-lab"><i class="rc-d {cls}"></i>{name}<span class="rc-fps"></span></div></div>'.format(
             cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), hv=hasev, hls=html.escape(hls_eff, quote=True), ana=is_ana, media=media, cls=_cls(it.get('status')), name=html.escape(it.get('title','CCTV')),
@@ -5056,13 +5068,34 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         idle_deadline=time.time()+float(os.getenv('OPS_DASHBOARD_STREAM_MAX_SECONDS','120'))
         sequence=0
+        # HLS 재생버퍼(jitter buffer): 버스트로 쌓인 프레임을 일정 fps로 뽑아 끊김 제거
+        play_idx=[None]
+        pbuf=int(os.getenv('OVERLAY_PLAYOUT_PREBUFFER','45'))   # 프레임(≈지연): 15fps면 45=3초
+        pfps=max(1.0,float(os.getenv('OVERLAY_PLAYOUT_FPS','15')))
         while time.time()<idle_deadline:
-            data, frame=latest_live_frame_for_stream(camera_id)
-            source='live'
-            if not data:
-                data,payload=latest_overlay_frame_for_stream(camera_id)
-                frame=(payload.get('latest') or {}) if isinstance(payload, dict) else {}
-                source='overlay'
+            data=None; frame={}; source='live'; step=interval
+            po=OVERLAY_PLAYOUT.get(camera_id)
+            if po and OVERLAY_SOURCE.get(camera_id)=='gpu-hls-pull' and len(po['frames'])>0:
+                frames=sorted(po['frames'], key=lambda f:f['idx'])   # forward 재정렬 대비 시퀀스 정렬
+                first=frames[0]['idx']; last=frames[-1]['idx']
+                if play_idx[0] is None or play_idx[0]<first:
+                    play_idx[0]=max(first, last-pbuf)          # 프리버퍼만큼 뒤에서 시작
+                if last-play_idx[0]>pbuf*3:                     # 지연 과다 → 따라잡기(작은 점프)
+                    play_idx[0]=last-pbuf
+                fr=None
+                for f in frames:
+                    if f['idx']>=play_idx[0]: fr=f; break
+                if fr is None: fr=frames[-1]                    # 언더런: 마지막 프레임 유지
+                data=fr['data']; frame={'frame_id':'playout-%d'%fr['idx']}; source='playout'
+                play_idx[0]=fr['idx']+1
+                step=1.0/pfps
+            if data is None:
+                data, frame=latest_live_frame_for_stream(camera_id)
+                source='live'
+                if not data:
+                    data,payload=latest_overlay_frame_for_stream(camera_id)
+                    frame=(payload.get('latest') or {}) if isinstance(payload, dict) else {}
+                    source='overlay'
             if data:
                 frame_id=str((frame or {}).get('frame_id') or '')
                 sequence+=1
@@ -5071,7 +5104,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(header); self.wfile.write(data); self.wfile.write(b'\r\n'); self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError):
                     return
-            time.sleep(interval)
+            time.sleep(step)
         try:
             self.wfile.write(f'--{boundary}--\r\n'.encode('ascii')); self.wfile.flush()
         except Exception:

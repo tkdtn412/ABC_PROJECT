@@ -1,0 +1,6 @@
+# 도로 CCTV 정체 단계 분류 데모 - 의존성
+# PyCharm: Settings > Project > Python Interpreter > + 로 설치하거나
+#          터미널에서:  pip install -r requirements.txt
+opencv-python>=4.8.0      # 영상 입력(VideoCapture, HLS 포함) + optical flow + 오버레이
+numpy>=1.24.0             # 배열 연산
+ultralytics>=8.1.0        # YOLOv8 차량 검출 (CNN). 첫 실행 시 yolov8n.pt 자동 다운로드

@@ -35,6 +35,14 @@ _최종 갱신: 2026-07-07 (웹캠 실시간 분석 안정화 + AWS 서울 올�
 - テスト1 레코드 정상: `camera_id=101`, `hls_url=빈값` → MJPEG 셀 렌더.
 - 서비스 2개(abc-dashboard, abc-worker) 모두 `enabled` → 인스턴스 부팅 시 자동 기동, `Restart=always`.
 
+## 최신 변경 (2026-07-07 추가) ✅
+- **HLS 분석 카메라 추가**: 조치원역 로타리(`camera_id=1`, 1920×1080 세종HLS)를 분석대상에 추가(`run_worker.sh --hls-source '1=...'`). 웹캠(101)과 **2대 동시 AI 분석**.
+- **HLS 번인 무끊김 — 재생버퍼(jitter buffer) 구현**: HLS는 세그먼트 버스트로 도착해 "최신 1장" 서빙 시 81% freeze. `server.py`에 `OVERLAY_PLAYOUT`(카메라별 deque) + `stream_dashboard_overlay`가 `OVERLAY_PLAYOUT_FPS`(기본15)로 균일 서빙 → **15fps 완전 균일·freeze 0 검증**. 순서보장 위해 프레임 시퀀스 정렬 + 워커 `--forward-workers 3`. 지연 +약3초(`OVERLAY_PLAYOUT_PREBUFFER=45`).
+  - 렌더 분기(`server.py hls_eff`): **분석 카메라=번인 MJPEG 동일출처**(`''`), 비분석=소스 HLS 직접재생(`hls`). 웹캠은 hls_url 없어 자동 MJPEG(연속 push라 재생버퍼 없이 저지연).
+- **분류/매핑 코드 재검토·수정**(`abc_gpu_overlay_worker.py`):
+  - **person을 '차량'에서 분리** → `'pedestrian'`('보행자'). 정지→사고 휴리스틱에서도 제외(사람을 차량/사고로 오인하던 버그 수정).
+  - 이벤트 매핑을 `LABEL_EVENT_MAP` 단일 소스로 통합. **커스텀 학습 대상(포트홀·도로파손·야생동물·로드킬·낙하물·사고차량·라바콘)을 taxonomy·표시·색상·allowlist에 미리 포함** → 커스텀 모델 로드 시 코드 수정 없이 자동 반영. (현 COCO 모델은 미출력, "배관"만 선반영)
+
 ## 재시작 절차 (RESTART) — `deploy/RESTART_RUNBOOK.md` 참조
 고정 IP + 서비스 auto-start라 마찰 최소:
 1. 인스턴스 시작(AWS 콘솔 또는 `aws ec2 start-instances --instance-ids i-07a20115df81f6298 --region ap-northeast-2`). EIP는 그대로 붙어 있음 → IP `3.34.219.65` 불변.
@@ -59,8 +67,8 @@ python abc_camera_sender.py `
 
 ## 알려진 이슈 / 남은 일
 1. **ITS URL 영구 갱신 불가(서버 IP 차단)**: openapi.its.go.kr가 AWS 서버 IP를 타임아웃 차단, residential IP(노트북)는 통과. ITS 카메라 쓰려면 노트북에서 받아 서버로 push 필요. (현재 분석은 웹캠만이라 미영향)
-2. ROI 미설정 카메라의 정지차 시각 오탐 여지(이벤트는 게이트로 억제됨).
-3. 커스텀 모델(포트홀·로드킬·고라니) 미학습 → 해당 객체 미감지.
+2. **주행차로 ROI 미설정**(조치원역 등): `ANALYSIS_ROI` 없으면 `in_roi=True`라 갓길 주차차까지 '사고 의심'으로 오탐. → 카메라별 주행차로 폴리곤 지정 필요(재학습 불필요, 설정 이슈). `ANALYSIS_ROI` env로 적용.
+3. 커스텀 모델(포트홀·도로파손·야생동물·낙하물·사고차량) 미학습 → 실제 탐지 불가(taxonomy엔 선반영됨). 학습 방법론·데이터·비용은 별도 계획서 논의(조인트 학습으로 기존 차량탐지 망각 방지 + 도메인 파인튜닝).
 4. 이벤트 테이블에 테스트 이벤트 7건 존재(운영 전 정리 대상).
 5. **비용**: 인스턴스 실행 중 g4dn.2xlarge 과금(~$0.9/h). **정지 중엔 EBS(150GB gp3)~$12/월 + EIP ~$3.6/월만** 과금. 미사용 시 stop.
 
