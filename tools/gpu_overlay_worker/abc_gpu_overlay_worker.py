@@ -77,6 +77,14 @@ STOPPED_EVENT_SECONDS = float(os.getenv('STOPPED_EVENT_SECONDS', '10'))
 STATIONARY_TRACKS = {}
 STATIONARY_LOCK = threading.Lock()
 
+# ── 이벤트 지속(persistence) 요건: 단발성 오탐 차단 ──
+# 이벤트 후보(비차량: 동물·장애물·노면결함 등)는 같은 객체가 EVENT_MIN_PERSIST_SECONDS 이상 +
+# EVENT_MIN_PERSIST_HITS 프레임 이상 '연속 감지'될 때만 이벤트로 인정. 표시(박스)는 항상.
+EVENT_MIN_PERSIST_SECONDS = float(os.getenv('EVENT_MIN_PERSIST_SECONDS', '2.0'))
+EVENT_MIN_PERSIST_HITS = int(os.getenv('EVENT_MIN_PERSIST_HITS', '3'))
+EVENT_TRACKS = {}
+EVENT_TRACK_LOCK = threading.Lock()
+
 # 팟이 영상을 브라우저로 직접 서빙: 카메라별 최신 번인 프레임(bytes) 보관 → /stream/overlay.mjpg
 LATEST_OVERLAY_BY_CAMERA = {}
 _OVERLAY_FRAME_LOCK = threading.Lock()
@@ -185,6 +193,40 @@ def stationary_seconds(camera_id, bbox, label):
             duration = 0.0
         tracks[:] = [t for t in tracks if now - t['last'] < 20.0][-80:]
     return duration, track
+
+
+def detection_persistence(camera_id, bbox, label):
+    """이벤트 후보의 '연속 감지 지속시간'과 누적 히트. 단발성 오탐 차단용.
+
+    프레임 간 IoU 또는 근접(중심 이동 ≤ 대각선*0.6)으로 같은 객체를 이어보고,
+    최초 관측 이후 경과초와 누적 프레임수를 반환. 이동 객체도 이어지도록 IoU를
+    느슨하게(≥0.3) 본다. stationary_seconds와 달리 '움직여도 계속 보이면' 누적된다.
+    """
+    now = time.time()
+    cx, cy = _center(bbox)
+    diag = max(20.0, ((bbox[2] - bbox[0]) ** 2 + (bbox[3] - bbox[1]) ** 2) ** 0.5)
+    with EVENT_TRACK_LOCK:
+        tracks = EVENT_TRACKS.setdefault(str(camera_id), [])
+        best, best_score = None, -1.0
+        for t in tracks:
+            if t['label'] != label:
+                continue
+            overlap = _iou(t['bbox'], bbox)
+            tcx, tcy = _center(t['bbox'])
+            move = ((cx - tcx) ** 2 + (cy - tcy) ** 2) ** 0.5
+            if (overlap >= 0.3 or move <= diag * 0.6) and overlap > best_score:
+                best, best_score = t, overlap
+        if best is not None:
+            best['bbox'] = bbox
+            best['last'] = now
+            best['hits'] = best.get('hits', 1) + 1
+            track = best
+        else:
+            track = {'bbox': bbox, 'label': label, 'first': now, 'last': now, 'hits': 1}
+            tracks.append(track)
+        # 5초 이상 안 보이면 트랙 종료(연속성 끊김) — 재등장 시 새 트랙으로 다시 지속 누적
+        tracks[:] = [t for t in tracks if now - t['last'] < 5.0][-120:]
+        return now - track['first'], track['hits']
 
 
 def _project_event_type(label):
@@ -465,28 +507,38 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                         det['in_analysis_roi'] = in_roi
                         det['near_field'] = big_enough
                         if event_type == 'vehicle':
-                            duration, track = stationary_seconds(camera_id, [x1, y1, x2, y2], label)
-                            det['stationary_seconds'] = round(duration, 1)
-                            stopped = duration >= STOPPED_EVENT_SECONDS and big_enough and in_roi
-                            if stopped:
-                                # 본선에서 장시간 정지 = 사고/고장으로 도로 위 장애요소가 된 차량
-                                det['project_event_type'] = 'accident'
-                                det['display_label'] = f'사고 의심 (정지 {int(duration)}초)'
-                                if track.get('event_fired'):
-                                    det['event_eligible'] = False    # 같은 사고 차량 이벤트 1회만
-                                else:
-                                    track['event_fired'] = True
-                                    det['event_eligible'] = True
-                            else:
-                                # 정상 통행(이동/일시정지/갓길)은 '차량'으로만 표시, 이벤트 아님
-                                det['display_label'] = '차량'
-                                det['event_eligible'] = False
+                            # 차량은 '차량'으로만 표시, 이벤트 아님(기본).
+                            det['display_label'] = '차량'
+                            det['event_eligible'] = False
+                            # 정지차량→'사고 의심' 휴리스틱은 단순정차·갓길주차 오탐이 커서 기본 비활성(일단 제거).
+                            # 코드는 보존 — 향후 커스텀 모델의 실제 파손/사고차량(taxonomy의 'accident')으로 대체.
+                            # 재활성: ACCIDENT_HEURISTIC_ENABLED=1 (+ 카메라별 주행차로 ANALYSIS_ROI 지정 권장).
+                            if os.getenv('ACCIDENT_HEURISTIC_ENABLED', '0') == '1':
+                                duration, track = stationary_seconds(camera_id, [x1, y1, x2, y2], label)
+                                det['stationary_seconds'] = round(duration, 1)
+                                stopped = duration >= STOPPED_EVENT_SECONDS and big_enough and in_roi
+                                if stopped:
+                                    det['project_event_type'] = 'accident'
+                                    det['display_label'] = f'사고 의심 (정지 {int(duration)}초)'
+                                    if track.get('event_fired'):
+                                        det['event_eligible'] = False    # 같은 사고 차량 이벤트 1회만
+                                    else:
+                                        track['event_fired'] = True
+                                        det['event_eligible'] = True
                         else:
-                            # 비차량(보행자·동물·장애물·노면결함·공사): 관제구역 내 + 근거리일 때만 이벤트.
-                            # 표시는 항상(참고용), 이벤트 발생만 게이트. ※포트홀/도로파손은 커스텀 모델 통합 시
-                            #   정적·소형 특성에 맞게 near_field 게이트 재검토 필요(현 COCO 모델은 미출력).
+                            # 비차량(보행자·동물·장애물·노면결함·공사): 관제구역 내 + 근거리 + '연속 감지 지속' 시에만 이벤트.
+                            # 표시(박스)는 항상. ※포트홀/도로파손은 커스텀 모델 통합 시 정적·소형 특성에 맞게
+                            #   near_field 게이트 재검토 필요(현 COCO 모델은 미출력).
                             if not in_roi or not big_enough:
                                 det['event_eligible'] = False
+                            else:
+                                # 지속 요건: 같은 객체가 EVENT_MIN_PERSIST_SECONDS + EVENT_MIN_PERSIST_HITS 이상
+                                # 연속 감지돼야 이벤트(단발 오탐 차단). 미달이면 표시만 하고 이벤트는 아님.
+                                persist_secs, persist_hits = detection_persistence(camera_id, [x1, y1, x2, y2], label)
+                                det['persist_seconds'] = round(persist_secs, 1)
+                                det['persist_hits'] = persist_hits
+                                if persist_secs < EVENT_MIN_PERSIST_SECONDS or persist_hits < EVENT_MIN_PERSIST_HITS:
+                                    det['event_eligible'] = False
                         detections.append(det)
                 model_status = MODEL_STATUS
             except Exception as exc:
@@ -630,7 +682,21 @@ def hls_pull_loop(camera_id, hls_url, fps_target, gpu_node_id, forwarder):
             time.sleep(5)
             continue
         print(f'hls[{camera_id}]: stream opened, target {fps_target}fps', flush=True)
+        # 로컬 파일/비라이브 소스(테스트 영상 등)는 최대속도로 읽혀 몇 배속 재생 + GPU 과점유가 됨.
+        # → 원본 fps로 읽기를 페이싱해 실시간 재생. HLS/RTSP 라이브는 기존대로(버스트 수신).
+        _is_live = str(hls_url).lower().startswith(('http://', 'https://', 'rtsp://', 'rtmp://'))
+        try:
+            _native_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        except Exception:
+            _native_fps = 0.0
+        _pace = (1.0 / _native_fps) if ((not _is_live) and _native_fps > 0) else 0.0
+        _last_read = 0.0
         while True:
+            if _pace > 0:
+                _dt = time.time() - _last_read
+                if _dt < _pace:
+                    time.sleep(_pace - _dt)
+                _last_read = time.time()
             ok, frame = cap.read()
             if not ok:
                 break
