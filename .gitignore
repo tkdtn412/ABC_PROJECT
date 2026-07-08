@@ -5,6 +5,7 @@
 *.pem
 *.key
 id_rsa*
+.secrets/
 
 # Runtime state / local DB
 harness/state.json
@@ -20,6 +21,7 @@ data/*.db
 data/*.db.bak.*
 data/*.sqlite
 data/initial_login.txt
+data/event_frames/
 runtime/
 logs/
 

@@ -69,6 +69,31 @@ _EVENT_KO = {
     'pothole':'포트홀','road_damage':'도로 파손',
     'obstacle':'장애물 의심','construction':'공사/라바콘','other':'기타 이상객체',
 }
+# ── YOLO-World 프롬프트 → (표준 라벨, 한국어 그룹). 넓게 탐지 · 대분류 표시 ──
+WORLD_MAP = {
+    # 야생동물 (여러 종 → 하나)
+    'wild animal': ('wild_animal', '야생동물'),
+    'deer': ('wild_animal', '야생동물'),
+    'wild boar': ('wild_animal', '야생동물'),
+    'dog': ('wild_animal', '야생동물'),
+    'cat': ('wild_animal', '야생동물'),
+    'bird': ('wild_animal', '야생동물'),
+    # 사고차량 (여러 표현 → 하나)
+    'crashed car': ('damaged_vehicle', '사고차량'),
+    'overturned car': ('damaged_vehicle', '사고차량'),
+    'damaged car': ('damaged_vehicle', '사고차량'),
+    'car accident': ('damaged_vehicle', '사고차량'),
+    # 낙하물 (여러 물건 → 하나)
+    'debris on road': ('debris', '낙하물'),
+    'tire on road': ('debris', '낙하물'),
+    'cardboard box on road': ('debris', '낙하물'),
+    'fallen object on road': ('debris', '낙하물'),
+    'trash on road': ('debris', '낙하물'),
+    # 포트홀
+    'pothole': ('pothole', '포트홀'),
+    'road damage': ('road_damage', '포트홀'),
+    'hole in road': ('pothole', '포트홀'),
+}
 FRAME_PROCESS_SEMAPHORE = threading.BoundedSemaphore(int(os.getenv('GPU_FRAME_PROCESS_CONCURRENCY', '1')))
 
 # ── 정지 판정: 이동 중인 차량·사람은 정상 통행이므로 이벤트가 아니다 ──
@@ -350,6 +375,9 @@ def _load_model():
     model_path = os.getenv('YOLO_MODEL_PATH', 'yolo11n.pt')
     try:
         MODEL = YOLO(model_path)
+        _wc = os.getenv('YOLO_WORLD_CLASSES', '').strip()
+        if _wc:
+            MODEL.set_classes([c.strip() for c in _wc.split(',') if c.strip()])
         MODEL_STATUS = 'loaded'
     except Exception as exc:
         MODEL_STATUS = f'load_failed:{str(exc)[:120]}'
@@ -492,12 +520,19 @@ def _analyze_and_overlay(jpeg_base64, camera_id, frame_id, gpu_node_id, frame=No
                     for box in boxes:
                         cls_id = int(box.cls[0].item())
                         label = str(names.get(cls_id, cls_id))
+                        _world = bool(os.getenv('YOLO_WORLD_CLASSES', '').strip())
+                        _ko = None
+                        if _world:
+                            _canon, _ko = WORLD_MAP.get(label, (None, None))
+                            if _canon is None:
+                                continue
+                            label = _canon
                         if label not in ROAD_LABEL_ALLOWLIST:
                             continue
                         conf = float(box.conf[0].item())
                         x1, y1, x2, y2 = [int(v) for v in box.xyxy[0].tolist()]
                         event_type = _project_event_type(label)
-                        display_label = _project_display_label(label)
+                        display_label = _ko if _ko else _project_display_label(label)
                         det = {'label': label, 'display_label': display_label, 'project_event_type': event_type, 'confidence': round(conf, 3), 'bbox_xyxy': [x1, y1, x2, y2], 'source': 'yolo', 'event_eligible': True}
                         # ROI·크기 게이트는 모든 유형 공통 (관제구역 밖·원거리 오인 제외)
                         fh, fw = frame.shape[:2]

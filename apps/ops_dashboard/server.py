@@ -1485,6 +1485,31 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
         event_result={'created_count':0,'reason':'throttled'}
     return {'accepted':True,'errors':[],'writes_product_db':bool(event_result.get('created_count')),'raw_video_storage_enabled':False,'latest':normalized,'event_persistence':event_result,'updated_at_kst':normalized['accepted_at_kst']}
 
+def _vlm_enrich_event_async(event_id, event_type, frame_bytes, camera_label=''):
+    """이벤트 확정 프레임을 VLM(Gemini)로 분석 → 결과를 이벤트 data_json에 첨부(비동기). 실패는 무시."""
+    def _run():
+        try:
+            import vlm_enrich
+            if not vlm_enrich.enabled():
+                return
+            res = vlm_enrich.analyze_event_frame(event_type, frame_bytes, camera_label or '')
+            if not res:
+                return
+            c = operator_db_conn()
+            try:
+                row = c.execute("SELECT data_json FROM operator_records WHERE id=?", (event_id,)).fetchone()
+                if row:
+                    d = json.loads(row['data_json'] or '{}')
+                    d['vlm'] = res
+                    c.execute("UPDATE operator_records SET data_json=?, updated_at_kst=? WHERE id=?", (json.dumps(d, ensure_ascii=False), kst_now(), event_id))
+                    c.commit()
+            finally:
+                c.close()
+        except Exception:
+            pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def persist_overlay_detections_as_events(packet):
     analysis=packet.get('analysis') or {}
     detections=analysis.get('detections') or []
@@ -1543,6 +1568,17 @@ def persist_overlay_detections_as_events(packet):
             data={'title':title,'event_type':event_type,'source_model_label':label,'display_label':display_label,'event_status':'open','camera_id':camera_id,'frame_id':frame_id,'confidence':conf,'bbox_xyxy':det.get('bbox_xyxy'),'metrics':metrics,'gpu_node_id':packet.get('gpu_node_id'),'raw_video_storage_enabled':False}
             conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (event_id,'event',title,'open',cam_lat,cam_lng,cam_addr,json.dumps(data,ensure_ascii=False),now,now))
             created.append(event_id)
+            # 이벤트 스틸 1장 저장 + VLM 지능화(비동기). 실패해도 이벤트엔 영향 없음.
+            try:
+                _ent = OVERLAY_FRAME_BY_CAMERA.get(camera_id) if camera_id else None
+                if _ent and _ent.get('data'):
+                    import event_frames as _ef
+                    if _ef.save(event_id, _ent['data']):
+                        data['event_frame_saved'] = True
+                        conn.execute('UPDATE operator_records SET data_json=? WHERE id=?', (json.dumps(data, ensure_ascii=False), event_id))
+                    _vlm_enrich_event_async(event_id, event_type, _ent['data'], (cam.get('title') if cam else camera_id))
+            except Exception:
+                pass
             supabase_payloads.append(road_event_payload_from_record(event_id, data, occurred_at_kst=now, lat=cam_lat, lng=cam_lng))
         conn.commit(); conn.close()
         supabase_sync=sync_road_events_to_product_db(supabase_payloads)
@@ -3505,7 +3541,9 @@ def event_summary_for_panel(event):
         'event_type_label':EVENT_TYPE_LABELS.get(etype,etype),
         'event_status':str(event.get('event_status') or event.get('status') or 'open'),
         'confidence':event.get('confidence'),'source':str(event.get('source') or ('manual_operator' if event.get('operator_id') else 'ai_detection')),
-        'created_at_kst':event.get('created_at_kst',''),'updated_at_kst':event.get('updated_at_kst','')}
+        'created_at_kst':event.get('created_at_kst',''),'updated_at_kst':event.get('updated_at_kst',''),
+        'image_url':(('/api/event-image?id=' + str(event.get('id'))) if event.get('event_frame_saved') else None),
+        'vlm':event.get('vlm')}
 
 
 def operator_camera_panel_payload(camera_id):
@@ -4207,6 +4245,8 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
             +'<p class="fsp-meta">접수 <b>'+hEsc(ev.created_at_kst)+'</b><br>'
             +(ev.confidence?('AI 신뢰도 <b>'+hEsc(Number(ev.confidence).toFixed(2))+'</b> · '):'')
             +(ev.source==='manual_operator'?'수동 접수':'AI 감지')+' · 카메라 <b>'+hEsc(cam.title)+'</b></p></div>';
+          if(ev.image_url){ html+='<div class="fsp-sec"><p class="fsp-eyebrow">캡처</p><img src="'+ev.image_url+'" alt="event" style="width:100%;border-radius:8px;display:block"></div>'; }
+          if(ev.vlm){ var v=ev.vlm; if(!v._error&&!v._skipped){ html+='<div class="fsp-sec"><p class="fsp-eyebrow">AI 상세 분석</p><p class="fsp-meta">'+(v['객체']?('<b>'+hEsc(v['객체'])+'</b>'):'')+(v['상태']?(' · '+hEsc(v['상태'])):'')+(v['심각도']?(' · 심각도 <b>'+hEsc(v['심각도'])+'</b>'):'')+'<br>'+(v['상황']?hEsc(v['상황']):'')+'</p>'+(v['추천대응']?('<p class="fsp-meta" style="margin-top:6px">💡 <b>추천대응</b> '+hEsc(v['추천대응'])+'</p>'):'')+'</div>'; } }
           if((p.recommendations||[]).length){
             html+='<div class="fsp-sec"><p class="fsp-eyebrow">추천 관할 · 연락처</p><div class="fsp-juri">'
               +p.recommendations.map(function(j){return '<div class="fsp-jrow'+(j.recommended?' rec':'')+'"><span><span class="fsp-jname">'+hEsc(j.name)+'</span><br><span class="fsp-jsub">'+hEsc(j.type_label)+' · '+hEsc(j.phone_ref)+(j.contact_label?(' ('+hEsc(j.contact_label)+')'):'')+'</span></span>'+(j.recommended?'<span class="fsp-jtag">추천</span>':'')+'</div>';}).join('')
@@ -5174,6 +5214,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/api/operator/event-queue'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(operator_event_queue_payload()); return
+        if self.path.startswith('/api/event-image'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            _q={k:(v[0] if v else '') for k,v in parse_qs(urlparse(self.path).query).items()}
+            import event_frames as _ef
+            _b=_ef.read(_q.get('id',''))
+            if not _b: self.send_json({'error':'not found'},404); return
+            self.send_response(200)
+            self.send_header('Content-Type','image/jpeg')
+            self.send_header('Content-Length',str(len(_b)))
+            self.send_header('Cache-Control','private, max-age=3600')
+            self.end_headers()
+            self.wfile.write(_b); return
         if self.path.startswith('/api/operator/'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)
