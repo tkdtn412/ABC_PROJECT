@@ -1,8 +1,9 @@
 # ABC ROAD CCTV PROJECT ver 0.4
 
 대시보드 : http://3.34.219.65:8001/operator/dashboard
-operator01
-Abc!QV2bRi9XiI0W
+
+- operator01
+- Abc!QV2bRi9XiI0W
 
 충청 지역 기반 CCTV 관제 시스템 ver 0.4 기준 저장소입니다.
 
