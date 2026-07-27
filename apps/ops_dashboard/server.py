@@ -20,9 +20,13 @@ OVERLAY_PLAYOUT={}   # HLS 버스트 평활용 카메라별 재생버퍼(jitter 
 OVERLAY_SOURCE={}    # cam -> source_node_id ('gpu-hls-pull'이면 재생버퍼로 서빙)
 # 영상은 GPU 팟이 직접 서빙: 설정 시 분석 카메라 셀이 이 베이스의 /stream/overlay.mjpg 를 재생(빈값이면 로컬 재송출)
 GPU_STREAM_BASE_URL=(os.getenv('GPU_STREAM_BASE_URL','') or '').rstrip('/')
+GPU_STREAM_PROXY_BASE_URL=(os.getenv('GPU_STREAM_PROXY_BASE_URL','') or os.getenv('GPU_PROXY_BASE_URL','') or 'http://127.0.0.1:8775').rstrip('/')
 _GPU_STREAM_RUNTIME=['']   # 팟이 런타임에 등록(cloudflared URL 등) — env보다 우선
 def current_gpu_stream_base():
-    return (_GPU_STREAM_RUNTIME[0] or GPU_STREAM_BASE_URL)
+    env_base=(os.getenv('GPU_STREAM_BASE_URL','') or '').rstrip('/')
+    return (_GPU_STREAM_RUNTIME[0] or env_base or GPU_STREAM_BASE_URL).rstrip('/')
+def current_gpu_stream_proxy_base():
+    return (os.getenv('GPU_STREAM_PROXY_BASE_URL','') or GPU_STREAM_PROXY_BASE_URL).rstrip('/')
 # 30fps 수신 핫패스 경량화: 이벤트 판정·디스크쓰기는 스로틀(위험은 수초 지속 → 매 프레임 불필요)
 _LAST_EVENT_CHECK_BY_CAMERA={}
 _EVENT_CHECK_MIN_INTERVAL=float(os.getenv('EVENT_CHECK_MIN_INTERVAL','0.7'))
@@ -35,6 +39,13 @@ NODE_AGENT_COMMANDS_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_COMMANDS_PATH'
 NODE_AGENT_HEARTBEAT_PATH=ROOT/os.getenv('OPS_DASHBOARD_NODE_AGENT_HEARTBEAT_PATH','harness/node_agent_heartbeat.json')
 WEBRTC_SIGNALING_PATH=ROOT/os.getenv('OPS_DASHBOARD_WEBRTC_SIGNALING_PATH','harness/webrtc_signaling_messages.json')
 NODE_AGENT_ALLOWED_COMMANDS={'start_sender','stop_sender','restart_sender','status_check','set_gpu_ingest_url','check_sender_update','download_sender_update','apply_sender_update','rollback_sender'}
+AUTO_LOGIN_FALSE_VALUES={'0','false','no','off','disabled'}
+PICO_ALERT_QUEUE=queue.Queue(maxsize=100)
+PICO_ALERT_STATE={'worker_started':False,'sent':0,'dropped':0,'last_error':'','last_payload':None,'last_sent_at_kst':'','last_kind':''}
+PICO_ALERT_DEDUP={}
+PICO_WIFI_ALERTS=collections.deque(maxlen=500)
+PICO_WIFI_STATE={'queued':0,'delivered':0,'dropped':0,'last_error':'','last_payload':None,'last_queued_at_kst':'','last_delivered_at_kst':'','last_poll_at_kst':'','last_node_id':''}
+PHONE_CAMERA_STATE={'sent':0,'failed':0,'last_frame_id':'','last_camera_id':'phone-trash-camera','last_status':'idle','last_error':'','last_forward_base':'','last_result':None,'last_sent_at_kst':'','last_width':0,'last_height':0}
 
 def load_local_env_for_server():
     env_path=ROOT/'.env.local'
@@ -76,6 +87,340 @@ def verify_user(employee_id,password):
     else:
         digest=hashlib.sha256((row['salt']+password).encode()).hexdigest()
     return dict(row) if secrets.compare_digest(digest,row['password_hash']) else None
+
+def active_user_by_employee_id(employee_id):
+    employee_id=str(employee_id or '').strip()
+    if not employee_id or not DB_PATH.exists():
+        return None
+    try:
+        conn=sqlite3.connect(DB_PATH); conn.row_factory=sqlite3.Row
+        row=conn.execute('SELECT * FROM employee_accounts WHERE employee_id=? AND is_active=1',(employee_id,)).fetchone()
+        conn.close()
+        if not row:
+            return None
+        return {
+            'employee_id':row['employee_id'],
+            'role':row['role'],
+            'display_name':row['display_name'],
+        }
+    except Exception:
+        return None
+
+def is_loopback_address(address):
+    text=str(address or '').strip().lower()
+    return text in {'localhost','::1'} or text.startswith('127.')
+
+def auto_login_user_for_request(remote_address=''):
+    mode=str(os.getenv('OPS_DASHBOARD_AUTO_LOGIN','local') or '').strip().lower()
+    if mode in AUTO_LOGIN_FALSE_VALUES:
+        return None
+    if mode in {'local','localhost','loopback','1','true','yes','on'} and not is_loopback_address(remote_address):
+        return None
+    employee_id=(os.getenv('OPS_DASHBOARD_AUTO_LOGIN_EMPLOYEE_ID') or 'operator01').strip()
+    user=active_user_by_employee_id(employee_id)
+    if user:
+        user=dict(user)
+        user.setdefault('login_at_kst', kst_now())
+        user['auto_login']=True
+        return user
+    role=(os.getenv('OPS_DASHBOARD_AUTO_LOGIN_ROLE') or 'supervisor').strip()
+    if role not in AUTH_POLICY_CONTRACT['roles']:
+        role='supervisor'
+    return {
+        'employee_id':employee_id or 'local-auto',
+        'role':role,
+        'display_name':os.getenv('OPS_DASHBOARD_AUTO_LOGIN_DISPLAY_NAME','Local Auto Operator'),
+        'login_at_kst':kst_now(),
+        'auto_login':True,
+    }
+
+def _env_bool(name, default=False):
+    raw=os.getenv(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() not in AUTO_LOGIN_FALSE_VALUES
+
+def _env_csv(name, default):
+    raw=os.getenv(name)
+    text=raw if raw is not None else default
+    return [x.strip().lower() for x in str(text or '').split(',') if x.strip()]
+
+def _env_int(name, default, lo=None, hi=None):
+    try:
+        value=int(str(os.getenv(name, default)).strip())
+    except Exception:
+        value=int(default)
+    if lo is not None:
+        value=max(lo,value)
+    if hi is not None:
+        value=min(hi,value)
+    return value
+
+def pico_alert_config():
+    port=str(os.getenv('PICO_SERIAL_PORT','') or '').strip()
+    enabled_raw=str(os.getenv('PICO_ALERT_ENABLED','auto') or 'auto').strip().lower()
+    enabled=(bool(port) if enabled_raw=='auto' else enabled_raw not in AUTO_LOGIN_FALSE_VALUES)
+    return {
+        'enabled':enabled and bool(port),
+        'configured_enabled':enabled,
+        'port':port,
+        'baud':_env_int('PICO_SERIAL_BAUD',115200,1200,1000000),
+        'dedup_seconds':_env_int('PICO_ALERT_DEDUP_SECONDS',10,0,3600),
+        'lcd_only':_env_bool('PICO_ALERT_LCD_ONLY', False),
+        'buzzer_ms':_env_int('PICO_ALERT_BUZZER_MS',2500,0,30000),
+        'led_seconds':_env_int('PICO_ALERT_LED_SECONDS',5,0,120),
+        'trash_buzzer_enabled':_env_bool('PICO_ALERT_TRASH_BUZZER_ENABLED', False),
+        'trash_led_enabled':_env_bool('PICO_ALERT_TRASH_LED_ENABLED', False),
+        'trash_buzzer_ms':_env_int('PICO_ALERT_TRASH_BUZZER_MS',0,0,30000),
+        'trash_led_seconds':_env_int('PICO_ALERT_TRASH_LED_SECONDS',0,0,120),
+        'pothole_event_types':set(_env_csv('PICO_ALERT_POTHOLE_EVENT_TYPES','pothole,road_damage')),
+        'pothole_labels':set(_env_csv('PICO_ALERT_POTHOLE_LABELS','pothole,road_damage,road_crack,crack')),
+        'trash_event_types':set(_env_csv('PICO_ALERT_TRASH_EVENT_TYPES','obstacle')),
+        'trash_labels':set(_env_csv('PICO_ALERT_TRASH_LABELS','trash,trash_candidate,garbage,litter,waste,debris,road_debris,road_obstacle_candidate,obstacle')),
+        'wildlife_event_types':set(_env_csv('PICO_ALERT_WILDLIFE_EVENT_TYPES','animal_appearance,animal_dead')),
+    }
+
+def pico_wifi_config():
+    token=str(os.getenv('PICO_WIFI_TOKEN','') or '').strip()
+    enabled_raw=str(os.getenv('PICO_WIFI_ENABLED','auto') or 'auto').strip().lower()
+    enabled=(bool(token) if enabled_raw=='auto' else enabled_raw not in AUTO_LOGIN_FALSE_VALUES)
+    queue_max=_env_int('PICO_WIFI_QUEUE_MAX',50,1,500)
+    return {'enabled':enabled and bool(token),'configured_enabled':enabled,'token_configured':bool(token),'queue_max':queue_max}
+
+def queue_pico_wifi_alert(payload):
+    cfg=pico_wifi_config()
+    if not cfg['enabled']:
+        return {'wifi_queued':False,'wifi_reason':'disabled_or_no_token','wifi_token_configured':cfg['token_configured']}
+    if len(PICO_WIFI_ALERTS)>=cfg['queue_max']:
+        PICO_WIFI_ALERTS.popleft()
+        PICO_WIFI_STATE['dropped']+=1
+    item=dict(payload)
+    item['queued_at_kst']=kst_now()
+    item['delivery']='wifi_poll'
+    PICO_WIFI_ALERTS.append(item)
+    PICO_WIFI_STATE['queued']+=1
+    PICO_WIFI_STATE['last_error']=''
+    PICO_WIFI_STATE['last_payload']=item
+    PICO_WIFI_STATE['last_queued_at_kst']=item['queued_at_kst']
+    return {'wifi_queued':True,'wifi_queue_size':len(PICO_WIFI_ALERTS)}
+
+def pico_wifi_poll_payload(query):
+    cfg=pico_wifi_config()
+    node_id=str((query or {}).get('node_id') or 'pico2w-alert').strip()[:80]
+    token=str((query or {}).get('token') or '').strip()
+    PICO_WIFI_STATE['last_poll_at_kst']=kst_now()
+    PICO_WIFI_STATE['last_node_id']=node_id
+    if not cfg['enabled']:
+        return {'ok':False,'error':'pico_wifi_disabled_or_token_missing','has_alert':False,'updated_at_kst':kst_now()},503
+    expected=str(os.getenv('PICO_WIFI_TOKEN','') or '').strip()
+    if not expected or not secrets.compare_digest(token, expected):
+        PICO_WIFI_STATE['last_error']='invalid wifi token'
+        return {'ok':False,'error':'invalid_token','has_alert':False,'updated_at_kst':kst_now()},403
+    if not PICO_WIFI_ALERTS:
+        return {'ok':True,'has_alert':False,'queue_size':0,'node_id':node_id,'updated_at_kst':kst_now()},200
+    alert=PICO_WIFI_ALERTS.popleft()
+    PICO_WIFI_STATE['delivered']+=1
+    PICO_WIFI_STATE['last_delivered_at_kst']=kst_now()
+    PICO_WIFI_STATE['last_error']=''
+    return {'ok':True,'has_alert':True,'alert':alert,'queue_size':len(PICO_WIFI_ALERTS),'node_id':node_id,'updated_at_kst':PICO_WIFI_STATE['last_delivered_at_kst']},200
+
+def pico_detection_alert_kind(event_type, detection):
+    cfg=pico_alert_config()
+    event_type=str(event_type or '').strip().lower()
+    if event_type in cfg['wildlife_event_types']:
+        return 'wildlife'
+    label_text=' '.join(str(detection.get(k) or '').lower() for k in ('label','display_label','project_event_type','source_model_label'))
+    if event_type in cfg['pothole_event_types'] or any(token and token in label_text for token in cfg['pothole_labels']):
+        return 'pothole'
+    if event_type in cfg['trash_event_types'] or any(token and token in label_text for token in cfg['trash_labels']):
+        return 'trash'
+    return ''
+
+TRASH_DETECTION_LABELS={'trash','trash_candidate','garbage','litter','waste','debris','road_debris','road_obstacle_candidate','stationary_unknown_object','plastic_bag','paper','cardboard','can','bottle'}
+
+def detection_is_trash(detection):
+    if not isinstance(detection, dict):
+        return False
+    if detection.get('in_analysis_roi') is False or detection.get('event_eligible') is False:
+        return False
+    event_type=str(detection.get('project_event_type') or '').strip().lower()
+    if event_type=='obstacle':
+        return True
+    values=[str(detection.get(k) or '').strip().lower() for k in ('label','display_label','source_model_label','source')]
+    return any(value in TRASH_DETECTION_LABELS or any(token and token in value for token in TRASH_DETECTION_LABELS) for value in values if value)
+
+def fresh_trash_detection_by_camera(max_age_ms=None):
+    now_ms=int(time.time()*1000)
+    max_age_ms=ANALYZING_FRESH_MS if max_age_ms is None else int(max_age_ms)
+    cameras={}
+    for cid,entry in OVERLAY_BOXES_BY_CAMERA.items():
+        try:
+            age_ms=now_ms-int(entry.get('epoch_ms') or 0)
+        except Exception:
+            continue
+        if age_ms<0 or age_ms>=max_age_ms:
+            continue
+        detections=[d for d in (entry.get('detections') or []) if detection_is_trash(d)]
+        if detections:
+            cameras[str(cid)]={'trash_count':len(detections),'age_ms':age_ms,'frame_id':entry.get('frame_id','')}
+    return cameras
+
+def pico_alert_payload(kind, camera_id, event_id, event_type, detection, frame_id):
+    label=str(detection.get('display_label') or detection.get('label') or event_type or kind).strip()
+    try:
+        confidence=float(detection.get('confidence')) if detection.get('confidence') is not None else None
+    except Exception:
+        confidence=None
+    cfg=pico_alert_config()
+    is_wildlife=kind=='wildlife'
+    is_trash=kind=='trash'
+    lcd_only=bool(cfg.get('lcd_only'))
+    buzzer=False if lcd_only else bool(is_wildlife or (is_trash and cfg['trash_buzzer_enabled']))
+    led=False if lcd_only else bool(is_wildlife or (is_trash and cfg['trash_led_enabled']))
+    if is_wildlife:
+        buzzer_ms=cfg['buzzer_ms'] if buzzer else 0
+        led_seconds=cfg['led_seconds'] if led or buzzer else 0
+    elif is_trash:
+        buzzer_ms=cfg['trash_buzzer_ms'] if buzzer else 0
+        led_seconds=cfg['trash_led_seconds'] if led or buzzer else 0
+    else:
+        buzzer_ms=0
+        led_seconds=0
+    line1={'wildlife':'WILDLIFE ALERT','pothole':'POTHOLE DETECTED','trash':'TRASH DETECTED'}.get(kind, 'ROAD ALERT')
+    fallback_line2={'wildlife':'WILDLIFE','pothole':'POTHOLE','trash':'ROAD DEBRIS'}.get(kind, str(camera_id or 'CAMERA'))
+    raw_line2=label or str(camera_id or 'camera')
+    line2=raw_line2 if raw_line2 and all(32 <= ord(ch) <= 126 for ch in raw_line2) else fallback_line2
+    line2=' '.join(str(line2 or fallback_line2).split())[:16]
+    return {
+        'cmd':'alert',
+        'kind':kind,
+        'line1':line1,
+        'line2':line2,
+        'camera_id':str(camera_id or ''),
+        'event_id':str(event_id or ''),
+        'event_type':str(event_type or ''),
+        'frame_id':str(frame_id or ''),
+        'confidence':confidence,
+        'lcd':True,
+        'led':led,
+        'buzzer':buzzer,
+        'buzzer_ms':buzzer_ms,
+        'sound':buzzer,
+        'sound_ms':buzzer_ms,
+        'sound_track':{'wildlife':0,'trash':0,'pothole':3}.get(kind,0),
+        'led_seconds':led_seconds,
+        'node_id':'pico-alert-node',
+        'raw_video_storage_enabled':False,
+    }
+
+def _pico_alert_worker():
+    while True:
+        payload=PICO_ALERT_QUEUE.get()
+        try:
+            cfg=pico_alert_config()
+            if not cfg['enabled']:
+                PICO_ALERT_STATE['last_error']='PICO_SERIAL_PORT not configured'
+                continue
+            try:
+                import serial
+            except Exception as exc:
+                PICO_ALERT_STATE['last_error']='pyserial unavailable: '+str(exc)[:160]
+                continue
+            line=(json.dumps(payload, ensure_ascii=True, separators=(',',':'))+'\n').encode('utf-8')
+            try:
+                with serial.Serial(cfg['port'], cfg['baud'], timeout=1, write_timeout=2) as ser:
+                    ser.write(line); ser.flush()
+                PICO_ALERT_STATE['sent']+=1
+                PICO_ALERT_STATE['last_error']=''
+                PICO_ALERT_STATE['last_payload']=payload
+                PICO_ALERT_STATE['last_sent_at_kst']=kst_now()
+                PICO_ALERT_STATE['last_kind']=payload.get('kind','')
+            except Exception as exc:
+                PICO_ALERT_STATE['last_error']='serial send failed: '+str(exc)[:180]
+        finally:
+            try:
+                PICO_ALERT_QUEUE.task_done()
+            except Exception:
+                pass
+
+def ensure_pico_alert_worker():
+    if PICO_ALERT_STATE.get('worker_started'):
+        return
+    PICO_ALERT_STATE['worker_started']=True
+    threading.Thread(target=_pico_alert_worker, name='pico-alert-worker', daemon=True).start()
+
+def queue_pico_alert(payload):
+    cfg=pico_alert_config()
+    wifi_result={}
+    wifi_cfg=pico_wifi_config()
+    if not cfg['enabled'] and not wifi_cfg['enabled']:
+        return {'queued':False,'reason':'disabled_or_no_port','configured_enabled':cfg['configured_enabled'],'port':cfg['port'],**queue_pico_wifi_alert(payload)}
+    key=(payload.get('kind',''),payload.get('camera_id',''),payload.get('event_type',''))
+    now=time.time()
+    last=PICO_ALERT_DEDUP.get(key,0)
+    if cfg['dedup_seconds'] and now-last<cfg['dedup_seconds']:
+        return {'queued':False,'reason':'deduped','dedup_seconds':cfg['dedup_seconds'],'wifi_queued':False,'wifi_reason':'deduped'}
+    PICO_ALERT_DEDUP[key]=now
+    wifi_result=queue_pico_wifi_alert(payload)
+    if not cfg['enabled']:
+        return {'queued':False,'reason':'disabled_or_no_port','configured_enabled':cfg['configured_enabled'],'port':cfg['port'],**wifi_result}
+    ensure_pico_alert_worker()
+    try:
+        PICO_ALERT_QUEUE.put_nowait(payload)
+        return {'queued':True,'queue_size':PICO_ALERT_QUEUE.qsize(),**wifi_result}
+    except queue.Full:
+        PICO_ALERT_STATE['dropped']+=1
+        PICO_ALERT_STATE['last_error']='pico alert queue full'
+        return {'queued':False,'reason':'queue_full',**wifi_result}
+
+def is_phone_camera_packet(packet):
+    return str(packet.get('source_node_id') or '')=='phone-browser-camera' or str(packet.get('camera_id') or '').startswith('phone-')
+
+def queue_phone_detection_pico_alerts(packet):
+    if not is_phone_camera_packet(packet):
+        return []
+    analysis=packet.get('analysis') or {}
+    detections=analysis.get('detections') or []
+    if not detections:
+        return []
+    camera_id=str(packet.get('camera_id') or 'phone-trash-camera')
+    frame_id=str(packet.get('frame_id') or '')
+    queued=[]
+    for det in detections[:10]:
+        event_type=str(det.get('project_event_type') or 'other')
+        kind=pico_detection_alert_kind(event_type, det)
+        if not kind:
+            continue
+        payload=pico_alert_payload(kind, camera_id, 'phone:'+frame_id, event_type, det, frame_id)
+        payload['source']='phone-camera'
+        payload['source_node_id']=str(packet.get('source_node_id') or '')
+        payload['phone_camera_alert']=True
+        result=queue_pico_alert(payload)
+        queued.append({
+            'kind':kind,
+            'label':str(det.get('display_label') or det.get('label') or ''),
+            'event_type':event_type,
+            'line1':payload.get('line1',''),
+            'led':bool(payload.get('led')),
+            'buzzer':bool(payload.get('buzzer')),
+            'buzzer_ms':payload.get('buzzer_ms',0),
+            'sound':bool(payload.get('sound')),
+            'sound_ms':payload.get('sound_ms',0),
+            'sound_track':payload.get('sound_track',0),
+            **result,
+        })
+    return queued
+
+def pico_alert_status_payload():
+    cfg=pico_alert_config()
+    wifi_cfg=pico_wifi_config()
+    visible_cfg={k:v for k,v in cfg.items() if not isinstance(v,set)}
+    visible_cfg['trash_event_types']=sorted(cfg['trash_event_types'])
+    visible_cfg['pothole_event_types']=sorted(cfg['pothole_event_types'])
+    visible_cfg['wildlife_event_types']=sorted(cfg['wildlife_event_types'])
+    return {'resource':'pico-alert-status','config':visible_cfg,'state':dict(PICO_ALERT_STATE),'queue_size':PICO_ALERT_QUEUE.qsize(),
+        'wifi':{'config':wifi_cfg,'state':dict(PICO_WIFI_STATE),'queue_size':len(PICO_WIFI_ALERTS)},
+        'updated_at_kst':kst_now()}
 CSS='''body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0b1020;color:#eef3ff}header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;background:#121a32;border-bottom:1px solid #263250}header div{display:flex;gap:16px;flex-wrap:wrap;align-items:center}nav{display:flex;gap:10px;flex-wrap:wrap}nav a{padding:8px 10px;border:1px solid #334263;border-radius:999px;text-decoration:none}a{color:#8bd3ff}.login{max-width:430px;margin:10vh auto;background:#121a32;padding:28px;border:1px solid #263250;border-radius:18px}label{display:block;margin:14px 0}input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #41506f;background:#0b1020;color:#fff}button{width:100%;padding:12px;border:0;border-radius:10px;background:#39b5ff;color:#001528;font-weight:700}.error{color:#ff9a9a}.hero{padding:28px 24px;background:linear-gradient(135deg,#142147,#152f30)}main{max-width:1180px;margin:0 auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;padding:24px}article{background:#121a32;border:1px solid #263250;border-radius:16px;padding:18px}.empty{border:1px dashed #51617f;background:#0d1428;color:#cbd7ef;border-radius:14px;padding:16px}pre{white-space:pre-wrap;word-break:break-word;background:#080d1c;padding:12px;border-radius:10px;max-height:360px;overflow:auto}h1,h2{margin-top:0}'''
 def active_implementation_processes():
     try:
@@ -299,7 +644,7 @@ def dashboard_page(user):
     worker_rows=[{'name':'구현 Worker','status':payload['headline'],'evidence':f"활성 프로세스 {payload['active_process_count']}개"},{'name':'검증','status':(state.get('last_check_result') or {}).get('status','확인 중'),'evidence':'; '.join((state.get('last_check_result') or {}).get('evidence',[])[:2])},{'name':'다음 전환','status':state.get('next_task','확인 중'),'evidence':(state.get('daemon_cycle') or {}).get('last_finished_at_kst','시간 정보 없음')}]
     return f'''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC ROAD 작업 현황</title><style>{CSS}.status{{font-size:1.35rem;font-weight:800;color:#8bd3ff}}.pill{{display:inline-block;padding:6px 10px;border-radius:999px;background:#173252;border:1px solid #32618f;margin:3px}}</style></head><body><header><div><strong>ABC ROAD CCTV ver 0.4</strong><span>로그인: {html.escape(user['display_name'])} / {html.escape(user['role'])}</span></div><nav><a href="/">작업 현황</a><a href="/operator/product">관제 화면</a><a href="/logout">로그아웃</a></nav></header><main><section class="hero"><h1>현재 작업 현황</h1><p id="now">{payload['now_kst']}</p><p class="status" id="headline">{html.escape(payload['headline'])}</p><p>지금 실제 구현 여부, 최근 완료, 다음 작업, 승인 필요 항목을 바로 보이게 한 작업 현황 대시보드입니다. 관제사 제품 화면이 아닙니다.</p></section><section class="grid"><article><h2>지금 실제로 하는 일</h2><p id="goal">{html.escape(str(state.get('current_goal','확인 중')))}</p><p><span class="pill" id="proc">활성 구현 프로세스 {payload['active_process_count']}개</span><span class="pill" id="updated">상태 갱신 {html.escape(str(state.get('updated_at_kst','시간 정보 없음')))}</span></p><p><b>다음:</b> <span id="next">{html.escape(str(state.get('next_task','확인 중')))}</span></p></article><article><h2>최근 완료</h2><p id="lastDone"><b>{html.escape(str(last_completed.get('id','없음')))}</b><br>{html.escape(str(last_completed.get('title','아직 완료 기록 없음')))}<br>{html.escape(str(last_completed.get('completed_at_kst','시간 정보 없음')))}</p></article><article><h2>사용자 조치</h2><p id="action">{'필요' if state.get('needs_user_action') else '없음'}</p><p>GPU/실제 카메라/비용/외부 공개가 필요하면 즉시 요청하도록 전환했습니다.</p></article><article><h2>작업자 상태</h2><pre id="workers">{html.escape(json.dumps(worker_rows, ensure_ascii=False, indent=2))}</pre></article><article><h2>서버 노드</h2><pre id="nodes">{html.escape(json.dumps(nodes, ensure_ascii=False, indent=2))}</pre></article><article><h2>완료 기록</h2><pre id="completed">{html.escape(json.dumps((state.get('completed_tasks') or [])[-12:], ensure_ascii=False, indent=2))}</pre></article></section></main><script>async function tick(){{try{{const r=await fetch('/api/status',{{cache:'no-store'}});if(!r.ok)return;const d=await r.json();now.textContent=d.now_kst;headline.textContent=d.headline;goal.textContent=d.state.current_goal||'확인 중';next.textContent=d.state.next_task||'확인 중';action.textContent=d.state.needs_user_action?'필요':'없음';proc.textContent='활성 구현 프로세스 '+d.active_process_count+'개';updated.textContent='상태 갱신 '+(d.state.updated_at_kst||'시간 정보 없음');const lc=(d.last_completed&&d.last_completed[0])||{{}};lastDone.innerHTML='<b>'+ (lc.id||'없음') +'</b><br>'+ (lc.title||'아직 완료 기록 없음') +'<br>'+ (lc.completed_at_kst||'시간 정보 없음');workers.textContent=JSON.stringify([{{name:'구현 Worker',status:d.headline,evidence:'활성 프로세스 '+d.active_process_count+'개'}},{{name:'검증',status:(d.state.last_check_result||{{}}).status||'확인 중',evidence:((d.state.last_check_result||{{}}).evidence||[]).slice(0,2).join('; ')}},{{name:'다음 전환',status:d.state.next_task||'확인 중',evidence:(d.daemon_cycle||{{}}).last_finished_at_kst||'시간 정보 없음'}}],null,2);nodes.textContent=JSON.stringify(d.runtime_nodes,null,2);completed.textContent=JSON.stringify((d.state.completed_tasks||[]).slice(-12),null,2);}}catch(e){{}}}}setInterval(tick,5000);</script></body></html>'''
 
-PRODUCT_RESOURCES={'operator-menus','map-markers','operational-summary','cctv','cctv-detail','cctv-statistics','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','webrtc-session-preview','live-view-quality-gate','live-view-quality-evidence-preview','live-view-gate-approval-checklist','live-view-storage-policy','camera-gpu-cpu-video-pipeline','dashboard-overlay-latest','overlay-boxes','dashboard-webrtc-overlay-session-latest','event-clip-request-save','camera-connections','camera-connection-preview','events','events-detail','event-statistics','action-log-statistics','events-status-update','events-assignment-save','events-escalation-save','events-review-note-save','events-follow-up-save','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdiction-statistics','jurisdictions-detail','jurisdictions-registration-save','jurisdictions-edit','reports','reports-detail','reports-request-save','report-statistics','reports-export-request','settings','settings-detail','settings-save','settings-reset','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
+PRODUCT_RESOURCES={'operator-menus','map-markers','operational-summary','cctv','cctv-detail','cctv-statistics','sejong-cctv-status','detection-mechanism','model-adaptation','camera-nodes','camera-node-registration-save','camera-sender-readiness','webrtc-signaling-readiness','webrtc-session-preview','live-view-quality-gate','live-view-quality-evidence-preview','live-view-gate-approval-checklist','live-view-storage-policy','camera-gpu-cpu-video-pipeline','dashboard-overlay-latest','overlay-boxes','dashboard-webrtc-overlay-session-latest','event-clip-request-save','camera-connections','camera-connection-preview','events','events-detail','event-statistics','action-log-statistics','events-status-update','events-assignment-save','events-escalation-save','events-review-note-save','events-follow-up-save','ai-recommendations','action-logs','action-log-detail','action-log-save','jurisdictions','jurisdiction-statistics','jurisdictions-detail','jurisdictions-registration-save','jurisdictions-edit','reports','reports-detail','reports-request-save','report-statistics','reports-export-request','settings','settings-detail','settings-save','settings-reset','cctv-registration-preview','cctv-registration-save','cctv-edit','kakao-geocode-preview'}
 OPERATOR_MENU_CONTRACT={
     'writes_enabled':False,
     'creates_product_row':False,
@@ -1483,7 +1828,8 @@ def accept_overlay_packet(packet, expected_token=None, provided_token=None):
         event_result=persist_overlay_detections_as_events(normalized)
     else:
         event_result={'created_count':0,'reason':'throttled'}
-    return {'accepted':True,'errors':[],'writes_product_db':bool(event_result.get('created_count')),'raw_video_storage_enabled':False,'latest':normalized,'event_persistence':event_result,'updated_at_kst':normalized['accepted_at_kst']}
+    phone_pico_alerts=queue_phone_detection_pico_alerts(normalized)
+    return {'accepted':True,'errors':[],'writes_product_db':bool(event_result.get('created_count')),'raw_video_storage_enabled':False,'latest':normalized,'event_persistence':event_result,'phone_pico_alerts':phone_pico_alerts,'updated_at_kst':normalized['accepted_at_kst']}
 
 def _vlm_enrich_event_async(event_id, event_type, frame_bytes, camera_label=''):
     """이벤트 확정 프레임을 VLM(Gemini)로 분석 → 결과를 이벤트 data_json에 첨부(비동기). 실패는 무시."""
@@ -1519,7 +1865,7 @@ def persist_overlay_detections_as_events(packet):
         min_confidence=float(os.getenv('EVENT_MIN_CONFIDENCE','0.5'))
         dedup_window=int(os.getenv('EVENT_DEDUP_WINDOW_SECONDS','300'))
         conn=operator_db_conn()
-        now=kst_now(); created=[]; supabase_payloads=[]
+        now=kst_now(); created=[]; supabase_payloads=[]; pico_alerts=[]
         suppressed={'low_confidence':0,'duplicate':0}
         camera_id=str(packet.get('camera_id') or '')
         frame_id=str(packet.get('frame_id') or '')
@@ -1541,7 +1887,6 @@ def persist_overlay_detections_as_events(packet):
                 if str(rd.get('camera_id') or '')==camera_id:
                     recent_types.add(str(rd.get('event_type') or 'other'))
         for det in detections[:10]:
-            event_id=str(uuid.uuid4())
             label=str(det.get('label') or 'object')
             display_label=str(det.get('display_label') or label)
             event_type=str(det.get('project_event_type') or 'other')
@@ -1560,11 +1905,17 @@ def persist_overlay_detections_as_events(packet):
                         continue
                 except (TypeError, ValueError):
                     pass
+            alert_kind=pico_detection_alert_kind(event_type, det)
             if event_type in recent_types:
                 suppressed['duplicate']+=1
+                if alert_kind:
+                    pico_payload=pico_alert_payload(alert_kind, camera_id, '', event_type, det, frame_id)
+                    pico_alerts.append({'event_id':'','kind':alert_kind,'duplicate_event_suppressed':True,**queue_pico_alert(pico_payload)})
                 continue
             recent_types.add(event_type)  # 같은 패킷 안의 중복도 1건으로
+            event_id=str(uuid.uuid4())
             title=f'AI 감지: {display_label}'
+            event_id=str(uuid.uuid4())
             data={'title':title,'event_type':event_type,'source_model_label':label,'display_label':display_label,'event_status':'open','camera_id':camera_id,'frame_id':frame_id,'confidence':conf,'bbox_xyxy':det.get('bbox_xyxy'),'metrics':metrics,'gpu_node_id':packet.get('gpu_node_id'),'raw_video_storage_enabled':False}
             conn.execute('INSERT INTO operator_records (id,kind,title,status,lat,lng,address_text,data_json,created_at_kst,updated_at_kst) VALUES (?,?,?,?,?,?,?,?,?,?)', (event_id,'event',title,'open',cam_lat,cam_lng,cam_addr,json.dumps(data,ensure_ascii=False),now,now))
             created.append(event_id)
@@ -1580,12 +1931,15 @@ def persist_overlay_detections_as_events(packet):
             except Exception:
                 pass
             supabase_payloads.append(road_event_payload_from_record(event_id, data, occurred_at_kst=now, lat=cam_lat, lng=cam_lng))
+            if alert_kind:
+                pico_payload=pico_alert_payload(alert_kind, camera_id, event_id, event_type, det, frame_id)
+                pico_alerts.append({'event_id':event_id,'kind':alert_kind,**queue_pico_alert(pico_payload)})
         conn.commit(); conn.close()
         supabase_sync=sync_road_events_to_product_db(supabase_payloads)
         return {'created_count':len(created),'event_ids':created,'suppressed':suppressed,
             'dedup_window_seconds':dedup_window,'min_confidence':min_confidence,
             'event_position_source':'camera_location' if cam_lat is not None else 'none',
-            'storage':'local_operator_records','supabase_road_events_synced':bool(supabase_sync.get('synced')),'supabase_sync':supabase_sync,'raw_video_storage_enabled':False}
+            'storage':'local_operator_records','supabase_road_events_synced':bool(supabase_sync.get('synced')),'supabase_sync':supabase_sync,'pico_alerts':pico_alerts,'raw_video_storage_enabled':False}
     except Exception as exc:
         return {'created_count':0,'error':str(exc)[:240],'raw_video_storage_enabled':False}
 
@@ -2938,6 +3292,279 @@ def product_schema_payload():
         'tables':PRODUCT_TABLES,
         'updated_at_kst':kst_now(),
     }
+
+def gpu_status_payload_for_dashboard():
+    bases=[]
+    configured=current_gpu_stream_base()
+    if configured:
+        bases.append(configured)
+    bases.append('http://127.0.0.1:8775')
+    seen=set()
+    errors=[]
+    for base in bases:
+        base=str(base or '').rstrip('/')
+        if not base or base in seen:
+            continue
+        seen.add(base)
+        try:
+            req=urllib.request.Request(base + '/api/gpu/status', headers={'User-Agent':'abc-ops-dashboard'})
+            with urllib.request.urlopen(req, timeout=2.0) as res:
+                payload=json.loads(res.read().decode('utf-8'))
+            payload['_status_base_url']=base
+            return payload
+        except Exception as exc:
+            errors.append({'base_url':base,'error':str(exc)[:160]})
+    return {'model_status':'unreachable','inference_device':'','hls_sources':{},'cpu_forward':{},'_status_errors':errors}
+
+def model_adaptation_status_payload():
+    gpu=gpu_status_payload_for_dashboard()
+    now_ms=int(time.time()*1000)
+    cameras={}
+    direct_total=0
+    candidate_total=0
+    eligible_total=0
+    context_total=0
+    hls_sources=gpu.get('hls_sources') if isinstance(gpu.get('hls_sources'), dict) else {}
+    camera_ids=sorted(set(hls_sources) | set(OVERLAY_BOXES_BY_CAMERA))
+    for cid in camera_ids:
+        stats=hls_sources.get(cid) or {}
+        overlay=OVERLAY_BOXES_BY_CAMERA.get(cid) or {}
+        age_ms=now_ms-int(overlay.get('epoch_ms') or 0) if overlay else None
+        detections=list(overlay.get('detections') or [])
+        direct=[d for d in detections if str(d.get('label') or '').lower() in {'road_debris','debris','trash','litter'} or str(d.get('source_model_label') or '').lower() in {'road_debris','debris','trash','litter'}]
+        candidates=[d for d in detections if str(d.get('label') or '').lower()=='trash_candidate' or str(d.get('source_model_label') or '').lower() in {'stationary_unknown_object','road_obstacle_candidate'}]
+        eligible=[d for d in detections if d.get('event_eligible') is True]
+        context=[d for d in detections if str(d.get('project_event_type') or '') in {'vehicle','ignored_context'}]
+        direct_total+=len(direct)
+        candidate_total+=len(candidates)
+        eligible_total+=len(eligible)
+        context_total+=len(context)
+        cameras[cid]={
+            'camera_id':cid,
+            'stream_connected':bool(stats.get('url_configured')),
+            'frames_read':int(stats.get('frames_read') or 0),
+            'frames_analyzed':int(stats.get('analyzed') or 0),
+            'analyzed_fps':stats.get('analyzed_fps',0),
+            'target_fps':stats.get('target_fps',0),
+            'fresh_overlay':age_ms is not None and age_ms < 10000,
+            'age_ms':age_ms,
+            'frame_id':overlay.get('frame_id',''),
+            'detection_count':len(detections),
+            'direct_model_detection_count':len(direct),
+            'stationary_candidate_count':len(candidates),
+            'event_eligible_count':len(eligible),
+            'context_ignore_count':len(context),
+            'latest_detections':[{
+                'label':str(d.get('label') or ''),
+                'display_label':str(d.get('display_label') or d.get('label') or ''),
+                'project_event_type':str(d.get('project_event_type') or ''),
+                'confidence':d.get('confidence'),
+                'event_eligible':bool(d.get('event_eligible')),
+                'source':str(d.get('source') or ''),
+                'source_model_label':str(d.get('source_model_label') or ''),
+            } for d in detections[:12]],
+        }
+    model_loaded=str(gpu.get('model_status') or '')=='loaded'
+    active_camera_count=sum(1 for item in cameras.values() if item['stream_connected'] and item['frames_analyzed']>0)
+    return {
+        'resource':'model-adaptation-status',
+        'adaptation_status':'applied' if model_loaded and active_camera_count else 'not_applied',
+        'model_loaded':model_loaded,
+        'model_status':gpu.get('model_status',''),
+        'model_path':gpu.get('model_path',''),
+        'model_names':gpu.get('model_names',{}),
+        'detection_profile':gpu.get('detection_profile',''),
+        'inference_device':gpu.get('inference_device',''),
+        'context_model_status':gpu.get('context_model_status',''),
+        'status_base_url':gpu.get('_status_base_url',''),
+        'active_camera_count':active_camera_count,
+        'camera_count':len(cameras),
+        'direct_model_detection_count':direct_total,
+        'stationary_candidate_count':candidate_total,
+        'event_eligible_count':eligible_total,
+        'context_ignore_count':context_total,
+        'cameras':cameras,
+        'explanation':{
+            'road_debris':'trained model direct output from the loaded road-debris YOLO model',
+            'trash_candidate':'stationary unknown road object candidate after vehicle/text context is ignored',
+            'vehicle_or_ignored_context':'context model output used to avoid treating cars or road text as trash',
+        },
+        'gpu_status_errors':gpu.get('_status_errors',[]),
+        'raw_video_storage_enabled':False,
+        'updated_at_kst':kst_now(),
+    }
+
+def phone_camera_gpu_bases():
+    bases=[]
+    configured=(os.getenv('PHONE_CAMERA_GPU_BASE_URL','') or '').rstrip('/')
+    if configured:
+        bases.append(configured)
+    bases.append('http://127.0.0.1:8775')
+    stream_base=current_gpu_stream_base()
+    if stream_base:
+        bases.append(stream_base)
+    result=[]
+    seen=set()
+    for base in bases:
+        base=str(base or '').rstrip('/')
+        if base and base not in seen:
+            seen.add(base); result.append(base)
+    return result
+
+def _strip_data_url_base64(value):
+    text=str(value or '').strip()
+    if ',' in text and text[:64].lower().startswith('data:image'):
+        text=text.split(',',1)[1]
+    return text
+
+def _limited_phone_text(value, limit=120):
+    return str(value or '').strip()[:limit]
+
+def phone_camera_status_payload(camera_id=''):
+    camera_id=_limited_phone_text(camera_id or PHONE_CAMERA_STATE.get('last_camera_id') or 'phone-trash-camera')
+    overlay=OVERLAY_BOXES_BY_CAMERA.get(camera_id) or {}
+    detections=list(overlay.get('detections') or [])
+    trash_labels={'road_debris','debris','trash','trash_candidate','litter','garbage','waste','plastic_bag','paper','cardboard','can','bottle'}
+    trash=[d for d in detections if str(d.get('label') or '').lower() in trash_labels or str(d.get('source_model_label') or '').lower() in {'road_debris','debris','trash','litter','stationary_unknown_object','road_obstacle_candidate'} or str(d.get('project_event_type') or '').lower()=='obstacle']
+    age_ms=None
+    if overlay:
+        age_ms=int(time.time()*1000)-int(overlay.get('epoch_ms') or 0)
+    metrics=dict(overlay.get('metrics') or {})
+    state=dict(PHONE_CAMERA_STATE)
+    state['camera_id']=camera_id
+    state['fresh_detection']=age_ms is not None and age_ms<8000
+    state['overlay_age_ms']=age_ms
+    state['detection_count']=len(detections)
+    state['trash_detected']=bool(trash) and state['fresh_detection']
+    state['trash_count']=len(trash) if state['fresh_detection'] else 0
+    state['frame_width']=int(metrics.get('width') or state.get('last_width') or 0)
+    state['frame_height']=int(metrics.get('height') or state.get('last_height') or 0)
+    state['latest_detections']=[{
+        'label':str(d.get('label') or ''),
+        'display_label':str(d.get('display_label') or d.get('label') or ''),
+        'project_event_type':str(d.get('project_event_type') or ''),
+        'confidence':d.get('confidence'),
+        'bbox_xyxy':d.get('bbox_xyxy') if isinstance(d.get('bbox_xyxy'), list) else [],
+        'event_eligible':bool(d.get('event_eligible')),
+        'source':str(d.get('source') or ''),
+        'source_model_label':str(d.get('source_model_label') or ''),
+    } for d in detections[:12]] if state['fresh_detection'] else []
+    pico_cfg=pico_alert_config()
+    wifi_cfg=pico_wifi_config()
+    state['pico_alert']={
+        'enabled':bool(pico_cfg['enabled'] or wifi_cfg['enabled']),
+        'phone_test_mode':_env_bool('PHONE_CAMERA_PICO_TEST_ALERT', False),
+        'phone_test_min_seconds':_env_int('PHONE_CAMERA_PICO_TEST_MIN_SECONDS',15,1,3600),
+        'serial_enabled':pico_cfg['enabled'],
+        'wifi_enabled':wifi_cfg['enabled'],
+        'port':pico_cfg['port'],
+        'sent':PICO_ALERT_STATE.get('sent',0),
+        'dropped':PICO_ALERT_STATE.get('dropped',0),
+        'wifi_queued':PICO_WIFI_STATE.get('queued',0),
+        'wifi_delivered':PICO_WIFI_STATE.get('delivered',0),
+        'wifi_queue_size':len(PICO_WIFI_ALERTS),
+        'last_poll_at_kst':PICO_WIFI_STATE.get('last_poll_at_kst',''),
+        'last_error':PICO_ALERT_STATE.get('last_error',''),
+        'last_kind':PICO_ALERT_STATE.get('last_kind',''),
+        'last_sent_at_kst':PICO_ALERT_STATE.get('last_sent_at_kst',''),
+    }
+    state['gpu_bases']=phone_camera_gpu_bases()
+    state['raw_video_storage_enabled']=False
+    state['updated_at_kst']=kst_now()
+    return state
+
+def queue_phone_camera_test_pico_alert(packet):
+    if not _env_bool('PHONE_CAMERA_PICO_TEST_ALERT', False):
+        return {'test_pico_alert_enabled':False}
+    camera_id=str(packet.get('camera_id') or 'phone-trash-camera')
+    now=time.time()
+    min_seconds=_env_int('PHONE_CAMERA_PICO_TEST_MIN_SECONDS',15,1,3600)
+    last=float(PHONE_CAMERA_STATE.get('last_test_pico_alert_epoch') or 0)
+    if now-last<min_seconds:
+        return {'test_pico_alert_enabled':True,'test_pico_alert_queued':False,'reason':'rate_limited','min_seconds':min_seconds}
+    detection={'label':'trash','display_label':'phone camera','confidence':1.0,'project_event_type':'obstacle'}
+    payload=pico_alert_payload('trash', camera_id, 'phone-test:'+str(packet.get('frame_id') or ''), 'obstacle', detection, packet.get('frame_id',''))
+    payload['line1']='PHONE TEST'
+    payload['line2']='CAMERA ALERT'
+    payload['source']='phone-camera-test'
+    payload['phone_camera_test_alert']=True
+    result=queue_pico_alert(payload)
+    PHONE_CAMERA_STATE['last_test_pico_alert_epoch']=now
+    PHONE_CAMERA_STATE['last_test_pico_alert_at_kst']=kst_now()
+    return {'test_pico_alert_enabled':True,'test_pico_alert_queued':bool(result.get('queued') or result.get('wifi_queued')),'min_seconds':min_seconds,**result}
+
+def forward_phone_camera_frame(packet):
+    body=json.dumps(packet, ensure_ascii=False).encode('utf-8')
+    errors=[]
+    for base in phone_camera_gpu_bases():
+        try:
+            req=urllib.request.Request(base + '/api/gpu/frame', data=body, method='POST')
+            req.add_header('Content-Type','application/json; charset=utf-8')
+            with urllib.request.urlopen(req, timeout=float(os.getenv('PHONE_CAMERA_GPU_TIMEOUT','3.0'))) as res:
+                payload=json.loads(res.read().decode('utf-8') or '{}')
+            PHONE_CAMERA_STATE.update({
+                'sent':int(PHONE_CAMERA_STATE.get('sent') or 0)+1,
+                'last_status':'accepted' if payload.get('accepted') else 'sent',
+                'last_error':'',
+                'last_forward_base':base,
+                'last_result':payload,
+                'last_sent_at_kst':kst_now(),
+                'last_frame_id':packet.get('frame_id',''),
+                'last_camera_id':packet.get('camera_id',''),
+                'last_width':int((packet.get('metrics') or {}).get('width') or 0),
+                'last_height':int((packet.get('metrics') or {}).get('height') or 0),
+            })
+            return {'accepted':True,'forward_base':base,'gpu_result':payload,'phone_camera':phone_camera_status_payload(packet.get('camera_id'))}
+        except Exception as exc:
+            errors.append({'base_url':base,'error':str(exc)[:220]})
+    PHONE_CAMERA_STATE.update({
+        'failed':int(PHONE_CAMERA_STATE.get('failed') or 0)+1,
+        'last_status':'failed',
+        'last_error':errors[-1]['error'] if errors else 'gpu_unreachable',
+        'last_result':{'errors':errors},
+        'last_sent_at_kst':kst_now(),
+        'last_frame_id':packet.get('frame_id',''),
+        'last_camera_id':packet.get('camera_id',''),
+    })
+    return {'accepted':False,'errors':errors,'phone_camera':phone_camera_status_payload(packet.get('camera_id'))}
+
+def accept_phone_camera_frame(payload, user=None, remote_address=''):
+    if not isinstance(payload, dict):
+        return {'accepted':False,'error':'json_object_required','raw_video_storage_enabled':False},400
+    jpeg=_strip_data_url_base64(payload.get('jpeg_base64') or payload.get('image') or payload.get('data_url'))
+    if not jpeg:
+        return {'accepted':False,'error':'jpeg_base64_required','raw_video_storage_enabled':False},400
+    max_len=int(os.getenv('PHONE_CAMERA_MAX_BASE64_BYTES','1800000'))
+    if len(jpeg)>max_len:
+        return {'accepted':False,'error':'image_too_large','max_base64_bytes':max_len,'raw_video_storage_enabled':False},413
+    camera_id=_limited_phone_text(payload.get('camera_id') or 'phone-trash-camera')
+    frame_id=_limited_phone_text(payload.get('frame_id') or ('phone-' + str(int(time.time()*1000))))
+    metrics=dict(payload.get('metrics') or {})
+    for key in ['width','height','capture_interval_ms','client_epoch_ms']:
+        if key in payload and key not in metrics:
+            metrics[key]=payload.get(key)
+    metrics.update({
+        'source':'phone_camera',
+        'remote_address':_limited_phone_text(remote_address,80),
+        'operator_id':_limited_phone_text((user or {}).get('employee_id',''),80),
+    })
+    packet={
+        'camera_id':camera_id,
+        'frame_id':frame_id,
+        'source_node_id':'phone-browser-camera',
+        'jpeg_base64':jpeg,
+        'metrics':metrics,
+        'raw_video_storage_enabled':False,
+    }
+    test_pico_alert=queue_phone_camera_test_pico_alert(packet)
+    result=forward_phone_camera_frame(packet)
+    result['test_pico_alert']=test_pico_alert
+    if not result.get('accepted') and test_pico_alert.get('test_pico_alert_queued'):
+        result['accepted']=True
+        result['gpu_unreachable_but_test_pico_alert_queued']=True
+        result['phone_camera']=phone_camera_status_payload(camera_id)
+    return result,202 if result.get('accepted') else 502
+
 def product_api_payload(resource, query=None):
     if resource not in PRODUCT_RESOURCES:
         return {'error':'unknown resource','items':[],'data_policy':'real_user_entered_data_only'}
@@ -2957,6 +3584,12 @@ def product_api_payload(resource, query=None):
         return validate_cctv_detail(query or {})
     if resource=='cctv-statistics':
         return cctv_statistics_payload()
+    if resource=='sejong-cctv-status':
+        return sejong_cctv_status_payload()
+    if resource=='detection-mechanism':
+        return detection_mechanism_payload()
+    if resource=='model-adaptation':
+        return model_adaptation_status_payload()
     if resource=='camera-nodes':
         return {'resource':resource,'items':[],'total_count':0,'writes_enabled':False,'creates_product_row':False,'updates_product_row':False,'reads_product_row':False,'external_call_attempted':False,'raw_video_storage_enabled':False,'data_policy':'real_user_entered_data_only','node_contract':CAMERA_NODES_CONTRACT,'updated_at_kst':kst_now()}
     if resource=='camera-node-registration-save':
@@ -2983,15 +3616,19 @@ def product_api_payload(resource, query=None):
         def _display_worthy(d):
             # 관제구역(ROI) 밖만 표시 제외. 원거리 작은 차량도 '차량' 박스로 표시하고,
             # 이벤트 승격(사고)은 워커가 근거리+정지 게이트로 별도 판정한다.
+            event_type=str(d.get('project_event_type') or '')
+            if event_type in ('animal_appearance','animal_dead') and d.get('outside_road_roi_allowed') is True:
+                return True
             if d.get('in_analysis_roi') is False:
                 return False
-            return str(d.get('project_event_type') or '') in ('obstacle','animal_appearance','pothole','animal_dead','vehicle','accident','accident_candidate')
+            return event_type in ('obstacle','animal_appearance','pothole','animal_dead','vehicle','accident','accident_candidate','ignored_context')
         cameras={}
         for cid,v in OVERLAY_BOXES_BY_CAMERA.items():
             if now_ms-v['epoch_ms']>=3000:
                 continue
             shown=[d for d in (v['detections'] or []) if _display_worthy(d)]
-            cameras[cid]={'detections':shown,'metrics':v['metrics'],'frame_id':v['frame_id'],'age_ms':now_ms-v['epoch_ms']}
+            trash=[d for d in shown if detection_is_trash(d)]
+            cameras[cid]={'detections':shown,'metrics':v['metrics'],'frame_id':v['frame_id'],'age_ms':now_ms-v['epoch_ms'],'trash_detected':bool(trash),'trash_detection_count':len(trash)}
         return {'resource':'overlay-boxes','cameras':cameras,'updated_at_kst':kst_now(),'raw_video_storage_enabled':False}
     if resource=='dashboard-overlay-latest':
         return latest_overlay_payload()
@@ -3184,6 +3821,138 @@ def operator_get(record_id):
         return operator_row_to_item(row) if row else None
     finally:
         conn.close()
+
+SEJONG_TEXT='\uc138\uc885'
+SEJONG_CCTV_BBOX={'min_lng':127.05,'max_lng':127.42,'min_lat':36.41,'max_lat':36.73}
+SEJONG_CCTV_PUBLIC_DATA_URL='https://www.data.go.kr/data/15098288/openapi.do'
+ITS_CCTV_OPEN_DATA_URL='https://www.its.go.kr/opendata/opendataList?service=cctv'
+SEJONG_TRAFFIC_CCTV_PAGE_URL='https://bis.sejong.go.kr/web/atms/atms_map.view?type=1'
+
+def _has_env_any(names):
+    return any(bool((os.getenv(name) or '').strip()) for name in names)
+
+def _in_sejong_bbox(lat, lng):
+    try:
+        lat=float(lat); lng=float(lng)
+    except (TypeError, ValueError):
+        return False
+    return (SEJONG_CCTV_BBOX['min_lat'] <= lat <= SEJONG_CCTV_BBOX['max_lat']
+        and SEJONG_CCTV_BBOX['min_lng'] <= lng <= SEJONG_CCTV_BBOX['max_lng'])
+
+def is_sejong_cctv_item(item):
+    text=' '.join(str(item.get(k) or '') for k in ('title','operator_label','address_text','emd','region','location_note'))
+    return SEJONG_TEXT in text or _in_sejong_bbox(item.get('lat'), item.get('lng'))
+
+def sejong_cctv_status_payload():
+    cctv=operator_list('cctv')
+    sejong=[item for item in cctv if is_sejong_cctv_item(item)]
+    analyzing=set(analyzing_camera_ids())
+    stream_ready=_has_env_any(['ITS_API_KEY'])
+    inventory_ready=_has_env_any(['SEJONG_CCTV_SERVICE_KEY','DATA_GO_KR_SERVICE_KEY','PUBLIC_DATA_SERVICE_KEY'])
+    samples=[]
+    stream_connected_count=0
+    for item in sejong[:8]:
+        camera_id=flat_camera_id(item)
+        live_analyzing=bool(camera_id and camera_id in analyzing)
+        has_stream=bool(item.get('hls_url') or item.get('webrtc_room_id') or item.get('camera_label') or live_analyzing)
+        if has_stream:
+            stream_connected_count+=1
+        samples.append({
+            'camera_id':camera_id,
+            'title':item.get('title',''),
+            'status':item.get('status',''),
+            'address_text':item.get('address_text') or '',
+            'lat':item.get('lat'),
+            'lng':item.get('lng'),
+            'source':item.get('source') or item.get('data_source') or '',
+            'has_stream':has_stream,
+            'is_live_analyzing':live_analyzing,
+        })
+    for item in sejong[8:]:
+        camera_id=flat_camera_id(item)
+        if item.get('hls_url') or item.get('webrtc_room_id') or item.get('camera_label') or (camera_id and camera_id in analyzing):
+            stream_connected_count+=1
+    runtime_stream_ready=stream_connected_count>0
+    return {
+        'resource':'sejong-cctv-status',
+        'target_region':'Sejong Special Self-Governing City',
+        'bounding_box_wgs84':dict(SEJONG_CCTV_BBOX),
+        'registered_cctv_count':len(cctv),
+        'registered_sejong_cctv_count':len(sejong),
+        'active_sejong_cctv_count':sum(1 for item in sejong if item.get('status')=='active'),
+        'stream_connected_sejong_cctv_count':stream_connected_count,
+        'currently_analyzing_sejong_camera_ids':sorted(camera_id for camera_id in analyzing if any(flat_camera_id(item)==camera_id for item in sejong)),
+        'items_preview':samples,
+        'import_readiness':{
+            'its_stream_import_ready':stream_ready,
+            'its_stream_required_env':['ITS_API_KEY'],
+            'its_stream_optional_env':['KAKAO_REST_API_KEY'],
+            'its_stream_import_command':'python scripts/import_its_cctv.py --apply',
+            'sejong_bis_live_page_url':SEJONG_TRAFFIC_CCTV_PAGE_URL,
+            'sejong_bis_live_requires_env':[],
+            'sejong_bis_live_currently_connected':runtime_stream_ready,
+            'sejong_bis_live_import_command':'python scripts/import_sejong_bis_cctv.py --apply',
+            'sejong_inventory_import_ready':inventory_ready,
+            'sejong_inventory_required_env':['SEJONG_CCTV_SERVICE_KEY'],
+            'sejong_inventory_import_command':'python scripts/import_sejong_cctv.py --apply',
+        },
+        'official_sources':[
+            {'label':'Sejong public CCTV inventory','url':SEJONG_CCTV_PUBLIC_DATA_URL,'purpose':'location and management metadata'},
+            {'label':'ITS CCTV video open data','url':ITS_CCTV_OPEN_DATA_URL,'purpose':'road CCTV HLS stream metadata'},
+            {'label':'Sejong traffic CCTV page','url':SEJONG_TRAFFIC_CCTV_PAGE_URL,'purpose':'live traffic CCTV list and HLS playback'},
+        ],
+        'needs_user_action':not (stream_ready or inventory_ready or runtime_stream_ready),
+        'blocked_item':'official API key or active Sejong HLS worker required' if not (stream_ready or inventory_ready or runtime_stream_ready) else '',
+        'data_policy':'real_public_or_operator_entered_cctv_only',
+        'seed_product_data_inserted':False,
+        'raw_video_storage_enabled':False,
+        'updated_at_kst':kst_now(),
+    }
+
+def detection_mechanism_payload():
+    try:
+        min_confidence=float(os.getenv('EVENT_MIN_CONFIDENCE','0.5'))
+    except (TypeError, ValueError):
+        min_confidence=0.5
+    try:
+        dedup_window=int(os.getenv('EVENT_DEDUP_WINDOW_SECONDS','300'))
+    except (TypeError, ValueError):
+        dedup_window=300
+    overlay=latest_overlay_payload()
+    event_types=['accident','obstacle','pothole','animal_dead','animal_appearance','other']
+    return {
+        'resource':'detection-mechanism',
+        'pipeline_steps':[
+            {'step':'camera_ingest','summary':'A registered CCTV sender or stream provides live frames to the CPU dashboard/gateway.'},
+            {'step':'gpu_analysis','summary':'The GPU worker analyzes frames and returns labels, confidence, boxes, ROI flags, and event eligibility metadata.'},
+            {'step':'overlay_display','summary':'The dashboard shows fresh boxes for project event classes only; raw video bytes are not stored.'},
+            {'step':'event_persistence','summary':'Eligible detections become operator event rows after confidence and duplicate checks.'},
+            {'step':'operator_action','summary':'The operator reviews, dismisses, assigns, resolves, or reports each event; actions are audit records.'},
+        ],
+        'event_creation_rules':{
+            'accepted_event_types':event_types,
+            'min_confidence':min_confidence,
+            'dedup_window_seconds':dedup_window,
+            'event_eligible_false':'suppressed as non-event motion or non-actionable object',
+            'duplicate_rule':'same camera and event type creates at most one event inside the dedup window',
+            'event_position_source':'registered camera location',
+        },
+        'display_rules':{
+            'fresh_overlay_window_ms':ANALYZING_FRESH_MS,
+            'target_frame_policy':target_frame_policy(),
+            'shown_project_types':['obstacle','animal_appearance','pothole','animal_dead','vehicle','accident','accident_candidate'],
+        },
+        'current_status':{
+            'latest_overlay_received':bool(overlay.get('has_overlay_frame')),
+            'latest_overlay_fresh':bool(overlay.get('overlay_fresh')),
+            'analyzing_camera_ids':sorted(analyzing_camera_ids()),
+        },
+        'storage_policy':{
+            'raw_video_storage_enabled':False,
+            'stored_detection_fields':['camera_id','frame_id','event_type','confidence','bbox_xyxy','metrics','gpu_node_id'],
+        },
+        'updated_at_kst':kst_now(),
+    }
 
 
 # ── ITS 오픈API 스트림 URL 자동 갱신 ──
@@ -3543,12 +4312,45 @@ def event_summary_for_panel(event):
         'confidence':event.get('confidence'),'source':str(event.get('source') or ('manual_operator' if event.get('operator_id') else 'ai_detection')),
         'created_at_kst':event.get('created_at_kst',''),'updated_at_kst':event.get('updated_at_kst',''),
         'image_url':(('/api/event-image?id=' + str(event.get('id'))) if event.get('event_frame_saved') else None),
-        'vlm':event.get('vlm')}
+        'vlm':event.get('vlm'),
+        'display_label':event.get('display_label') or event.get('source_model_label') or '',
+        'frame_id':event.get('frame_id') or '',
+        'bbox_xyxy':event.get('bbox_xyxy'),
+        'metrics':event.get('metrics') or {},
+        'raw_video_storage_enabled':False}
 
 
-def operator_camera_panel_payload(camera_id):
+def detection_visual_evidence_payload(camera_id):
+    camera_id=str(camera_id or '').strip()
+    if not camera_id:
+        return {'available':False,'raw_video_storage_enabled':False,'frame_snapshot_storage_enabled':False}
+    encoded=urllib.parse.quote(camera_id, safe='')
+    image_url='/stream/dashboard-overlay.mjpg?camera_id=' + encoded + '&fps=2&pbuf=1'
+    now_ms=int(time.time()*1000)
+    entry=OVERLAY_BOXES_BY_CAMERA.get(camera_id) or {}
+    age_ms=(now_ms-int(entry.get('epoch_ms',0))) if entry.get('epoch_ms') else None
+    detections=entry.get('detections') or []
+    metrics=entry.get('metrics') or {}
+    return {
+        'available':bool(image_url),
+        'preview_image_url':image_url,
+        'preview_transport':'live_mjpeg_overlay',
+        'overlay_fresh':age_ms is not None and age_ms < ANALYZING_FRESH_MS,
+        'age_ms':age_ms,
+        'frame_id':entry.get('frame_id') or '',
+        'detections':detections[:10],
+        'detection_count':len(detections),
+        'metrics':metrics,
+        'raw_video_storage_enabled':False,
+        'frame_snapshot_storage_enabled':False,
+        'data_policy':'live_preview_only_no_frame_storage',
+    }
+
+
+def operator_camera_panel_payload(camera_id, event_id=''):
     """Everything the fullscreen viewer side panel needs, in one call."""
     camera_id=str(camera_id or '').strip()
+    event_id=str(event_id or '').strip()
     cams=operator_list('cctv')
     cam=next((c for c in cams if flat_camera_id(c)==camera_id), None)
     if not cam:
@@ -3556,7 +4358,8 @@ def operator_camera_panel_payload(camera_id):
     events=[e for e in operator_list('event') if str(e.get('camera_id') or '').strip()==camera_id]
     events.sort(key=lambda e: e.get('created_at_kst',''), reverse=True)
     open_events=[e for e in events if str(e.get('event_status') or e.get('status')) in ('open','assigned')]
-    active=open_events[0] if open_events else None
+    selected=next((e for e in events if str(e.get('id') or '')==event_id), None) if event_id else None
+    active=selected or (open_events[0] if open_events else None)
     payload={
         'resource':'operator-camera-panel',
         'camera':{'camera_id':camera_id,'title':cam.get('title',''),'status':cam.get('status',''),
@@ -3564,10 +4367,12 @@ def operator_camera_panel_payload(camera_id):
             'address_text':cam.get('address_text') or '','transport':'hls' if cam.get('hls_url') else 'webrtc',
             'lat':cam.get('lat'),'lng':cam.get('lng')},
         'open_event_count':len(open_events),
+        'selected_event_id':str(active.get('id') or '') if active else '',
         'active_event':event_summary_for_panel(active) if active else None,
         'recent_events':[event_summary_for_panel(e) for e in events[:5]],
         'recommendations':[],
         'action_logs':[],
+        'visual_evidence':detection_visual_evidence_payload(camera_id),
         'event_type_options':[{'value':k,'label':v} for k,v in EVENT_TYPE_LABELS.items()],
         'updated_at_kst':kst_now(),
     }
@@ -3806,6 +4611,12 @@ def operator_api(section):
         return {'resource':'operator-map','items':markers,'map_provider':'kakao_if_key_configured_else_local_coordinates','external_call_attempted':False,'updated_at_kst':kst_now()}
     if section=='summary':
         return operator_summary()
+    if section=='sejong-cctv-status':
+        return sejong_cctv_status_payload()
+    if section=='detection-mechanism':
+        return detection_mechanism_payload()
+    if section=='model-adaptation':
+        return model_adaptation_status_payload()
     if section not in OPERATOR_FEATURES:
         return {'error':'unknown operator section','section':section}
     spec=OPERATOR_FEATURES[section]
@@ -4230,12 +5041,20 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
       var fsPanel=document.getElementById('rcFsPanel');
       function hEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
       function statusChip(st){var lab={open:'미확인',assigned:'담당 배정',resolved:'완료',dismissed:'오탐'}[st]||st;return '<span class="fsp-chip '+hEsc(st)+'">'+hEsc(lab)+'</span>';}
-      window.fsPanelLoad=function(id){fsPanelLoad(id);};
-      function fsPanelLoad(id){if(!fsPanel)return;window.__panelCam=id;fsPanel.innerHTML='<div class="fsp-empty">불러오는 중…</div>';
-        fetch('/api/operator/camera-panel?camera_id='+encodeURIComponent(id),{cache:'no-store',credentials:'same-origin'})
+      function panelUrl(id,eventId){return '/api/operator/camera-panel?camera_id='+encodeURIComponent(id)+(eventId?('&event_id='+encodeURIComponent(eventId)):'');}
+      function withTs(url){var sep=String(url||'').indexOf('?')>=0?'&':'?';return String(url||'')+sep+'_='+Date.now();}
+      function visualEvidenceHtml(p){
+        var v=(p&&p.visual_evidence)||{};if(!v.preview_image_url)return '';
+        var dets=v.detections||[],top=dets[0]||{},label=top.display_label||top.label||'detection';
+        return '<div class="fsp-sec"><p class="fsp-eyebrow">Detection image</p><div class="fsp-shotwrap"><img class="fsp-shot" alt="Detection preview" src="'+hEsc(withTs(v.preview_image_url))+'"></div>'
+          +'<p class="fsp-meta">Frame <b>'+hEsc(v.frame_id||'live')+'</b><br>Boxes <b>'+hEsc(v.detection_count||dets.length||0)+'</b>'+(label?(' · '+hEsc(label)):'')+'<br><span>live preview only · no frame storage</span></p></div>';
+      }
+      window.fsPanelLoad=function(id,eventId){fsPanelLoad(id,eventId);};
+      function fsPanelLoad(id,eventId){if(!fsPanel)return;eventId=eventId||'';window.__panelCam=id;window.__panelEvent=eventId;fsPanel.innerHTML='<div class="fsp-empty">불러오는 중…</div>';
+        fetch(panelUrl(id,eventId),{cache:'no-store',credentials:'same-origin'})
           .then(function(r){return r.json();})
-          .then(function(p){if(window.__panelCam===id)fsPanelRender(p);})
-          .catch(function(){if(window.__panelCam===id)fsPanel.innerHTML='<div class="fsp-empty">패널을 불러오지 못했습니다</div>';});}
+          .then(function(p){if(window.__panelCam===id&&window.__panelEvent===eventId)fsPanelRender(p);})
+          .catch(function(){if(window.__panelCam===id&&window.__panelEvent===eventId)fsPanel.innerHTML='<div class="fsp-empty">패널을 불러오지 못했습니다</div>';});}
       function fsPanelRender(p){
         if(p.error){fsPanel.innerHTML='<div class="fsp-empty">'+hEsc(p.error)+'</div>';return;}
         var cam=p.camera||{},ev=p.active_event,html='';
@@ -4247,6 +5066,7 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
             +(ev.source==='manual_operator'?'수동 접수':'AI 감지')+' · 카메라 <b>'+hEsc(cam.title)+'</b></p></div>';
           if(ev.image_url){ html+='<div class="fsp-sec"><p class="fsp-eyebrow">캡처</p><img src="'+ev.image_url+'" alt="event" style="width:100%;border-radius:8px;display:block"></div>'; }
           if(ev.vlm){ var v=ev.vlm; if(!v._error&&!v._skipped){ html+='<div class="fsp-sec"><p class="fsp-eyebrow">AI 상세 분석</p><p class="fsp-meta">'+(v['객체']?('<b>'+hEsc(v['객체'])+'</b>'):'')+(v['상태']?(' · '+hEsc(v['상태'])):'')+(v['심각도']?(' · 심각도 <b>'+hEsc(v['심각도'])+'</b>'):'')+'<br>'+(v['상황']?hEsc(v['상황']):'')+'</p>'+(v['추천대응']?('<p class="fsp-meta" style="margin-top:6px">💡 <b>추천대응</b> '+hEsc(v['추천대응'])+'</p>'):'')+'</div>'; } }
+          html+=visualEvidenceHtml(p);
           if((p.recommendations||[]).length){
             html+='<div class="fsp-sec"><p class="fsp-eyebrow">추천 관할 · 연락처</p><div class="fsp-juri">'
               +p.recommendations.map(function(j){return '<div class="fsp-jrow'+(j.recommended?' rec':'')+'"><span><span class="fsp-jname">'+hEsc(j.name)+'</span><br><span class="fsp-jsub">'+hEsc(j.type_label)+' · '+hEsc(j.phone_ref)+(j.contact_label?(' ('+hEsc(j.contact_label)+')'):'')+'</span></span>'+(j.recommended?'<span class="fsp-jtag">추천</span>':'')+'</div>';}).join('')
@@ -4262,6 +5082,7 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
         }else{
           html+='<div class="fsp-sec"><p class="fsp-eyebrow">카메라 정보</p><div class="fsp-head"><span class="fsp-type">'+hEsc(cam.title)+'</span>'+statusChip(cam.status==='active'?'ok':'off')+'</div>'
             +'<p class="fsp-meta">구역 <b>'+hEsc(cam.region||'-')+'</b> · 연결 번호 <b>'+hEsc(cam.camera_id)+'</b><br>전송 <b>'+hEsc((cam.transport||'').toUpperCase())+'</b> · 상태 <b>'+hEsc(cam.status_label||cam.status)+'</b><br>'+hEsc(cam.address_text||'')+'</p></div>';
+          html+=visualEvidenceHtml(p);
           html+='<div class="fsp-sec"><p class="fsp-eyebrow">이 카메라의 최근 이벤트</p>'
             +((p.recent_events||[]).length?('<ul class="fsp-log">'+p.recent_events.map(function(e){return '<li><b>'+hEsc(e.event_type_label)+'</b> · '+statusChip(e.event_status)+'<time>'+hEsc(e.created_at_kst)+'</time></li>';}).join('')+'</ul>')
               :'<div class="fsp-note" style="text-align:center;padding:18px 12px">🟢 최근 이벤트 없음<br><span style="color:#5f7191">정상 감시 중입니다</span></div>')+'</div>';
@@ -4277,7 +5098,7 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
         fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(body)})
           .then(function(r){return r.json();})
           .then(function(res){
-            if(res&&res.valid){fspSay(okText);setTimeout(function(){if(window.__panelCam)fsPanelLoad(window.__panelCam);},600);if(window.rcEqRefresh)rcEqRefresh();if(window.bcSend)bcSend({type:'events-changed'});}
+            if(res&&res.valid){fspSay(okText);setTimeout(function(){if(window.__panelCam)fsPanelLoad(window.__panelCam,window.__panelEvent||'');},600);if(window.rcEqRefresh)rcEqRefresh();if(window.bcSend)bcSend({type:'events-changed'});}
             else{fspSay((res&&res.errors&&res.errors[0]&&res.errors[0].message)||'요청이 거부되었습니다',true);}
           }).catch(function(){fspSay('서버 통신 실패',true);});}
       /* ── 이벤트 큐 ── */
@@ -4290,7 +5111,7 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
         eqItems.innerHTML=items.map(function(it){
           var st=it.event_status==='open'?'미확인':'배정';
           var tm=String(it.created_at_kst||'').slice(11,16);
-          return '<button type="button" class="rc-eqi '+hEsc(it.event_status)+'" data-eq-cam="'+hEsc(it.camera_id)+'">'
+          return '<button type="button" class="rc-eqi '+hEsc(it.event_status)+'" data-eq-cam="'+hEsc(it.camera_id)+'" data-eq-id="'+hEsc(it.id||'')+'">'
             +'<span class="t">'+(it.event_status==='open'?'🔴':'🟡')+' '+hEsc(it.event_type_label)+'</span>'
             +'<span class="c">'+hEsc(it.camera_title||it.camera_id||'-')+(it.source==='manual_operator'?' · 수동':'')+'</span>'
             +'<span class="st '+hEsc(it.event_status)+'">'+st+'</span><time>'+hEsc(tm)+'</time></button>';
@@ -4305,7 +5126,7 @@ DASHBOARD_PANEL_QUEUE_JS=r'''
         eqItems.addEventListener('click',function(e){
           var it=e.target.closest('[data-eq-cam]');if(!it)return;
           var cid=it.getAttribute('data-eq-cam');if(!cid)return;
-          window.rcEqOpen(cid);
+          window.rcEqOpen(cid,it.getAttribute('data-eq-id')||'');
         });
         rcEqRefresh();
         setInterval(function(){rcEqRefresh();},10000);
@@ -4349,10 +5170,21 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
             if t2.endswith(('읍','면','동')): return t2
         return a.split()[0] if a.split() else '미분류'
     open_cams=set(x for x in (event_camera_id(e) for e in events if str(e.get('status'))=='open') if x)
-    cctv=sorted(cctv, key=lambda it: (_region(it), str(_camid(it))))
+    trash_detection_state=fresh_trash_detection_by_camera()
+    trash_camera_ids=set(trash_detection_state)
+    _analyzing_ids=analyzing_camera_ids()
+    cctv=sorted(cctv, key=lambda it: (
+        0 if str(_camid(it)) in _analyzing_ids else 1,
+        0 if str(_camid(it)) in trash_camera_ids else 1,
+        _region(it),
+        str(_camid(it)),
+    ))
     import collections as _c
     region_groups=_c.OrderedDict()
-    for it in cctv:
+    analyzing_items=[it for it in cctv if str(_camid(it)) in _analyzing_ids]
+    trash_priority_items=[it for it in cctv if str(_camid(it)) in trash_camera_ids and str(_camid(it)) not in _analyzing_ids]
+    regular_items=[it for it in cctv if str(_camid(it)) not in _analyzing_ids and str(_camid(it)) not in trash_camera_ids]
+    for it in regular_items:
         region_groups.setdefault(_region(it), []).append(it)
     # ── 도로 구간 매칭 데이터 로드(카메라별 감시 도로) ──
     try:
@@ -4375,12 +5207,19 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
         cid=_camid(it) or ''
         has_ev=1 if cid in open_cams else 0
         is_ana=1 if cid in _analyzing_ids else 0
+        has_trash=1 if cid in trash_camera_ids else 0
         nm=it.get('title','CCTV')
         tail=('<span class="rc-evt">이벤트</span>' if has_ev else '<span class="rc-cli-s">'+html.escape(cid or '-')+'</span>')
         badge='<span class="rc-ai" title="AI 분석중">AI</span>' if is_ana else ''
-        return '<button type="button" class="rc-cli" data-pick-cam="{cid}" data-region="{reg}" data-name="{dn}" data-ev="{ev}" data-ana="{ana}"><i class="rc-d {cls}"></i><span class="rc-cli-t">{name}</span>{badge}{tail}</button>'.format(cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), dn=html.escape((nm+' '+region+' '+cid).lower(), quote=True), ev=has_ev, ana=is_ana, cls=_cls(it.get('status')), name=html.escape(nm), badge=badge, tail=tail)
+        return '<button type="button" class="rc-cli" data-pick-cam="{cid}" data-region="{reg}" data-name="{dn}" data-ev="{ev}" data-ana="{ana}" data-trash="{trash}"><i class="rc-d {cls}"></i><span class="rc-cli-t">{name}</span>{badge}<span class="rc-trash">TRASH</span>{tail}</button>'.format(cid=html.escape(cid, quote=True), reg=html.escape(region, quote=True), dn=html.escape((nm+' '+region+' '+cid).lower(), quote=True), ev=has_ev, ana=is_ana, trash=has_trash, cls=_cls(it.get('status')), name=html.escape(nm), badge=badge, tail=tail)
     if cctv:
         parts=['<div class="rc-clgrp rc-clall"><span>전체 <b>'+str(len(cctv))+'</b>대</span><button type="button" class="rc-grpview" onclick="rcAll()">전체</button></div>']
+        if analyzing_items:
+            parts.append('<div class="rc-clgrp rc-aigrp"><span>AI 분석중 <b>'+str(len(analyzing_items))+'</b>대</span><button type="button" class="rc-grpview" onclick="rcAnalyzingOnly()">보기</button></div>')
+            parts.extend(_cli(it, _region(it)) for it in analyzing_items)
+        if trash_camera_ids:
+            parts.append('<div class="rc-clgrp rc-trashgrp"><span>TRASH detected <b>'+str(len(trash_camera_ids))+'</b></span><button type="button" class="rc-grpview" onclick="rcTrashOnly()">View</button></div>')
+            parts.extend(_cli(it, _region(it)) for it in trash_priority_items)
         for region, items in region_groups.items():
             parts.append('<div class="rc-clgrp" data-region="{ra}"><span>{r} <b>{n}</b></span><button type="button" class="rc-grpview" data-region="{ra}" onclick="rcRegion(this)">구역 보기</button></div>'.format(r=html.escape(region), n=len(items), ra=html.escape(region, quote=True)))
             parts.extend(_cli(it, region) for it in items)
@@ -4388,10 +5227,13 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     else:
         cam_items='<div class="rc-empty-s">등록된 CCTV가 없습니다.<br><small>CCTV 관리에서 실제 주소로 등록하세요.</small></div>'
     analyzing=_analyzing_ids   # GPU 번인 분석 대상 → 원본 HLS 대신 오버레이 MJPEG 재생
+    camera_ids=[_camid(it) or '' for it in cctv]
+    boot_camera_id=selected_camera_id if selected_camera_id in camera_ids else next((cid for cid in camera_ids if cid in analyzing), next((cid for cid in camera_ids if cid in trash_camera_ids), ''))
     cells=[]
     for it in cctv:
         cid=_camid(it) or ''; hasev='1' if (cid in open_cams) else '0'; region=_region(it); hls=(it.get('hls_url') or '')
         is_ana='1' if cid in analyzing else '0'
+        hastrash='1' if cid in trash_camera_ids else '0'
         hls_eff=('' if is_ana=='1' else hls)   # 분석 카메라=번인 MJPEG(동일출처, 재생버퍼로 부드럽게)·비분석=소스 HLS 직접재생
         media=('<video class="rc-vid" muted playsinline></video>' if hls_eff else '<img class="rc-stream" alt="">')
         cells.append('<div class="rc-cam" data-camera-id="{cid}" data-region="{reg}" data-has-event="{hv}" data-hls="{hls}" data-analyzing="{ana}" data-name="{name}">{media}<div class="rc-boxes"></div><div class="rc-ph">영상 대기</div><span class="rc-live"><i></i>LIVE</span>{aibadge}{badge}<button type="button" class="rc-fsbtn" title="전체화면" data-fs="{cid}">⛶</button><div class="rc-lab"><i class="rc-d {cls}"></i>{name}<span class="rc-fps"></span></div></div>'.format(
@@ -4401,6 +5243,9 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     if not cells:
         cells.append('<div class="rc-cam rc-cam-empty"><span>＋ 등록된 CCTV가 없습니다<br><small>CCTV 관리에서 실제 주소로 등록하면 여기에 영상이 표시됩니다</small></span></div>')
     grid_cells=''.join(cells)
+    for _trash_cid in trash_camera_ids:
+        _needle='data-camera-id="{}"'.format(html.escape(str(_trash_cid), quote=True))
+        grid_cells=grid_cells.replace(_needle, _needle + ' data-trash="1"', 1)
     style='''<style>
     *{box-sizing:border-box}
     .rc-d{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none;background:#8792a4}
@@ -4419,6 +5264,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     .rc-clall{border-bottom:1px solid #eef1f6;margin-bottom:3px;padding-top:2px}
     .rc-grpview{border:1px solid #d7deea;background:#fff;color:#1f6feb;font-size:10px;font-weight:800;border-radius:6px;padding:2px 7px;cursor:pointer;white-space:nowrap}
     .rc-grpview:hover{background:#e6efff}
+    .rc-aigrp{background:#e9f8ef;border-bottom:1px solid #9fd8b5;border-radius:8px;margin:4px 0 2px}
     .rc-cli{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid transparent;background:transparent;text-align:left;color:#16202e;width:100%}
     .rc-cli:hover{background:#f4f6fa}
     .rc-cli.sel{background:#e6efff;color:#1f6feb}
@@ -4427,6 +5273,13 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     .rc-evt{margin-left:auto;font-size:9.5px;font-weight:800;color:#fff;background:#e0353c;border-radius:5px;padding:1px 5px}
     .rc-ai{font-size:9px;font-weight:800;color:#0a7d34;background:#d6f5e2;border-radius:5px;padding:1px 4px;margin-left:auto}
     .rc-ai + .rc-evt,.rc-ai + .rc-cli-s{margin-left:6px}
+    .rc-cli[data-ana="1"]{background:#f2fbf5;border-color:#b8e2c6}
+    .rc-trash{display:none;font-size:9px;font-weight:900;color:#8a4b00;background:#fff1cc;border-radius:5px;padding:1px 4px;margin-left:auto}
+    .rc-cli[data-trash="1"]{background:#fff8e6;border-color:#f1cd6d}
+    .rc-cli[data-trash="1"] .rc-trash{display:inline-block}
+    .rc-trashgrp{background:#fff8e6;border-bottom:1px solid #f1cd6d;border-radius:8px;margin:4px 0 2px}
+    .rc-cam[data-trash="1"]{border-color:#f5b13a;box-shadow:0 0 0 3px rgba(245,177,58,.28)}
+    .rc-cam[data-trash="1"]:after{content:"TRASH";position:absolute;top:36px;right:8px;z-index:3;font-size:9.5px;font-weight:900;color:#1a1300;background:#f5b13a;border-radius:5px;padding:2px 6px}
     .rc-search{padding:6px 8px;border-bottom:1px solid #e6ebf2;display:flex;flex-direction:column;gap:6px}
     .rc-search input{width:100%;padding:6px 9px;border:1px solid #d4dae4;border-radius:8px;font-size:12.5px;box-sizing:border-box}
     .rc-fchips{display:flex;gap:4px}
@@ -4512,6 +5365,8 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     .fsp-chip.dismissed,.fsp-chip.off{background:rgba(135,146,164,.16);color:#aab6c8;border:1px solid rgba(135,146,164,.5)}
     .fsp-meta{margin:7px 0 0;font-size:12px;color:#93a3bc;line-height:1.7}
     .fsp-meta b{color:#e7eef9;font-weight:700;font-variant-numeric:tabular-nums}
+    .fsp-shotwrap{margin-top:8px;border:1px solid #33415a;border-radius:10px;overflow:hidden;background:#05070d}
+    .fsp-shot{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#05070d}
     .fsp-note{margin:9px 0 0;padding:9px 11px;border-radius:9px;background:#0f1726;border:1px solid #1c2634;font-size:12px;color:#93a3bc;line-height:1.65}
     .fsp-note b{color:#f0c464}
     .fsp-juri{display:flex;flex-direction:column;gap:8px}
@@ -4555,16 +5410,20 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
     (function(){
       function esc(v){try{return CSS.escape(String(v));}catch(e){return String(v);}}
       var wall=document.getElementById('rcWall');
+      var baseOrder=[];
+      wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c,i){baseOrder.push(c.getAttribute('data-camera-id'));c.setAttribute('data-order',String(i));});
       var currentRegion=null, currentSingle=null;
       function scope(t){var el=document.getElementById('rcScope');if(el)el.textContent=t;}
       function back(show){var el=document.getElementById('rcBack');if(el)el.style.display=show?'':'none';}
       function fullBtn(show){var el=document.getElementById('rcFullBtn');if(el)el.style.display=show?'':'none';}
       function ready(c){var ph=c.querySelector('.rc-ph');if(ph)ph.style.display='none';}
-      function mjpgUrl(id){var b=__GPU_STREAM_BASE__;return (b?(b+'/stream/overlay.mjpg?camera_id='):'/stream/dashboard-overlay.mjpg?camera_id=')+encodeURIComponent(id)+'&_='+Date.now();}
+      function mjpgUrl(id){return '/stream/dashboard-overlay.mjpg?camera_id='+encodeURIComponent(id)+'&fps=8&pbuf=1&_='+Date.now();}
       function initCell(c){var url=c.getAttribute('data-hls');var v=c.querySelector('.rc-vid');
         if(!url){var img=c.querySelector('.rc-stream');if(!img||c._mjt)return;var cid=c.getAttribute('data-camera-id');
-          img.onload=function(){ready(c);};img.src=mjpgUrl(cid);
-          c._mjt=setInterval(function(){if(c.style.display==='none')return;img.src=mjpgUrl(cid);},110000);return;}
+          img.onload=function(){ready(c);};
+          img.onerror=function(){setTimeout(function(){if(c.style.display!=='none')img.src=mjpgUrl(cid);},1500);};
+          img.src=mjpgUrl(cid);ready(c);
+          c._mjt=setInterval(function(){if(c.style.display==='none')return;img.src=mjpgUrl(cid);ready(c);},30000);return;}
         if(!v||c._hls||v.dataset.native)return;
         if(v.canPlayType('application/vnd.apple.mpegurl')){v.dataset.native='1';v.src=url;v.addEventListener('loadeddata',function(){ready(c);});v.play().catch(function(){});return;}
         if(window.Hls&&Hls.isSupported()){var h=new Hls({maxBufferLength:30,maxMaxBufferLength:60,liveSyncDurationCount:5,backBufferLength:30,lowLatencyMode:false,manifestLoadingTimeOut:15000});h.loadSource(url);h.attachMedia(v);h.on(Hls.Events.FRAG_LOADED,function(){ready(c);});
@@ -4575,6 +5434,8 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
       function destroyCell(c){var v=c.querySelector('.rc-vid');var ph=c.querySelector('.rc-ph');if(c._hls){try{c._hls.destroy();}catch(e){}c._hls=null;}if(c._mjt){clearInterval(c._mjt);c._mjt=null;}var img=c.querySelector('.rc-stream');if(img){img.onload=null;img.removeAttribute('src');}if(v){v.removeAttribute('src');try{v.load();}catch(e){}v.dataset.native='';}if(ph){ph.style.display='flex';ph.textContent='영상 대기';}}
       function fit(n){var cols=(n<=1)?1:Math.min(5,Math.ceil(Math.sqrt(n)));var rows=Math.max(1,Math.ceil(n/cols));wall.style.gridTemplateColumns='repeat('+cols+',minmax(0,1fr))';wall.style.gridTemplateRows='repeat('+rows+',minmax(0,1fr))';wall.classList.add('fit');}
       function only(cells,doPlay){var s=new Set(cells);wall.querySelectorAll('.rc-cam').forEach(function(c){if(s.has(c)){c.style.display='';}else{c.style.display='none';destroyCell(c);}});fit(cells.length);if(doPlay)cells.forEach(initCell);}
+      window.rcAnalyzingOnly=function(){var cells=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam[data-analyzing="1"]'));if(!cells.length)return;only(cells,true);scope('AI 분석중 '+cells.length+'대');back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
+      window.rcTrashOnly=function(){var cells=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam[data-trash="1"]'));if(!cells.length)return;only(cells,true);scope('TRASH detected '+cells.length);back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
       window.rcAll=function(){var all=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam'));all.forEach(function(c){c.style.display='';destroyCell(c);});wall.classList.remove('fit');wall.style.gridTemplateRows='';wall.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';scope('전체 '+all.length+'대 · 구역/카메라 선택 시 재생');back(false);fullBtn(false);currentRegion=null;currentSingle=null;selCli(null);};
       function regionByName(name){var cells=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam[data-region="'+esc(name)+'"]'));only(cells,true);scope(name+' · '+cells.length+'대');back(false);fullBtn(false);currentRegion=name;currentSingle=null;selCli(null);};
       window.rcRegion=function(btn){regionByName(btn.getAttribute('data-region'));};
@@ -4608,7 +5469,7 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
       function fsApply(){fsStage.style.transform='translate('+fx+'px,'+fy+'px) scale('+fz+')';var z=document.getElementById('rcFsZoom');if(z)z.textContent=Math.round(fz*100)+'%';}
       function fsReset(){fz=1;fx=0;fy=0;fsApply();}
       function fsStop(){if(fsHls){try{fsHls.destroy();}catch(e){}fsHls=null;}if(fsVid){fsVid.removeAttribute('src');try{fsVid.load();}catch(e){}fsVid.dataset.native='';}}
-      window.rcFull=function(id){id=id||currentSingle;if(!id)return;var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;fsCam=id;fsReset();
+      window.rcFull=function(id,eventId){id=id||currentSingle;if(!id)return;eventId=eventId||'';var c=wall.querySelector('.rc-cam[data-camera-id="'+esc(id)+'"]');if(!c)return;fsCam=id;fsReset();
         document.getElementById('rcFsName').textContent=c.getAttribute('data-name')||id;
         var url=c.getAttribute('data-hls');fsStop();
         var fsImg=document.getElementById('rcFsImg');
@@ -4616,9 +5477,9 @@ def operator_dashboard_page(user, selected_camera_id='', view=''):
           if(fsVid.canPlayType('application/vnd.apple.mpegurl')){fsVid.dataset.native='1';fsVid.src=url;fsVid.play().catch(function(){});}
           else if(window.Hls&&Hls.isSupported()){fsHls=new Hls({maxBufferLength:30,maxMaxBufferLength:60,liveSyncDurationCount:5,backBufferLength:30,lowLatencyMode:false});fsHls.loadSource(url);fsHls.attachMedia(fsVid);fsVid.play().catch(function(){});}}
         else if(fsImg){fsVid.style.display='none';fsImg.style.display='';fsImg.src=mjpgUrl(id);}
-        fs.classList.add('on');document.body.style.overflow='hidden';fsPanelLoad(id);};
+        fs.classList.add('on');document.body.style.overflow='hidden';fsPanelLoad(id,eventId);};
       window.rcFsClose=function(){fs.classList.remove('on');document.body.style.overflow='';fsStop();fsCam=null;fsReset();var bl=document.getElementById('rcFsBoxes');if(bl)bl.innerHTML='';var pn=document.getElementById('rcFsPanel');if(pn)pn.innerHTML='';var fi=document.getElementById('rcFsImg');if(fi){fi.style.display='none';fi.removeAttribute('src');}};
-      window.rcEqOpen=function(cid){rcCamera(cid);rcFull(cid);};
+      window.rcEqOpen=function(cid,eventId){rcCamera(cid);rcFull(cid,eventId||'');if(window.bcSend)bcSend({type:'event-open',camera_id:String(cid),event_id:String(eventId||'')});};
 __PANEL_QUEUE_JS__
       fsBody.addEventListener('wheel',function(e){e.preventDefault();var b=fsBody.getBoundingClientRect();var px=e.clientX-b.left,py=e.clientY-b.top;var d=e.deltaY<0?1.15:1/1.15;var nz=Math.min(8,Math.max(1,fz*d));var k=nz/fz;fx=px-(px-fx)*k;fy=py-(py-fy)*k;fz=nz;if(fz<=1.001){fx=0;fy=0;fz=1;}fsApply();},{passive:false});
       var dg=false,lx=0,ly=0;
@@ -4632,7 +5493,7 @@ __PANEL_QUEUE_JS__
         var gv=e.target.closest('.rc-grpview[data-region]');if(gv){rcRegion(gv);return;}
         var cli=e.target.closest('.rc-cli[data-pick-cam]');if(cli){rcCamera(cli.getAttribute('data-pick-cam'));return;}
         var mp=e.target.closest('.map-cctv-pick');if(mp){e.preventDefault();rcCamera(mp.getAttribute('data-camera-id'));return;}
-        var cam=e.target.closest('.rc-cam[data-camera-id]');if(cam){rcCamera(cam.getAttribute('data-camera-id'));return;}
+        var cam=e.target.closest('.rc-cam[data-camera-id]');if(cam){var cid=cam.getAttribute('data-camera-id');rcCamera(cid);rcFull(cid);return;}
       });
       wall.addEventListener('dblclick',function(e){var cam=e.target.closest('.rc-cam[data-camera-id]');if(cam)rcFull(cam.getAttribute('data-camera-id'));});
       function oboxCls(d){var et=String(d.project_event_type||'');return et==='accident'||et==='accident_candidate'?'ev-acc':et==='vehicle'?'ev-veh':et==='animal_appearance'||et==='animal_dead'?'ev-ani':'ev-obs';}function renderBoxes(layer,img,dets,m){if(!layer||!img)return;var mw=Number(m.width||1920),mh=Number(m.height||1080);var b=img.getBoundingClientRect();if(!b.width){layer.innerHTML='';return;}var s=Math.max(b.width/mw,b.height/mh),ox=(b.width-mw*s)/2,oy=(b.height-mh*s)/2;layer.innerHTML=dets.map(function(d){var q=d.bbox_xyxy||[0,0,0,0];var x=ox+q[0]*s,y=oy+q[1]*s,w=(q[2]-q[0])*s,h=(q[3]-q[1])*s;var label=(d.display_label||d.label||'객체');return '<div class="obox '+oboxCls(d)+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><b>'+label+'</b></div>';}).join('');}
@@ -4642,7 +5503,13 @@ __PANEL_QUEUE_JS__
       var WORKER_LAG_MS=4000;   /* 워커의 라이브 대비 분석 지연(대략 상수). ?workerlag=ms 로 조정 */
       var BOX_DELAY_FIX=0;      /* ?boxdelay=ms 주면 측정지연 대신 고정 지연(디버그) */
       try{var _q=new URLSearchParams(location.search);var _wl=_q.get('workerlag');if(_wl)WORKER_LAG_MS=parseInt(_wl)||WORKER_LAG_MS;var _bd=_q.get('boxdelay');if(_bd)BOX_DELAY_FIX=parseInt(_bd)||0;}catch(e){}
-      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();coordHist.push({t:Date.now(),cams:p.cameras||{}});while(coordHist.length>300)coordHist.shift();}catch(e){}finally{busy=false;}}
+      function updateTrashOrder(cams){cams=cams||{};var trash={};Object.keys(cams).forEach(function(id){if(cams[id]&&cams[id].trash_detected)trash[id]=1;});
+        wall.querySelectorAll('.rc-cam[data-camera-id]').forEach(function(c){var on=!!trash[c.getAttribute('data-camera-id')];c.setAttribute('data-trash',on?'1':'0');});
+        document.querySelectorAll('.rc-cli[data-pick-cam]').forEach(function(c){var on=!!trash[c.getAttribute('data-pick-cam')];c.setAttribute('data-trash',on?'1':'0');});
+        var cells=Array.prototype.slice.call(wall.querySelectorAll('.rc-cam[data-camera-id]'));
+        cells.sort(function(a,b){var aa=a.getAttribute('data-analyzing')==='1'?0:1,ba=b.getAttribute('data-analyzing')==='1'?0:1;if(aa!==ba)return aa-ba;var at=a.getAttribute('data-trash')==='1'?0:1,bt=b.getAttribute('data-trash')==='1'?0:1;if(at!==bt)return at-bt;return Number(a.getAttribute('data-order')||0)-Number(b.getAttribute('data-order')||0);});
+        cells.forEach(function(c){wall.appendChild(c);});}
+      async function poll(){if(busy)return;busy=true;try{var r=await fetch('/api/product/overlay-boxes',{cache:'no-store',credentials:'same-origin'});var p=await r.json();updateTrashOrder(p.cameras||{});coordHist.push({t:Date.now(),cams:p.cameras||{}});while(coordHist.length>300)coordHist.shift();}catch(e){}finally{busy=false;}}
       function camsAt(t){var best=null,bd=1e12;for(var i=0;i<coordHist.length;i++){var d=Math.abs(coordHist[i].t-t);if(d<bd){bd=d;best=coordHist[i];}}return (best&&best.cams)||{};}
       function delayMs(hlsInst){if(BOX_DELAY_FIX>0)return BOX_DELAY_FIX;var L=(hlsInst&&typeof hlsInst.latency==='number'&&hlsInst.latency>0)?hlsInst.latency*1000:13000;return Math.max(0,L-WORKER_LAG_MS);}
       function drawBoxes(){var now=Date.now();
@@ -4654,10 +5521,11 @@ __PANEL_QUEUE_JS__
           else{var fe=camsAt(now-delayMs(fsHls))[String(fsCam)];if(fe){renderBoxesContain(layer,fsVid,fe.detections||[],fe.metrics||{});}else if(layer){layer.innerHTML='';}}}
       }
       var fg=document.querySelector('.rc-grpview[data-region]');
-      function boot(){if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
+      var bootCamera=__BOOT_CAMERA_ID__;
+      function boot(){if(bootCamera&&wall.querySelector('.rc-cam[data-camera-id="'+esc(bootCamera)+'"]')){rcCamera(bootCamera);return;}if(fg)regionByName(fg.getAttribute('data-region'));else rcAll();}
       boot();
       if(bc)bc.onmessage=function(ev){var m=ev.data||{};bcApplying=true;try{
-        if(m.type==='event-open'&&m.camera_id){rcCamera(String(m.camera_id));rcFull(String(m.camera_id));}
+        if(m.type==='event-open'&&m.camera_id){rcCamera(String(m.camera_id));rcFull(String(m.camera_id),String(m.event_id||''));}
         else if(m.type==='camera-selected'&&m.camera_id){rcCamera(String(m.camera_id));}
         else if(m.type==='events-changed'&&window.rcEqRefresh){rcEqRefresh();}
       }finally{bcApplying=false;}};
@@ -4693,10 +5561,10 @@ __PANEL_QUEUE_JS__
           + '<aside class="rc-fspanel" id="rcFsPanel" aria-label="카메라 정보 · 이벤트 조치"><div class="fsp-empty" style="padding-top:40px">영상 창에서 카메라를 선택하거나<br>위 이벤트 큐를 클릭하세요</div></aside></div>')
         console_js=('<script>(function(){'
           + DASHBOARD_BC_JS
-          + "window.rcEqOpen=function(cid){if(!cid)return;fsPanelLoad(String(cid));if(window.bcSend)bcSend({type:'event-open',camera_id:String(cid)});};"
+          + "window.rcEqOpen=function(cid,eventId){if(!cid)return;eventId=eventId||'';fsPanelLoad(String(cid),String(eventId));if(window.bcSend)bcSend({type:'event-open',camera_id:String(cid),event_id:String(eventId)});};"
           + DASHBOARD_PANEL_QUEUE_JS
           + "if(bc)bc.onmessage=function(ev){var m=ev.data||{};bcApplying=true;try{"
-          + "if((m.type==='camera-selected'||m.type==='event-open')&&m.camera_id){fsPanelLoad(String(m.camera_id));}"
+          + "if((m.type==='camera-selected'||m.type==='event-open')&&m.camera_id){fsPanelLoad(String(m.camera_id),String(m.event_id||''));}"
           + "else if(m.type==='events-changed'&&window.rcEqRefresh){rcEqRefresh();}"
           + "}finally{bcApplying=false;}};"
           + '})();</script>')
@@ -4748,6 +5616,7 @@ __PANEL_QUEUE_JS__
       + script + '</body></html>')
     page=page.replace('__PANEL_QUEUE_JS__', DASHBOARD_BC_JS+DASHBOARD_PANEL_QUEUE_JS)
     page=page.replace('__GPU_STREAM_BASE__', json.dumps(current_gpu_stream_base()))
+    page=page.replace('__BOOT_CAMERA_ID__', json.dumps(boot_camera_id))
     return page
 
 
@@ -4824,6 +5693,57 @@ def supabase_browser_realtime_html(reload_delay_ms=1200, min_reload_interval_ms=
         .replace('__MIN_RELOAD_INTERVAL_MS__', str(int(min_reload_interval_ms)))
         .replace('__SOFT__', 'true' if soft_refresh else 'false'))
 
+def sejong_cctv_status_html():
+    payload=sejong_cctv_status_payload()
+    readiness=payload['import_readiness']
+    source_links=''.join('<a href="{url}" target="_blank" rel="noopener">{label}</a>'.format(
+        url=html.escape(src['url'],quote=True), label=html.escape(src['label'])) for src in payload['official_sources'])
+    preview=''.join('<li><b>{}</b><span>{}</span><small>{}</small></li>'.format(
+        html.escape(item.get('title') or item.get('camera_id') or 'CCTV'),
+        html.escape(item.get('address_text') or 'No address'),
+        html.escape('stream' if item.get('has_stream') else 'metadata only')) for item in payload['items_preview'])
+    if not preview:
+        preview='<li><b>No Sejong CCTV rows loaded</b><span>Official API key required before automated import.</span><small>no synthetic rows inserted</small></li>'
+    ready_label='ready' if readiness['its_stream_import_ready'] or readiness['sejong_inventory_import_ready'] or readiness.get('sejong_bis_live_currently_connected') else 'needs key'
+    return '''<section class="card sejong-panel">
+      <div class="panel-head"><div><h2>Sejong CCTV coverage</h2><p>Registered Sejong CCTV rows are counted from real local records inside the Sejong WGS84 box or Sejong addresses.</p></div><span class="ready-pill {ready_cls}">{ready}</span></div>
+      <div class="metric-strip"><span><b>{registered}</b> Sejong rows</span><span><b>{active}</b> active</span><span><b>{streamed}</b> stream connected</span></div>
+      <ul class="mini-list">{preview}</ul>
+      <div class="source-line">{sources}</div>
+      <pre class="command-line">{bis_cmd}
+{inventory_cmd}
+{stream_cmd}</pre>
+    </section>'''.format(
+        ready_cls='ok' if ready_label=='ready' else 'warn',
+        ready=html.escape(ready_label),
+        registered=payload['registered_sejong_cctv_count'],
+        active=payload['active_sejong_cctv_count'],
+        streamed=payload['stream_connected_sejong_cctv_count'],
+        preview=preview,
+        sources=source_links,
+        bis_cmd=html.escape(readiness['sejong_bis_live_import_command']),
+        inventory_cmd=html.escape(readiness['sejong_inventory_import_command']),
+        stream_cmd=html.escape(readiness['its_stream_import_command']))
+
+def detection_mechanism_html():
+    payload=detection_mechanism_payload()
+    rules=payload['event_creation_rules']
+    steps=''.join('<li><b>{}</b><span>{}</span></li>'.format(html.escape(step['step']), html.escape(step['summary'])) for step in payload['pipeline_steps'])
+    current=payload['current_status']
+    return '''<section class="card detection-panel">
+      <div class="panel-head"><div><h2>Detection mechanism</h2><p>Frame analysis creates events only after confidence, eligibility, and duplicate checks pass.</p></div><span class="ready-pill ok">raw video off</span></div>
+      <ol class="mini-list ordered">{steps}</ol>
+      <div class="metric-strip"><span><b>{confidence}</b> min confidence</span><span><b>{dedup}s</b> duplicate window</span><span><b>{fresh}ms</b> overlay freshness</span></div>
+      <p class="mechanism-note">Event position comes from the registered camera location. Stored fields are detection metadata only: camera, frame, event type, confidence, box, metrics, and GPU node.</p>
+      <p class="mechanism-note">Current overlay: {overlay}; analyzing cameras: {cams}</p>
+    </section>'''.format(
+        steps=steps,
+        confidence=html.escape(str(rules['min_confidence'])),
+        dedup=html.escape(str(rules['dedup_window_seconds'])),
+        fresh=html.escape(str(payload['display_rules']['fresh_overlay_window_ms'])),
+        overlay='fresh' if current['latest_overlay_fresh'] else 'not fresh',
+        cams=html.escape(', '.join(current['analyzing_camera_ids']) or 'none'))
+
 def operator_cctv_management_page(user, query=None):
     cctv=operator_list('cctv'); counts=status_counts(cctv)
     def row(i):
@@ -4863,6 +5783,21 @@ def operator_cctv_management_page(user, query=None):
     form='<form method="post" action="/api/operator/geocode-to-cctv" class="card section-gap"><h2>새 CCTV 등록</h2>{}<div class="form-grid">{}</div><p><button class="btn dark">실제 CCTV 저장</button></p></form>'.format(guide, cctv_inputs)
     realtime=supabase_browser_realtime_html()
     css='''<style>
+    .info-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin:14px 0}
+    .panel-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+    .panel-head h2{margin-bottom:4px}.panel-head p{margin:0;color:#586479;font-size:12.5px;line-height:1.45}
+    .ready-pill{border-radius:999px;padding:5px 9px;font-size:11px;font-weight:900;text-transform:uppercase;white-space:nowrap}
+    .ready-pill.ok{background:#e2f5eb;color:#116b41}.ready-pill.warn{background:#fdf3e0;color:#9a6408}
+    .metric-strip{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    .metric-strip span{background:#f4f7fb;border:1px solid #dbe3ef;border-radius:8px;padding:7px 10px;font-size:12px;color:#586479}
+    .metric-strip b{font-size:15px;color:#0f172a}
+    .mini-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+    .mini-list li{display:flex;gap:8px;justify-content:space-between;align-items:center;border:1px solid #eef1f6;border-radius:9px;padding:8px 10px;font-size:12.5px}
+    .mini-list li b{font-size:12.5px}.mini-list li span{flex:1;color:#586479}.mini-list li small{color:#8a95a8;font-weight:800}
+    .mini-list.ordered{list-style:decimal;margin-left:20px}.mini-list.ordered li{display:list-item;padding:8px 10px}
+    .source-line{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:12px;font-weight:800}
+    .command-line{margin:10px 0 0;background:#0f172a;color:#e5eefb;border-radius:9px;padding:9px 11px;font-size:12px;white-space:pre-wrap}
+    .mechanism-note{font-size:12.5px;color:#586479;line-height:1.5;margin:8px 0 0}
     .cctv-tp{font-size:11px;font-weight:800;border-radius:6px;padding:2px 8px}
     .cctv-tp.hls{background:#e6efff;color:#1d4ed8}.cctv-tp.etc{background:#edf0f4;color:#5a6577}
     .cctv-del{border:1px solid #f1c7ca;background:#fff;color:#c22a30;font-size:11px;font-weight:700;border-radius:7px;padding:4px 9px;cursor:pointer;margin-left:6px}
@@ -4880,7 +5815,8 @@ def operator_cctv_management_page(user, query=None):
       var q=this.value.trim().toLowerCase();
       document.querySelectorAll('.cctv-row').forEach(function(r){r.style.display=(!q||r.getAttribute('data-search').indexOf(q)>=0)?'':'none';});
     });</script>'''
-    body='<h1 class="page-title">CCTV 관리</h1><p style="color:#586479;font-size:13px;margin-top:-6px">CCTV 등록/조회 전용 화면입니다.</p>{banner}{css}{realtime}<div class="toolbar"><input class="search" id="cctvSearch" placeholder="이름, 구역, 주소, 연결 번호 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div><section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>구역</th><th>주소</th><th>연결 번호</th><th>전송</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>{search_js}'.format(banner=saved_banner(query), css=css, rows=rows, form=form, realtime=realtime, search_js=search_js, **counts)
+    info_panels='<div class="info-panels">{}{}</div>'.format(sejong_cctv_status_html(), detection_mechanism_html())
+    body='<h1 class="page-title">CCTV 관리</h1><p style="color:#586479;font-size:13px;margin-top:-6px">CCTV 등록/조회 전용 화면입니다.</p>{banner}{css}{realtime}<div class="toolbar"><input class="search" id="cctvSearch" placeholder="이름, 구역, 주소, 연결 번호 검색"><a class="btn" href="#new-cctv">새 CCTV 등록</a></div>{info_panels}<section class="card"><table class="table"><thead><tr><th>상태</th><th>CCTV 이름</th><th>구역</th><th>주소</th><th>연결 번호</th><th>전송</th><th>관리</th></tr></thead><tbody>{rows}</tbody></table></section><section class="summary"><div class="summary-card ok">정상<br><b>{ok}대</b></div><div class="summary-card danger">긴급<br><b>{danger}대</b></div><div class="summary-card warn">주의/연결 대기<br><b>{warn}대</b></div><div class="summary-card off">연결 끊김<br><b>{off}대</b></div></section><div id="new-cctv">{form}</div>{search_js}'.format(banner=saved_banner(query), css=css, rows=rows, form=form, realtime=realtime, info_panels=info_panels, search_js=search_js, **counts)
     return operator_shell(user, 'CCTV 관리', body, 'cctv')
 
 def operator_event_history_page(user, query=None):
@@ -5087,14 +6023,357 @@ def operator_product_section_page(user, section, selected_camera_id='', view='',
     if section=='settings': return operator_settings_page(user)
     return operator_shell(user, '관제 메뉴', '<section class="card"><div class="empty-state">선택한 메뉴를 찾을 수 없습니다.</div></section>', 'dashboard')
 
+def operator_model_adaptation_page(user):
+    body='''<h1 class="page-title">Model Adaptation</h1>
+<section class="card"><div class="adapt-head"><div><b id="adaptStatus">checking</b><span id="adaptSub">waiting for worker status</span></div><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="logout" href="/operator/phone-camera">Phone camera</a><a class="logout" href="/operator/mobile">Mobile CCTV</a></div></div></section>
+<section class="adapt-grid">
+  <article class="card"><h2>Loaded Model</h2><dl class="adapt-dl"><dt>Status</dt><dd id="modelStatus">-</dd><dt>Class</dt><dd id="modelNames">-</dd><dt>Device</dt><dd id="device">-</dd><dt>Profile</dt><dd id="profile">-</dd><dt>Path</dt><dd id="modelPath">-</dd></dl></article>
+  <article class="card"><h2>Current Counts</h2><dl class="adapt-dl"><dt>Cameras</dt><dd id="cameraCount">-</dd><dt>Direct model detections</dt><dd id="directCount">-</dd><dt>Stationary candidates</dt><dd id="candidateCount">-</dd><dt>Event eligible</dt><dd id="eligibleCount">-</dd></dl></article>
+</section>
+<section class="card"><h2>Camera Adaptation Check</h2><div id="cameraRows" class="adapt-table">loading</div></section>
+<section class="card"><h2>Meaning</h2><p class="adapt-note"><b>road_debris</b> means the trained model directly produced a detection. <b>trash_candidate</b> means the app treated a stationary unknown road object as trash/road debris after ignoring vehicles and road text.</p></section>
+<style>
+.adapt-head{display:flex;justify-content:space-between;gap:12px;align-items:center}.adapt-head b{display:block;font-size:26px}.adapt-head span{display:block;color:#64748b;font-weight:700;margin-top:4px}
+.adapt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin:16px 0}.adapt-dl{display:grid;grid-template-columns:130px 1fr;gap:10px;font-size:14px}.adapt-dl dt{color:#64748b;font-weight:900}.adapt-dl dd{margin:0;font-weight:800;word-break:break-word}
+.adapt-table{display:grid;gap:10px}.adapt-row{display:grid;grid-template-columns:minmax(160px,1.2fr) repeat(5,minmax(72px,.55fr));gap:8px;align-items:center;border:1px solid #dbe3ef;border-radius:12px;padding:12px;background:#fff}.adapt-row b{word-break:break-word}.adapt-row span{font-size:12px;color:#64748b;font-weight:800}.adapt-ok{color:#15803d}.adapt-warn{color:#b45309}.adapt-bad{color:#b91c1c}.adapt-note{color:#334155;line-height:1.6}
+@media(max-width:760px){.adapt-row{grid-template-columns:1fr 1fr}.adapt-head{align-items:flex-start;flex-direction:column}.adapt-dl{grid-template-columns:1fr}}
+</style>
+<script>
+function esc(v){return String(v==null?'-':v).replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));}
+function namesText(names){if(!names)return '-'; if(Array.isArray(names))return names.join(', '); return Object.keys(names).map(k=>k+': '+names[k]).join(', ');}
+const adaptStatus=document.getElementById('adaptStatus');
+const adaptSub=document.getElementById('adaptSub');
+const modelStatus=document.getElementById('modelStatus');
+const modelNames=document.getElementById('modelNames');
+const device=document.getElementById('device');
+const profile=document.getElementById('profile');
+const modelPath=document.getElementById('modelPath');
+const cameraCount=document.getElementById('cameraCount');
+const directCount=document.getElementById('directCount');
+const candidateCount=document.getElementById('candidateCount');
+const eligibleCount=document.getElementById('eligibleCount');
+const cameraRows=document.getElementById('cameraRows');
+async function refreshAdapt(){
+  try{
+    const r=await fetch('/api/model-adaptation/status',{cache:'no-store'});
+    const d=await r.json();
+    const ok=d.adaptation_status==='applied';
+    adaptStatus.textContent=ok?'Applied to CCTV':'Not applied';
+    adaptStatus.className=ok?'adapt-ok':'adapt-bad';
+    adaptSub.textContent=(d.active_camera_count||0)+' active camera(s), updated '+(d.updated_at_kst||'-');
+    modelStatus.textContent=d.model_status||'-';
+    modelNames.textContent=namesText(d.model_names);
+    device.textContent=d.inference_device||'-';
+    profile.textContent=d.detection_profile||'-';
+    modelPath.textContent=d.model_path||'-';
+    cameraCount.textContent=(d.active_camera_count||0)+' / '+(d.camera_count||0);
+    directCount.textContent=d.direct_model_detection_count||0;
+    candidateCount.textContent=d.stationary_candidate_count||0;
+    eligibleCount.textContent=d.event_eligible_count||0;
+    const cams=d.cameras||{};
+    const rows=Object.keys(cams).sort().map(cid=>{
+      const c=cams[cid]||{};
+      const live=c.fresh_overlay?'live':'stale';
+      return '<div class="adapt-row"><b>'+esc(cid)+'</b><span class="'+(c.fresh_overlay?'adapt-ok':'adapt-warn')+'">'+live+'</span><span>fps '+esc(c.analyzed_fps)+'</span><span>model '+esc(c.direct_model_detection_count)+'</span><span>candidate '+esc(c.stationary_candidate_count)+'</span><span>eligible '+esc(c.event_eligible_count)+'</span></div>';
+    }).join('');
+    cameraRows.innerHTML=rows||'<div class="empty-state">No active CCTV adaptation yet.</div>';
+  }catch(e){
+    adaptStatus.textContent='offline'; adaptStatus.className='adapt-bad'; adaptSub.textContent=String(e);
+  }
+}
+refreshAdapt(); setInterval(refreshAdapt,3000);
+</script>'''
+    return operator_shell(user, 'Model Adaptation', body, 'dashboard')
+
+def operator_mobile_page(user, camera_id='sejong-CC1618002'):
+    camera_id=str(camera_id or 'sejong-CC1618002').strip()[:120]
+    encoded_camera_id=urllib.parse.quote(camera_id, safe='')
+    stream='/stream/dashboard-overlay.mjpg?camera_id={}&fps=2&pbuf=3'.format(encoded_camera_id)
+    page='''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC Mobile CCTV</title><style>
+body{margin:0;background:#070b12;color:#edf4ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#101827;border-bottom:1px solid #25344d;padding:12px 14px}
+h1{font-size:18px;margin:0 0 4px}.sub{font-size:12px;color:#9fb0c6}.wrap{padding:10px;display:grid;gap:10px}
+.video{background:#000;border:1px solid #25344d;border-radius:10px;overflow:hidden;min-height:210px;display:flex;align-items:center;justify-content:center}
+.video img{display:block;width:100%;height:auto;max-height:72vh;object-fit:contain}
+.panel{background:#101827;border:1px solid #25344d;border-radius:10px;padding:12px}
+.row{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #1e2a3d;padding:7px 0;font-size:13px}
+.row:last-child{border-bottom:0}.ok{color:#4ade80}.warn{color:#fbbf24}.bad{color:#fb7185}
+.det{font-size:13px;line-height:1.45;padding:8px 0;border-bottom:1px solid #1e2a3d}.det:last-child{border-bottom:0}
+a{color:#93c5fd}</style></head><body><header><h1>ABC Mobile CCTV</h1><div class="sub">__USER__ / __CAMERA__</div></header><main class="wrap"><section class="video"><img src="__STREAM__" alt="live cctv overlay"></section><section class="panel"><div class="row"><span>Analysis</span><b id="fresh" class="warn">checking</b></div><div class="row"><span>Camera count</span><b id="cams">-</b></div><div class="row"><span>Latest frame</span><b id="frame">-</b></div><div class="row"><span>Updated</span><b id="updated">-</b></div></section><section class="panel"><div class="row"><span>Model adaptation</span><b id="adapt" class="warn">checking</b></div><div class="row"><span>Model class</span><b id="adaptClass">-</b></div><div class="row"><span>Direct / candidate</span><b id="adaptCounts">-</b></div><div class="sub"><a href="/operator/model-adaptation">open model check</a></div></section><section class="panel"><b>Detections</b><div id="detections" class="sub" style="margin-top:8px">loading</div></section><section class="panel sub">Heavy dashboard: <a href="/operator/dashboard">open full dashboard</a></section></main><script>
+const cameraId = __CAMERA_JSON__;
+const camsEl=document.getElementById('cams');
+const fresh=document.getElementById('fresh');
+const frame=document.getElementById('frame');
+const updated=document.getElementById('updated');
+const detections=document.getElementById('detections');
+const adapt=document.getElementById('adapt');
+const adaptClass=document.getElementById('adaptClass');
+const adaptCounts=document.getElementById('adaptCounts');
+async function tick(){
+  try{
+    const r=await fetch('/api/product/overlay-boxes',{cache:'no-store'});
+    const d=await r.json();
+    const cams=d.cameras||{};
+    const keys=Object.keys(cams);
+    const cam=cams[cameraId]||cams[keys[0]]||{};
+    const age=Number(cam.age_ms||999999);
+    camsEl.textContent=keys.length;
+    frame.textContent=cam.frame_id||'-';
+    updated.textContent=d.updated_at_kst||'-';
+    fresh.textContent=age<5000?'live':'slow';
+    fresh.className=age<5000?'ok':'warn';
+    const dets=cam.detections||[];
+    detections.innerHTML=dets.length?dets.map(x=>'<div class="det"><b>'+esc(x.display_label||x.label||'unknown')+'</b><br>type '+esc(x.project_event_type||'-')+' / conf '+esc(x.confidence||'-')+' / eligible '+esc(x.event_eligible)+'</div>').join(''):'no detections';
+  }catch(e){fresh.textContent='offline';fresh.className='bad';detections.textContent=String(e);}
+}
+function esc(v){return String(v).replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));}
+async function tickAdapt(){
+  try{
+    const r=await fetch('/api/model-adaptation/status',{cache:'no-store'});
+    const d=await r.json();
+    const ok=d.adaptation_status==='applied';
+    adapt.textContent=ok?'applied':'not applied';
+    adapt.className=ok?'ok':'bad';
+    adaptClass.textContent=Object.keys(d.model_names||{}).map(k=>d.model_names[k]).join(', ')||'-';
+    adaptCounts.textContent=(d.direct_model_detection_count||0)+' / '+(d.stationary_candidate_count||0);
+  }catch(e){adapt.textContent='offline'; adapt.className='bad';}
+}
+tick(); setInterval(tick,2000);
+tickAdapt(); setInterval(tickAdapt,3000);
+</script></body></html>'''
+    return (page
+        .replace('__USER__', html.escape(str(user.get('display_name','Operator'))))
+        .replace('__CAMERA__', html.escape(camera_id))
+        .replace('__STREAM__', html.escape(stream, quote=True))
+        .replace('__CAMERA_JSON__', json.dumps(camera_id)))
+
+def operator_phone_camera_page(user, camera_id='phone-trash-camera'):
+    camera_id=str(camera_id or 'phone-trash-camera').strip()[:120]
+    encoded_camera_id=urllib.parse.quote(camera_id, safe='')
+    stream='/stream/dashboard-overlay.mjpg?camera_id={}&fps=1&pbuf=1'.format(encoded_camera_id)
+    page='''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ABC Phone Trash Camera</title><style>
+body{margin:0;background:#07111f;color:#edf4ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+header{position:sticky;top:0;z-index:4;background:#0d1727;border-bottom:1px solid #26344d;padding:12px 14px}
+h1{font-size:18px;margin:0 0 4px}.sub{font-size:12px;color:#9fb0c6}.wrap{display:grid;gap:10px;padding:10px}
+.hero{border:1px solid #26344d;border-radius:12px;overflow:hidden;background:#000;position:relative;min-height:230px}
+.video-shell{position:relative;background:#000}.video-shell video{display:block;width:100%;height:auto;max-height:48vh;object-fit:contain;background:#000}.box-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.overlay{display:none;width:100%;height:auto;max-height:48vh;object-fit:contain;background:#000;border-top:1px solid #26344d}
+.badge{position:absolute;left:10px;top:10px;border-radius:999px;padding:8px 11px;font-weight:900;background:#334155;color:#e2e8f0}
+.badge.ok{background:#14532d;color:#bbf7d0}.badge.bad{background:#7f1d1d;color:#fecaca}.badge.warn{background:#713f12;color:#fde68a}
+.panel{background:#0d1727;border:1px solid #26344d;border-radius:12px;padding:12px}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.row{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #1e2a3d;padding:8px 0;font-size:13px}.row:last-child{border-bottom:0}
+button{border:0;border-radius:12px;padding:13px 14px;font-weight:900;background:#2563eb;color:white}button.stop{background:#475569}button:disabled{background:#334155;color:#94a3b8}
+.ok{color:#4ade80}.warn{color:#fbbf24}.bad{color:#fb7185}.det{font-size:13px;line-height:1.45;padding:8px 0;border-bottom:1px solid #1e2a3d}.det:last-child{border-bottom:0}a{color:#93c5fd}
+</style></head><body><header><h1>Phone Trash Detection</h1><div class="sub">__USER__ / __CAMERA__</div></header><main class="wrap">
+<section class="hero"><span id="trashBadge" class="badge warn">Ready</span><div class="video-shell"><video id="phoneVideo" autoplay muted playsinline></video><canvas id="boxLayer" class="box-layer"></canvas></div><img id="overlayImg" class="overlay" data-src="__STREAM__" alt="detected overlay"></section>
+<section class="grid"><button id="startBtn" type="button">Start</button><button id="stopBtn" class="stop" type="button" disabled>Stop</button><button id="overlayBtn" class="stop" type="button">Overlay off</button></section>
+<section class="panel"><div class="row"><span>Camera permission</span><b id="cameraState" class="warn">waiting</b></div><div class="row"><span>Sending frames</span><b id="sendState" class="warn">idle</b></div><div class="row"><span>Data mode</span><b class="ok">Demo 720px / 1s</b></div><div class="row"><span>Pico alert</span><b id="picoState" class="warn">checking</b></div><div class="row"><span>Trash result</span><b id="trashState" class="warn">not checked</b></div><div class="row"><span>Last frame</span><b id="frameId">-</b></div></section>
+<section class="panel"><b>Detections</b><div id="detections" class="sub" style="margin-top:8px">no result yet</div></section>
+<section class="panel sub"><a href="/operator/model-adaptation">Model adaptation</a> · <a href="/operator/dashboard">Full dashboard</a></section>
+<canvas id="captureCanvas" style="display:none"></canvas>
+</main><script>
+const cameraId=__CAMERA_JSON__;
+const video=document.getElementById('phoneVideo');
+const boxLayer=document.getElementById('boxLayer');
+const canvas=document.getElementById('captureCanvas');
+const startBtn=document.getElementById('startBtn');
+const stopBtn=document.getElementById('stopBtn');
+const overlayBtn=document.getElementById('overlayBtn');
+const overlayImg=document.getElementById('overlayImg');
+const cameraState=document.getElementById('cameraState');
+const sendState=document.getElementById('sendState');
+const picoState=document.getElementById('picoState');
+const trashState=document.getElementById('trashState');
+const trashBadge=document.getElementById('trashBadge');
+const frameId=document.getElementById('frameId');
+const detections=document.getElementById('detections');
+let stream=null;
+let running=false;
+let sending=false;
+let overlayOn=false;
+let intervalMs=1000;
+const CAPTURE_WIDTH=720;
+const JPEG_QUALITY=0.58;
+function esc(v){return String(v==null?'-':v).replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));}
+function setClass(el,cls){el.className=cls;}
+function clearBoxes(){
+  const ctx=boxLayer.getContext('2d');
+  ctx.clearRect(0,0,boxLayer.width||1,boxLayer.height||1);
+}
+function drawBoxes(d){
+  const list=(d.latest_detections||[]).filter(x=>Array.isArray(x.bbox_xyxy)&&x.bbox_xyxy.length===4);
+  const cssW=video.clientWidth||video.getBoundingClientRect().width;
+  const cssH=video.clientHeight||video.getBoundingClientRect().height;
+  if(!cssW||!cssH){return;}
+  const ratio=window.devicePixelRatio||1;
+  const targetW=Math.max(1,Math.round(cssW*ratio));
+  const targetH=Math.max(1,Math.round(cssH*ratio));
+  if(boxLayer.width!==targetW||boxLayer.height!==targetH){
+    boxLayer.width=targetW; boxLayer.height=targetH;
+    boxLayer.style.width=cssW+'px'; boxLayer.style.height=cssH+'px';
+  }
+  const ctx=boxLayer.getContext('2d');
+  ctx.setTransform(ratio,0,0,ratio,0,0);
+  ctx.clearRect(0,0,cssW,cssH);
+  if(!list.length){return;}
+  const srcW=Number(d.frame_width||d.last_width||CAPTURE_WIDTH)||CAPTURE_WIDTH;
+  const srcH=Number(d.frame_height||d.last_height||Math.round(CAPTURE_WIDTH*0.75))||Math.round(CAPTURE_WIDTH*0.75);
+  const sx=cssW/srcW, sy=cssH/srcH;
+  ctx.font='13px system-ui, -apple-system, Segoe UI, sans-serif';
+  ctx.textBaseline='top';
+  list.forEach(x=>{
+    const b=x.bbox_xyxy.map(Number);
+    if(b.some(v=>!Number.isFinite(v))){return;}
+    const left=Math.max(0,b[0]*sx), top=Math.max(0,b[1]*sy);
+    const width=Math.max(1,(b[2]-b[0])*sx), height=Math.max(1,(b[3]-b[1])*sy);
+    const label=(x.display_label||x.label||'Trash').toString();
+    const score=x.confidence==null?'':(' '+Number(x.confidence).toFixed(2));
+    const text=(label+score).slice(0,34);
+    const tw=ctx.measureText(text).width+10;
+    ctx.lineWidth=3;
+    ctx.strokeStyle='#fb7185';
+    ctx.fillStyle='rgba(127,29,29,.78)';
+    ctx.strokeRect(left,top,width,height);
+    const labelY=Math.max(0,top-24);
+    ctx.fillRect(left,labelY,Math.min(tw,cssW-left),22);
+    ctx.fillStyle='#fff';
+    ctx.fillText(text,left+5,labelY+4);
+  });
+}
+async function startCamera(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    cameraState.textContent='blocked: use HTTPS'; setClass(cameraState,'bad'); return;
+  }
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    video.srcObject=stream;
+    running=true; startBtn.disabled=true; stopBtn.disabled=false;
+    cameraState.textContent=window.isSecureContext?'on':'on, insecure page'; setClass(cameraState,window.isSecureContext?'ok':'warn');
+    captureLoop();
+  }catch(e){
+    cameraState.textContent='permission denied'; setClass(cameraState,'bad');
+    detections.textContent='Camera could not open. On phone browser, open this page with HTTPS if permission is blocked.';
+  }
+}
+function stopCamera(){
+  running=false; startBtn.disabled=false; stopBtn.disabled=true;
+  if(stream){stream.getTracks().forEach(t=>t.stop()); stream=null;}
+  cameraState.textContent='stopped'; setClass(cameraState,'warn');
+  clearBoxes();
+}
+async function captureLoop(){
+  if(!running){return;}
+  if(!sending&&video.videoWidth>0){
+    sending=true;
+    try{
+      const srcW=video.videoWidth, srcH=video.videoHeight;
+      const w=Math.min(CAPTURE_WIDTH,srcW), h=Math.max(1,Math.round(srcH*w/srcW));
+      canvas.width=w; canvas.height=h;
+      canvas.getContext('2d').drawImage(video,0,0,w,h);
+      const image=canvas.toDataURL('image/jpeg',JPEG_QUALITY);
+      const fid='phone-'+Date.now();
+      const r=await fetch('/api/phone-camera/frame',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({camera_id:cameraId,frame_id:fid,jpeg_base64:image,width:w,height:h,capture_interval_ms:intervalMs,client_epoch_ms:Date.now()})});
+      const d=await r.json();
+      sendState.textContent=d.accepted?'sent':'failed'; setClass(sendState,d.accepted?'ok':'bad');
+      frameId.textContent=fid;
+      if(d.phone_camera){renderStatus(d.phone_camera);}
+    }catch(e){sendState.textContent='failed'; setClass(sendState,'bad');}
+    sending=false;
+  }
+  setTimeout(captureLoop,intervalMs);
+}
+function renderStatus(d){
+  const found=!!d.trash_detected;
+  trashState.textContent=found?'TRASH DETECTED':'no trash';
+  setClass(trashState,found?'bad':'ok');
+  trashBadge.textContent=found?'Trash detected':'No trash';
+  trashBadge.className='badge '+(found?'bad':'ok');
+  const list=d.latest_detections||[];
+  drawBoxes(d);
+  if(d.pico_alert){
+    const pico=d.pico_alert;
+    picoState.textContent=pico.enabled?('on '+(pico.port||'')):(pico.last_error||'disabled');
+    setClass(picoState,pico.enabled?'ok':'warn');
+  }
+  detections.innerHTML=list.length?list.map(x=>'<div class="det"><b>'+esc(x.display_label||x.label||'unknown')+'</b><br>type '+esc(x.project_event_type||'-')+' / conf '+esc(x.confidence||'-')+' / source '+esc(x.source_model_label||x.source||'-')+'</div>').join(''):'no detections';
+}
+function toggleOverlay(){
+  overlayOn=!overlayOn;
+  overlayBtn.textContent=overlayOn?'Overlay on':'Overlay off';
+  if(overlayOn){
+    overlayImg.style.display='block';
+    overlayImg.src=overlayImg.dataset.src;
+  }else{
+    overlayImg.removeAttribute('src');
+    overlayImg.style.display='none';
+  }
+}
+async function pollStatus(){
+  try{
+    const r=await fetch('/api/phone-camera/status?camera_id='+encodeURIComponent(cameraId),{cache:'no-store'});
+    const d=await r.json();
+    renderStatus(d);
+    if(d.last_status){sendState.textContent=d.last_status; setClass(sendState,d.last_status==='failed'?'bad':(d.last_status==='idle'?'warn':'ok'));}
+    if(d.last_frame_id){frameId.textContent=d.last_frame_id;}
+  }catch(e){}
+}
+startBtn.addEventListener('click',startCamera);
+stopBtn.addEventListener('click',stopCamera);
+overlayBtn.addEventListener('click',toggleOverlay);
+pollStatus(); setInterval(pollStatus,2500);
+if(!window.isSecureContext){cameraState.textContent='needs HTTPS on many phones'; setClass(cameraState,'warn');}
+</script></body></html>'''
+    return (page
+        .replace('__USER__', html.escape(str(user.get('display_name','Operator'))))
+        .replace('__CAMERA__', html.escape(camera_id))
+        .replace('__STREAM__', html.escape(stream, quote=True))
+        .replace('__CAMERA_JSON__', json.dumps(camera_id)))
+
 class Handler(BaseHTTPRequestHandler):
     server_version='ABCRoadOps/0.4'
+    def proxy_gpu_overlay_stream(self, camera_id):
+        base=current_gpu_stream_proxy_base()
+        if not base:
+            return False
+        target=base.rstrip('/') + '/stream/overlay.mjpg?camera_id=' + urllib.parse.quote(str(camera_id or ''), safe='')
+        upstream=None
+        sent_headers=False
+        try:
+            req=urllib.request.Request(target, headers={'User-Agent':'abc-ops-dashboard-proxy'})
+            upstream=urllib.request.urlopen(req, timeout=float(os.getenv('GPU_STREAM_PROXY_TIMEOUT','8')))
+            self.send_response(200)
+            self.send_header('Content-Type', upstream.headers.get('Content-Type') or 'multipart/x-mixed-replace; boundary=abcframe')
+            self.send_header('Cache-Control','no-store, no-cache, must-revalidate')
+            self.send_header('Pragma','no-cache')
+            self.end_headers()
+            sent_headers=True
+            deadline=time.time()+float(os.getenv('OPS_DASHBOARD_STREAM_MAX_SECONDS','120'))
+            while time.time()<deadline:
+                chunk=upstream.read(8192)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError):
+            return True
+        except Exception as exc:
+            print(kst_now(),'gpu_stream_proxy_failed',str(camera_id or ''),str(exc)[:200],flush=True)
+            return True if sent_headers else False
+        finally:
+            try:
+                if upstream:
+                    upstream.close()
+            except Exception:
+                pass
+
     def stream_dashboard_overlay(self):
         if not self.get_user():
             self.send_json({'error':'login required'},401); return
         parsed=urlparse(self.path)
         query={key:values[0] if values else '' for key,values in parse_qs(parsed.query).items()}
         camera_id=str(query.get('camera_id') or '').strip()[:120]
+        if query.get('noproxy')!='1' and self.proxy_gpu_overlay_stream(camera_id):
+            return
         try:
             fps=max(1.0,min(30.0,float(query.get('fps') or 30.0)))
         except (TypeError, ValueError):
@@ -5110,8 +6389,14 @@ class Handler(BaseHTTPRequestHandler):
         sequence=0
         # HLS 재생버퍼(jitter buffer): 버스트로 쌓인 프레임을 일정 fps로 뽑아 끊김 제거
         play_idx=[None]
-        pbuf=int(os.getenv('OVERLAY_PLAYOUT_PREBUFFER','45'))   # 프레임(≈지연): 15fps면 45=3초
-        pfps=max(1.0,float(os.getenv('OVERLAY_PLAYOUT_FPS','15')))
+        try:
+            pbuf=max(1,min(45,int(query.get('pbuf') or os.getenv('OVERLAY_PLAYOUT_PREBUFFER','45'))))
+        except (TypeError, ValueError):
+            pbuf=45
+        try:
+            pfps=max(1.0,min(15.0,float(query.get('fps') or os.getenv('OVERLAY_PLAYOUT_FPS','15'))))
+        except (TypeError, ValueError):
+            pfps=15.0
         while time.time()<idle_deadline:
             data=None; frame={}; source='live'; step=interval
             po=OVERLAY_PLAYOUT.get(camera_id)
@@ -5153,9 +6438,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,fmt,*args): print(f"{kst_now()} {self.client_address[0]} {fmt%args}")
     def get_user(self):
         token=extract_session_token(self.headers.get('Cookie',''))
-        return SESSIONS.get(token)
+        user=SESSIONS.get(token)
+        if user:
+            return user
+        return auto_login_user_for_request(self.client_address[0] if self.client_address else '')
     def send_html(self,body,code=200):
-        data=body.encode(); self.send_response(code); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+        data=body.encode(); self.send_response(code); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store, no-cache, must-revalidate'); self.send_header('Pragma','no-cache'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
     def send_json(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False,indent=2).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
     def redirect(self,path): self.send_response(302); self.send_header('Location',path); self.end_headers()
@@ -5182,6 +6470,22 @@ class Handler(BaseHTTPRequestHandler):
             user=self.get_user()
             if not user: self.send_json(auth_session_payload(None),401); return
             self.send_json(auth_session_payload(user)); return
+        if self.path.startswith('/api/pico-alert/wifi-poll') or self.path.startswith('/api/pico-alert/poll'):
+            parsed_url=urlparse(self.path)
+            query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
+            payload,code=pico_wifi_poll_payload(query)
+            self.send_json(payload,code); return
+        if self.path.startswith('/api/pico-alert/status'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            self.send_json(pico_alert_status_payload()); return
+        if self.path.startswith('/api/model-adaptation/status'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            self.send_json(model_adaptation_status_payload()); return
+        if self.path.startswith('/api/phone-camera/status'):
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            parsed_url=urlparse(self.path)
+            query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
+            self.send_json(phone_camera_status_payload(query.get('camera_id',''))); return
         if self.path.startswith('/api/product-schema'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             self.send_json(product_schema_payload()); return
@@ -5209,7 +6513,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
             parsed_url=urlparse(self.path)
             query={key:values[0] if values else '' for key,values in parse_qs(parsed_url.query).items()}
-            payload=operator_camera_panel_payload(query.get('camera_id',''))
+            payload=operator_camera_panel_payload(query.get('camera_id',''), query.get('event_id',''))
             self.send_json(payload,404 if 'error' in payload else 200); return
         if self.path.startswith('/api/operator/event-queue'):
             if not self.get_user(): self.send_json({'error':'login required'},401); return
@@ -5247,8 +6551,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(payload,404 if 'error' in payload else 200); return
         if self.path.startswith('/logout'):
             invalidate_session_from_cookie(self.headers.get('Cookie',''))
-            self.send_response(302); self.send_header('Set-Cookie','ops_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'); self.send_header('Location','/login'); self.end_headers(); return
-        if self.path.startswith('/login'): self.send_html(login_page()); return
+            self.send_response(302); self.send_header('Set-Cookie','ops_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'); self.send_header('Location','/operator/dashboard' if self.get_user() else '/login'); self.end_headers(); return
+        if self.path.startswith('/login'):
+            if self.get_user(): self.redirect('/operator/dashboard'); return
+            self.send_html(login_page()); return
         if urlparse(self.path).path=='/downloads/gpu-worker.py':
             # GPU 팟이 인증 없이 워커를 받도록(공개). 코드 파일만 제공, 비밀값 없음.
             try:
@@ -5265,6 +6571,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type','text/x-shellscript; charset=utf-8'); self.send_header('Content-Length',str(len(_sb))); self.end_headers(); self.wfile.write(_sb); return
         if not self.get_user(): self.redirect('/login'); return
         parsed_path=urlparse(self.path).path
+        if parsed_path in {'/model-adaptation','/operator/model-adaptation'}:
+            self.send_html(operator_model_adaptation_page(self.get_user())); return
+        if parsed_path in {'/phone-camera','/operator/phone-camera'}:
+            route_query=parse_qs(urlparse(self.path).query)
+            camera_id=(route_query.get('camera_id') or ['phone-trash-camera'])[0]
+            self.send_html(operator_phone_camera_page(self.get_user(), camera_id)); return
+        if parsed_path in {'/mobile','/operator/mobile'}:
+            route_query=parse_qs(urlparse(self.path).query)
+            camera_id=(route_query.get('camera_id') or ['sejong-CC1618002'])[0]
+            self.send_html(operator_mobile_page(self.get_user(), camera_id)); return
         if parsed_path=='/downloads/camera-sender.py':
             body=camera_sender_download_body().encode()
             self.send_response(200); self.send_header('Content-Type','text/x-python; charset=utf-8'); self.send_header('Content-Disposition','attachment; filename=abc_camera_sender.py'); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body); return
@@ -5345,6 +6661,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
             result=forward_gpu_frame_to_worker(params)
             self.send_json(result,200 if result.get('accepted') else 502); return
+        if parsed_path=='/api/phone-camera/frame':
+            if not self.get_user(): self.send_json({'error':'login required'},401); return
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
+            try:
+                params=json.loads(raw or '{}')
+            except json.JSONDecodeError:
+                self.send_json({'accepted':False,'error':'invalid json','raw_video_storage_enabled':False},400); return
+            result,status=accept_phone_camera_frame(params, self.get_user(), self.client_address[0] if self.client_address else '')
+            self.send_json(result,status); return
         if parsed_path=='/api/webrtc/camera-offer':
             raw=self.rfile.read(int(self.headers.get('Content-Length','0'))).decode()
             try:
@@ -5640,6 +6965,7 @@ class Handler(BaseHTTPRequestHandler):
                 params={key:values[0] if values else '' for key,values in parsed.items()}
             self.send_json(validate_cctv_registration_preview(params)); return
         if self.path!='/login': self.send_response(404); self.end_headers(); return
+        if self.get_user(): self.redirect('/operator/dashboard'); return
         params=parse_qs(self.rfile.read(int(self.headers.get('Content-Length','0'))).decode())
         user=verify_user(params.get('employee_id',[''])[0],params.get('password',[''])[0])
         if not user: self.send_html(login_page('아이디 또는 비밀번호가 맞지 않습니다.'),401); return

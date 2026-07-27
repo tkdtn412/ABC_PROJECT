@@ -24,6 +24,9 @@ data/initial_login.txt
 data/event_frames/
 runtime/
 logs/
+datasets/
+runs/
+.venv-train/
 
 # Backups
 *.bak
